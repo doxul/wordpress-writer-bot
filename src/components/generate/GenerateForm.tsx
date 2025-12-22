@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Sparkles, Wand2, RefreshCw, Globe, LayoutTemplate } from 'lucide-react';
+import { useState, useEffect } from 'react';
+import { Sparkles, Wand2, RefreshCw, Globe, LayoutTemplate, Tags } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -23,11 +23,12 @@ const geminiModels: { value: GeminiModel; label: string }[] = [
 ];
 
 export function GenerateForm() {
-  const { aiSettings, wordpressConfig, templates, addPost, isGenerating, setIsGenerating } = useAppStore();
+  const { aiSettings, wordpressConfig, templates, topics, addPost, isGenerating, setIsGenerating } = useAppStore();
   const { toast } = useToast();
   
   const [topic, setTopic] = useState('');
   const [keywords, setKeywords] = useState('');
+  const [selectedTopicId, setSelectedTopicId] = useState<string>('');
   const [selectedSiteId, setSelectedSiteId] = useState<string>(wordpressConfig?.defaultSiteId || '');
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>(templates?.[0]?.id || '');
   const [provider, setProvider] = useState<AIProvider>(aiSettings.defaultProvider);
@@ -37,6 +38,15 @@ export function GenerateForm() {
 
   const selectedTemplate = templates?.find(t => t.id === selectedTemplateId);
   const selectedSite = wordpressConfig?.sites?.find(s => s.id === selectedSiteId);
+  const selectedTopic = topics?.find(t => t.id === selectedTopicId);
+
+  // Auto-fill topic and keywords when a saved topic is selected
+  useEffect(() => {
+    if (selectedTopic) {
+      setTopic(selectedTopic.name);
+      setKeywords(selectedTopic.keywords.join(', '));
+    }
+  }, [selectedTopic]);
 
   const handleGenerate = async () => {
     if (!topic.trim()) {
@@ -79,8 +89,7 @@ export function GenerateForm() {
     setIsGenerating(true);
 
     // Create a placeholder post
-    const newPost: GeneratedPost = {
-      id: crypto.randomUUID(),
+    const newPost: Omit<GeneratedPost, 'id' | 'createdAt'> = {
       title: `Generating: ${topic}...`,
       content: '',
       excerpt: '',
@@ -88,21 +97,24 @@ export function GenerateForm() {
       status: 'generating',
       aiProvider: provider,
       aiModel: provider === 'mistral' ? mistralModel : geminiModel,
-      createdAt: new Date(),
     };
 
-    addPost(newPost);
+    await addPost(newPost);
 
     // Simulate AI generation (will be replaced with real API calls)
     setTimeout(() => {
       const generatedContent = generateMockContent(topic, selectedTemplate?.type || 'listicle', parseInt(itemCount));
       
-      useAppStore.getState().updatePost(newPost.id, {
-        title: generatedContent.title,
-        content: generatedContent.content,
-        excerpt: generatedContent.excerpt,
-        status: 'ready',
-      });
+      const posts = useAppStore.getState().posts;
+      const generatingPost = posts.find(p => p.status === 'generating');
+      if (generatingPost) {
+        useAppStore.getState().updatePost(generatingPost.id, {
+          title: generatedContent.title,
+          content: generatedContent.content,
+          excerpt: generatedContent.excerpt,
+          status: 'ready',
+        });
+      }
 
       setIsGenerating(false);
       toast({
@@ -164,6 +176,27 @@ export function GenerateForm() {
                 {templates.map((template) => (
                   <SelectItem key={template.id} value={template.id}>
                     {template.name} ({template.type})
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+
+          {/* Topic Selection from saved topics */}
+          <div className="space-y-2">
+            <Label className="flex items-center gap-2">
+              <Tags className="w-4 h-4" />
+              Select from Saved Topics
+            </Label>
+            <Select value={selectedTopicId} onValueChange={setSelectedTopicId}>
+              <SelectTrigger className="bg-input">
+                <SelectValue placeholder="Choose a saved topic (optional)..." />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="custom">Custom Topic</SelectItem>
+                {topics.map((t) => (
+                  <SelectItem key={t.id} value={t.id}>
+                    {t.name}
                   </SelectItem>
                 ))}
               </SelectContent>

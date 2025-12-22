@@ -1,18 +1,16 @@
-import { useEffect, useCallback } from 'react';
+import { useEffect } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { useAppStore } from '@/stores/appStore';
 import type { User } from '@supabase/supabase-js';
-import type { GeneratedPost, WordPressSite, ContentTemplate, AISettings } from '@/types';
+import type { GeneratedPost, WordPressSite, ContentTemplate, AISettings, Topic } from '@/types';
 
 export function useCloudSync(user: User | null) {
   const {
-    posts,
     wordpressConfig,
-    templates,
-    aiSettings,
     setPosts,
     setWordPressSites,
     setTemplates,
+    setTopics,
     setAISettingsFromCloud,
     setDefaultSiteId,
   } = useAppStore();
@@ -62,6 +60,22 @@ export function useCloudSync(user: User | null) {
             tone: (t.tone ?? 'friendly') as ContentTemplate['tone'],
           }));
           setTemplates(mappedTemplates);
+        }
+
+        // Load topics
+        const { data: cloudTopics } = await supabase
+          .from('topics')
+          .select('*')
+          .order('created_at', { ascending: true });
+
+        if (cloudTopics && cloudTopics.length > 0) {
+          const mappedTopics: Topic[] = cloudTopics.map((t) => ({
+            id: t.id,
+            name: t.name,
+            keywords: t.keywords ?? [],
+            postsCount: t.posts_count ?? 0,
+          }));
+          setTopics(mappedTopics);
         }
 
         // Load posts

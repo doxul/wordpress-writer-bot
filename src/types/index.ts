@@ -70,3 +70,10 @@ export interface ContentTemplate {
   includeAffiliateLinks: boolean;
   tone: 'professional' | 'casual' | 'friendly' | 'authoritative';
 }
+
+export interface Topic {
+  id: string;
+  name: string;
+  keywords: string[];
+  postsCount: number;
+}

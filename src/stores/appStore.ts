@@ -60,6 +60,8 @@ const defaultTemplates: ContentTemplate[] = [
     includeImages: true,
     includeAffiliateLinks: true,
     tone: 'friendly',
+    introPrompt: 'Write an engaging 2-paragraph introduction for a blog post about {{TOPIC}}. The first paragraph should hook the reader by addressing their pain points or desires. The second paragraph should preview what they will discover in the article. Keep it conversational and friendly.',
+    productPrompt: 'Write a compelling 2-3 sentence product description for {{PRODUCT_TITLE}} in the context of {{TOPIC}}. Highlight the key benefits and why someone looking for {{TOPIC}} would love this product. Be specific and persuasive without being salesy.',
   },
   {
     id: 'default-howto',
@@ -69,6 +71,8 @@ const defaultTemplates: ContentTemplate[] = [
     includeImages: true,
     includeAffiliateLinks: false,
     tone: 'professional',
+    introPrompt: 'Write a professional 2-paragraph introduction for a how-to guide about {{TOPIC}}. Explain why this guide is valuable and what the reader will learn. Be clear and authoritative.',
+    productPrompt: 'Write a helpful 2-3 sentence description explaining how {{PRODUCT_TITLE}} can help with {{TOPIC}}. Focus on practical benefits and ease of use.',
   },
   {
     id: 'default-review',
@@ -78,6 +82,8 @@ const defaultTemplates: ContentTemplate[] = [
     includeImages: true,
     includeAffiliateLinks: true,
     tone: 'authoritative',
+    introPrompt: 'Write an authoritative 2-paragraph introduction for an in-depth review about {{TOPIC}}. Establish credibility and explain what criteria you used for evaluation.',
+    productPrompt: 'Write a detailed 3-4 sentence review of {{PRODUCT_TITLE}} for someone interested in {{TOPIC}}. Cover pros, cons, and who this product is best suited for.',
   },
   {
     id: 'default-comparison',
@@ -87,6 +93,8 @@ const defaultTemplates: ContentTemplate[] = [
     includeImages: true,
     includeAffiliateLinks: true,
     tone: 'professional',
+    introPrompt: 'Write a professional 2-paragraph introduction for a comparison article about {{TOPIC}}. Explain why comparing options is important and what factors you will consider.',
+    productPrompt: 'Write a balanced 2-3 sentence comparison description for {{PRODUCT_TITLE}} in the context of {{TOPIC}}. Highlight what makes this option stand out compared to alternatives.',
   },
 ];
 

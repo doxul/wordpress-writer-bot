@@ -195,11 +195,18 @@ serve(async (req) => {
 
   try {
     const request: GenerateRequest = await req.json();
-    const { topic, keywords, itemCount, introPrompt, productPrompt, tone, includeImages, includeAffiliateLinks } = request;
+    const { topic, keywords, itemCount, tone, includeImages, includeAffiliateLinks } = request;
+    
+    // Use provided prompts or fall back to sensible defaults
+    const introPrompt = request.introPrompt?.trim() || 
+      `Write an engaging 2-paragraph introduction for a blog post about {{TOPIC}}. The first paragraph should hook the reader by addressing their pain points or desires. The second paragraph should preview what they will discover in the article. Keep it conversational and use a ${tone} tone.`;
+    
+    const productPrompt = request.productPrompt?.trim() || 
+      `Write a compelling 2-3 sentence product description for {{PRODUCT_TITLE}} in the context of {{TOPIC}}. Highlight the key benefits and why someone looking for {{TOPIC}} would love this product. Be specific and persuasive without being salesy. Use a ${tone} tone.`;
 
     console.log('Generating post for topic:', topic);
-    console.log('Using intro prompt:', introPrompt.substring(0, 100) + '...');
-    console.log('Using product prompt:', productPrompt.substring(0, 100) + '...');
+    console.log('Using intro prompt:', introPrompt.length > 0 ? introPrompt.substring(0, 100) + '...' : 'EMPTY - using default');
+    console.log('Using product prompt:', productPrompt.length > 0 ? productPrompt.substring(0, 100) + '...' : 'EMPTY - using default');
 
     // Step 1: Search Amazon for products
     console.log('Step 1: Searching Amazon for products...');
@@ -224,6 +231,7 @@ serve(async (req) => {
     // Step 2: Generate intro using the template prompt
     console.log('Step 2: Generating intro paragraphs...');
     const filledIntroPrompt = introPrompt.replace(/\{\{TOPIC\}\}/g, topic);
+    console.log('Filled intro prompt:', filledIntroPrompt);
     const introContent = await generateWithAI(filledIntroPrompt);
 
     // Step 3: Generate title

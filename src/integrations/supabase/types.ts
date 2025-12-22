@@ -14,7 +14,195 @@ export type Database = {
   }
   public: {
     Tables: {
-      [_ in never]: never
+      ai_settings: {
+        Row: {
+          created_at: string
+          default_gemini_model: string | null
+          default_mistral_model: string | null
+          default_provider: string | null
+          gemini_api_key: string | null
+          id: string
+          mistral_api_key: string | null
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          created_at?: string
+          default_gemini_model?: string | null
+          default_mistral_model?: string | null
+          default_provider?: string | null
+          gemini_api_key?: string | null
+          id?: string
+          mistral_api_key?: string | null
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          default_gemini_model?: string | null
+          default_mistral_model?: string | null
+          default_provider?: string | null
+          gemini_api_key?: string | null
+          id?: string
+          mistral_api_key?: string | null
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
+      content_templates: {
+        Row: {
+          created_at: string
+          id: string
+          include_affiliate_links: boolean | null
+          include_images: boolean | null
+          is_default: boolean | null
+          item_count: number | null
+          name: string
+          tone: string | null
+          type: string
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          created_at?: string
+          id?: string
+          include_affiliate_links?: boolean | null
+          include_images?: boolean | null
+          is_default?: boolean | null
+          item_count?: number | null
+          name: string
+          tone?: string | null
+          type: string
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          include_affiliate_links?: boolean | null
+          include_images?: boolean | null
+          is_default?: boolean | null
+          item_count?: number | null
+          name?: string
+          tone?: string | null
+          type?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
+      posts: {
+        Row: {
+          ai_model: string
+          ai_provider: string
+          content: string | null
+          created_at: string
+          error: string | null
+          excerpt: string | null
+          id: string
+          keywords: string[] | null
+          published_at: string | null
+          scheduled_time: string | null
+          site_id: string | null
+          status: string
+          template_id: string | null
+          title: string
+          updated_at: string
+          user_id: string
+          wordpress_post_id: number | null
+        }
+        Insert: {
+          ai_model: string
+          ai_provider: string
+          content?: string | null
+          created_at?: string
+          error?: string | null
+          excerpt?: string | null
+          id?: string
+          keywords?: string[] | null
+          published_at?: string | null
+          scheduled_time?: string | null
+          site_id?: string | null
+          status?: string
+          template_id?: string | null
+          title: string
+          updated_at?: string
+          user_id: string
+          wordpress_post_id?: number | null
+        }
+        Update: {
+          ai_model?: string
+          ai_provider?: string
+          content?: string | null
+          created_at?: string
+          error?: string | null
+          excerpt?: string | null
+          id?: string
+          keywords?: string[] | null
+          published_at?: string | null
+          scheduled_time?: string | null
+          site_id?: string | null
+          status?: string
+          template_id?: string | null
+          title?: string
+          updated_at?: string
+          user_id?: string
+          wordpress_post_id?: number | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "posts_site_id_fkey"
+            columns: ["site_id"]
+            isOneToOne: false
+            referencedRelation: "wordpress_sites"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "posts_template_id_fkey"
+            columns: ["template_id"]
+            isOneToOne: false
+            referencedRelation: "content_templates"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      wordpress_sites: {
+        Row: {
+          application_password: string
+          created_at: string
+          id: string
+          is_connected: boolean | null
+          name: string
+          site_url: string
+          updated_at: string
+          user_id: string
+          username: string
+        }
+        Insert: {
+          application_password: string
+          created_at?: string
+          id?: string
+          is_connected?: boolean | null
+          name: string
+          site_url: string
+          updated_at?: string
+          user_id: string
+          username: string
+        }
+        Update: {
+          application_password?: string
+          created_at?: string
+          id?: string
+          is_connected?: boolean | null
+          name?: string
+          site_url?: string
+          updated_at?: string
+          user_id?: string
+          username?: string
+        }
+        Relationships: []
+      }
     }
     Views: {
       [_ in never]: never

@@ -267,35 +267,47 @@ serve(async (req) => {
       
       const productDescription = await generateWithAI(filledProductPrompt);
       
-      // Build the product block HTML
-      let productBlock = `\n### ${i + 1}. ${product.title}\n\n`;
+      // Build the product block HTML matching browensgifts.com style
+      let productBlock = `
+<div class="product-block" style="background: #ffffff; border: 1px solid #e5e7eb; border-radius: 12px; padding: 24px; margin: 24px 0; box-shadow: 0 2px 8px rgba(0,0,0,0.06);">
+  <h3 style="font-size: 1.25rem; font-weight: 600; color: #1f2937; margin: 0 0 16px 0; text-align: center;">${i + 1}. ${product.title}</h3>
+`;
       
       if (includeImages && product.imageUrl) {
-        productBlock += `<div class="product-block" style="display: flex; gap: 20px; margin: 20px 0;">\n`;
-        productBlock += `  <div class="product-image" style="flex: 0 0 200px;">\n`;
-        productBlock += `    <img src="${product.imageUrl}" alt="${product.title}" style="max-width: 200px; height: auto;" />\n`;
-        productBlock += `  </div>\n`;
-        productBlock += `  <div class="product-details" style="flex: 1;">\n`;
-        productBlock += `    ${productDescription}\n\n`;
-        productBlock += `    **Price:** ${product.price}\n`;
-        if (product.isPrime) {
-          productBlock += `    ✓ Prime Eligible\n`;
-        }
-        if (includeAffiliateLinks) {
-          productBlock += `\n    [View on Amazon](${product.detailPageUrl})\n`;
-        }
-        productBlock += `  </div>\n`;
-        productBlock += `</div>\n`;
-      } else {
-        productBlock += `${productDescription}\n\n`;
-        productBlock += `**Price:** ${product.price}\n`;
-        if (product.isPrime) {
-          productBlock += `✓ Prime Eligible\n`;
-        }
-        if (includeAffiliateLinks) {
-          productBlock += `\n[View on Amazon](${product.detailPageUrl})\n`;
-        }
+        productBlock += `
+  <div style="text-align: center; margin-bottom: 20px;">
+    <a href="${product.detailPageUrl}" target="_blank" rel="noopener noreferrer nofollow">
+      <img src="${product.imageUrl}" alt="${product.title}" style="max-width: 300px; height: auto; border-radius: 8px; transition: transform 0.2s;" onmouseover="this.style.transform='scale(1.02)'" onmouseout="this.style.transform='scale(1)'" />
+    </a>
+  </div>
+`;
       }
+      
+      productBlock += `
+  <div style="color: #374151; line-height: 1.7; margin-bottom: 16px;">
+    ${productDescription}
+  </div>
+  
+  <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; padding-top: 16px; border-top: 1px solid #e5e7eb;">
+    <div style="display: flex; align-items: center; gap: 12px;">
+      <span style="font-size: 1.125rem; font-weight: 700; color: #059669;">${product.price}</span>
+      ${product.isPrime ? '<span style="background: #0066c0; color: white; padding: 2px 8px; border-radius: 4px; font-size: 0.75rem; font-weight: 600;">✓ Prime</span>' : ''}
+    </div>
+`;
+
+      if (includeAffiliateLinks) {
+        productBlock += `
+    <a href="${product.detailPageUrl}" target="_blank" rel="noopener noreferrer nofollow" style="display: inline-flex; align-items: center; gap: 8px; background: linear-gradient(to bottom, #f7dfa5, #f0c14b); border: 1px solid #a88734; border-radius: 6px; padding: 10px 20px; color: #111; font-weight: 600; text-decoration: none; cursor: pointer; transition: all 0.2s;" onmouseover="this.style.background='linear-gradient(to bottom, #f5d78e, #eeb933)'" onmouseout="this.style.background='linear-gradient(to bottom, #f7dfa5, #f0c14b)'">
+      <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"/></svg>
+      Buy on Amazon
+    </a>
+`;
+      }
+
+      productBlock += `
+  </div>
+</div>
+`;
       
       return { index: i, block: productBlock };
     });
@@ -311,16 +323,28 @@ serve(async (req) => {
     const conclusionPrompt = `Write a brief conclusion (2-3 sentences) for a listicle article about "${topic}". Summarize the value of the products mentioned and encourage the reader to make a choice. Tone: ${tone}.`;
     const conclusion = await generateWithAI(conclusionPrompt);
 
-    // Assemble final content
+    // Assemble final content with Amazon disclosure box like browensgifts.com
+    const amazonDisclosure = `
+<div style="background: #D4E1EE; border: 1px solid #284D8E; border-radius: 8px; padding: 16px; margin: 24px 0; text-align: center;">
+  <p style="margin: 0; color: #1e3a5f; font-size: 0.875rem;">
+    <strong>Disclosure:</strong> As an Amazon Associate, we earn from qualifying purchases. This means we may receive a small commission at no extra cost to you when you buy through our links.
+  </p>
+</div>
+`;
+
     const content = `${introContent}
 
-## Top ${products.length} ${topic}
+${amazonDisclosure}
+
+<h2 style="font-size: 1.75rem; font-weight: 700; color: #1f2937; margin: 32px 0 24px 0; text-align: center;">Top ${products.length} ${topic}</h2>
 
 ${productBlocks.join('\n')}
 
-## Final Thoughts
+<h2 style="font-size: 1.5rem; font-weight: 700; color: #1f2937; margin: 32px 0 16px 0;">Final Thoughts</h2>
 
-${conclusion}`;
+<div style="background: #f9fafb; border-radius: 8px; padding: 20px; line-height: 1.7;">
+${conclusion}
+</div>`;
 
     const excerpt = introContent.substring(0, 160).replace(/\n/g, ' ').trim() + '...';
 

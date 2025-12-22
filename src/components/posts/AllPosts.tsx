@@ -303,7 +303,7 @@ export function AllPosts() {
           <CardContent>
             {selectedPost ? (
               <div className="space-y-4">
-                <div className="flex gap-2 flex-wrap">
+                <div className="flex gap-2 flex-wrap items-center">
                   {selectedPost.status === 'ready' && (
                     <Button size="sm" onClick={() => handlePublish(selectedPost.id)}>
                       <Send className="w-4 h-4 mr-1" />
@@ -318,14 +318,43 @@ export function AllPosts() {
                     <Trash2 className="w-4 h-4 mr-1" />
                     Delete
                   </Button>
+                  <div className="ml-auto flex gap-1">
+                    <Button 
+                      size="sm" 
+                      variant={previewMode === 'preview' ? 'default' : 'outline'}
+                      onClick={() => setPreviewMode('preview')}
+                      title="Preview"
+                    >
+                      <Eye className="w-4 h-4" />
+                    </Button>
+                    <Button 
+                      size="sm" 
+                      variant={previewMode === 'code' ? 'default' : 'outline'}
+                      onClick={() => setPreviewMode('code')}
+                      title="Code View"
+                    >
+                      <Code className="w-4 h-4" />
+                    </Button>
+                  </div>
                 </div>
                 <ScrollArea className="h-[400px] pr-4">
-                  <article className="prose prose-invert prose-sm max-w-none">
-                    <h1 className="text-xl font-bold mb-4">{selectedPost.title}</h1>
-                    <div className="whitespace-pre-wrap text-muted-foreground">
-                      {selectedPost.content || 'No content available'}
-                    </div>
-                  </article>
+                  {previewMode === 'preview' ? (
+                    <article className="prose prose-invert prose-sm max-w-none">
+                      <h1 className="text-xl font-bold mb-4">{selectedPost.title}</h1>
+                      <div 
+                        className="whitespace-pre-wrap text-muted-foreground"
+                        dangerouslySetInnerHTML={{ 
+                          __html: selectedPost.content?.replace(/\n/g, '<br />') || 'No content available' 
+                        }}
+                      />
+                    </article>
+                  ) : (
+                    <pre className="bg-muted/50 p-4 rounded-lg overflow-x-auto text-sm font-mono border border-border">
+                      <code className="text-foreground whitespace-pre-wrap break-words">
+                        {selectedPost.content || 'No content available'}
+                      </code>
+                    </pre>
+                  )}
                 </ScrollArea>
               </div>
             ) : (

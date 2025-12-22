@@ -69,6 +69,9 @@ export interface ContentTemplate {
   includeImages: boolean;
   includeAffiliateLinks: boolean;
   tone: 'professional' | 'casual' | 'friendly' | 'authoritative';
+  description?: string;
+  introPrompt?: string;
+  productPrompt?: string;
 }
 
 export interface Topic {

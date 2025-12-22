@@ -2,57 +2,12 @@ import { useState } from 'react';
 import { LayoutTemplate, Plus, Edit2, Trash2, Copy, FileText } from 'lucide-react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { Textarea } from '@/components/ui/textarea';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Badge } from '@/components/ui/badge';
-import { ScrollArea } from '@/components/ui/scroll-area';
+import { Label } from '@/components/ui/label';
 import { useToast } from '@/hooks/use-toast';
-
-interface Template {
-  id: string;
-  name: string;
-  type: 'listicle' | 'howto' | 'review' | 'comparison';
-  description: string;
-  structure: string;
-  itemCount: number;
-}
-
-const defaultTemplates: Template[] = [
-  {
-    id: '1',
-    name: 'Gift Guide Listicle',
-    type: 'listicle',
-    description: 'Perfect for affiliate marketing gift guides',
-    structure: 'Intro → Items with descriptions → Conclusion',
-    itemCount: 10,
-  },
-  {
-    id: '2',
-    name: 'Product Review',
-    type: 'review',
-    description: 'In-depth single product review',
-    structure: 'Overview → Features → Pros/Cons → Verdict',
-    itemCount: 1,
-  },
-  {
-    id: '3',
-    name: 'How-To Guide',
-    type: 'howto',
-    description: 'Step-by-step tutorial format',
-    structure: 'Introduction → Steps → Tips → Conclusion',
-    itemCount: 5,
-  },
-  {
-    id: '4',
-    name: 'Product Comparison',
-    type: 'comparison',
-    description: 'Compare multiple products side by side',
-    structure: 'Intro → Products → Comparison Table → Winner',
-    itemCount: 3,
-  },
-];
+import { useAppStore } from '@/stores/appStore';
+import { TemplateEditor } from './TemplateEditor';
+import type { ContentTemplate } from '@/types';
 
 const typeColors = {
   listicle: 'bg-primary/20 text-primary',
@@ -63,24 +18,55 @@ const typeColors = {
 
 export function Templates() {
   const { toast } = useToast();
-  const [templates, setTemplates] = useState<Template[]>(defaultTemplates);
-  const [selectedTemplate, setSelectedTemplate] = useState<Template | null>(null);
+  const { templates, addTemplate, updateTemplate, removeTemplate } = useAppStore();
+  const [selectedTemplate, setSelectedTemplate] = useState<ContentTemplate | null>(null);
+  const [isEditing, setIsEditing] = useState(false);
+  const [editingTemplate, setEditingTemplate] = useState<ContentTemplate | null>(null);
 
-  const handleDuplicate = (template: Template) => {
-    const newTemplate = {
+  const handleDuplicate = (template: ContentTemplate) => {
+    addTemplate({
       ...template,
-      id: crypto.randomUUID(),
       name: `${template.name} (Copy)`,
-    };
-    setTemplates([...templates, newTemplate]);
+    });
     toast({ title: 'Template duplicated' });
   };
 
   const handleDelete = (id: string) => {
-    setTemplates(templates.filter(t => t.id !== id));
+    removeTemplate(id);
     if (selectedTemplate?.id === id) setSelectedTemplate(null);
     toast({ title: 'Template deleted' });
   };
+
+  const handleCreateNew = () => {
+    setEditingTemplate(null);
+    setIsEditing(true);
+  };
+
+  const handleEdit = (template: ContentTemplate) => {
+    setEditingTemplate(template);
+    setIsEditing(true);
+  };
+
+  const handleSave = async (templateData: Omit<ContentTemplate, 'id'>) => {
+    if (editingTemplate) {
+      await updateTemplate(editingTemplate.id, templateData);
+      toast({ title: 'Template updated' });
+    } else {
+      await addTemplate(templateData);
+      toast({ title: 'Template created' });
+    }
+    setIsEditing(false);
+    setEditingTemplate(null);
+  };
+
+  const handleCancel = () => {
+    setIsEditing(false);
+    setEditingTemplate(null);
+  };
+
+  if (isEditing) {
+    return <TemplateEditor template={editingTemplate} onSave={handleSave} onCancel={handleCancel} />;
+  }
 
   return (
     <div className="space-y-6">
@@ -96,7 +82,7 @@ export function Templates() {
                 </CardTitle>
                 <CardDescription>Pre-built formats for your content</CardDescription>
               </div>
-              <Button variant="gradient" size="sm">
+              <Button variant="gradient" size="sm" onClick={handleCreateNew}>
                 <Plus className="w-4 h-4 mr-2" />
                 New Template
               </Button>
@@ -118,10 +104,15 @@ export function Templates() {
                     <div>
                       <Badge className={typeColors[template.type]}>{template.type}</Badge>
                       <h4 className="font-medium mt-2">{template.name}</h4>
-                      <p className="text-sm text-muted-foreground mt-1">{template.description}</p>
+                      <p className="text-sm text-muted-foreground mt-1">
+                        {template.description || `${template.itemCount} items • ${template.tone} tone`}
+                      </p>
                     </div>
                   </div>
                   <div className="flex gap-2 mt-4">
+                    <Button size="sm" variant="outline" onClick={(e) => { e.stopPropagation(); handleEdit(template); }}>
+                      <Edit2 className="w-3 h-3" />
+                    </Button>
                     <Button size="sm" variant="outline" onClick={(e) => { e.stopPropagation(); handleDuplicate(template); }}>
                       <Copy className="w-3 h-3" />
                     </Button>
@@ -155,16 +146,28 @@ export function Templates() {
                   <Badge className={typeColors[selectedTemplate.type]}>{selectedTemplate.type}</Badge>
                 </div>
                 <div>
-                  <Label className="text-muted-foreground">Structure</Label>
-                  <p className="text-sm">{selectedTemplate.structure}</p>
-                </div>
-                <div>
                   <Label className="text-muted-foreground">Items</Label>
                   <p>{selectedTemplate.itemCount} items per post</p>
                 </div>
-                <Button variant="gradient" className="w-full mt-4">
+                <div>
+                  <Label className="text-muted-foreground">Tone</Label>
+                  <p className="capitalize">{selectedTemplate.tone}</p>
+                </div>
+                {selectedTemplate.introPrompt && (
+                  <div>
+                    <Label className="text-muted-foreground">Intro Prompt</Label>
+                    <p className="text-sm text-muted-foreground line-clamp-3">{selectedTemplate.introPrompt}</p>
+                  </div>
+                )}
+                {selectedTemplate.productPrompt && (
+                  <div>
+                    <Label className="text-muted-foreground">Product Prompt</Label>
+                    <p className="text-sm text-muted-foreground line-clamp-3">{selectedTemplate.productPrompt}</p>
+                  </div>
+                )}
+                <Button variant="gradient" className="w-full mt-4" onClick={() => handleEdit(selectedTemplate)}>
                   <Edit2 className="w-4 h-4 mr-2" />
-                  Use This Template
+                  Edit Template
                 </Button>
               </div>
             ) : (

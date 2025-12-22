@@ -53,12 +53,15 @@ export type Database = {
       content_templates: {
         Row: {
           created_at: string
+          description: string | null
           id: string
           include_affiliate_links: boolean | null
           include_images: boolean | null
+          intro_prompt: string | null
           is_default: boolean | null
           item_count: number | null
           name: string
+          product_prompt: string | null
           tone: string | null
           type: string
           updated_at: string
@@ -66,12 +69,15 @@ export type Database = {
         }
         Insert: {
           created_at?: string
+          description?: string | null
           id?: string
           include_affiliate_links?: boolean | null
           include_images?: boolean | null
+          intro_prompt?: string | null
           is_default?: boolean | null
           item_count?: number | null
           name: string
+          product_prompt?: string | null
           tone?: string | null
           type: string
           updated_at?: string
@@ -79,12 +85,15 @@ export type Database = {
         }
         Update: {
           created_at?: string
+          description?: string | null
           id?: string
           include_affiliate_links?: boolean | null
           include_images?: boolean | null
+          intro_prompt?: string | null
           is_default?: boolean | null
           item_count?: number | null
           name?: string
+          product_prompt?: string | null
           tone?: string | null
           type?: string
           updated_at?: string

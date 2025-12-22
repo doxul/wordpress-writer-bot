@@ -70,8 +70,8 @@ export function GenerateForm() {
       excerpt: '',
       keywords: keywords.split(',').map(k => k.trim()).filter(Boolean),
       status: 'generating',
-      aiProvider: 'lovable-ai',
-      aiModel: 'gemini-2.5-flash',
+      aiProvider: 'mistral',
+      aiModel: 'mistral-large-latest',
     };
 
     await addPost(newPost);

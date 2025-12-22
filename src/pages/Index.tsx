@@ -1,11 +1,14 @@
 import { Sidebar } from '@/components/layout/Sidebar';
 import { Header } from '@/components/layout/Header';
+import { Dashboard } from '@/components/dashboard/Dashboard';
+import { AllPosts } from '@/components/posts/AllPosts';
 import { GenerateForm } from '@/components/generate/GenerateForm';
 import { PostPreview } from '@/components/generate/PostPreview';
 import { BulkGenerator } from '@/components/bulk/BulkGenerator';
-import { PostQueue } from '@/components/queue/PostQueue';
-import { WordPressSettings } from '@/components/settings/WordPressSettings';
-import { AISettings } from '@/components/settings/AISettings';
+import { Topics } from '@/components/topics/Topics';
+import { Templates } from '@/components/templates/Templates';
+import { HistoryView } from '@/components/history/HistoryView';
+import { SettingsPage } from '@/components/settings/SettingsPage';
 import { useAppStore } from '@/stores/appStore';
 
 export default function Index() {
@@ -13,23 +16,29 @@ export default function Index() {
 
   const renderContent = () => {
     switch (activeTab) {
-      case 'generate':
+      case 'dashboard':
+        return <Dashboard />;
+      case 'all-posts':
+        return <AllPosts />;
+      case 'new-post':
         return (
           <>
             <GenerateForm />
             <PostPreview />
           </>
         );
-      case 'bulk':
+      case 'bulk-create':
         return <BulkGenerator />;
-      case 'queue':
-        return <PostQueue />;
-      case 'wordpress':
-        return <WordPressSettings />;
+      case 'topics':
+        return <Topics />;
+      case 'templates':
+        return <Templates />;
+      case 'history':
+        return <HistoryView />;
       case 'settings':
-        return <AISettings />;
+        return <SettingsPage />;
       default:
-        return <GenerateForm />;
+        return <Dashboard />;
     }
   };
 

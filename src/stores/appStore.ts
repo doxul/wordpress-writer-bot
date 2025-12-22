@@ -1,31 +1,36 @@
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
+import { supabase } from '@/integrations/supabase/client';
 import type { GeneratedPost, WordPressConfig, WordPressSite, AISettings, ContentTemplate } from '@/types';
 
 interface AppState {
   // Posts
   posts: GeneratedPost[];
-  addPost: (post: GeneratedPost) => void;
-  updatePost: (id: string, updates: Partial<GeneratedPost>) => void;
-  removePost: (id: string) => void;
-  clearPosts: () => void;
+  addPost: (post: Omit<GeneratedPost, 'id' | 'createdAt'>) => Promise<void>;
+  updatePost: (id: string, updates: Partial<GeneratedPost>) => Promise<void>;
+  removePost: (id: string) => Promise<void>;
+  clearPosts: () => Promise<void>;
+  setPosts: (posts: GeneratedPost[]) => void;
 
   // WordPress Config
   wordpressConfig: WordPressConfig;
-  addWordPressSite: (site: WordPressSite) => void;
-  updateWordPressSite: (id: string, updates: Partial<WordPressSite>) => void;
-  removeWordPressSite: (id: string) => void;
+  addWordPressSite: (site: Omit<WordPressSite, 'id'>) => Promise<void>;
+  updateWordPressSite: (id: string, updates: Partial<WordPressSite>) => Promise<void>;
+  removeWordPressSite: (id: string) => Promise<void>;
   setDefaultSite: (id: string | null) => void;
+  setWordPressSites: (sites: WordPressSite[]) => void;
+  setDefaultSiteId: (id: string | null) => void;
 
   // Templates
   templates: ContentTemplate[];
-  addTemplate: (template: ContentTemplate) => void;
-  updateTemplate: (id: string, updates: Partial<ContentTemplate>) => void;
-  removeTemplate: (id: string) => void;
+  addTemplate: (template: Omit<ContentTemplate, 'id'>) => Promise<void>;
+  updateTemplate: (id: string, updates: Partial<ContentTemplate>) => Promise<void>;
+  removeTemplate: (id: string) => Promise<void>;
+  setTemplates: (templates: ContentTemplate[]) => void;
 
   // AI Settings
   aiSettings: AISettings;
-  setAISettings: (settings: Partial<AISettings>) => void;
+  setAISettings: (settings: Partial<AISettings>) => Promise<void>;
+  setAISettingsFromCloud: (settings: AISettings) => void;
 
   // UI State
   activeTab: string;
@@ -86,92 +91,309 @@ const defaultAISettings: AISettings = {
   defaultGeminiModel: 'gemini-1.5-flash',
 };
 
-export const useAppStore = create<AppState>()(
-  persist(
-    (set) => ({
-      // Posts
-      posts: [],
-      addPost: (post) => set((state) => ({ posts: [post, ...state.posts] })),
-      updatePost: (id, updates) =>
-        set((state) => ({
-          posts: state.posts.map((post) =>
-            post.id === id ? { ...post, ...updates } : post
-          ),
-        })),
-      removePost: (id) =>
-        set((state) => ({
-          posts: state.posts.filter((post) => post.id !== id),
-        })),
-      clearPosts: () => set({ posts: [] }),
+const getUserId = async () => {
+  const { data: { user } } = await supabase.auth.getUser();
+  return user?.id;
+};
 
-      // WordPress Config
-      wordpressConfig: defaultWordPressConfig,
-      addWordPressSite: (site) =>
-        set((state) => ({
-          wordpressConfig: {
-            ...state.wordpressConfig,
-            sites: [...state.wordpressConfig.sites, site],
-            defaultSiteId: state.wordpressConfig.sites.length === 0 ? site.id : state.wordpressConfig.defaultSiteId,
-          },
-        })),
-      updateWordPressSite: (id, updates) =>
-        set((state) => ({
-          wordpressConfig: {
-            ...state.wordpressConfig,
-            sites: state.wordpressConfig.sites.map((site) =>
-              site.id === id ? { ...site, ...updates } : site
-            ),
-          },
-        })),
-      removeWordPressSite: (id) =>
-        set((state) => ({
-          wordpressConfig: {
-            ...state.wordpressConfig,
-            sites: state.wordpressConfig.sites.filter((site) => site.id !== id),
-            defaultSiteId: state.wordpressConfig.defaultSiteId === id ? null : state.wordpressConfig.defaultSiteId,
-          },
-        })),
-      setDefaultSite: (id) =>
-        set((state) => ({
-          wordpressConfig: { ...state.wordpressConfig, defaultSiteId: id },
-        })),
+export const useAppStore = create<AppState>()((set, get) => ({
+  // Posts
+  posts: [],
+  setPosts: (posts) => set({ posts }),
+  
+  addPost: async (post) => {
+    const userId = await getUserId();
+    if (!userId) return;
 
-      // Templates
-      templates: defaultTemplates,
-      addTemplate: (template) =>
-        set((state) => ({ templates: [...state.templates, template] })),
-      updateTemplate: (id, updates) =>
-        set((state) => ({
-          templates: state.templates.map((t) =>
-            t.id === id ? { ...t, ...updates } : t
-          ),
-        })),
-      removeTemplate: (id) =>
-        set((state) => ({
-          templates: state.templates.filter((t) => t.id !== id),
-        })),
+    const { data, error } = await supabase
+      .from('posts')
+      .insert({
+        user_id: userId,
+        title: post.title,
+        content: post.content,
+        excerpt: post.excerpt,
+        keywords: post.keywords,
+        status: post.status,
+        scheduled_time: post.scheduledTime?.toISOString(),
+        published_at: post.publishedAt?.toISOString(),
+        ai_provider: post.aiProvider,
+        ai_model: post.aiModel,
+        wordpress_post_id: post.wordpressPostId,
+        error: post.error,
+      })
+      .select()
+      .single();
 
-      // AI Settings
-      aiSettings: defaultAISettings,
-      setAISettings: (settings) =>
-        set((state) => ({
-          aiSettings: { ...state.aiSettings, ...settings },
-        })),
-
-      // UI State
-      activeTab: 'dashboard',
-      setActiveTab: (tab) => set({ activeTab: tab }),
-      isGenerating: false,
-      setIsGenerating: (generating) => set({ isGenerating: generating }),
-    }),
-    {
-      name: 'wp-ai-publisher-storage',
-      partialize: (state) => ({
-        wordpressConfig: state.wordpressConfig,
-        aiSettings: state.aiSettings,
-        posts: state.posts,
-        templates: state.templates,
-      }),
+    if (!error && data) {
+      const newPost: GeneratedPost = {
+        id: data.id,
+        title: data.title,
+        content: data.content ?? '',
+        excerpt: data.excerpt ?? '',
+        keywords: data.keywords ?? [],
+        status: data.status as GeneratedPost['status'],
+        scheduledTime: data.scheduled_time ? new Date(data.scheduled_time) : undefined,
+        publishedAt: data.published_at ? new Date(data.published_at) : undefined,
+        aiProvider: data.ai_provider as GeneratedPost['aiProvider'],
+        aiModel: data.ai_model,
+        createdAt: new Date(data.created_at),
+        wordpressPostId: data.wordpress_post_id ?? undefined,
+        error: data.error ?? undefined,
+      };
+      set((state) => ({ posts: [newPost, ...state.posts] }));
     }
-  )
-);
+  },
+
+  updatePost: async (id, updates) => {
+    const dbUpdates: Record<string, unknown> = {};
+    if (updates.title !== undefined) dbUpdates.title = updates.title;
+    if (updates.content !== undefined) dbUpdates.content = updates.content;
+    if (updates.excerpt !== undefined) dbUpdates.excerpt = updates.excerpt;
+    if (updates.keywords !== undefined) dbUpdates.keywords = updates.keywords;
+    if (updates.status !== undefined) dbUpdates.status = updates.status;
+    if (updates.scheduledTime !== undefined) dbUpdates.scheduled_time = updates.scheduledTime?.toISOString();
+    if (updates.publishedAt !== undefined) dbUpdates.published_at = updates.publishedAt?.toISOString();
+    if (updates.wordpressPostId !== undefined) dbUpdates.wordpress_post_id = updates.wordpressPostId;
+    if (updates.error !== undefined) dbUpdates.error = updates.error;
+
+    const { error } = await supabase
+      .from('posts')
+      .update(dbUpdates)
+      .eq('id', id);
+
+    if (!error) {
+      set((state) => ({
+        posts: state.posts.map((post) =>
+          post.id === id ? { ...post, ...updates } : post
+        ),
+      }));
+    }
+  },
+
+  removePost: async (id) => {
+    const { error } = await supabase.from('posts').delete().eq('id', id);
+    if (!error) {
+      set((state) => ({
+        posts: state.posts.filter((post) => post.id !== id),
+      }));
+    }
+  },
+
+  clearPosts: async () => {
+    const userId = await getUserId();
+    if (!userId) return;
+    
+    const { error } = await supabase.from('posts').delete().eq('user_id', userId);
+    if (!error) {
+      set({ posts: [] });
+    }
+  },
+
+  // WordPress Config
+  wordpressConfig: defaultWordPressConfig,
+  setWordPressSites: (sites) => set((state) => ({
+    wordpressConfig: { ...state.wordpressConfig, sites },
+  })),
+  setDefaultSiteId: (id) => set((state) => ({
+    wordpressConfig: { ...state.wordpressConfig, defaultSiteId: id },
+  })),
+
+  addWordPressSite: async (site) => {
+    const userId = await getUserId();
+    if (!userId) return;
+
+    const { data, error } = await supabase
+      .from('wordpress_sites')
+      .insert({
+        user_id: userId,
+        name: site.name,
+        site_url: site.siteUrl,
+        username: site.username,
+        application_password: site.applicationPassword,
+        is_connected: site.isConnected,
+      })
+      .select()
+      .single();
+
+    if (!error && data) {
+      const newSite: WordPressSite = {
+        id: data.id,
+        name: data.name,
+        siteUrl: data.site_url,
+        username: data.username,
+        applicationPassword: data.application_password,
+        isConnected: data.is_connected ?? true,
+      };
+      set((state) => ({
+        wordpressConfig: {
+          ...state.wordpressConfig,
+          sites: [...state.wordpressConfig.sites, newSite],
+          defaultSiteId: state.wordpressConfig.sites.length === 0 ? newSite.id : state.wordpressConfig.defaultSiteId,
+        },
+      }));
+    }
+  },
+
+  updateWordPressSite: async (id, updates) => {
+    const dbUpdates: Record<string, unknown> = {};
+    if (updates.name !== undefined) dbUpdates.name = updates.name;
+    if (updates.siteUrl !== undefined) dbUpdates.site_url = updates.siteUrl;
+    if (updates.username !== undefined) dbUpdates.username = updates.username;
+    if (updates.applicationPassword !== undefined) dbUpdates.application_password = updates.applicationPassword;
+    if (updates.isConnected !== undefined) dbUpdates.is_connected = updates.isConnected;
+
+    const { error } = await supabase
+      .from('wordpress_sites')
+      .update(dbUpdates)
+      .eq('id', id);
+
+    if (!error) {
+      set((state) => ({
+        wordpressConfig: {
+          ...state.wordpressConfig,
+          sites: state.wordpressConfig.sites.map((site) =>
+            site.id === id ? { ...site, ...updates } : site
+          ),
+        },
+      }));
+    }
+  },
+
+  removeWordPressSite: async (id) => {
+    const { error } = await supabase.from('wordpress_sites').delete().eq('id', id);
+    if (!error) {
+      set((state) => ({
+        wordpressConfig: {
+          ...state.wordpressConfig,
+          sites: state.wordpressConfig.sites.filter((site) => site.id !== id),
+          defaultSiteId: state.wordpressConfig.defaultSiteId === id ? null : state.wordpressConfig.defaultSiteId,
+        },
+      }));
+    }
+  },
+
+  setDefaultSite: (id) => set((state) => ({
+    wordpressConfig: { ...state.wordpressConfig, defaultSiteId: id },
+  })),
+
+  // Templates
+  templates: defaultTemplates,
+  setTemplates: (templates) => set({ templates }),
+
+  addTemplate: async (template) => {
+    const userId = await getUserId();
+    if (!userId) return;
+
+    const { data, error } = await supabase
+      .from('content_templates')
+      .insert({
+        user_id: userId,
+        name: template.name,
+        type: template.type,
+        item_count: template.itemCount,
+        include_images: template.includeImages,
+        include_affiliate_links: template.includeAffiliateLinks,
+        tone: template.tone,
+      })
+      .select()
+      .single();
+
+    if (!error && data) {
+      const newTemplate: ContentTemplate = {
+        id: data.id,
+        name: data.name,
+        type: data.type as ContentTemplate['type'],
+        itemCount: data.item_count ?? 10,
+        includeImages: data.include_images ?? true,
+        includeAffiliateLinks: data.include_affiliate_links ?? true,
+        tone: (data.tone ?? 'friendly') as ContentTemplate['tone'],
+      };
+      set((state) => ({ templates: [...state.templates, newTemplate] }));
+    }
+  },
+
+  updateTemplate: async (id, updates) => {
+    // Skip if it's a default template (not in cloud)
+    if (id.startsWith('default-')) {
+      set((state) => ({
+        templates: state.templates.map((t) =>
+          t.id === id ? { ...t, ...updates } : t
+        ),
+      }));
+      return;
+    }
+
+    const dbUpdates: Record<string, unknown> = {};
+    if (updates.name !== undefined) dbUpdates.name = updates.name;
+    if (updates.type !== undefined) dbUpdates.type = updates.type;
+    if (updates.itemCount !== undefined) dbUpdates.item_count = updates.itemCount;
+    if (updates.includeImages !== undefined) dbUpdates.include_images = updates.includeImages;
+    if (updates.includeAffiliateLinks !== undefined) dbUpdates.include_affiliate_links = updates.includeAffiliateLinks;
+    if (updates.tone !== undefined) dbUpdates.tone = updates.tone;
+
+    const { error } = await supabase
+      .from('content_templates')
+      .update(dbUpdates)
+      .eq('id', id);
+
+    if (!error) {
+      set((state) => ({
+        templates: state.templates.map((t) =>
+          t.id === id ? { ...t, ...updates } : t
+        ),
+      }));
+    }
+  },
+
+  removeTemplate: async (id) => {
+    // Skip if it's a default template (not in cloud)
+    if (id.startsWith('default-')) {
+      set((state) => ({
+        templates: state.templates.filter((t) => t.id !== id),
+      }));
+      return;
+    }
+
+    const { error } = await supabase.from('content_templates').delete().eq('id', id);
+    if (!error) {
+      set((state) => ({
+        templates: state.templates.filter((t) => t.id !== id),
+      }));
+    }
+  },
+
+  // AI Settings
+  aiSettings: defaultAISettings,
+  setAISettingsFromCloud: (settings) => set({ aiSettings: settings }),
+
+  setAISettings: async (settings) => {
+    const userId = await getUserId();
+    if (!userId) return;
+
+    const newSettings = { ...get().aiSettings, ...settings };
+    
+    // Upsert AI settings
+    const { error } = await supabase
+      .from('ai_settings')
+      .upsert({
+        user_id: userId,
+        mistral_api_key: newSettings.mistralApiKey,
+        gemini_api_key: newSettings.geminiApiKey,
+        default_provider: newSettings.defaultProvider,
+        default_mistral_model: newSettings.defaultMistralModel,
+        default_gemini_model: newSettings.defaultGeminiModel,
+      }, {
+        onConflict: 'user_id',
+      });
+
+    if (!error) {
+      set({ aiSettings: newSettings });
+    }
+  },
+
+  // UI State
+  activeTab: 'dashboard',
+  setActiveTab: (tab) => set({ activeTab: tab }),
+  isGenerating: false,
+  setIsGenerating: (generating) => set({ isGenerating: generating }),
+}));

@@ -25,7 +25,7 @@ export function PostQueue() {
   const publishedPosts = posts.filter(p => p.status === 'published');
 
   const handlePublish = (postId: string) => {
-    if (wordpressConfig.sites.length === 0) {
+    if (!wordpressConfig?.sites?.length) {
       toast({
         title: 'WordPress not connected',
         description: 'Please connect your WordPress site first.',

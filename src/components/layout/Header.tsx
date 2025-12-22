@@ -16,6 +16,7 @@ const tabTitles: Record<string, { title: string; subtitle: string }> = {
 export function Header() {
   const { activeTab, wordpressConfig } = useAppStore();
   const { title, subtitle } = tabTitles[activeTab] || { title: 'Dashboard', subtitle: '' };
+  const sitesCount = wordpressConfig?.sites?.length || 0;
 
   return (
     <header className="h-16 border-b border-border bg-background/50 backdrop-blur-sm flex items-center justify-between px-6">
@@ -29,11 +30,11 @@ export function Header() {
         <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-secondary text-sm">
           <span 
             className={`w-2 h-2 rounded-full ${
-              wordpressConfig.sites.length > 0 ? "bg-success" : "bg-muted-foreground"
+              sitesCount > 0 ? "bg-success" : "bg-muted-foreground"
             }`}
           />
           <span className="text-muted-foreground">
-            {wordpressConfig.sites.length > 0 ? `${wordpressConfig.sites.length} site(s)` : 'No sites'}
+            {sitesCount > 0 ? `${sitesCount} site(s)` : 'No sites'}
           </span>
         </div>
 

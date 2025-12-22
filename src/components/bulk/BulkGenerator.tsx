@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { FileStack, Plus, Trash2, Play, Clock, Sparkles } from 'lucide-react';
+import { FileStack, Plus, Trash2, Play, Clock, Sparkles, Globe, LayoutTemplate } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -23,14 +23,19 @@ const geminiModels = [
 ];
 
 export function BulkGenerator() {
-  const { aiSettings, addPost, isGenerating, setIsGenerating } = useAppStore();
+  const { aiSettings, wordpressConfig, templates, addPost, isGenerating, setIsGenerating } = useAppStore();
   const { toast } = useToast();
   
   const [topics, setTopics] = useState<string[]>(['']);
+  const [selectedSiteId, setSelectedSiteId] = useState<string>(wordpressConfig.defaultSiteId || '');
+  const [selectedTemplateId, setSelectedTemplateId] = useState<string>(templates[0]?.id || '');
   const [provider, setProvider] = useState<AIProvider>(aiSettings.defaultProvider);
   const [model, setModel] = useState<string>(provider === 'mistral' ? aiSettings.defaultMistralModel : aiSettings.defaultGeminiModel);
   const [scheduleInterval, setScheduleInterval] = useState('60');
   const [useSchedule, setUseSchedule] = useState(false);
+
+  const selectedSite = wordpressConfig.sites.find(s => s.id === selectedSiteId);
+  const selectedTemplate = templates.find(t => t.id === selectedTemplateId);
 
   const addTopic = () => {
     if (topics.length < 20) {
@@ -65,6 +70,24 @@ export function BulkGenerator() {
       return;
     }
 
+    if (!selectedSiteId) {
+      toast({
+        title: 'Website required',
+        description: 'Please select a WordPress site.',
+        variant: 'destructive',
+      });
+      return;
+    }
+
+    if (!selectedTemplateId) {
+      toast({
+        title: 'Template required',
+        description: 'Please select a content template.',
+        variant: 'destructive',
+      });
+      return;
+    }
+
     const apiKey = provider === 'mistral' ? aiSettings.mistralApiKey : aiSettings.geminiApiKey;
     if (!apiKey) {
       toast({
@@ -78,7 +101,7 @@ export function BulkGenerator() {
     setIsGenerating(true);
     toast({
       title: 'Bulk generation started',
-      description: `Generating ${validTopics.length} posts...`,
+      description: `Generating ${validTopics.length} posts for ${selectedSite?.name}...`,
     });
 
     // Create placeholder posts
@@ -184,6 +207,50 @@ export function BulkGenerator() {
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-6">
+            {/* Website Selection */}
+            <div className="space-y-2">
+              <Label className="flex items-center gap-2">
+                <Globe className="w-4 h-4" />
+                Target Website
+              </Label>
+              <Select value={selectedSiteId} onValueChange={setSelectedSiteId}>
+                <SelectTrigger className="bg-input">
+                  <SelectValue placeholder="Select a website..." />
+                </SelectTrigger>
+                <SelectContent>
+                  {wordpressConfig.sites.length === 0 ? (
+                    <SelectItem value="none" disabled>No sites added</SelectItem>
+                  ) : (
+                    wordpressConfig.sites.map((site) => (
+                      <SelectItem key={site.id} value={site.id}>
+                        {site.name}
+                      </SelectItem>
+                    ))
+                  )}
+                </SelectContent>
+              </Select>
+            </div>
+
+            {/* Template Selection */}
+            <div className="space-y-2">
+              <Label className="flex items-center gap-2">
+                <LayoutTemplate className="w-4 h-4" />
+                Content Template
+              </Label>
+              <Select value={selectedTemplateId} onValueChange={setSelectedTemplateId}>
+                <SelectTrigger className="bg-input">
+                  <SelectValue placeholder="Select a template..." />
+                </SelectTrigger>
+                <SelectContent>
+                  {templates.map((template) => (
+                    <SelectItem key={template.id} value={template.id}>
+                      {template.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
             <div className="space-y-2">
               <Label>AI Provider</Label>
               <Select value={provider} onValueChange={(v) => handleProviderChange(v as AIProvider)}>

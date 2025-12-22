@@ -29,11 +29,11 @@ export function Header() {
         <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-secondary text-sm">
           <span 
             className={`w-2 h-2 rounded-full ${
-              wordpressConfig.isConnected ? "bg-success" : "bg-muted-foreground"
+              wordpressConfig.sites.length > 0 ? "bg-success" : "bg-muted-foreground"
             }`}
           />
           <span className="text-muted-foreground">
-            {wordpressConfig.isConnected ? 'Connected' : 'Not connected'}
+            {wordpressConfig.sites.length > 0 ? `${wordpressConfig.sites.length} site(s)` : 'No sites'}
           </span>
         </div>
 

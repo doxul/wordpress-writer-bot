@@ -1,23 +1,26 @@
 import { useState } from 'react';
-import { Globe, Link2, Unlink, CheckCircle2, AlertCircle, ExternalLink } from 'lucide-react';
+import { Globe, Link2, Unlink, CheckCircle2, AlertCircle, ExternalLink, Plus, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Badge } from '@/components/ui/badge';
 import { useAppStore } from '@/stores/appStore';
 import { useToast } from '@/hooks/use-toast';
+import type { WordPressSite } from '@/types';
 
 export function WordPressSettings() {
-  const { wordpressConfig, setWordPressConfig } = useAppStore();
+  const { wordpressConfig, addWordPressSite, updateWordPressSite, removeWordPressSite, setDefaultSite } = useAppStore();
   const { toast } = useToast();
   
-  const [siteUrl, setSiteUrl] = useState(wordpressConfig.siteUrl);
-  const [username, setUsername] = useState(wordpressConfig.username);
-  const [appPassword, setAppPassword] = useState(wordpressConfig.applicationPassword);
+  const [siteName, setSiteName] = useState('');
+  const [siteUrl, setSiteUrl] = useState('');
+  const [username, setUsername] = useState('');
+  const [appPassword, setAppPassword] = useState('');
   const [isTesting, setIsTesting] = useState(false);
 
-  const handleConnect = async () => {
-    if (!siteUrl || !username || !appPassword) {
+  const handleAddSite = async () => {
+    if (!siteName || !siteUrl || !username || !appPassword) {
       toast({
         title: 'Missing credentials',
         description: 'Please fill in all fields.',
@@ -30,85 +33,122 @@ export function WordPressSettings() {
 
     // Simulate connection test
     setTimeout(() => {
-      setWordPressConfig({
+      const newSite: WordPressSite = {
+        id: crypto.randomUUID(),
+        name: siteName,
         siteUrl,
         username,
         applicationPassword: appPassword,
         isConnected: true,
-      });
+      };
+      
+      addWordPressSite(newSite);
       setIsTesting(false);
+      
+      // Reset form
+      setSiteName('');
+      setSiteUrl('');
+      setUsername('');
+      setAppPassword('');
+      
       toast({
-        title: 'Connected!',
-        description: 'Successfully connected to WordPress.',
+        title: 'Site added!',
+        description: `${siteName} has been connected successfully.`,
       });
     }, 1500);
   };
 
-  const handleDisconnect = () => {
-    setWordPressConfig({
-      siteUrl: '',
-      username: '',
-      applicationPassword: '',
-      isConnected: false,
-    });
-    setSiteUrl('');
-    setUsername('');
-    setAppPassword('');
+  const handleRemoveSite = (site: WordPressSite) => {
+    removeWordPressSite(site.id);
     toast({
-      title: 'Disconnected',
-      description: 'WordPress connection removed.',
+      title: 'Site removed',
+      description: `${site.name} has been disconnected.`,
     });
   };
 
   return (
     <div className="space-y-6 max-w-2xl">
-      {/* Connection Status */}
-      <Card variant={wordpressConfig.isConnected ? 'glow' : 'default'} className="animate-fade-in">
-        <CardContent className="pt-6">
-          <div className="flex items-center gap-4">
-            <div className={`w-12 h-12 rounded-xl flex items-center justify-center ${
-              wordpressConfig.isConnected 
-                ? 'bg-success/20 text-success' 
-                : 'bg-muted text-muted-foreground'
-            }`}>
-              {wordpressConfig.isConnected ? (
-                <CheckCircle2 className="w-6 h-6" />
-              ) : (
-                <AlertCircle className="w-6 h-6" />
-              )}
-            </div>
-            <div className="flex-1">
-              <h3 className="font-semibold">
-                {wordpressConfig.isConnected ? 'Connected' : 'Not Connected'}
-              </h3>
-              <p className="text-sm text-muted-foreground">
-                {wordpressConfig.isConnected 
-                  ? wordpressConfig.siteUrl 
-                  : 'Connect your WordPress site to publish posts'}
-              </p>
-            </div>
-            {wordpressConfig.isConnected && (
-              <Button variant="outline" onClick={handleDisconnect}>
-                <Unlink className="w-4 h-4 mr-2" />
-                Disconnect
-              </Button>
-            )}
-          </div>
-        </CardContent>
-      </Card>
+      {/* Connected Sites */}
+      {wordpressConfig.sites.length > 0 && (
+        <Card className="animate-fade-in">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <CheckCircle2 className="w-5 h-5 text-success" />
+              Connected Sites
+            </CardTitle>
+            <CardDescription>Manage your WordPress sites</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            {wordpressConfig.sites.map((site) => (
+              <div
+                key={site.id}
+                className={`flex items-center justify-between p-4 rounded-lg border ${
+                  wordpressConfig.defaultSiteId === site.id
+                    ? 'border-primary bg-primary/5'
+                    : 'border-border'
+                }`}
+              >
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-lg bg-success/20 flex items-center justify-center">
+                    <Globe className="w-5 h-5 text-success" />
+                  </div>
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="font-medium">{site.name}</span>
+                      {wordpressConfig.defaultSiteId === site.id && (
+                        <Badge variant="secondary" className="text-xs">Default</Badge>
+                      )}
+                    </div>
+                    <p className="text-sm text-muted-foreground">{site.siteUrl}</p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  {wordpressConfig.defaultSiteId !== site.id && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setDefaultSite(site.id)}
+                    >
+                      Set Default
+                    </Button>
+                  )}
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    onClick={() => handleRemoveSite(site)}
+                  >
+                    <Trash2 className="w-4 h-4 text-destructive" />
+                  </Button>
+                </div>
+              </div>
+            ))}
+          </CardContent>
+        </Card>
+      )}
 
-      {/* Connection Form */}
+      {/* Add New Site Form */}
       <Card className="animate-fade-in" style={{ animationDelay: '100ms' }}>
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
-            <Globe className="w-5 h-5" />
-            WordPress Credentials
+            <Plus className="w-5 h-5" />
+            Add WordPress Site
           </CardTitle>
           <CardDescription>
-            Enter your WordPress site details and application password
+            Connect a new WordPress site using application password
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-6">
+          <div className="space-y-2">
+            <Label htmlFor="siteName">Site Name</Label>
+            <Input
+              id="siteName"
+              placeholder="My Blog"
+              value={siteName}
+              onChange={(e) => setSiteName(e.target.value)}
+              className="bg-input"
+            />
+          </div>
+
           <div className="space-y-2">
             <Label htmlFor="siteUrl">Site URL</Label>
             <Input
@@ -161,7 +201,7 @@ export function WordPressSettings() {
             variant="gradient"
             size="lg"
             className="w-full"
-            onClick={handleConnect}
+            onClick={handleAddSite}
             disabled={isTesting}
           >
             {isTesting ? (
@@ -172,7 +212,7 @@ export function WordPressSettings() {
             ) : (
               <>
                 <Link2 className="w-5 h-5" />
-                Connect to WordPress
+                Add Site
               </>
             )}
           </Button>

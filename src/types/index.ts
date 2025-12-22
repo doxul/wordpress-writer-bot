@@ -30,11 +30,18 @@ export interface GeneratedPost {
   error?: string;
 }
 
-export interface WordPressConfig {
+export interface WordPressSite {
+  id: string;
+  name: string;
   siteUrl: string;
   username: string;
   applicationPassword: string;
   isConnected: boolean;
+}
+
+export interface WordPressConfig {
+  sites: WordPressSite[];
+  defaultSiteId: string | null;
 }
 
 export interface BulkGenerationConfig {
@@ -55,6 +62,8 @@ export interface AISettings {
 }
 
 export interface ContentTemplate {
+  id: string;
+  name: string;
   type: 'listicle' | 'howto' | 'review' | 'comparison';
   itemCount: number;
   includeImages: boolean;

@@ -1,14 +1,13 @@
 import { useState } from 'react';
-import { Sparkles, Wand2, RefreshCw } from 'lucide-react';
+import { Sparkles, Wand2, RefreshCw, Globe, LayoutTemplate } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Textarea } from '@/components/ui/textarea';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useAppStore } from '@/stores/appStore';
 import { useToast } from '@/hooks/use-toast';
-import type { AIProvider, MistralModel, GeminiModel, GeneratedPost, ContentTemplate } from '@/types';
+import type { AIProvider, MistralModel, GeminiModel, GeneratedPost } from '@/types';
 
 const mistralModels: { value: MistralModel; label: string }[] = [
   { value: 'mistral-large-latest', label: 'Mistral Large (Latest)' },
@@ -23,30 +22,45 @@ const geminiModels: { value: GeminiModel; label: string }[] = [
   { value: 'gemini-1.0-pro', label: 'Gemini 1.0 Pro' },
 ];
 
-const contentTypes = [
-  { value: 'listicle', label: 'Listicle (Gift Guide Style)' },
-  { value: 'howto', label: 'How-To Guide' },
-  { value: 'review', label: 'Product Review' },
-  { value: 'comparison', label: 'Comparison Article' },
-];
-
 export function GenerateForm() {
-  const { aiSettings, addPost, isGenerating, setIsGenerating } = useAppStore();
+  const { aiSettings, wordpressConfig, templates, addPost, isGenerating, setIsGenerating } = useAppStore();
   const { toast } = useToast();
   
   const [topic, setTopic] = useState('');
   const [keywords, setKeywords] = useState('');
+  const [selectedSiteId, setSelectedSiteId] = useState<string>(wordpressConfig.defaultSiteId || '');
+  const [selectedTemplateId, setSelectedTemplateId] = useState<string>(templates[0]?.id || '');
   const [provider, setProvider] = useState<AIProvider>(aiSettings.defaultProvider);
   const [mistralModel, setMistralModel] = useState<MistralModel>(aiSettings.defaultMistralModel);
   const [geminiModel, setGeminiModel] = useState<GeminiModel>(aiSettings.defaultGeminiModel);
-  const [contentType, setContentType] = useState<ContentTemplate['type']>('listicle');
   const [itemCount, setItemCount] = useState('10');
+
+  const selectedTemplate = templates.find(t => t.id === selectedTemplateId);
+  const selectedSite = wordpressConfig.sites.find(s => s.id === selectedSiteId);
 
   const handleGenerate = async () => {
     if (!topic.trim()) {
       toast({
         title: 'Topic required',
         description: 'Please enter a topic for your blog post.',
+        variant: 'destructive',
+      });
+      return;
+    }
+
+    if (!selectedSiteId) {
+      toast({
+        title: 'Website required',
+        description: 'Please select a WordPress site.',
+        variant: 'destructive',
+      });
+      return;
+    }
+
+    if (!selectedTemplateId) {
+      toast({
+        title: 'Template required',
+        description: 'Please select a content template.',
         variant: 'destructive',
       });
       return;
@@ -81,7 +95,7 @@ export function GenerateForm() {
 
     // Simulate AI generation (will be replaced with real API calls)
     setTimeout(() => {
-      const generatedContent = generateMockContent(topic, contentType, parseInt(itemCount));
+      const generatedContent = generateMockContent(topic, selectedTemplate?.type || 'listicle', parseInt(itemCount));
       
       useAppStore.getState().updatePost(newPost.id, {
         title: generatedContent.title,
@@ -93,7 +107,7 @@ export function GenerateForm() {
       setIsGenerating(false);
       toast({
         title: 'Content generated!',
-        description: 'Your blog post is ready for review.',
+        description: `Your blog post is ready for review. Target: ${selectedSite?.name}`,
       });
     }, 3000);
   };
@@ -112,6 +126,50 @@ export function GenerateForm() {
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-6">
+          {/* Website Selection */}
+          <div className="space-y-2">
+            <Label className="flex items-center gap-2">
+              <Globe className="w-4 h-4" />
+              Target Website
+            </Label>
+            <Select value={selectedSiteId} onValueChange={setSelectedSiteId}>
+              <SelectTrigger className="bg-input">
+                <SelectValue placeholder="Select a website..." />
+              </SelectTrigger>
+              <SelectContent>
+                {wordpressConfig.sites.length === 0 ? (
+                  <SelectItem value="none" disabled>No sites added</SelectItem>
+                ) : (
+                  wordpressConfig.sites.map((site) => (
+                    <SelectItem key={site.id} value={site.id}>
+                      {site.name} ({site.siteUrl})
+                    </SelectItem>
+                  ))
+                )}
+              </SelectContent>
+            </Select>
+          </div>
+
+          {/* Template Selection */}
+          <div className="space-y-2">
+            <Label className="flex items-center gap-2">
+              <LayoutTemplate className="w-4 h-4" />
+              Content Template
+            </Label>
+            <Select value={selectedTemplateId} onValueChange={setSelectedTemplateId}>
+              <SelectTrigger className="bg-input">
+                <SelectValue placeholder="Select a template..." />
+              </SelectTrigger>
+              <SelectContent>
+                {templates.map((template) => (
+                  <SelectItem key={template.id} value={template.id}>
+                    {template.name} ({template.type})
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+
           <div className="space-y-2">
             <Label htmlFor="topic">Topic / Title Idea</Label>
             <Input
@@ -134,35 +192,17 @@ export function GenerateForm() {
             />
           </div>
 
-          <div className="grid grid-cols-2 gap-4">
-            <div className="space-y-2">
-              <Label>Content Type</Label>
-              <Select value={contentType} onValueChange={(v) => setContentType(v as ContentTemplate['type'])}>
-                <SelectTrigger className="bg-input">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {contentTypes.map((type) => (
-                    <SelectItem key={type.value} value={type.value}>
-                      {type.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-
-            <div className="space-y-2">
-              <Label htmlFor="itemCount">Number of Items</Label>
-              <Input
-                id="itemCount"
-                type="number"
-                min="5"
-                max="25"
-                value={itemCount}
-                onChange={(e) => setItemCount(e.target.value)}
-                className="bg-input"
-              />
-            </div>
+          <div className="space-y-2">
+            <Label htmlFor="itemCount">Number of Items</Label>
+            <Input
+              id="itemCount"
+              type="number"
+              min="5"
+              max="25"
+              value={itemCount}
+              onChange={(e) => setItemCount(e.target.value)}
+              className="bg-input"
+            />
           </div>
         </CardContent>
       </Card>

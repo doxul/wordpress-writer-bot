@@ -33,7 +33,7 @@ export function AllPosts() {
   });
 
   const handlePublish = (postId: string) => {
-    if (!wordpressConfig.isConnected) {
+    if (wordpressConfig.sites.length === 0) {
       toast({
         title: 'WordPress not connected',
         description: 'Please connect your WordPress site first.',

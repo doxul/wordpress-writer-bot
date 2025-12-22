@@ -28,15 +28,15 @@ export function GenerateForm() {
   
   const [topic, setTopic] = useState('');
   const [keywords, setKeywords] = useState('');
-  const [selectedSiteId, setSelectedSiteId] = useState<string>(wordpressConfig.defaultSiteId || '');
-  const [selectedTemplateId, setSelectedTemplateId] = useState<string>(templates[0]?.id || '');
+  const [selectedSiteId, setSelectedSiteId] = useState<string>(wordpressConfig?.defaultSiteId || '');
+  const [selectedTemplateId, setSelectedTemplateId] = useState<string>(templates?.[0]?.id || '');
   const [provider, setProvider] = useState<AIProvider>(aiSettings.defaultProvider);
   const [mistralModel, setMistralModel] = useState<MistralModel>(aiSettings.defaultMistralModel);
   const [geminiModel, setGeminiModel] = useState<GeminiModel>(aiSettings.defaultGeminiModel);
   const [itemCount, setItemCount] = useState('10');
 
-  const selectedTemplate = templates.find(t => t.id === selectedTemplateId);
-  const selectedSite = wordpressConfig.sites.find(s => s.id === selectedSiteId);
+  const selectedTemplate = templates?.find(t => t.id === selectedTemplateId);
+  const selectedSite = wordpressConfig?.sites?.find(s => s.id === selectedSiteId);
 
   const handleGenerate = async () => {
     if (!topic.trim()) {
@@ -137,7 +137,7 @@ export function GenerateForm() {
                 <SelectValue placeholder="Select a website..." />
               </SelectTrigger>
               <SelectContent>
-                {wordpressConfig.sites.length === 0 ? (
+                {!wordpressConfig?.sites?.length ? (
                   <SelectItem value="none" disabled>No sites added</SelectItem>
                 ) : (
                   wordpressConfig.sites.map((site) => (

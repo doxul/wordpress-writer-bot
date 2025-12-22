@@ -27,15 +27,15 @@ export function BulkGenerator() {
   const { toast } = useToast();
   
   const [topics, setTopics] = useState<string[]>(['']);
-  const [selectedSiteId, setSelectedSiteId] = useState<string>(wordpressConfig.defaultSiteId || '');
-  const [selectedTemplateId, setSelectedTemplateId] = useState<string>(templates[0]?.id || '');
+  const [selectedSiteId, setSelectedSiteId] = useState<string>(wordpressConfig?.defaultSiteId || '');
+  const [selectedTemplateId, setSelectedTemplateId] = useState<string>(templates?.[0]?.id || '');
   const [provider, setProvider] = useState<AIProvider>(aiSettings.defaultProvider);
   const [model, setModel] = useState<string>(provider === 'mistral' ? aiSettings.defaultMistralModel : aiSettings.defaultGeminiModel);
   const [scheduleInterval, setScheduleInterval] = useState('60');
   const [useSchedule, setUseSchedule] = useState(false);
 
-  const selectedSite = wordpressConfig.sites.find(s => s.id === selectedSiteId);
-  const selectedTemplate = templates.find(t => t.id === selectedTemplateId);
+  const selectedSite = wordpressConfig?.sites?.find(s => s.id === selectedSiteId);
+  const selectedTemplate = templates?.find(t => t.id === selectedTemplateId);
 
   const addTopic = () => {
     if (topics.length < 20) {
@@ -218,7 +218,7 @@ export function BulkGenerator() {
                   <SelectValue placeholder="Select a website..." />
                 </SelectTrigger>
                 <SelectContent>
-                  {wordpressConfig.sites.length === 0 ? (
+                  {!wordpressConfig?.sites?.length ? (
                     <SelectItem value="none" disabled>No sites added</SelectItem>
                   ) : (
                     wordpressConfig.sites.map((site) => (

@@ -77,6 +77,11 @@ export function GenerateForm() {
     await addPost(newPost);
 
     try {
+      // Log what we're sending for debugging
+      console.log('Selected template:', selectedTemplate);
+      console.log('Intro prompt:', selectedTemplate.introPrompt);
+      console.log('Product prompt:', selectedTemplate.productPrompt);
+
       // Call the generate-post edge function
       const { data, error } = await supabase.functions.invoke('generate-post', {
         body: {

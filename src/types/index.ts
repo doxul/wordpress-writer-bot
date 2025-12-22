@@ -1,0 +1,63 @@
+export type AIProvider = 'mistral' | 'gemini';
+
+export type MistralModel = 
+  | 'mistral-large-latest'
+  | 'mistral-small-latest'
+  | 'open-mistral-nemo'
+  | 'codestral-latest'
+  | 'mistral-embed';
+
+export type GeminiModel = 
+  | 'gemini-1.5-flash'
+  | 'gemini-1.5-pro'
+  | 'gemini-1.0-pro';
+
+export type PostStatus = 'draft' | 'generating' | 'ready' | 'scheduled' | 'published' | 'failed';
+
+export interface GeneratedPost {
+  id: string;
+  title: string;
+  content: string;
+  excerpt: string;
+  keywords: string[];
+  status: PostStatus;
+  scheduledTime?: Date;
+  publishedAt?: Date;
+  aiProvider: AIProvider;
+  aiModel: string;
+  createdAt: Date;
+  wordpressPostId?: number;
+  error?: string;
+}
+
+export interface WordPressConfig {
+  siteUrl: string;
+  username: string;
+  applicationPassword: string;
+  isConnected: boolean;
+}
+
+export interface BulkGenerationConfig {
+  topics: string[];
+  aiProvider: AIProvider;
+  aiModel: string;
+  scheduleInterval: number; // in minutes
+  startImmediately: boolean;
+  publishDirectly: boolean;
+}
+
+export interface AISettings {
+  mistralApiKey: string;
+  geminiApiKey: string;
+  defaultProvider: AIProvider;
+  defaultMistralModel: MistralModel;
+  defaultGeminiModel: GeminiModel;
+}
+
+export interface ContentTemplate {
+  type: 'listicle' | 'howto' | 'review' | 'comparison';
+  itemCount: number;
+  includeImages: boolean;
+  includeAffiliateLinks: boolean;
+  tone: 'professional' | 'casual' | 'friendly' | 'authoritative';
+}

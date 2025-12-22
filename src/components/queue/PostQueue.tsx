@@ -1,0 +1,185 @@
+import { Clock, Send, Trash2, Play, Pause, CheckCircle, XCircle, RefreshCw, Edit2 } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Badge } from '@/components/ui/badge';
+import { ScrollArea } from '@/components/ui/scroll-area';
+import { useAppStore } from '@/stores/appStore';
+import { useToast } from '@/hooks/use-toast';
+import type { PostStatus } from '@/types';
+
+const statusConfig: Record<PostStatus, { color: string; icon: React.ElementType; label: string }> = {
+  draft: { color: 'bg-muted text-muted-foreground', icon: Edit2, label: 'Draft' },
+  generating: { color: 'bg-warning/20 text-warning', icon: RefreshCw, label: 'Generating' },
+  ready: { color: 'bg-success/20 text-success', icon: CheckCircle, label: 'Ready' },
+  scheduled: { color: 'bg-info/20 text-info', icon: Clock, label: 'Scheduled' },
+  published: { color: 'bg-primary/20 text-primary', icon: Send, label: 'Published' },
+  failed: { color: 'bg-destructive/20 text-destructive', icon: XCircle, label: 'Failed' },
+};
+
+export function PostQueue() {
+  const { posts, updatePost, removePost, wordpressConfig } = useAppStore();
+  const { toast } = useToast();
+
+  const scheduledPosts = posts.filter(p => p.status === 'scheduled');
+  const readyPosts = posts.filter(p => p.status === 'ready');
+  const publishedPosts = posts.filter(p => p.status === 'published');
+
+  const handlePublish = (postId: string) => {
+    if (!wordpressConfig.isConnected) {
+      toast({
+        title: 'WordPress not connected',
+        description: 'Please connect your WordPress site first.',
+        variant: 'destructive',
+      });
+      return;
+    }
+
+    // Simulate publishing
+    updatePost(postId, { status: 'published', publishedAt: new Date() });
+    toast({
+      title: 'Published!',
+      description: 'Your post has been published to WordPress.',
+    });
+  };
+
+  const handleCancelSchedule = (postId: string) => {
+    updatePost(postId, { status: 'ready', scheduledTime: undefined });
+    toast({
+      title: 'Schedule cancelled',
+      description: 'Post moved to ready queue.',
+    });
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* Stats Overview */}
+      <div className="grid grid-cols-4 gap-4">
+        {[
+          { label: 'Ready', count: readyPosts.length, color: 'text-success' },
+          { label: 'Scheduled', count: scheduledPosts.length, color: 'text-info' },
+          { label: 'Published', count: publishedPosts.length, color: 'text-primary' },
+          { label: 'Total', count: posts.length, color: 'text-foreground' },
+        ].map((stat) => (
+          <Card key={stat.label} className="animate-fade-in">
+            <CardContent className="pt-6">
+              <div className={`text-3xl font-bold ${stat.color}`}>{stat.count}</div>
+              <p className="text-sm text-muted-foreground">{stat.label}</p>
+            </CardContent>
+          </Card>
+        ))}
+      </div>
+
+      <div className="grid gap-6 lg:grid-cols-2">
+        {/* Ready Queue */}
+        <Card variant="glow" className="animate-fade-in" style={{ animationDelay: '100ms' }}>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <CheckCircle className="w-5 h-5 text-success" />
+              Ready to Publish
+            </CardTitle>
+            <CardDescription>Posts waiting for your approval</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <ScrollArea className="h-[400px] pr-4">
+              {readyPosts.length === 0 ? (
+                <div className="text-center py-12 text-muted-foreground">
+                  No posts ready for publishing
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {readyPosts.map((post) => (
+                    <div
+                      key={post.id}
+                      className="p-4 rounded-lg border border-border bg-secondary/30 hover:bg-secondary/50 transition-colors"
+                    >
+                      <h4 className="font-medium truncate">{post.title}</h4>
+                      <div className="flex items-center gap-2 mt-2 text-xs text-muted-foreground">
+                        <span className="capitalize">{post.aiProvider}</span>
+                        <span>•</span>
+                        <span>{post.aiModel}</span>
+                      </div>
+                      <div className="flex gap-2 mt-3">
+                        <Button
+                          size="sm"
+                          onClick={() => handlePublish(post.id)}
+                          className="flex-1"
+                        >
+                          <Send className="w-4 h-4 mr-1" />
+                          Publish
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => removePost(post.id)}
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </Button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </ScrollArea>
+          </CardContent>
+        </Card>
+
+        {/* Scheduled Queue */}
+        <Card variant="glow" className="animate-fade-in" style={{ animationDelay: '200ms' }}>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <Clock className="w-5 h-5 text-info" />
+              Scheduled
+            </CardTitle>
+            <CardDescription>Posts scheduled for automatic publishing</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <ScrollArea className="h-[400px] pr-4">
+              {scheduledPosts.length === 0 ? (
+                <div className="text-center py-12 text-muted-foreground">
+                  No scheduled posts
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {scheduledPosts.map((post) => (
+                    <div
+                      key={post.id}
+                      className="p-4 rounded-lg border border-primary/30 bg-primary/5 hover:bg-primary/10 transition-colors"
+                    >
+                      <h4 className="font-medium truncate">{post.title}</h4>
+                      <div className="flex items-center gap-2 mt-2 text-xs text-muted-foreground">
+                        <Clock className="w-3 h-3" />
+                        <span>
+                          {post.scheduledTime
+                            ? new Date(post.scheduledTime).toLocaleString()
+                            : 'Not scheduled'}
+                        </span>
+                      </div>
+                      <div className="flex gap-2 mt-3">
+                        <Button
+                          size="sm"
+                          variant="glow"
+                          onClick={() => handlePublish(post.id)}
+                          className="flex-1"
+                        >
+                          <Play className="w-4 h-4 mr-1" />
+                          Publish Now
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => handleCancelSchedule(post.id)}
+                        >
+                          <Pause className="w-4 h-4" />
+                        </Button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </ScrollArea>
+          </CardContent>
+        </Card>
+      </div>
+    </div>
+  );
+}

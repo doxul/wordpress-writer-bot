@@ -1,0 +1,116 @@
+import { useEffect, useCallback } from 'react';
+import { supabase } from '@/integrations/supabase/client';
+import { useAppStore } from '@/stores/appStore';
+import type { User } from '@supabase/supabase-js';
+import type { GeneratedPost, WordPressSite, ContentTemplate, AISettings } from '@/types';
+
+export function useCloudSync(user: User | null) {
+  const {
+    posts,
+    wordpressConfig,
+    templates,
+    aiSettings,
+    setPosts,
+    setWordPressSites,
+    setTemplates,
+    setAISettingsFromCloud,
+    setDefaultSiteId,
+  } = useAppStore();
+
+  // Load data from cloud on user change
+  useEffect(() => {
+    if (!user) return;
+
+    const loadFromCloud = async () => {
+      try {
+        // Load WordPress sites
+        const { data: sites } = await supabase
+          .from('wordpress_sites')
+          .select('*')
+          .order('created_at', { ascending: true });
+
+        if (sites && sites.length > 0) {
+          const mappedSites: WordPressSite[] = sites.map((s) => ({
+            id: s.id,
+            name: s.name,
+            siteUrl: s.site_url,
+            username: s.username,
+            applicationPassword: s.application_password,
+            isConnected: s.is_connected ?? true,
+          }));
+          setWordPressSites(mappedSites);
+          // Set first site as default if none set
+          if (!wordpressConfig.defaultSiteId && mappedSites.length > 0) {
+            setDefaultSiteId(mappedSites[0].id);
+          }
+        }
+
+        // Load templates
+        const { data: cloudTemplates } = await supabase
+          .from('content_templates')
+          .select('*')
+          .order('created_at', { ascending: true });
+
+        if (cloudTemplates && cloudTemplates.length > 0) {
+          const mappedTemplates: ContentTemplate[] = cloudTemplates.map((t) => ({
+            id: t.id,
+            name: t.name,
+            type: t.type as ContentTemplate['type'],
+            itemCount: t.item_count ?? 10,
+            includeImages: t.include_images ?? true,
+            includeAffiliateLinks: t.include_affiliate_links ?? true,
+            tone: (t.tone ?? 'friendly') as ContentTemplate['tone'],
+          }));
+          setTemplates(mappedTemplates);
+        }
+
+        // Load posts
+        const { data: cloudPosts } = await supabase
+          .from('posts')
+          .select('*')
+          .order('created_at', { ascending: false });
+
+        if (cloudPosts && cloudPosts.length > 0) {
+          const mappedPosts: GeneratedPost[] = cloudPosts.map((p) => ({
+            id: p.id,
+            title: p.title,
+            content: p.content ?? '',
+            excerpt: p.excerpt ?? '',
+            keywords: p.keywords ?? [],
+            status: p.status as GeneratedPost['status'],
+            scheduledTime: p.scheduled_time ? new Date(p.scheduled_time) : undefined,
+            publishedAt: p.published_at ? new Date(p.published_at) : undefined,
+            aiProvider: p.ai_provider as GeneratedPost['aiProvider'],
+            aiModel: p.ai_model,
+            createdAt: new Date(p.created_at),
+            wordpressPostId: p.wordpress_post_id ?? undefined,
+            error: p.error ?? undefined,
+          }));
+          setPosts(mappedPosts);
+        }
+
+        // Load AI settings
+        const { data: cloudSettings } = await supabase
+          .from('ai_settings')
+          .select('*')
+          .maybeSingle();
+
+        if (cloudSettings) {
+          setAISettingsFromCloud({
+            mistralApiKey: cloudSettings.mistral_api_key ?? '',
+            geminiApiKey: cloudSettings.gemini_api_key ?? '',
+            defaultProvider: (cloudSettings.default_provider ?? 'mistral') as AISettings['defaultProvider'],
+            defaultMistralModel: (cloudSettings.default_mistral_model ?? 'mistral-large-latest') as AISettings['defaultMistralModel'],
+            defaultGeminiModel: (cloudSettings.default_gemini_model ?? 'gemini-1.5-flash') as AISettings['defaultGeminiModel'],
+          });
+        }
+      } catch (error) {
+        console.error('Error loading from cloud:', error);
+      }
+    };
+
+    loadFromCloud();
+  }, [user?.id]);
+
+  return { user };
+}

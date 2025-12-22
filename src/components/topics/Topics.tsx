@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Tags, Plus, Trash2, Save, Sparkles } from 'lucide-react';
+import { Tags, Plus, Trash2, Sparkles } from 'lucide-react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -7,44 +7,33 @@ import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { useToast } from '@/hooks/use-toast';
-
-interface Topic {
-  id: string;
-  name: string;
-  keywords: string[];
-  postsCount: number;
-}
+import { useAppStore } from '@/stores/appStore';
 
 export function Topics() {
   const { toast } = useToast();
-  const [topics, setTopics] = useState<Topic[]>([
-    { id: '1', name: 'Gift Ideas', keywords: ['gifts', 'presents', 'birthday'], postsCount: 5 },
-    { id: '2', name: 'Product Reviews', keywords: ['review', 'best', 'top'], postsCount: 3 },
-  ]);
+  const { topics, addTopic, removeTopic } = useAppStore();
   const [newTopicName, setNewTopicName] = useState('');
   const [newKeywords, setNewKeywords] = useState('');
 
-  const handleAddTopic = () => {
+  const handleAddTopic = async () => {
     if (!newTopicName.trim()) {
       toast({ title: 'Topic name required', variant: 'destructive' });
       return;
     }
 
-    const topic: Topic = {
-      id: crypto.randomUUID(),
+    await addTopic({
       name: newTopicName,
       keywords: newKeywords.split(',').map(k => k.trim()).filter(Boolean),
       postsCount: 0,
-    };
+    });
 
-    setTopics([...topics, topic]);
     setNewTopicName('');
     setNewKeywords('');
     toast({ title: 'Topic added', description: `"${newTopicName}" has been added.` });
   };
 
-  const handleDeleteTopic = (id: string) => {
-    setTopics(topics.filter(t => t.id !== id));
+  const handleDeleteTopic = async (id: string) => {
+    await removeTopic(id);
     toast({ title: 'Topic deleted' });
   };
 

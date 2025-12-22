@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { supabase } from '@/integrations/supabase/client';
-import type { GeneratedPost, WordPressConfig, WordPressSite, AISettings, ContentTemplate } from '@/types';
+import type { GeneratedPost, WordPressConfig, WordPressSite, AISettings, ContentTemplate, Topic } from '@/types';
 
 interface AppState {
   // Posts
@@ -26,6 +26,13 @@ interface AppState {
   updateTemplate: (id: string, updates: Partial<ContentTemplate>) => Promise<void>;
   removeTemplate: (id: string) => Promise<void>;
   setTemplates: (templates: ContentTemplate[]) => void;
+
+  // Topics
+  topics: Topic[];
+  addTopic: (topic: Omit<Topic, 'id'>) => Promise<void>;
+  updateTopic: (id: string, updates: Partial<Topic>) => Promise<void>;
+  removeTopic: (id: string) => Promise<void>;
+  setTopics: (topics: Topic[]) => void;
 
   // AI Settings
   aiSettings: AISettings;
@@ -358,6 +365,65 @@ export const useAppStore = create<AppState>()((set, get) => ({
     if (!error) {
       set((state) => ({
         templates: state.templates.filter((t) => t.id !== id),
+      }));
+    }
+  },
+
+  // Topics
+  topics: [],
+  setTopics: (topics) => set({ topics }),
+
+  addTopic: async (topic) => {
+    const userId = await getUserId();
+    if (!userId) return;
+
+    const { data, error } = await supabase
+      .from('topics')
+      .insert({
+        user_id: userId,
+        name: topic.name,
+        keywords: topic.keywords,
+        posts_count: topic.postsCount,
+      })
+      .select()
+      .single();
+
+    if (!error && data) {
+      const newTopic: Topic = {
+        id: data.id,
+        name: data.name,
+        keywords: data.keywords ?? [],
+        postsCount: data.posts_count ?? 0,
+      };
+      set((state) => ({ topics: [...state.topics, newTopic] }));
+    }
+  },
+
+  updateTopic: async (id, updates) => {
+    const dbUpdates: Record<string, unknown> = {};
+    if (updates.name !== undefined) dbUpdates.name = updates.name;
+    if (updates.keywords !== undefined) dbUpdates.keywords = updates.keywords;
+    if (updates.postsCount !== undefined) dbUpdates.posts_count = updates.postsCount;
+
+    const { error } = await supabase
+      .from('topics')
+      .update(dbUpdates)
+      .eq('id', id);
+
+    if (!error) {
+      set((state) => ({
+        topics: state.topics.map((t) =>
+          t.id === id ? { ...t, ...updates } : t
+        ),
+      }));
+    }
+  },
+
+  removeTopic: async (id) => {
+    const { error } = await supabase.from('topics').delete().eq('id', id);
+    if (!error) {
+      set((state) => ({
+        topics: state.topics.filter((t) => t.id !== id),
       }));
     }
   },

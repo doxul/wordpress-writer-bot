@@ -1,0 +1,320 @@
+import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+
+const corsHeaders = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+};
+
+interface AmazonProduct {
+  asin: string;
+  title: string;
+  imageUrl: string;
+  detailPageUrl: string;
+  price: string;
+  features: string[];
+  isPrime: boolean;
+}
+
+interface GenerateRequest {
+  topic: string;
+  keywords: string[];
+  itemCount: number;
+  introPrompt: string;
+  productPrompt: string;
+  tone: string;
+  includeImages: boolean;
+  includeAffiliateLinks: boolean;
+}
+
+async function searchAmazon(query: string, itemCount: number): Promise<AmazonProduct[]> {
+  const accessKey = Deno.env.get('AMAZON_ACCESS_KEY');
+  const secretKey = Deno.env.get('AMAZON_SECRET_KEY');
+  const partnerTag = Deno.env.get('AMAZON_PARTNER_TAG');
+
+  if (!accessKey || !secretKey || !partnerTag) {
+    console.log('Amazon API credentials not configured, using placeholders');
+    return [];
+  }
+
+  try {
+    // Helper functions for AWS signature
+    async function hmacSha256(key: ArrayBuffer, data: string): Promise<ArrayBuffer> {
+      const cryptoKey = await crypto.subtle.importKey(
+        "raw", key, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]
+      );
+      return await crypto.subtle.sign("HMAC", cryptoKey, new TextEncoder().encode(data));
+    }
+
+    async function getSignatureKey(key: string, dateStamp: string, regionName: string, serviceName: string): Promise<ArrayBuffer> {
+      const kDate = await hmacSha256(new TextEncoder().encode("AWS4" + key).buffer as ArrayBuffer, dateStamp);
+      const kRegion = await hmacSha256(kDate, regionName);
+      const kService = await hmacSha256(kRegion, serviceName);
+      return await hmacSha256(kService, "aws4_request");
+    }
+
+    function toHex(buffer: ArrayBuffer): string {
+      return Array.from(new Uint8Array(buffer)).map(b => b.toString(16).padStart(2, '0')).join('');
+    }
+
+    async function sha256(message: string): Promise<string> {
+      const msgBuffer = new TextEncoder().encode(message);
+      const hashBuffer = await crypto.subtle.digest('SHA-256', msgBuffer);
+      return toHex(hashBuffer);
+    }
+
+    const host = 'webservices.amazon.com';
+    const region = 'us-east-1';
+    const service = 'ProductAdvertisingAPI';
+    const endpoint = `https://${host}/paapi5/searchitems`;
+
+    const now = new Date();
+    const amzDate = now.toISOString().replace(/[:-]|\.\d{3}/g, '');
+    const dateStamp = amzDate.substring(0, 8);
+
+    const payload = JSON.stringify({
+      Keywords: query,
+      PartnerTag: partnerTag,
+      PartnerType: 'Associates',
+      Marketplace: 'www.amazon.com',
+      Resources: [
+        'Images.Primary.Large',
+        'ItemInfo.Title',
+        'ItemInfo.Features',
+        'ItemInfo.ProductInfo',
+        'Offers.Listings.Price',
+        'Offers.Listings.DeliveryInfo.IsPrimeEligible'
+      ],
+      SearchIndex: 'All',
+      ItemCount: Math.min(itemCount, 10)
+    });
+
+    const payloadHash = await sha256(payload);
+
+    const canonicalHeaders = 
+      `content-encoding:amz-1.0\n` +
+      `content-type:application/json; charset=utf-8\n` +
+      `host:${host}\n` +
+      `x-amz-date:${amzDate}\n` +
+      `x-amz-target:com.amazon.paapi5.v1.ProductAdvertisingAPIv1.SearchItems\n`;
+
+    const signedHeaders = 'content-encoding;content-type;host;x-amz-date;x-amz-target';
+    const canonicalRequest = `POST\n/paapi5/searchitems\n\n${canonicalHeaders}\n${signedHeaders}\n${payloadHash}`;
+
+    const algorithm = 'AWS4-HMAC-SHA256';
+    const credentialScope = `${dateStamp}/${region}/${service}/aws4_request`;
+    const canonicalRequestHash = await sha256(canonicalRequest);
+    const stringToSign = `${algorithm}\n${amzDate}\n${credentialScope}\n${canonicalRequestHash}`;
+
+    const signingKey = await getSignatureKey(secretKey, dateStamp, region, service);
+    const signatureBuffer = await hmacSha256(signingKey, stringToSign);
+    const signature = toHex(signatureBuffer);
+
+    const authorizationHeader = 
+      `${algorithm} Credential=${accessKey}/${credentialScope}, SignedHeaders=${signedHeaders}, Signature=${signature}`;
+
+    console.log('Searching Amazon for:', query);
+
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Content-Encoding': 'amz-1.0',
+        'Host': host,
+        'X-Amz-Date': amzDate,
+        'X-Amz-Target': 'com.amazon.paapi5.v1.ProductAdvertisingAPIv1.SearchItems',
+        'Authorization': authorizationHeader,
+      },
+      body: payload,
+    });
+
+    const data = await response.json();
+
+    if (!response.ok) {
+      console.error('Amazon API error:', data);
+      return [];
+    }
+
+    return (data.SearchResult?.Items || []).map((item: any) => ({
+      asin: item.ASIN,
+      title: item.ItemInfo?.Title?.DisplayValue || 'Unknown Product',
+      imageUrl: item.Images?.Primary?.Large?.URL || '',
+      detailPageUrl: item.DetailPageURL || '',
+      price: item.Offers?.Listings?.[0]?.Price?.DisplayAmount || 'Price not available',
+      features: item.ItemInfo?.Features?.DisplayValues || [],
+      isPrime: item.Offers?.Listings?.[0]?.DeliveryInfo?.IsPrimeEligible || false,
+    }));
+  } catch (error) {
+    console.error('Error searching Amazon:', error);
+    return [];
+  }
+}
+
+async function generateWithAI(prompt: string): Promise<string> {
+  const LOVABLE_API_KEY = Deno.env.get("LOVABLE_API_KEY");
+  if (!LOVABLE_API_KEY) {
+    throw new Error("LOVABLE_API_KEY is not configured");
+  }
+
+  const response = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${LOVABLE_API_KEY}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      model: "google/gemini-2.5-flash",
+      messages: [
+        { role: "system", content: "You are a professional content writer. Write engaging, SEO-friendly content. Return only the requested content without any meta commentary or markdown code blocks." },
+        { role: "user", content: prompt }
+      ],
+    }),
+  });
+
+  if (!response.ok) {
+    const errorText = await response.text();
+    console.error("AI gateway error:", response.status, errorText);
+    if (response.status === 429) {
+      throw new Error("Rate limits exceeded, please try again later.");
+    }
+    if (response.status === 402) {
+      throw new Error("Payment required, please add funds.");
+    }
+    throw new Error("AI generation failed");
+  }
+
+  const data = await response.json();
+  return data.choices?.[0]?.message?.content || "";
+}
+
+serve(async (req) => {
+  if (req.method === 'OPTIONS') {
+    return new Response(null, { headers: corsHeaders });
+  }
+
+  try {
+    const request: GenerateRequest = await req.json();
+    const { topic, keywords, itemCount, introPrompt, productPrompt, tone, includeImages, includeAffiliateLinks } = request;
+
+    console.log('Generating post for topic:', topic);
+    console.log('Using intro prompt:', introPrompt.substring(0, 100) + '...');
+    console.log('Using product prompt:', productPrompt.substring(0, 100) + '...');
+
+    // Step 1: Search Amazon for products
+    console.log('Step 1: Searching Amazon for products...');
+    let products = await searchAmazon(topic, itemCount);
+    
+    // If no products found, create placeholder products
+    if (products.length === 0) {
+      console.log('No Amazon products found, using placeholders');
+      products = Array.from({ length: itemCount }, (_, i) => ({
+        asin: `placeholder-${i + 1}`,
+        title: `Product ${i + 1} for ${topic}`,
+        imageUrl: 'https://via.placeholder.com/300x300?text=Product+Image',
+        detailPageUrl: '#',
+        price: 'Check Amazon for price',
+        features: ['Quality product', 'Great reviews'],
+        isPrime: false,
+      }));
+    }
+
+    console.log(`Found ${products.length} products`);
+
+    // Step 2: Generate intro using the template prompt
+    console.log('Step 2: Generating intro paragraphs...');
+    const filledIntroPrompt = introPrompt.replace(/\{\{TOPIC\}\}/g, topic);
+    const introContent = await generateWithAI(filledIntroPrompt);
+
+    // Step 3: Generate title
+    console.log('Step 3: Generating title...');
+    const titlePrompt = `Generate a compelling, SEO-friendly blog post title for an article about "${topic}". The title should be catchy and include the main keyword. Return ONLY the title, nothing else.`;
+    const generatedTitle = await generateWithAI(titlePrompt);
+    const title = generatedTitle.replace(/["']/g, '').trim();
+
+    // Step 4: Generate product descriptions
+    console.log('Step 4: Generating product descriptions...');
+    const productBlocks: string[] = [];
+    
+    for (let i = 0; i < products.length; i++) {
+      const product = products[i];
+      console.log(`Generating description for product ${i + 1}: ${product.title}`);
+      
+      const filledProductPrompt = productPrompt
+        .replace(/\{\{TOPIC\}\}/g, topic)
+        .replace(/\{\{PRODUCT_TITLE\}\}/g, product.title);
+      
+      const productDescription = await generateWithAI(filledProductPrompt);
+      
+      // Build the product block HTML
+      let productBlock = `\n### ${i + 1}. ${product.title}\n\n`;
+      
+      if (includeImages && product.imageUrl) {
+        productBlock += `<div class="product-block" style="display: flex; gap: 20px; margin: 20px 0;">\n`;
+        productBlock += `  <div class="product-image" style="flex: 0 0 200px;">\n`;
+        productBlock += `    <img src="${product.imageUrl}" alt="${product.title}" style="max-width: 200px; height: auto;" />\n`;
+        productBlock += `  </div>\n`;
+        productBlock += `  <div class="product-details" style="flex: 1;">\n`;
+        productBlock += `    ${productDescription}\n\n`;
+        productBlock += `    **Price:** ${product.price}\n`;
+        if (product.isPrime) {
+          productBlock += `    ✓ Prime Eligible\n`;
+        }
+        if (includeAffiliateLinks) {
+          productBlock += `\n    [View on Amazon](${product.detailPageUrl})\n`;
+        }
+        productBlock += `  </div>\n`;
+        productBlock += `</div>\n`;
+      } else {
+        productBlock += `${productDescription}\n\n`;
+        productBlock += `**Price:** ${product.price}\n`;
+        if (product.isPrime) {
+          productBlock += `✓ Prime Eligible\n`;
+        }
+        if (includeAffiliateLinks) {
+          productBlock += `\n[View on Amazon](${product.detailPageUrl})\n`;
+        }
+      }
+      
+      productBlocks.push(productBlock);
+    }
+
+    // Step 5: Generate conclusion
+    console.log('Step 5: Generating conclusion...');
+    const conclusionPrompt = `Write a brief conclusion (2-3 sentences) for a listicle article about "${topic}". Summarize the value of the products mentioned and encourage the reader to make a choice. Tone: ${tone}.`;
+    const conclusion = await generateWithAI(conclusionPrompt);
+
+    // Assemble final content
+    const content = `${introContent}
+
+## Top ${products.length} ${topic}
+
+${productBlocks.join('\n')}
+
+## Final Thoughts
+
+${conclusion}`;
+
+    const excerpt = introContent.substring(0, 160).replace(/\n/g, ' ').trim() + '...';
+
+    console.log('Post generation complete!');
+
+    return new Response(
+      JSON.stringify({
+        success: true,
+        title,
+        content,
+        excerpt,
+        products: products.map(p => ({ title: p.title, asin: p.asin })),
+      }),
+      { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+    );
+  } catch (error) {
+    console.error('Error generating post:', error);
+    return new Response(
+      JSON.stringify({ 
+        success: false, 
+        error: error instanceof Error ? error.message : 'Failed to generate post' 
+      }),
+      { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+    );
+  }
+});

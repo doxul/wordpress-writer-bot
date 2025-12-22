@@ -14,6 +14,7 @@ const statusConfig: Record<PostStatus, { color: string; icon: React.ElementType;
   scheduled: { color: 'bg-info/20 text-info', icon: Clock, label: 'Scheduled' },
   published: { color: 'bg-primary/20 text-primary', icon: Send, label: 'Published' },
   failed: { color: 'bg-destructive/20 text-destructive', icon: XCircle, label: 'Failed' },
+  error: { color: 'bg-destructive/20 text-destructive', icon: XCircle, label: 'Error' },
 };
 
 export function PostQueue() {

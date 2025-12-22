@@ -16,6 +16,7 @@ const statusColors: Record<PostStatus, string> = {
   scheduled: 'bg-info/20 text-info',
   published: 'bg-primary/20 text-primary',
   failed: 'bg-destructive/20 text-destructive',
+  error: 'bg-destructive/20 text-destructive',
 };
 
 const statusLabels: Record<PostStatus, string> = {
@@ -25,6 +26,7 @@ const statusLabels: Record<PostStatus, string> = {
   scheduled: 'Scheduled',
   published: 'Published',
   failed: 'Failed',
+  error: 'Error',
 };
 
 export function PostPreview() {

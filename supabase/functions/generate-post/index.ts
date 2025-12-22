@@ -149,20 +149,22 @@ async function searchAmazon(query: string, itemCount: number): Promise<AmazonPro
   }
 }
 
-async function generateWithAI(prompt: string): Promise<string> {
-  const LOVABLE_API_KEY = Deno.env.get("LOVABLE_API_KEY");
-  if (!LOVABLE_API_KEY) {
-    throw new Error("LOVABLE_API_KEY is not configured");
+async function generateWithAI(prompt: string, model: string = "mistral-large-latest"): Promise<string> {
+  const MISTRAL_API_KEY = Deno.env.get("MISTRAL_API_KEY");
+  if (!MISTRAL_API_KEY) {
+    throw new Error("MISTRAL_API_KEY is not configured");
   }
 
-  const response = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
+  console.log(`Calling Mistral AI with model: ${model}`);
+
+  const response = await fetch("https://api.mistral.ai/v1/chat/completions", {
     method: "POST",
     headers: {
-      Authorization: `Bearer ${LOVABLE_API_KEY}`,
+      Authorization: `Bearer ${MISTRAL_API_KEY}`,
       "Content-Type": "application/json",
     },
     body: JSON.stringify({
-      model: "google/gemini-2.5-flash",
+      model: model,
       messages: [
         { role: "system", content: "You are a professional content writer. Write engaging, SEO-friendly content. Return only the requested content without any meta commentary or markdown code blocks." },
         { role: "user", content: prompt }
@@ -172,14 +174,14 @@ async function generateWithAI(prompt: string): Promise<string> {
 
   if (!response.ok) {
     const errorText = await response.text();
-    console.error("AI gateway error:", response.status, errorText);
+    console.error("Mistral AI error:", response.status, errorText);
     if (response.status === 429) {
       throw new Error("Rate limits exceeded, please try again later.");
     }
-    if (response.status === 402) {
-      throw new Error("Payment required, please add funds.");
+    if (response.status === 401) {
+      throw new Error("Invalid Mistral API key.");
     }
-    throw new Error("AI generation failed");
+    throw new Error(`Mistral AI generation failed: ${errorText}`);
   }
 
   const data = await response.json();

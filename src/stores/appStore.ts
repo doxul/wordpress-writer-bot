@@ -301,6 +301,9 @@ export const useAppStore = create<AppState>()((set, get) => ({
         include_images: template.includeImages,
         include_affiliate_links: template.includeAffiliateLinks,
         tone: template.tone,
+        description: template.description,
+        intro_prompt: template.introPrompt,
+        product_prompt: template.productPrompt,
       })
       .select()
       .single();
@@ -314,6 +317,9 @@ export const useAppStore = create<AppState>()((set, get) => ({
         includeImages: data.include_images ?? true,
         includeAffiliateLinks: data.include_affiliate_links ?? true,
         tone: (data.tone ?? 'friendly') as ContentTemplate['tone'],
+        description: data.description ?? undefined,
+        introPrompt: data.intro_prompt ?? undefined,
+        productPrompt: data.product_prompt ?? undefined,
       };
       set((state) => ({ templates: [...state.templates, newTemplate] }));
     }
@@ -337,6 +343,9 @@ export const useAppStore = create<AppState>()((set, get) => ({
     if (updates.includeImages !== undefined) dbUpdates.include_images = updates.includeImages;
     if (updates.includeAffiliateLinks !== undefined) dbUpdates.include_affiliate_links = updates.includeAffiliateLinks;
     if (updates.tone !== undefined) dbUpdates.tone = updates.tone;
+    if (updates.description !== undefined) dbUpdates.description = updates.description;
+    if (updates.introPrompt !== undefined) dbUpdates.intro_prompt = updates.introPrompt;
+    if (updates.productPrompt !== undefined) dbUpdates.product_prompt = updates.productPrompt;
 
     const { error } = await supabase
       .from('content_templates')

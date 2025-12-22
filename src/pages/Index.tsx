@@ -7,7 +7,6 @@ import { PostPreview } from '@/components/generate/PostPreview';
 import { BulkGenerator } from '@/components/bulk/BulkGenerator';
 import { Topics } from '@/components/topics/Topics';
 import { Templates } from '@/components/templates/Templates';
-import { HistoryView } from '@/components/history/HistoryView';
 import { SettingsPage } from '@/components/settings/SettingsPage';
 import { useAppStore } from '@/stores/appStore';
 
@@ -33,8 +32,6 @@ export default function Index() {
         return <Topics />;
       case 'templates':
         return <Templates />;
-      case 'history':
-        return <HistoryView />;
       case 'settings':
         return <SettingsPage />;
       default:

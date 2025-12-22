@@ -232,12 +232,10 @@ serve(async (req) => {
     const generatedTitle = await generateWithAI(titlePrompt);
     const title = generatedTitle.replace(/["']/g, '').trim();
 
-    // Step 4: Generate product descriptions
-    console.log('Step 4: Generating product descriptions...');
-    const productBlocks: string[] = [];
+    // Step 4: Generate product descriptions IN PARALLEL for speed
+    console.log('Step 4: Generating product descriptions in parallel...');
     
-    for (let i = 0; i < products.length; i++) {
-      const product = products[i];
+    const productPromises = products.map(async (product, i) => {
       console.log(`Generating description for product ${i + 1}: ${product.title}`);
       
       const filledProductPrompt = productPrompt
@@ -276,8 +274,14 @@ serve(async (req) => {
         }
       }
       
-      productBlocks.push(productBlock);
-    }
+      return { index: i, block: productBlock };
+    });
+
+    const productResults = await Promise.all(productPromises);
+    // Sort by index to maintain order
+    const productBlocks = productResults
+      .sort((a, b) => a.index - b.index)
+      .map(r => r.block);
 
     // Step 5: Generate conclusion
     console.log('Step 5: Generating conclusion...');

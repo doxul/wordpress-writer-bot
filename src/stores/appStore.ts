@@ -54,7 +54,7 @@ const defaultWordPressConfig: WordPressConfig = {
 const defaultTemplates: ContentTemplate[] = [
   {
     id: 'default-listicle',
-    name: 'Gift Guide Listicle',
+    name: 'Listicle Template',
     type: 'listicle',
     itemCount: 10,
     includeImages: true,

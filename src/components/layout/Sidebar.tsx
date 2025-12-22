@@ -5,7 +5,6 @@ import {
   Copy,
   Tags,
   LayoutTemplate,
-  History,
   Settings,
   Zap
 } from 'lucide-react';
@@ -19,7 +18,6 @@ const navItems = [
   { id: 'bulk-create', label: 'Bulk Create', icon: Copy },
   { id: 'topics', label: 'Topics', icon: Tags },
   { id: 'templates', label: 'Templates', icon: LayoutTemplate },
-  { id: 'history', label: 'History', icon: History },
   { id: 'settings', label: 'Settings', icon: Settings },
 ];
 

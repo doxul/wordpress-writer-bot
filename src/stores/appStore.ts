@@ -73,7 +73,7 @@ export const useAppStore = create<AppState>()(
         })),
 
       // UI State
-      activeTab: 'generate',
+      activeTab: 'dashboard',
       setActiveTab: (tab) => set({ activeTab: tab }),
       isGenerating: false,
       setIsGenerating: (generating) => set({ isGenerating: generating }),

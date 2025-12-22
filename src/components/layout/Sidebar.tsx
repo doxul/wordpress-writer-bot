@@ -1,20 +1,25 @@
 import { 
-  Sparkles, 
-  FileStack, 
-  Settings, 
-  Globe, 
   LayoutDashboard,
-  Clock,
+  FileText,
+  PenSquare,
+  Copy,
+  Tags,
+  LayoutTemplate,
+  History,
+  Settings,
   Zap
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useAppStore } from '@/stores/appStore';
 
 const navItems = [
-  { id: 'generate', label: 'Generate', icon: Sparkles },
-  { id: 'bulk', label: 'Bulk Posts', icon: FileStack },
-  { id: 'queue', label: 'Queue', icon: Clock },
-  { id: 'wordpress', label: 'WordPress', icon: Globe },
+  { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+  { id: 'all-posts', label: 'All Posts', icon: FileText },
+  { id: 'new-post', label: 'New Post', icon: PenSquare },
+  { id: 'bulk-create', label: 'Bulk Create', icon: Copy },
+  { id: 'topics', label: 'Topics', icon: Tags },
+  { id: 'templates', label: 'Templates', icon: LayoutTemplate },
+  { id: 'history', label: 'History', icon: History },
   { id: 'settings', label: 'Settings', icon: Settings },
 ];
 
@@ -40,11 +45,11 @@ export function Sidebar() {
       </div>
 
       {/* Navigation */}
-      <nav className="flex-1 p-4 space-y-1">
+      <nav className="flex-1 p-4 space-y-1 overflow-y-auto">
         {navItems.map((item) => {
           const Icon = item.icon;
           const isActive = activeTab === item.id;
-          const showBadge = item.id === 'queue' && (scheduledCount + readyCount) > 0;
+          const showBadge = item.id === 'all-posts' && (scheduledCount + readyCount) > 0;
           
           return (
             <button
@@ -73,7 +78,7 @@ export function Sidebar() {
       <div className="p-4 border-t border-sidebar-border">
         <div className="bg-sidebar-accent rounded-lg p-4">
           <div className="flex items-center justify-between mb-3">
-            <span className="text-xs text-muted-foreground">Posts Generated</span>
+            <span className="text-xs text-muted-foreground">Total Posts</span>
             <LayoutDashboard className="w-4 h-4 text-muted-foreground" />
           </div>
           <div className="text-2xl font-bold text-sidebar-foreground">{posts.length}</div>

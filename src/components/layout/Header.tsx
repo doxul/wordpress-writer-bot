@@ -1,14 +1,16 @@
-import { Bell, Search, User } from 'lucide-react';
+import { Bell } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import { useAppStore } from '@/stores/appStore';
 
 const tabTitles: Record<string, { title: string; subtitle: string }> = {
-  generate: { title: 'Generate Content', subtitle: 'Create AI-powered blog posts' },
-  bulk: { title: 'Bulk Generation', subtitle: 'Create multiple posts at once' },
-  queue: { title: 'Post Queue', subtitle: 'Manage scheduled and pending posts' },
-  wordpress: { title: 'WordPress Settings', subtitle: 'Connect your WordPress site' },
-  settings: { title: 'AI Settings', subtitle: 'Configure AI providers and models' },
+  'dashboard': { title: 'Dashboard', subtitle: 'Overview and statistics' },
+  'all-posts': { title: 'All Posts', subtitle: 'View and manage all your posts' },
+  'new-post': { title: 'New Post', subtitle: 'Create a new AI-powered post' },
+  'bulk-create': { title: 'Bulk Create', subtitle: 'Generate multiple posts at once' },
+  'topics': { title: 'Topics', subtitle: 'Manage your content topics' },
+  'templates': { title: 'Templates', subtitle: 'Content templates and formats' },
+  'history': { title: 'History', subtitle: 'View publishing history' },
+  'settings': { title: 'Settings', subtitle: 'Configure AI and WordPress' },
 };
 
 export function Header() {
@@ -26,10 +28,9 @@ export function Header() {
         {/* Connection Status */}
         <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-secondary text-sm">
           <span 
-            className={cn(
-              "w-2 h-2 rounded-full",
+            className={`w-2 h-2 rounded-full ${
               wordpressConfig.isConnected ? "bg-success" : "bg-muted-foreground"
-            )}
+            }`}
           />
           <span className="text-muted-foreground">
             {wordpressConfig.isConnected ? 'Connected' : 'Not connected'}
@@ -43,8 +44,4 @@ export function Header() {
       </div>
     </header>
   );
-}
-
-function cn(...classes: (string | boolean | undefined)[]) {
-  return classes.filter(Boolean).join(' ');
 }

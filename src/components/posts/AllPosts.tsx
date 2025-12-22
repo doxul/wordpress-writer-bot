@@ -370,6 +370,17 @@ export function AllPosts() {
                 <Copy className="w-4 h-4 mr-2" />
                 Copy Content
               </Button>
+              <Button 
+                variant="outline" 
+                onClick={() => {
+                  handleDelete(fullscreenPost.id);
+                  setFullscreenPost(null);
+                }}
+                className="text-destructive hover:text-destructive"
+              >
+                <Trash2 className="w-4 h-4 mr-2" />
+                Delete
+              </Button>
               <Button variant="outline" onClick={() => setFullscreenPost(null)} className="ml-auto">
                 Close
               </Button>

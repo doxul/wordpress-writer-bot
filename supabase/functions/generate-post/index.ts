@@ -230,7 +230,10 @@ serve(async (req) => {
 
     // Step 2: Generate intro using the template prompt
     console.log('Step 2: Generating intro paragraphs...');
-    const filledIntroPrompt = introPrompt.replace(/\{\{TOPIC\}\}/g, topic);
+    // Support both {topic} and {{TOPIC}} placeholders for flexibility
+    const filledIntroPrompt = introPrompt
+      .replace(/\{\{TOPIC\}\}/g, topic)
+      .replace(/\{topic\}/g, topic);
     console.log('Filled intro prompt:', filledIntroPrompt);
     const introContent = await generateWithAI(filledIntroPrompt);
 
@@ -246,9 +249,12 @@ serve(async (req) => {
     const productPromises = products.map(async (product, i) => {
       console.log(`Generating description for product ${i + 1}: ${product.title}`);
       
+      // Support both {topic}/{product} and {{TOPIC}}/{{PRODUCT_TITLE}} placeholders
       const filledProductPrompt = productPrompt
         .replace(/\{\{TOPIC\}\}/g, topic)
-        .replace(/\{\{PRODUCT_TITLE\}\}/g, product.title);
+        .replace(/\{topic\}/g, topic)
+        .replace(/\{\{PRODUCT_TITLE\}\}/g, product.title)
+        .replace(/\{product\}/g, product.title);
       
       const productDescription = await generateWithAI(filledProductPrompt);
       

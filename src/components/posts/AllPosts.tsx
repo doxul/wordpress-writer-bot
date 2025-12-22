@@ -19,6 +19,7 @@ const statusColors: Record<PostStatus, string> = {
   scheduled: 'bg-info/20 text-info',
   published: 'bg-primary/20 text-primary',
   failed: 'bg-destructive/20 text-destructive',
+  error: 'bg-destructive/20 text-destructive',
 };
 
 const statusIcons: Record<PostStatus, React.ElementType> = {
@@ -28,6 +29,7 @@ const statusIcons: Record<PostStatus, React.ElementType> = {
   scheduled: Clock,
   published: Send,
   failed: XCircle,
+  error: XCircle,
 };
 
 const statusTextColors: Record<PostStatus, string> = {
@@ -37,6 +39,7 @@ const statusTextColors: Record<PostStatus, string> = {
   scheduled: 'text-info',
   published: 'text-primary',
   failed: 'text-destructive',
+  error: 'text-destructive',
 };
 
 export function AllPosts() {

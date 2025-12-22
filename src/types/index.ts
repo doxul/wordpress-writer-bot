@@ -1,4 +1,4 @@
-export type AIProvider = 'mistral' | 'gemini';
+export type AIProvider = 'mistral' | 'gemini' | 'lovable-ai';
 
 export type MistralModel = 
   | 'mistral-large-latest'
@@ -12,7 +12,7 @@ export type GeminiModel =
   | 'gemini-1.5-pro'
   | 'gemini-1.0-pro';
 
-export type PostStatus = 'draft' | 'generating' | 'ready' | 'scheduled' | 'published' | 'failed';
+export type PostStatus = 'draft' | 'generating' | 'ready' | 'scheduled' | 'published' | 'failed' | 'error';
 
 export interface GeneratedPost {
   id: string;

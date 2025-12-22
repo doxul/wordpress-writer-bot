@@ -249,12 +249,21 @@ serve(async (req) => {
     const productPromises = products.map(async (product, i) => {
       console.log(`Generating description for product ${i + 1}: ${product.title}`);
       
-      // Support both {topic}/{product} and {{TOPIC}}/{{PRODUCT_TITLE}} placeholders
+      // Support multiple placeholder formats for flexibility
+      // {topic}, {{TOPIC}}, {product}, {{PRODUCT_TITLE}}, {product_name}, {product_title}
       const filledProductPrompt = productPrompt
-        .replace(/\{\{TOPIC\}\}/g, topic)
-        .replace(/\{topic\}/g, topic)
-        .replace(/\{\{PRODUCT_TITLE\}\}/g, product.title)
-        .replace(/\{product\}/g, product.title);
+        .replace(/\{\{TOPIC\}\}/gi, topic)
+        .replace(/\{topic\}/gi, topic)
+        .replace(/\{\{PRODUCT_TITLE\}\}/gi, product.title)
+        .replace(/\{\{PRODUCT_NAME\}\}/gi, product.title)
+        .replace(/\{product\}/gi, product.title)
+        .replace(/\{product_name\}/gi, product.title)
+        .replace(/\{product_title\}/gi, product.title);
+      
+      // Log the filled prompt for the first product to verify it's working
+      if (i === 0) {
+        console.log('Filled product prompt (sample):', filledProductPrompt);
+      }
       
       const productDescription = await generateWithAI(filledProductPrompt);
       

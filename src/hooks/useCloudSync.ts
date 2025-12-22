@@ -58,6 +58,9 @@ export function useCloudSync(user: User | null) {
             includeImages: t.include_images ?? true,
             includeAffiliateLinks: t.include_affiliate_links ?? true,
             tone: (t.tone ?? 'friendly') as ContentTemplate['tone'],
+            description: t.description ?? undefined,
+            introPrompt: t.intro_prompt ?? undefined,
+            productPrompt: t.product_prompt ?? undefined,
           }));
           setTemplates(mappedTemplates);
         }

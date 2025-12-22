@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { FileText, Search, Filter, Trash2, Send, Eye, Clock, History, List, Maximize2, X, Copy, RefreshCw, CheckCircle, XCircle } from 'lucide-react';
+import { FileText, Search, Filter, Trash2, Send, Eye, Clock, History, List, Maximize2, X, Copy, RefreshCw, CheckCircle, XCircle, Code } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -50,6 +50,7 @@ export function AllPosts() {
   const [selectedPost, setSelectedPost] = useState<GeneratedPost | null>(null);
   const [viewMode, setViewMode] = useState<'list' | 'timeline'>('list');
   const [fullscreenPost, setFullscreenPost] = useState<GeneratedPost | null>(null);
+  const [previewMode, setPreviewMode] = useState<'preview' | 'code'>('preview');
 
   const filteredPosts = posts.filter(post => {
     const matchesSearch = post.title.toLowerCase().includes(searchQuery.toLowerCase());
@@ -351,13 +352,44 @@ export function AllPosts() {
               </div>
             </DialogTitle>
           </DialogHeader>
-          <ScrollArea className="flex-1 pr-4">
-            <article className="prose prose-invert max-w-none">
-              <div className="whitespace-pre-wrap">
-                {fullscreenPost?.content || 'No content available'}
-              </div>
-            </article>
-          </ScrollArea>
+          
+          {/* Preview Mode Tabs */}
+          <Tabs value={previewMode} onValueChange={(v) => setPreviewMode(v as 'preview' | 'code')} className="flex-1 flex flex-col min-h-0">
+            <TabsList className="grid w-full grid-cols-2 flex-shrink-0">
+              <TabsTrigger value="preview" className="flex items-center gap-2">
+                <Eye className="w-4 h-4" />
+                Preview
+              </TabsTrigger>
+              <TabsTrigger value="code" className="flex items-center gap-2">
+                <Code className="w-4 h-4" />
+                Code View
+              </TabsTrigger>
+            </TabsList>
+            
+            <TabsContent value="preview" className="flex-1 mt-4 min-h-0">
+              <ScrollArea className="h-full pr-4">
+                <article className="prose prose-invert max-w-none">
+                  <div 
+                    className="whitespace-pre-wrap"
+                    dangerouslySetInnerHTML={{ 
+                      __html: fullscreenPost?.content?.replace(/\n/g, '<br />') || 'No content available' 
+                    }}
+                  />
+                </article>
+              </ScrollArea>
+            </TabsContent>
+            
+            <TabsContent value="code" className="flex-1 mt-4 min-h-0">
+              <ScrollArea className="h-full">
+                <pre className="bg-muted/50 p-4 rounded-lg overflow-x-auto text-sm font-mono border border-border">
+                  <code className="text-foreground whitespace-pre-wrap break-words">
+                    {fullscreenPost?.content || 'No content available'}
+                  </code>
+                </pre>
+              </ScrollArea>
+            </TabsContent>
+          </Tabs>
+
           {fullscreenPost && (
             <div className="flex gap-2 pt-4 border-t flex-shrink-0">
               {fullscreenPost.status === 'ready' && (

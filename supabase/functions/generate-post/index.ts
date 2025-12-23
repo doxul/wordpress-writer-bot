@@ -343,7 +343,7 @@ serve(async (req) => {
     <div style="flex: 0 0 33%; text-align: center;">${product.imageUrl ? `<a href="${product.detailPageUrl}" target="_blank" rel="noopener noreferrer nofollow"><img src="${product.imageUrl}" alt="${truncatedTitle}" style="max-width: 100%; height: auto; border-radius: 6px;" /></a>` : ''}</div>
     <div style="flex: 0 0 67%;">
       <div style="color: #4a5568; line-height: 1.8; font-size: 1rem; margin-bottom: 20px;">${productDescription}</div>
-      <a href="${product.detailPageUrl}" target="_blank" rel="noopener noreferrer nofollow" style="display: inline-block; background: #f0c14b; border: 1px solid #a88734; border-radius: 4px; padding: 10px 24px; color: #111; font-weight: 600; font-size: 1rem; text-decoration: none;">Buy on Amazon</a>
+      <a href="${product.detailPageUrl}" target="_blank" rel="noopener noreferrer nofollow" style="display: inline-block; background: #FA5FAA; border: 1px solid #FA5FAA; border-radius: 4px; padding: 10px 24px; color: #fff; font-weight: 600; font-size: 1rem; text-decoration: none;">Buy on Amazon</a>
     </div>
   </div>
 </div>

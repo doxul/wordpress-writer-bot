@@ -50,6 +50,65 @@ export type Database = {
         }
         Relationships: []
       }
+      bulk_generation_jobs: {
+        Row: {
+          auto_publish: boolean
+          completed_posts: Json
+          created_at: string
+          current_index: number
+          error: string | null
+          failed_posts: Json
+          id: string
+          site_id: string | null
+          status: string
+          template_id: string
+          topics: Json
+          total_count: number
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          auto_publish?: boolean
+          completed_posts?: Json
+          created_at?: string
+          current_index?: number
+          error?: string | null
+          failed_posts?: Json
+          id?: string
+          site_id?: string | null
+          status?: string
+          template_id: string
+          topics?: Json
+          total_count?: number
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          auto_publish?: boolean
+          completed_posts?: Json
+          created_at?: string
+          current_index?: number
+          error?: string | null
+          failed_posts?: Json
+          id?: string
+          site_id?: string | null
+          status?: string
+          template_id?: string
+          topics?: Json
+          total_count?: number
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "bulk_generation_jobs_site_id_fkey"
+            columns: ["site_id"]
+            isOneToOne: false
+            referencedRelation: "wordpress_sites"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       content_templates: {
         Row: {
           created_at: string

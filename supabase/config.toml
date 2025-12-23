@@ -8,3 +8,6 @@ verify_jwt = false
 
 [functions.publish-post]
 verify_jwt = true
+
+[functions.bulk-generate]
+verify_jwt = true

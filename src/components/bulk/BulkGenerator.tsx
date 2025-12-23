@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
-import { FileStack, Play, Clock, Sparkles, Globe, LayoutTemplate, Check, X, Loader2 } from 'lucide-react';
+import { FileStack, Play, Clock, Sparkles, Globe, LayoutTemplate, Check, X, Loader2, Pause, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Label } from '@/components/ui/label';
@@ -33,8 +33,23 @@ interface TopicStatus {
   error?: string;
 }
 
+interface BulkJob {
+  id: string;
+  site_id: string | null;
+  template_id: string;
+  topics: unknown;
+  status: string;
+  current_index: number;
+  total_count: number;
+  completed_posts: unknown[];
+  failed_posts: unknown[];
+  error: string | null;
+  auto_publish: boolean;
+  created_at: string;
+}
+
 export function BulkGenerator() {
-  const { aiSettings, wordpressConfig, templates, topics, addPost, updatePost, isGenerating, setIsGenerating } = useAppStore();
+  const { aiSettings, wordpressConfig, templates, topics } = useAppStore();
   const { toast } = useToast();
   
   const [topicStatuses, setTopicStatuses] = useState<TopicStatus[]>([]);
@@ -43,8 +58,8 @@ export function BulkGenerator() {
   const [provider, setProvider] = useState<AIProvider>(aiSettings.defaultProvider);
   const [model, setModel] = useState<string>(provider === 'mistral' ? aiSettings.defaultMistralModel : aiSettings.defaultGeminiModel);
   const [autoPublish, setAutoPublish] = useState(true);
-  const [currentProgress, setCurrentProgress] = useState(0);
-  const [processingTopic, setProcessingTopic] = useState<string | null>(null);
+  const [activeJobs, setActiveJobs] = useState<BulkJob[]>([]);
+  const [isStartingJob, setIsStartingJob] = useState(false);
 
   const sites = wordpressConfig?.sites || [];
   const selectedSite = sites.find(s => s.id === selectedSiteId);
@@ -66,6 +81,58 @@ export function BulkGenerator() {
     })));
   }, [filteredTopics]);
 
+  // Fetch active jobs on mount and subscribe to real-time updates
+  useEffect(() => {
+    const fetchJobs = async () => {
+      const { data: { user } } = await supabase.auth.getUser();
+      if (!user) return;
+
+      const { data, error } = await supabase
+        .from('bulk_generation_jobs')
+        .select('*')
+        .eq('user_id', user.id)
+        .in('status', ['pending', 'running'])
+        .order('created_at', { ascending: false });
+
+      if (!error && data) {
+        setActiveJobs(data as BulkJob[]);
+      }
+    };
+
+    fetchJobs();
+
+    // Subscribe to real-time updates
+    const channel = supabase
+      .channel('bulk-jobs')
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'bulk_generation_jobs',
+        },
+        (payload) => {
+          if (payload.eventType === 'INSERT') {
+            setActiveJobs(prev => [payload.new as BulkJob, ...prev]);
+          } else if (payload.eventType === 'UPDATE') {
+            const updated = payload.new as BulkJob;
+            if (updated.status === 'completed' || updated.status === 'cancelled') {
+              setActiveJobs(prev => prev.filter(j => j.id !== updated.id));
+            } else {
+              setActiveJobs(prev => prev.map(j => j.id === updated.id ? updated : j));
+            }
+          } else if (payload.eventType === 'DELETE') {
+            setActiveJobs(prev => prev.filter(j => j.id !== (payload.old as any).id));
+          }
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, []);
+
   const toggleTopicSelection = (topicId: string) => {
     setTopicStatuses(prev => prev.map(t => 
       t.id === topicId ? { ...t, selected: !t.selected } : t
@@ -85,13 +152,7 @@ export function BulkGenerator() {
     setModel(newProvider === 'mistral' ? 'mistral-large-latest' : 'gemini-1.5-flash');
   };
 
-  const updateTopicStatus = (topicId: string, status: TopicStatus['status'], error?: string) => {
-    setTopicStatuses(prev => prev.map(t => 
-      t.id === topicId ? { ...t, status, error } : t
-    ));
-  };
-
-  const handleBulkGenerate = async () => {
+  const handleStartBulkGeneration = async () => {
     const selectedTopics = topicStatuses.filter(t => t.selected);
     
     if (selectedTopics.length === 0) {
@@ -121,142 +182,160 @@ export function BulkGenerator() {
       return;
     }
 
-    setIsGenerating(true);
-    setCurrentProgress(0);
-    
-    // Reset statuses
-    setTopicStatuses(prev => prev.map(t => ({ ...t, status: 'pending', error: undefined })));
+    setIsStartingJob(true);
 
-    toast({
-      title: 'Bulk generation started',
-      description: `Processing ${selectedTopics.length} topics for ${selectedSite.name}...`,
-    });
+    try {
+      const { data: { user } } = await supabase.auth.getUser();
+      if (!user) throw new Error('Not authenticated');
 
-    let successCount = 0;
-    let errorCount = 0;
+      // Create the job in the database
+      const { data: job, error: createError } = await supabase
+        .from('bulk_generation_jobs')
+        .insert({
+          user_id: user.id,
+          site_id: selectedSiteId,
+          template_id: selectedTemplateId,
+          topics: selectedTopics.map(t => ({ name: t.name, keywords: [] })),
+          status: 'pending',
+          current_index: 0,
+          total_count: selectedTopics.length,
+          auto_publish: autoPublish,
+        })
+        .select()
+        .single();
 
-    for (let i = 0; i < selectedTopics.length; i++) {
-      const topic = selectedTopics[i];
-      setProcessingTopic(topic.name);
-      
-      try {
-        // Update status to generating
-        updateTopicStatus(topic.id, 'generating');
-        
-        // Call the generate-post edge function
-        const { data: generateData, error: generateError } = await supabase.functions.invoke('generate-post', {
-          body: {
-            topic: topic.name,
-            keywords: [],
-            itemCount: selectedTemplate.itemCount || 10,
-            templateType: selectedTemplate.type,
-            introPrompt: selectedTemplate.introPrompt || '',
-            productPrompt: selectedTemplate.productPrompt || '',
-            contentPrompt: selectedTemplate.contentPrompt || '',
-            tone: selectedTemplate.tone || 'friendly',
-            includeImages: selectedTemplate.includeImages ?? true,
-            includeAffiliateLinks: selectedTemplate.includeAffiliateLinks ?? true,
-          },
-        });
+      if (createError) throw createError;
 
-        if (generateError) throw new Error(generateError.message);
-        if (!generateData.success) throw new Error(generateData.error || 'Generation failed');
+      // Start the background job
+      const { error: invokeError } = await supabase.functions.invoke('bulk-generate', {
+        body: { jobId: job.id },
+      });
 
-        // Save the post
-        await addPost({
-          title: generateData.title,
-          content: generateData.content,
-          excerpt: generateData.excerpt,
-          keywords: [],
-          status: autoPublish ? 'generating' : 'ready',
-          aiProvider: provider,
-          aiModel: model,
-        });
-
-        // Get the newly added post
-        const posts = useAppStore.getState().posts;
-        const newPost = posts.find(p => p.title === generateData.title);
-
-        if (autoPublish && newPost) {
-          // Update status to publishing
-          updateTopicStatus(topic.id, 'publishing');
-
-          // Call the publish-post edge function
-          const { data: publishData, error: publishError } = await supabase.functions.invoke('publish-post', {
-            body: {
-              postId: newPost.id,
-              siteId: selectedSiteId,
-              title: generateData.title,
-              content: generateData.content,
-              status: 'publish',
-            },
-          });
-
-          if (publishError) throw new Error(publishError.message);
-          if (!publishData.success) throw new Error(publishData.error || 'Publishing failed');
-
-          // Update post status
-          await updatePost(newPost.id, {
-            status: 'published',
-            publishedAt: new Date(),
-            wordpressPostId: publishData.postId,
-          });
-        }
-
-        updateTopicStatus(topic.id, 'done');
-        successCount++;
-      } catch (error) {
-        console.error(`Error processing topic "${topic.name}":`, error);
-        updateTopicStatus(topic.id, 'error', error instanceof Error ? error.message : 'Unknown error');
-        errorCount++;
+      if (invokeError) {
+        // Clean up the job if we couldn't start it
+        await supabase.from('bulk_generation_jobs').delete().eq('id', job.id);
+        throw invokeError;
       }
 
-      setCurrentProgress(((i + 1) / selectedTopics.length) * 100);
+      toast({
+        title: 'Bulk generation started!',
+        description: `Processing ${selectedTopics.length} topics in the background. You can close this tab.`,
+      });
+
+      // Reset selection
+      setTopicStatuses(prev => prev.map(t => ({ ...t, selected: false })));
+
+    } catch (error) {
+      console.error('Error starting bulk generation:', error);
+      toast({
+        title: 'Failed to start',
+        description: error instanceof Error ? error.message : 'Unknown error',
+        variant: 'destructive',
+      });
+    } finally {
+      setIsStartingJob(false);
     }
+  };
 
-    setIsGenerating(false);
-    setProcessingTopic(null);
+  const handleCancelJob = async (jobId: string) => {
+    try {
+      await supabase
+        .from('bulk_generation_jobs')
+        .update({ status: 'cancelled' })
+        .eq('id', jobId);
 
-    toast({
-      title: 'Bulk generation complete!',
-      description: `${successCount} successful, ${errorCount} failed out of ${selectedTopics.length} topics.`,
-    });
+      toast({
+        title: 'Job cancelled',
+        description: 'The bulk generation job has been cancelled.',
+      });
+    } catch (error) {
+      console.error('Error cancelling job:', error);
+    }
   };
 
   const models = provider === 'mistral' ? mistralModels : geminiModels;
   const selectedCount = topicStatuses.filter(t => t.selected).length;
 
-  const getStatusIcon = (status: TopicStatus['status']) => {
-    switch (status) {
-      case 'generating':
-      case 'publishing':
-        return <Loader2 className="w-4 h-4 animate-spin text-primary" />;
-      case 'done':
-        return <Check className="w-4 h-4 text-green-500" />;
-      case 'error':
-        return <X className="w-4 h-4 text-destructive" />;
-      default:
-        return null;
-    }
+  const getSiteName = (siteId: string | null) => {
+    if (!siteId) return 'Unknown';
+    return sites.find(s => s.id === siteId)?.name || 'Unknown';
   };
 
-  const getStatusBadge = (status: TopicStatus['status']) => {
-    switch (status) {
-      case 'generating':
-        return <Badge variant="secondary" className="text-xs">Generating...</Badge>;
-      case 'publishing':
-        return <Badge variant="secondary" className="text-xs">Publishing...</Badge>;
-      case 'done':
-        return <Badge className="text-xs bg-green-500/20 text-green-500 border-green-500/30">Done</Badge>;
-      case 'error':
-        return <Badge variant="destructive" className="text-xs">Error</Badge>;
-      default:
-        return <Badge variant="outline" className="text-xs">Pending</Badge>;
-    }
+  const getTemplateName = (templateId: string) => {
+    return templates.find(t => t.id === templateId)?.name || templateId;
   };
 
   return (
     <div className="space-y-6">
+      {/* Active Jobs Section */}
+      {activeJobs.length > 0 && (
+        <Card variant="glow" className="animate-fade-in border-primary/30">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <Loader2 className="w-5 h-5 text-primary animate-spin" />
+              Active Background Jobs
+            </CardTitle>
+            <CardDescription>
+              These jobs continue running even if you close your browser
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            {activeJobs.map((job) => (
+              <div 
+                key={job.id} 
+                className="p-4 rounded-lg border border-border bg-secondary/30 space-y-3"
+              >
+                <div className="flex items-center justify-between">
+                  <div>
+                    <p className="font-medium">{getSiteName(job.site_id)}</p>
+                    <p className="text-sm text-muted-foreground">
+                      Template: {getTemplateName(job.template_id)} • {job.auto_publish ? 'Auto-publish' : 'Draft only'}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Badge variant={job.status === 'running' ? 'default' : 'secondary'}>
+                      {job.status === 'running' ? 'Running' : 'Pending'}
+                    </Badge>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      onClick={() => handleCancelJob(job.id)}
+                      className="h-8 w-8 text-destructive hover:bg-destructive/20"
+                    >
+                      <X className="w-4 h-4" />
+                    </Button>
+                  </div>
+                </div>
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-sm">
+                    <span className="text-muted-foreground">
+                      {job.current_index} / {job.total_count} topics processed
+                    </span>
+                    <span className="font-medium">
+                      {job.total_count > 0 ? Math.round((job.current_index / job.total_count) * 100) : 0}%
+                    </span>
+                  </div>
+                  <Progress 
+                    value={job.total_count > 0 ? (job.current_index / job.total_count) * 100 : 0} 
+                    className="h-2" 
+                  />
+                </div>
+                <div className="flex gap-4 text-xs text-muted-foreground">
+                  <span className="flex items-center gap-1">
+                    <Check className="w-3 h-3 text-green-500" />
+                    {job.completed_posts?.length || 0} completed
+                  </span>
+                  <span className="flex items-center gap-1">
+                    <X className="w-3 h-3 text-destructive" />
+                    {job.failed_posts?.length || 0} failed
+                  </span>
+                </div>
+              </div>
+            ))}
+          </CardContent>
+        </Card>
+      )}
+
       <div className="grid gap-6 lg:grid-cols-3">
         {/* Topics List - Filtered by selected site */}
         <Card variant="glow" className="lg:col-span-2 animate-fade-in">
@@ -315,36 +394,19 @@ export function BulkGenerator() {
                         <Checkbox
                           checked={topic.selected}
                           onCheckedChange={() => toggleTopicSelection(topic.id)}
-                          disabled={isGenerating}
+                          disabled={isStartingJob}
                         />
                         <div className="flex items-center justify-center w-8 h-8 rounded-lg bg-secondary text-sm font-medium">
                           {index + 1}
                         </div>
                         <div className="flex-1 min-w-0">
                           <p className="font-medium truncate">{topic.name}</p>
-                          {topic.error && (
-                            <p className="text-xs text-destructive truncate">{topic.error}</p>
-                          )}
-                        </div>
-                        <div className="flex items-center gap-2">
-                          {getStatusIcon(topic.status)}
-                          {getStatusBadge(topic.status)}
                         </div>
                       </div>
                     ))}
                   </div>
                 </ScrollArea>
               </>
-            )}
-            
-            {isGenerating && (
-              <div className="space-y-2 pt-4 border-t border-border">
-                <div className="flex items-center justify-between text-sm">
-                  <span className="text-muted-foreground">Processing: {processingTopic}</span>
-                  <span className="font-medium">{Math.round(currentProgress)}%</span>
-                </div>
-                <Progress value={currentProgress} className="h-2" />
-              </div>
             )}
           </CardContent>
         </Card>
@@ -453,27 +515,25 @@ export function BulkGenerator() {
               variant="gradient"
               size="lg"
               className="w-full"
-              onClick={handleBulkGenerate}
-              disabled={isGenerating || selectedCount === 0 || !selectedSiteId}
+              onClick={handleStartBulkGeneration}
+              disabled={isStartingJob || selectedCount === 0}
             >
-              {isGenerating ? (
+              {isStartingJob ? (
                 <>
-                  <Clock className="w-5 h-5 animate-spin" />
-                  Processing...
+                  <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                  Starting...
                 </>
               ) : (
                 <>
-                  <Play className="w-5 h-5" />
-                  Generate & Publish ({selectedCount})
+                  <Play className="w-4 h-4 mr-2" />
+                  Start Background Job ({selectedCount})
                 </>
               )}
             </Button>
 
-            {selectedSite && (
-              <p className="text-xs text-muted-foreground text-center">
-                Posts will be published to <strong>{selectedSite.name}</strong>
-              </p>
-            )}
+            <p className="text-xs text-center text-muted-foreground">
+              Jobs run in the background. You can close this tab.
+            </p>
           </CardContent>
         </Card>
       </div>

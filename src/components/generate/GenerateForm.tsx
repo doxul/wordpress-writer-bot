@@ -79,8 +79,7 @@ export function GenerateForm() {
     try {
       // Log what we're sending for debugging
       console.log('Selected template:', selectedTemplate);
-      console.log('Intro prompt:', selectedTemplate.introPrompt);
-      console.log('Product prompt:', selectedTemplate.productPrompt);
+      console.log('Template type:', selectedTemplate.type);
 
       // Call the generate-post edge function
       const { data, error } = await supabase.functions.invoke('generate-post', {
@@ -88,8 +87,10 @@ export function GenerateForm() {
           topic: topic.trim(),
           keywords: keywords.split(',').map(k => k.trim()).filter(Boolean),
           itemCount: Math.min(parseInt(itemCount) || 10, 10),
+          templateType: selectedTemplate.type,
           introPrompt: selectedTemplate.introPrompt || '',
           productPrompt: selectedTemplate.productPrompt || '',
+          contentPrompt: selectedTemplate.contentPrompt || '',
           tone: selectedTemplate.tone || 'friendly',
           includeImages: selectedTemplate.includeImages ?? true,
           includeAffiliateLinks: selectedTemplate.includeAffiliateLinks ?? true,

@@ -96,6 +96,16 @@ const defaultTemplates: ContentTemplate[] = [
     introPrompt: 'Write a professional 2-paragraph introduction for a comparison article about {{TOPIC}}. Explain why comparing options is important and what factors you will consider.',
     productPrompt: 'Write a balanced 2-3 sentence comparison description for {{PRODUCT_TITLE}} in the context of {{TOPIC}}. Highlight what makes this option stand out compared to alternatives.',
   },
+  {
+    id: 'default-article',
+    name: 'Simple Info Article',
+    type: 'article',
+    itemCount: 0,
+    includeImages: false,
+    includeAffiliateLinks: false,
+    tone: 'friendly',
+    contentPrompt: 'Write a comprehensive, informative blog article about {{TOPIC}}. Include an engaging introduction, well-organized body paragraphs with helpful information, and a thoughtful conclusion. Use clear headings to structure the content. Write in a friendly, conversational tone. Aim for 800-1200 words.',
+  },
 ];
 
 const defaultAISettings: AISettings = {

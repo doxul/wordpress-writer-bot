@@ -42,6 +42,20 @@ Requirements:
 - Focus on benefits, not just features
 - Natural transition to the affiliate link`;
 
+const defaultContentPrompt = `Write a comprehensive, informative blog article about {{TOPIC}}.
+
+Structure:
+- Engaging introduction that hooks the reader
+- Well-organized body paragraphs with helpful information
+- Use clear headings (H2, H3) to structure the content
+- Thoughtful conclusion with key takeaways
+
+Requirements:
+- 800-1200 words
+- Write in a friendly, conversational tone
+- Include practical tips and actionable advice
+- Use short paragraphs for easy reading`;
+
 export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorProps) {
   const { toast } = useToast();
   const [name, setName] = useState('');
@@ -53,6 +67,9 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
   const [tone, setTone] = useState<ContentTemplate['tone']>('friendly');
   const [introPrompt, setIntroPrompt] = useState(defaultIntroPrompt);
   const [productPrompt, setProductPrompt] = useState(defaultProductPrompt);
+  const [contentPrompt, setContentPrompt] = useState(defaultContentPrompt);
+
+  const isArticleType = type === 'article';
 
   useEffect(() => {
     if (template) {
@@ -65,8 +82,18 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
       setTone(template.tone);
       setIntroPrompt(template.introPrompt || defaultIntroPrompt);
       setProductPrompt(template.productPrompt || defaultProductPrompt);
+      setContentPrompt(template.contentPrompt || defaultContentPrompt);
     }
   }, [template]);
+
+  // Reset settings when switching to article type
+  useEffect(() => {
+    if (isArticleType) {
+      setItemCount(0);
+      setIncludeImages(false);
+      setIncludeAffiliateLinks(false);
+    }
+  }, [isArticleType]);
 
   const handleSave = () => {
     if (!name.trim()) {
@@ -78,12 +105,13 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
       name: name.trim(),
       type,
       description: description.trim(),
-      itemCount,
-      includeImages,
-      includeAffiliateLinks,
+      itemCount: isArticleType ? 0 : itemCount,
+      includeImages: isArticleType ? false : includeImages,
+      includeAffiliateLinks: isArticleType ? false : includeAffiliateLinks,
       tone,
-      introPrompt: introPrompt.trim(),
-      productPrompt: productPrompt.trim(),
+      introPrompt: isArticleType ? undefined : introPrompt.trim(),
+      productPrompt: isArticleType ? undefined : productPrompt.trim(),
+      contentPrompt: isArticleType ? contentPrompt.trim() : undefined,
     });
   };
 
@@ -120,6 +148,7 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
                     <SelectItem value="howto">How-To Guide</SelectItem>
                     <SelectItem value="review">Product Review</SelectItem>
                     <SelectItem value="comparison">Comparison</SelectItem>
+                    <SelectItem value="article">Simple Info Article</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
@@ -136,27 +165,29 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
             </div>
 
             <div className="grid gap-4 md:grid-cols-3">
-              <div className="space-y-2">
-                <div className="flex items-center gap-2">
-                  <Label htmlFor="itemCount">Number of Products</Label>
-                  <Tooltip>
-                    <TooltipTrigger>
-                      <Info className="w-4 h-4 text-muted-foreground" />
-                    </TooltipTrigger>
-                    <TooltipContent>
-                      <p>How many Amazon products to include (max 10)</p>
-                    </TooltipContent>
-                  </Tooltip>
+              {!isArticleType && (
+                <div className="space-y-2">
+                  <div className="flex items-center gap-2">
+                    <Label htmlFor="itemCount">Number of Products</Label>
+                    <Tooltip>
+                      <TooltipTrigger>
+                        <Info className="w-4 h-4 text-muted-foreground" />
+                      </TooltipTrigger>
+                      <TooltipContent>
+                        <p>How many Amazon products to include (max 10)</p>
+                      </TooltipContent>
+                    </Tooltip>
+                  </div>
+                  <Input
+                    id="itemCount"
+                    type="number"
+                    min={1}
+                    max={10}
+                    value={itemCount}
+                    onChange={(e) => setItemCount(Math.min(10, parseInt(e.target.value) || 10))}
+                  />
                 </div>
-                <Input
-                  id="itemCount"
-                  type="number"
-                  min={1}
-                  max={10}
-                  value={itemCount}
-                  onChange={(e) => setItemCount(Math.min(10, parseInt(e.target.value) || 10))}
-                />
-              </div>
+              )}
               <div className="space-y-2">
                 <Label htmlFor="tone">Tone</Label>
                 <Select value={tone} onValueChange={(v) => setTone(v as ContentTemplate['tone'])}>
@@ -173,24 +204,26 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
               </div>
             </div>
 
-            <div className="flex gap-6">
-              <div className="flex items-center gap-2">
-                <Switch
-                  id="includeImages"
-                  checked={includeImages}
-                  onCheckedChange={setIncludeImages}
-                />
-                <Label htmlFor="includeImages">Include Product Images</Label>
+            {!isArticleType && (
+              <div className="flex gap-6">
+                <div className="flex items-center gap-2">
+                  <Switch
+                    id="includeImages"
+                    checked={includeImages}
+                    onCheckedChange={setIncludeImages}
+                  />
+                  <Label htmlFor="includeImages">Include Product Images</Label>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Switch
+                    id="includeAffiliateLinks"
+                    checked={includeAffiliateLinks}
+                    onCheckedChange={setIncludeAffiliateLinks}
+                  />
+                  <Label htmlFor="includeAffiliateLinks">Include Affiliate Links</Label>
+                </div>
               </div>
-              <div className="flex items-center gap-2">
-                <Switch
-                  id="includeAffiliateLinks"
-                  checked={includeAffiliateLinks}
-                  onCheckedChange={setIncludeAffiliateLinks}
-                />
-                <Label htmlFor="includeAffiliateLinks">Include Affiliate Links</Label>
-              </div>
-            </div>
+            )}
           </CardContent>
         </Card>
 
@@ -203,84 +236,133 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
             </CardTitle>
           </CardHeader>
           <CardContent>
-            <ol className="text-sm text-muted-foreground space-y-2 list-decimal list-inside">
-              <li><strong>Title</strong> — Picked from your saved Topics</li>
-              <li><strong>Feature Image</strong> — Placeholder (upload your own)</li>
-              <li><strong>Intro Paragraphs</strong> — AI-generated using your intro prompt</li>
-              <li><strong>Product Blocks (×{itemCount})</strong> — Fetched from Amazon search:
-                <ul className="ml-6 mt-1 space-y-1 list-disc">
-                  <li>Product title (from Amazon)</li>
-                  <li>Product image (left) + Description (right)</li>
-                  <li>Affiliate link button</li>
-                </ul>
-              </li>
-            </ol>
-          </CardContent>
-        </Card>
-
-        {/* Intro Prompt */}
-        <Card className="animate-fade-in" style={{ animationDelay: '100ms' }}>
-          <CardHeader>
-            <div className="flex items-center justify-between">
-              <div>
-                <CardTitle>Intro Paragraphs Prompt</CardTitle>
-                <CardDescription>
-                  Instructions for generating the introduction (2 paragraphs)
-                </CardDescription>
-              </div>
-              <Tooltip>
-                <TooltipTrigger>
-                  <Info className="w-4 h-4 text-muted-foreground" />
-                </TooltipTrigger>
-                <TooltipContent className="max-w-xs">
-                  <p>Use <code className="bg-muted px-1 rounded">{'{{TOPIC}}'}</code> as a placeholder for the topic title</p>
-                </TooltipContent>
-              </Tooltip>
-            </div>
-          </CardHeader>
-          <CardContent>
-            <Textarea
-              value={introPrompt}
-              onChange={(e) => setIntroPrompt(e.target.value)}
-              placeholder="Enter the prompt for generating intro content..."
-              className="min-h-[180px] font-mono text-sm"
-            />
-          </CardContent>
-        </Card>
-
-        {/* Product Description Prompt */}
-        <Card className="animate-fade-in" style={{ animationDelay: '200ms' }}>
-          <CardHeader>
-            <div className="flex items-center justify-between">
-              <div>
-                <CardTitle>Product Description Prompt</CardTitle>
-                <CardDescription>
-                  Instructions for generating each product description
-                </CardDescription>
-              </div>
-              <Tooltip>
-                <TooltipTrigger>
-                  <Info className="w-4 h-4 text-muted-foreground" />
-                </TooltipTrigger>
-                <TooltipContent className="max-w-xs">
-                  <p>Available placeholders:</p>
-                  <ul className="mt-1 space-y-1">
-                    <li><code className="bg-muted px-1 rounded">{'{{TOPIC}}'}</code> — Topic title</li>
-                    <li><code className="bg-muted px-1 rounded">{'{{PRODUCT_TITLE}}'}</code> — Amazon product name</li>
+            {isArticleType ? (
+              <ol className="text-sm text-muted-foreground space-y-2 list-decimal list-inside">
+                <li><strong>Title</strong> — Picked from your saved Topics</li>
+                <li><strong>Content</strong> — AI-generated using your content prompt
+                  <ul className="ml-6 mt-1 space-y-1 list-disc">
+                    <li>Introduction</li>
+                    <li>Body paragraphs with headings</li>
+                    <li>Conclusion</li>
                   </ul>
-                </TooltipContent>
-              </Tooltip>
-            </div>
-          </CardHeader>
-          <CardContent>
-            <Textarea
-              value={productPrompt}
-              onChange={(e) => setProductPrompt(e.target.value)}
-              placeholder="Enter the prompt for generating product descriptions..."
-              className="min-h-[180px] font-mono text-sm"
-            />
+                </li>
+              </ol>
+            ) : (
+              <ol className="text-sm text-muted-foreground space-y-2 list-decimal list-inside">
+                <li><strong>Title</strong> — Picked from your saved Topics</li>
+                <li><strong>Feature Image</strong> — Placeholder (upload your own)</li>
+                <li><strong>Intro Paragraphs</strong> — AI-generated using your intro prompt</li>
+                <li><strong>Product Blocks (×{itemCount})</strong> — Fetched from Amazon search:
+                  <ul className="ml-6 mt-1 space-y-1 list-disc">
+                    <li>Product title (from Amazon)</li>
+                    <li>Product image (left) + Description (right)</li>
+                    <li>Affiliate link button</li>
+                  </ul>
+                </li>
+              </ol>
+            )}
           </CardContent>
         </Card>
+
+        {/* Article Content Prompt (for article type only) */}
+        {isArticleType && (
+          <Card className="animate-fade-in" style={{ animationDelay: '100ms' }}>
+            <CardHeader>
+              <div className="flex items-center justify-between">
+                <div>
+                  <CardTitle>Content Generation Prompt</CardTitle>
+                  <CardDescription>
+                    Instructions for generating the full article content
+                  </CardDescription>
+                </div>
+                <Tooltip>
+                  <TooltipTrigger>
+                    <Info className="w-4 h-4 text-muted-foreground" />
+                  </TooltipTrigger>
+                  <TooltipContent className="max-w-xs">
+                    <p>Use <code className="bg-muted px-1 rounded">{'{{TOPIC}}'}</code> as a placeholder for the topic title</p>
+                  </TooltipContent>
+                </Tooltip>
+              </div>
+            </CardHeader>
+            <CardContent>
+              <Textarea
+                value={contentPrompt}
+                onChange={(e) => setContentPrompt(e.target.value)}
+                placeholder="Enter the prompt for generating the full article..."
+                className="min-h-[250px] font-mono text-sm"
+              />
+            </CardContent>
+          </Card>
+        )}
+
+        {/* Intro Prompt (for non-article types) */}
+        {!isArticleType && (
+          <Card className="animate-fade-in" style={{ animationDelay: '100ms' }}>
+            <CardHeader>
+              <div className="flex items-center justify-between">
+                <div>
+                  <CardTitle>Intro Paragraphs Prompt</CardTitle>
+                  <CardDescription>
+                    Instructions for generating the introduction (2 paragraphs)
+                  </CardDescription>
+                </div>
+                <Tooltip>
+                  <TooltipTrigger>
+                    <Info className="w-4 h-4 text-muted-foreground" />
+                  </TooltipTrigger>
+                  <TooltipContent className="max-w-xs">
+                    <p>Use <code className="bg-muted px-1 rounded">{'{{TOPIC}}'}</code> as a placeholder for the topic title</p>
+                  </TooltipContent>
+                </Tooltip>
+              </div>
+            </CardHeader>
+            <CardContent>
+              <Textarea
+                value={introPrompt}
+                onChange={(e) => setIntroPrompt(e.target.value)}
+                placeholder="Enter the prompt for generating intro content..."
+                className="min-h-[180px] font-mono text-sm"
+              />
+            </CardContent>
+          </Card>
+        )}
+
+        {/* Product Description Prompt (for non-article types) */}
+        {!isArticleType && (
+          <Card className="animate-fade-in" style={{ animationDelay: '200ms' }}>
+            <CardHeader>
+              <div className="flex items-center justify-between">
+                <div>
+                  <CardTitle>Product Description Prompt</CardTitle>
+                  <CardDescription>
+                    Instructions for generating each product description
+                  </CardDescription>
+                </div>
+                <Tooltip>
+                  <TooltipTrigger>
+                    <Info className="w-4 h-4 text-muted-foreground" />
+                  </TooltipTrigger>
+                  <TooltipContent className="max-w-xs">
+                    <p>Available placeholders:</p>
+                    <ul className="mt-1 space-y-1">
+                      <li><code className="bg-muted px-1 rounded">{'{{TOPIC}}'}</code> — Topic title</li>
+                      <li><code className="bg-muted px-1 rounded">{'{{PRODUCT_TITLE}}'}</code> — Amazon product name</li>
+                    </ul>
+                  </TooltipContent>
+                </Tooltip>
+              </div>
+            </CardHeader>
+            <CardContent>
+              <Textarea
+                value={productPrompt}
+                onChange={(e) => setProductPrompt(e.target.value)}
+                placeholder="Enter the prompt for generating product descriptions..."
+                className="min-h-[180px] font-mono text-sm"
+              />
+            </CardContent>
+          </Card>
+        )}
 
         {/* Actions */}
         <div className="flex gap-3 justify-end">

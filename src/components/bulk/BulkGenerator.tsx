@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { FileStack, Play, Clock, Sparkles, Globe, LayoutTemplate, Check, X, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -38,7 +38,7 @@ export function BulkGenerator() {
   const { toast } = useToast();
   
   const [topicStatuses, setTopicStatuses] = useState<TopicStatus[]>([]);
-  const [selectedSiteId, setSelectedSiteId] = useState<string>(wordpressConfig?.defaultSiteId || '');
+  const [selectedSiteId, setSelectedSiteId] = useState<string>('');
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>(templates?.[0]?.id || '');
   const [provider, setProvider] = useState<AIProvider>(aiSettings.defaultProvider);
   const [model, setModel] = useState<string>(provider === 'mistral' ? aiSettings.defaultMistralModel : aiSettings.defaultGeminiModel);
@@ -46,18 +46,25 @@ export function BulkGenerator() {
   const [currentProgress, setCurrentProgress] = useState(0);
   const [processingTopic, setProcessingTopic] = useState<string | null>(null);
 
-  const selectedSite = wordpressConfig?.sites?.find(s => s.id === selectedSiteId);
+  const sites = wordpressConfig?.sites || [];
+  const selectedSite = sites.find(s => s.id === selectedSiteId);
   const selectedTemplate = templates?.find(t => t.id === selectedTemplateId);
 
-  // Auto-load topics when component mounts or topics change
+  // Get topics filtered by selected site
+  const filteredTopics = useMemo(() => {
+    if (!selectedSiteId) return [];
+    return topics.filter(t => t.siteId === selectedSiteId);
+  }, [topics, selectedSiteId]);
+
+  // Update topic statuses when site changes
   useEffect(() => {
-    setTopicStatuses(topics.map(t => ({
+    setTopicStatuses(filteredTopics.map(t => ({
       id: t.id,
       name: t.name,
       selected: true,
       status: 'pending',
     })));
-  }, [topics]);
+  }, [filteredTopics]);
 
   const toggleTopicSelection = (topicId: string) => {
     setTopicStatuses(prev => prev.map(t => 
@@ -249,7 +256,7 @@ export function BulkGenerator() {
   return (
     <div className="space-y-6">
       <div className="grid gap-6 lg:grid-cols-3">
-        {/* Topics List - Auto-loaded from saved topics */}
+        {/* Topics List - Filtered by selected site */}
         <Card variant="glow" className="lg:col-span-2 animate-fade-in">
           <CardHeader>
             <div className="flex items-center justify-between">
@@ -259,7 +266,9 @@ export function BulkGenerator() {
                   Topics to Generate
                 </CardTitle>
                 <CardDescription>
-                  Select topics from your saved topics list
+                  {selectedSiteId 
+                    ? `Topics assigned to ${selectedSite?.name || 'selected site'}` 
+                    : 'Select a website to see its topics'}
                 </CardDescription>
               </div>
               <div className="flex items-center gap-2">
@@ -270,11 +279,17 @@ export function BulkGenerator() {
             </div>
           </CardHeader>
           <CardContent className="space-y-4">
-            {topicStatuses.length === 0 ? (
+            {!selectedSiteId ? (
+              <div className="text-center py-12 text-muted-foreground">
+                <Globe className="w-12 h-12 mx-auto mb-3 opacity-50" />
+                <p>Select a website first</p>
+                <p className="text-sm mt-1">Topics are grouped by website</p>
+              </div>
+            ) : topicStatuses.length === 0 ? (
               <div className="text-center py-12 text-muted-foreground">
                 <FileStack className="w-12 h-12 mx-auto mb-3 opacity-50" />
-                <p>No topics available</p>
-                <p className="text-sm mt-1">Go to Topics to add some topics first</p>
+                <p>No topics for this website</p>
+                <p className="text-sm mt-1">Go to Topics to add topics for this site</p>
               </div>
             ) : (
               <>
@@ -341,21 +356,21 @@ export function BulkGenerator() {
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-6">
-            {/* Website Selection */}
+            {/* Website Selection - This now controls which topics are shown */}
             <div className="space-y-2">
               <Label className="flex items-center gap-2">
                 <Globe className="w-4 h-4" />
-                Publish to Website
+                Select Website (Topic List)
               </Label>
               <Select value={selectedSiteId} onValueChange={setSelectedSiteId}>
                 <SelectTrigger className="bg-input">
                   <SelectValue placeholder="Select a website..." />
                 </SelectTrigger>
                 <SelectContent>
-                  {!wordpressConfig?.sites?.length ? (
+                  {sites.length === 0 ? (
                     <SelectItem value="none" disabled>No sites added</SelectItem>
                   ) : (
-                    wordpressConfig.sites.map((site) => (
+                    sites.map((site) => (
                       <SelectItem key={site.id} value={site.id}>
                         {site.name}
                       </SelectItem>
@@ -363,6 +378,9 @@ export function BulkGenerator() {
                   )}
                 </SelectContent>
               </Select>
+              <p className="text-xs text-muted-foreground">
+                Topics assigned to this site will appear in the list
+              </p>
             </div>
 
             {/* Template Selection */}
@@ -434,7 +452,7 @@ export function BulkGenerator() {
               size="lg"
               className="w-full"
               onClick={handleBulkGenerate}
-              disabled={isGenerating || selectedCount === 0}
+              disabled={isGenerating || selectedCount === 0 || !selectedSiteId}
             >
               {isGenerating ? (
                 <>

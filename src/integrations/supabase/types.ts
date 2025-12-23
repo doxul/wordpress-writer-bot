@@ -183,6 +183,7 @@ export type Database = {
           keywords: string[] | null
           name: string
           posts_count: number | null
+          site_id: string | null
           updated_at: string
           user_id: string
         }
@@ -192,6 +193,7 @@ export type Database = {
           keywords?: string[] | null
           name: string
           posts_count?: number | null
+          site_id?: string | null
           updated_at?: string
           user_id: string
         }
@@ -201,10 +203,19 @@ export type Database = {
           keywords?: string[] | null
           name?: string
           posts_count?: number | null
+          site_id?: string | null
           updated_at?: string
           user_id?: string
         }
-        Relationships: []
+        Relationships: [
+          {
+            foreignKeyName: "topics_site_id_fkey"
+            columns: ["site_id"]
+            isOneToOne: false
+            referencedRelation: "wordpress_sites"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       wordpress_sites: {
         Row: {

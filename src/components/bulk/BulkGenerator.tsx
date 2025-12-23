@@ -1,15 +1,18 @@
-import { useState } from 'react';
-import { FileStack, Plus, Trash2, Play, Clock, Sparkles, Globe, LayoutTemplate } from 'lucide-react';
+import { useState, useEffect } from 'react';
+import { FileStack, Play, Clock, Sparkles, Globe, LayoutTemplate, Check, X, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { Badge } from '@/components/ui/badge';
+import { Checkbox } from '@/components/ui/checkbox';
+import { ScrollArea } from '@/components/ui/scroll-area';
+import { Progress } from '@/components/ui/progress';
 import { useAppStore } from '@/stores/appStore';
 import { useToast } from '@/hooks/use-toast';
-import type { AIProvider, MistralModel, GeminiModel } from '@/types';
+import { supabase } from '@/integrations/supabase/client';
+import type { AIProvider } from '@/types';
 
 const mistralModels = [
   { value: 'mistral-large-latest', label: 'Mistral Large' },
@@ -22,35 +25,52 @@ const geminiModels = [
   { value: 'gemini-1.5-pro', label: 'Gemini 1.5 Pro' },
 ];
 
+interface TopicStatus {
+  id: string;
+  name: string;
+  selected: boolean;
+  status: 'pending' | 'generating' | 'publishing' | 'done' | 'error';
+  error?: string;
+}
+
 export function BulkGenerator() {
-  const { aiSettings, wordpressConfig, templates, addPost, isGenerating, setIsGenerating } = useAppStore();
+  const { aiSettings, wordpressConfig, templates, topics, addPost, updatePost, isGenerating, setIsGenerating } = useAppStore();
   const { toast } = useToast();
   
-  const [topics, setTopics] = useState<string[]>(['']);
+  const [topicStatuses, setTopicStatuses] = useState<TopicStatus[]>([]);
   const [selectedSiteId, setSelectedSiteId] = useState<string>(wordpressConfig?.defaultSiteId || '');
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>(templates?.[0]?.id || '');
   const [provider, setProvider] = useState<AIProvider>(aiSettings.defaultProvider);
   const [model, setModel] = useState<string>(provider === 'mistral' ? aiSettings.defaultMistralModel : aiSettings.defaultGeminiModel);
-  const [scheduleInterval, setScheduleInterval] = useState('60');
-  const [useSchedule, setUseSchedule] = useState(false);
+  const [autoPublish, setAutoPublish] = useState(true);
+  const [currentProgress, setCurrentProgress] = useState(0);
+  const [processingTopic, setProcessingTopic] = useState<string | null>(null);
 
   const selectedSite = wordpressConfig?.sites?.find(s => s.id === selectedSiteId);
   const selectedTemplate = templates?.find(t => t.id === selectedTemplateId);
 
-  const addTopic = () => {
-    if (topics.length < 20) {
-      setTopics([...topics, '']);
-    }
+  // Auto-load topics when component mounts or topics change
+  useEffect(() => {
+    setTopicStatuses(topics.map(t => ({
+      id: t.id,
+      name: t.name,
+      selected: true,
+      status: 'pending',
+    })));
+  }, [topics]);
+
+  const toggleTopicSelection = (topicId: string) => {
+    setTopicStatuses(prev => prev.map(t => 
+      t.id === topicId ? { ...t, selected: !t.selected } : t
+    ));
   };
 
-  const removeTopic = (index: number) => {
-    setTopics(topics.filter((_, i) => i !== index));
+  const selectAllTopics = () => {
+    setTopicStatuses(prev => prev.map(t => ({ ...t, selected: true })));
   };
 
-  const updateTopic = (index: number, value: string) => {
-    const newTopics = [...topics];
-    newTopics[index] = value;
-    setTopics(newTopics);
+  const deselectAllTopics = () => {
+    setTopicStatuses(prev => prev.map(t => ({ ...t, selected: false })));
   };
 
   const handleProviderChange = (newProvider: AIProvider) => {
@@ -58,19 +78,25 @@ export function BulkGenerator() {
     setModel(newProvider === 'mistral' ? 'mistral-large-latest' : 'gemini-1.5-flash');
   };
 
+  const updateTopicStatus = (topicId: string, status: TopicStatus['status'], error?: string) => {
+    setTopicStatuses(prev => prev.map(t => 
+      t.id === topicId ? { ...t, status, error } : t
+    ));
+  };
+
   const handleBulkGenerate = async () => {
-    const validTopics = topics.filter(t => t.trim());
+    const selectedTopics = topicStatuses.filter(t => t.selected);
     
-    if (validTopics.length === 0) {
+    if (selectedTopics.length === 0) {
       toast({
-        title: 'No topics',
-        description: 'Please add at least one topic.',
+        title: 'No topics selected',
+        description: 'Please select at least one topic.',
         variant: 'destructive',
       });
       return;
     }
 
-    if (!selectedSiteId) {
+    if (!selectedSiteId || !selectedSite) {
       toast({
         title: 'Website required',
         description: 'Please select a WordPress site.',
@@ -79,7 +105,7 @@ export function BulkGenerator() {
       return;
     }
 
-    if (!selectedTemplateId) {
+    if (!selectedTemplateId || !selectedTemplate) {
       toast({
         title: 'Template required',
         description: 'Please select a content template.',
@@ -88,112 +114,220 @@ export function BulkGenerator() {
       return;
     }
 
-    const apiKey = provider === 'mistral' ? aiSettings.mistralApiKey : aiSettings.geminiApiKey;
-    if (!apiKey) {
-      toast({
-        title: 'API Key required',
-        description: `Please add your ${provider === 'mistral' ? 'Mistral' : 'Google Gemini'} API key in Settings.`,
-        variant: 'destructive',
-      });
-      return;
-    }
-
     setIsGenerating(true);
+    setCurrentProgress(0);
+    
+    // Reset statuses
+    setTopicStatuses(prev => prev.map(t => ({ ...t, status: 'pending', error: undefined })));
+
     toast({
       title: 'Bulk generation started',
-      description: `Generating ${validTopics.length} posts for ${selectedSite?.name}...`,
+      description: `Processing ${selectedTopics.length} topics for ${selectedSite.name}...`,
     });
 
-    // Create placeholder posts
-    const interval = parseInt(scheduleInterval);
-    validTopics.forEach((topic, index) => {
-      const scheduledTime = useSchedule
-        ? new Date(Date.now() + (index * interval * 60 * 1000))
-        : undefined;
+    let successCount = 0;
+    let errorCount = 0;
 
-      setTimeout(() => {
-        const post = {
-          id: crypto.randomUUID(),
-          title: `Best ${topic} in ${new Date().getFullYear()}`,
-          content: generateBulkContent(topic),
-          excerpt: `A comprehensive guide to ${topic.toLowerCase()}...`,
-          keywords: topic.split(' ').filter(Boolean),
-          status: useSchedule ? 'scheduled' as const : 'ready' as const,
-          scheduledTime,
+    for (let i = 0; i < selectedTopics.length; i++) {
+      const topic = selectedTopics[i];
+      setProcessingTopic(topic.name);
+      
+      try {
+        // Update status to generating
+        updateTopicStatus(topic.id, 'generating');
+        
+        // Call the generate-post edge function
+        const { data: generateData, error: generateError } = await supabase.functions.invoke('generate-post', {
+          body: {
+            topic: topic.name,
+            keywords: [],
+            itemCount: selectedTemplate.itemCount || 10,
+            introPrompt: selectedTemplate.introPrompt || '',
+            productPrompt: selectedTemplate.productPrompt || '',
+            tone: selectedTemplate.tone || 'friendly',
+            includeImages: selectedTemplate.includeImages ?? true,
+            includeAffiliateLinks: selectedTemplate.includeAffiliateLinks ?? true,
+          },
+        });
+
+        if (generateError) throw new Error(generateError.message);
+        if (!generateData.success) throw new Error(generateData.error || 'Generation failed');
+
+        // Save the post
+        await addPost({
+          title: generateData.title,
+          content: generateData.content,
+          excerpt: generateData.excerpt,
+          keywords: [],
+          status: autoPublish ? 'generating' : 'ready',
           aiProvider: provider,
           aiModel: model,
-          createdAt: new Date(),
-        };
+        });
 
-        addPost(post);
+        // Get the newly added post
+        const posts = useAppStore.getState().posts;
+        const newPost = posts.find(p => p.title === generateData.title);
 
-        if (index === validTopics.length - 1) {
-          setIsGenerating(false);
-          toast({
-            title: 'Bulk generation complete!',
-            description: `${validTopics.length} posts have been created.`,
+        if (autoPublish && newPost) {
+          // Update status to publishing
+          updateTopicStatus(topic.id, 'publishing');
+
+          // Call the publish-post edge function
+          const { data: publishData, error: publishError } = await supabase.functions.invoke('publish-post', {
+            body: {
+              postId: newPost.id,
+              siteId: selectedSiteId,
+              title: generateData.title,
+              content: generateData.content,
+              status: 'publish',
+            },
+          });
+
+          if (publishError) throw new Error(publishError.message);
+          if (!publishData.success) throw new Error(publishData.error || 'Publishing failed');
+
+          // Update post status
+          await updatePost(newPost.id, {
+            status: 'published',
+            publishedAt: new Date(),
+            wordpressPostId: publishData.postId,
           });
         }
-      }, (index + 1) * 1000);
+
+        updateTopicStatus(topic.id, 'done');
+        successCount++;
+      } catch (error) {
+        console.error(`Error processing topic "${topic.name}":`, error);
+        updateTopicStatus(topic.id, 'error', error instanceof Error ? error.message : 'Unknown error');
+        errorCount++;
+      }
+
+      setCurrentProgress(((i + 1) / selectedTopics.length) * 100);
+    }
+
+    setIsGenerating(false);
+    setProcessingTopic(null);
+
+    toast({
+      title: 'Bulk generation complete!',
+      description: `${successCount} successful, ${errorCount} failed out of ${selectedTopics.length} topics.`,
     });
   };
 
   const models = provider === 'mistral' ? mistralModels : geminiModels;
+  const selectedCount = topicStatuses.filter(t => t.selected).length;
+
+  const getStatusIcon = (status: TopicStatus['status']) => {
+    switch (status) {
+      case 'generating':
+      case 'publishing':
+        return <Loader2 className="w-4 h-4 animate-spin text-primary" />;
+      case 'done':
+        return <Check className="w-4 h-4 text-green-500" />;
+      case 'error':
+        return <X className="w-4 h-4 text-destructive" />;
+      default:
+        return null;
+    }
+  };
+
+  const getStatusBadge = (status: TopicStatus['status']) => {
+    switch (status) {
+      case 'generating':
+        return <Badge variant="secondary" className="text-xs">Generating...</Badge>;
+      case 'publishing':
+        return <Badge variant="secondary" className="text-xs">Publishing...</Badge>;
+      case 'done':
+        return <Badge className="text-xs bg-green-500/20 text-green-500 border-green-500/30">Done</Badge>;
+      case 'error':
+        return <Badge variant="destructive" className="text-xs">Error</Badge>;
+      default:
+        return <Badge variant="outline" className="text-xs">Pending</Badge>;
+    }
+  };
 
   return (
     <div className="space-y-6">
       <div className="grid gap-6 lg:grid-cols-3">
-        {/* Topics List */}
+        {/* Topics List - Auto-loaded from saved topics */}
         <Card variant="glow" className="lg:col-span-2 animate-fade-in">
           <CardHeader>
             <div className="flex items-center justify-between">
               <div>
                 <CardTitle className="flex items-center gap-2">
                   <FileStack className="w-5 h-5 text-primary" />
-                  Bulk Topics
+                  Topics to Generate
                 </CardTitle>
                 <CardDescription>
-                  Add up to 20 topics for bulk generation
+                  Select topics from your saved topics list
                 </CardDescription>
               </div>
-              <Badge variant="secondary">
-                {topics.filter(t => t.trim()).length} / 20
-              </Badge>
+              <div className="flex items-center gap-2">
+                <Badge variant="secondary">
+                  {selectedCount} / {topicStatuses.length} selected
+                </Badge>
+              </div>
             </div>
           </CardHeader>
-          <CardContent className="space-y-3">
-            {topics.map((topic, index) => (
-              <div key={index} className="flex gap-2 animate-fade-in" style={{ animationDelay: `${index * 50}ms` }}>
-                <div className="flex items-center justify-center w-8 h-10 rounded-lg bg-secondary text-sm font-medium">
-                  {index + 1}
-                </div>
-                <Input
-                  placeholder={`Topic ${index + 1} (e.g., Gift Ideas for Mom)`}
-                  value={topic}
-                  onChange={(e) => updateTopic(index, e.target.value)}
-                  className="bg-input flex-1"
-                />
-                {topics.length > 1 && (
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    onClick={() => removeTopic(index)}
-                  >
-                    <Trash2 className="w-4 h-4 text-destructive" />
-                  </Button>
-                )}
+          <CardContent className="space-y-4">
+            {topicStatuses.length === 0 ? (
+              <div className="text-center py-12 text-muted-foreground">
+                <FileStack className="w-12 h-12 mx-auto mb-3 opacity-50" />
+                <p>No topics available</p>
+                <p className="text-sm mt-1">Go to Topics to add some topics first</p>
               </div>
-            ))}
+            ) : (
+              <>
+                <div className="flex gap-2">
+                  <Button variant="outline" size="sm" onClick={selectAllTopics}>
+                    Select All
+                  </Button>
+                  <Button variant="outline" size="sm" onClick={deselectAllTopics}>
+                    Deselect All
+                  </Button>
+                </div>
+                
+                <ScrollArea className="h-[350px] pr-4">
+                  <div className="space-y-2">
+                    {topicStatuses.map((topic, index) => (
+                      <div 
+                        key={topic.id} 
+                        className="flex items-center gap-3 p-3 rounded-lg border border-border bg-secondary/30 hover:bg-secondary/50 transition-colors animate-fade-in"
+                        style={{ animationDelay: `${index * 30}ms` }}
+                      >
+                        <Checkbox
+                          checked={topic.selected}
+                          onCheckedChange={() => toggleTopicSelection(topic.id)}
+                          disabled={isGenerating}
+                        />
+                        <div className="flex items-center justify-center w-8 h-8 rounded-lg bg-secondary text-sm font-medium">
+                          {index + 1}
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <p className="font-medium truncate">{topic.name}</p>
+                          {topic.error && (
+                            <p className="text-xs text-destructive truncate">{topic.error}</p>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-2">
+                          {getStatusIcon(topic.status)}
+                          {getStatusBadge(topic.status)}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </ScrollArea>
+              </>
+            )}
             
-            {topics.length < 20 && (
-              <Button
-                variant="outline"
-                onClick={addTopic}
-                className="w-full mt-4"
-              >
-                <Plus className="w-4 h-4 mr-2" />
-                Add Topic
-              </Button>
+            {isGenerating && (
+              <div className="space-y-2 pt-4 border-t border-border">
+                <div className="flex items-center justify-between text-sm">
+                  <span className="text-muted-foreground">Processing: {processingTopic}</span>
+                  <span className="font-medium">{Math.round(currentProgress)}%</span>
+                </div>
+                <Progress value={currentProgress} className="h-2" />
+              </div>
             )}
           </CardContent>
         </Card>
@@ -211,7 +345,7 @@ export function BulkGenerator() {
             <div className="space-y-2">
               <Label className="flex items-center gap-2">
                 <Globe className="w-4 h-4" />
-                Target Website
+                Publish to Website
               </Label>
               <Select value={selectedSiteId} onValueChange={setSelectedSiteId}>
                 <SelectTrigger className="bg-input">
@@ -283,36 +417,16 @@ export function BulkGenerator() {
             <div className="space-y-4 pt-4 border-t border-border">
               <div className="flex items-center justify-between">
                 <div>
-                  <Label>Schedule Posts</Label>
+                  <Label>Auto-Publish</Label>
                   <p className="text-xs text-muted-foreground mt-1">
-                    Publish at intervals
+                    Publish immediately after generation
                   </p>
                 </div>
                 <Switch
-                  checked={useSchedule}
-                  onCheckedChange={setUseSchedule}
+                  checked={autoPublish}
+                  onCheckedChange={setAutoPublish}
                 />
               </div>
-
-              {useSchedule && (
-                <div className="space-y-2 animate-fade-in">
-                  <Label>Interval (minutes)</Label>
-                  <Select value={scheduleInterval} onValueChange={setScheduleInterval}>
-                    <SelectTrigger className="bg-input">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="30">30 minutes</SelectItem>
-                      <SelectItem value="60">1 hour</SelectItem>
-                      <SelectItem value="120">2 hours</SelectItem>
-                      <SelectItem value="180">3 hours</SelectItem>
-                      <SelectItem value="360">6 hours</SelectItem>
-                      <SelectItem value="720">12 hours</SelectItem>
-                      <SelectItem value="1440">24 hours</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-              )}
             </div>
 
             <Button
@@ -320,48 +434,29 @@ export function BulkGenerator() {
               size="lg"
               className="w-full"
               onClick={handleBulkGenerate}
-              disabled={isGenerating}
+              disabled={isGenerating || selectedCount === 0}
             >
               {isGenerating ? (
                 <>
                   <Clock className="w-5 h-5 animate-spin" />
-                  Generating...
+                  Processing...
                 </>
               ) : (
                 <>
                   <Play className="w-5 h-5" />
-                  Generate All
+                  Generate & Publish ({selectedCount})
                 </>
               )}
             </Button>
+
+            {selectedSite && (
+              <p className="text-xs text-muted-foreground text-center">
+                Posts will be published to <strong>{selectedSite.name}</strong>
+              </p>
+            )}
           </CardContent>
         </Card>
       </div>
     </div>
   );
-}
-
-function generateBulkContent(topic: string) {
-  return `# Best ${topic} in ${new Date().getFullYear()}
-
-Finding the perfect ${topic.toLowerCase()} can be challenging. This comprehensive guide will help you discover the best options available.
-
-## Introduction
-
-When it comes to ${topic.toLowerCase()}, quality matters. We've researched and compiled the top recommendations to save you time and effort.
-
-## Our Top Picks
-
-### 1. Premium Option
-An excellent choice for those who want the best quality...
-
-### 2. Budget-Friendly Pick
-Great value without compromising on essential features...
-
-### 3. Most Popular
-The crowd favorite that consistently delivers...
-
-## Conclusion
-
-Choosing the right ${topic.toLowerCase()} depends on your specific needs and budget. We hope this guide helps you make an informed decision.`;
 }

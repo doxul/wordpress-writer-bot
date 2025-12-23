@@ -265,13 +265,10 @@ serve(async (req) => {
     const title = topic;
     console.log('Using topic as title:', title);
 
-    // Step 1: Start multiple operations in parallel
-    console.log('Step 1: Starting parallel operations (Amazon search + Feature image)...');
+    // Step 1: Search Amazon for products
+    console.log('Step 1: Searching Amazon for products...');
     
-    const [products, featureImageUrl] = await Promise.all([
-      searchAmazon(topic, itemCount),
-      generateFeatureImage(topic)
-    ]);
+    const products = await searchAmazon(topic, itemCount);
     
     // If no products found, create placeholder products
     let finalProducts = products;
@@ -289,7 +286,6 @@ serve(async (req) => {
     }
 
     console.log(`Found ${finalProducts.length} products`);
-    console.log(`Feature image: ${featureImageUrl ? 'Generated' : 'Not available'}`);
 
     // Step 2: Generate intro using the template prompt
     console.log('Step 2: Generating intro paragraphs...');
@@ -323,65 +319,36 @@ serve(async (req) => {
       
       const productDescription = await generateWithAI(filledProductPrompt);
       
-      // Build the product block HTML matching browensgifts.com design
+      // Build the simplified product block HTML
       const productBlock = `
-<div id="product-${i + 1}" style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 25px; margin: 30px 0; box-shadow: 0 1px 3px rgba(0,0,0,0.08);">
+<div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 25px; margin: 30px 0; box-shadow: 0 1px 3px rgba(0,0,0,0.08);">
   
-  <h3 style="font-size: 1.4rem; font-weight: 700; color: #1a202c; margin: 0 0 20px 0; padding-bottom: 12px; border-bottom: 2px solid #e2e8f0;">
-    <span style="color: #3182ce;">${i + 1}.</span> ${product.title}
+  <h3 style="font-size: 1.3rem; font-weight: 700; color: #1a202c; margin: 0 0 20px 0;">
+    ${i + 1}. ${product.title}
   </h3>
   
-  <div style="display: flex; gap: 25px; align-items: flex-start; flex-wrap: wrap;">
+  <div style="display: flex; gap: 25px; align-items: flex-start;">
     
-    <!-- Left: Product Image -->
-    <div style="flex: 0 0 200px; text-align: center;">
-      ${includeImages && product.imageUrl ? `
-      <a href="${product.detailPageUrl}" target="_blank" rel="noopener noreferrer nofollow" style="display: block;">
-        <img src="${product.imageUrl}" alt="${product.title}" style="max-width: 100%; height: auto; border-radius: 6px; border: 1px solid #e2e8f0;" />
-      </a>
-      ` : ''}
-      
-      <!-- Price Badge -->
-      <div style="margin-top: 12px;">
-        <span style="display: inline-block; background: #48bb78; color: white; font-size: 1.1rem; font-weight: 700; padding: 6px 14px; border-radius: 20px;">
-          ${product.price}
-        </span>
-      </div>
-      
-      ${product.isPrime ? `
-      <div style="margin-top: 8px;">
-        <span style="display: inline-flex; align-items: center; gap: 4px; background: #0066c0; color: white; padding: 4px 10px; border-radius: 4px; font-size: 0.8rem; font-weight: 600;">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M20 6L9 17l-5-5"/></svg>
-          Prime
-        </span>
-      </div>
+    <!-- Left: Product Image (33%) -->
+    <div style="flex: 0 0 33%; text-align: center;">
+      ${product.imageUrl ? `
+      <img src="${product.imageUrl}" alt="${product.title}" style="max-width: 100%; height: auto; border-radius: 6px;" />
       ` : ''}
     </div>
     
-    <!-- Right: Description -->
-    <div style="flex: 1; min-width: 250px;">
-      <div style="color: #4a5568; line-height: 1.8; font-size: 1rem;">
+    <!-- Right: Description (67%) -->
+    <div style="flex: 0 0 67%;">
+      <div style="color: #4a5568; line-height: 1.8; font-size: 1rem; margin-bottom: 20px;">
         ${productDescription}
       </div>
       
-      <!-- Buy Button -->
-      ${includeAffiliateLinks ? `
-      <div style="margin-top: 20px;">
-        <a href="${product.detailPageUrl}" target="_blank" rel="noopener noreferrer nofollow" 
-           style="display: inline-flex; align-items: center; justify-content: center; gap: 10px; 
-                  background: linear-gradient(to bottom, #f7dfa5, #f0c14b); 
-                  border: 1px solid #a88734; border-radius: 20px; 
-                  padding: 12px 28px; color: #111; font-weight: 700; font-size: 1rem;
-                  text-decoration: none; cursor: pointer; transition: all 0.2s;
-                  box-shadow: 0 2px 5px rgba(0,0,0,0.1);">
-          <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-            <circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/>
-            <path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"/>
-          </svg>
-          Buy on Amazon
-        </a>
-      </div>
-      ` : ''}
+      <!-- Simple Buy Button -->
+      <a href="${product.detailPageUrl}" target="_blank" rel="noopener noreferrer nofollow" 
+         style="display: inline-block; background: #f0c14b; border: 1px solid #a88734; border-radius: 4px; 
+                padding: 10px 24px; color: #111; font-weight: 600; font-size: 1rem;
+                text-decoration: none;">
+        Buy on Amazon
+      </a>
     </div>
     
   </div>
@@ -396,67 +363,15 @@ serve(async (req) => {
     const sortedResults = productResults.sort((a, b) => a.index - b.index);
     const productBlocks = sortedResults.map(r => r.block);
 
-    // Build Table of Contents
-    const tocItems = sortedResults.map((r, i) => 
-      `<li style="margin: 8px 0;"><a href="#product-${i + 1}" style="color: #3182ce; text-decoration: none; font-size: 1rem;">${i + 1}. ${r.title}</a></li>`
-    ).join('\n');
+    console.log('Step 4: Assembling final content...');
 
-    const tableOfContents = `
-<div style="background: #f7fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 20px 25px; margin: 25px 0;">
-  <p style="margin: 0 0 12px 0; font-weight: 700; font-size: 1.1rem; color: #2d3748;">
-    📋 Quick Navigation
-  </p>
-  <ol style="margin: 0; padding-left: 20px; color: #4a5568;">
-    ${tocItems}
-  </ol>
-</div>
-`;
-
-    // Step 4: Generate conclusion
-    console.log('Step 4: Generating conclusion...');
-    const conclusionPrompt = `Write a brief conclusion (2-3 sentences) for a listicle article about "${topic}". Summarize the value of the products mentioned and encourage the reader to make a choice. Tone: ${tone}.`;
-    const conclusion = await generateWithAI(conclusionPrompt);
-
-    // Build feature image HTML if available
-    const featureImageHtml = featureImageUrl ? `
-<div style="margin: 0 0 30px 0;">
-  <img src="${featureImageUrl}" alt="${topic}" style="width: 100%; height: auto; border-radius: 10px; box-shadow: 0 4px 15px rgba(0,0,0,0.1);" />
-</div>
-` : '';
-
-    // Amazon Affiliate Disclosure
-    const amazonDisclosure = `
-<div style="background: #ebf4ff; border-left: 4px solid #3182ce; border-radius: 4px; padding: 15px 20px; margin: 25px 0;">
-  <p style="margin: 0; color: #2c5282; font-size: 0.9rem; line-height: 1.6;">
-    <strong>📢 Disclosure:</strong> As an Amazon Associate, we earn from qualifying purchases. This means we may receive a small commission at no extra cost to you when you buy through our links.
-  </p>
-</div>
-`;
-
-    // Assemble final content
-    const content = `${featureImageHtml}
-
-<div style="font-size: 1.05rem; line-height: 1.8; color: #2d3748;">
+    // Assemble final content - simple intro + product blocks only
+    const content = `
+<div style="font-size: 1.05rem; line-height: 1.8; color: #2d3748; margin-bottom: 30px;">
 ${introContent}
 </div>
 
-${amazonDisclosure}
-
-${tableOfContents}
-
-<h2 style="font-size: 1.6rem; font-weight: 700; color: #1a202c; margin: 35px 0 25px 0; padding-bottom: 10px; border-bottom: 3px solid #3182ce;">
-  🏆 Top ${finalProducts.length} ${topic}
-</h2>
-
-${productBlocks.join('\n')}
-
-<h2 style="font-size: 1.4rem; font-weight: 700; color: #1a202c; margin: 40px 0 20px 0;">
-  💭 Final Thoughts
-</h2>
-
-<div style="background: linear-gradient(135deg, #f7fafc 0%, #edf2f7 100%); border-radius: 10px; padding: 25px; line-height: 1.8; color: #4a5568; font-size: 1.05rem; border-left: 4px solid #48bb78;">
-${conclusion}
-</div>`;
+${productBlocks.join('\n')}`;
 
     const excerpt = introContent.substring(0, 160).replace(/\n/g, ' ').trim() + '...';
 
@@ -469,7 +384,6 @@ ${conclusion}
         content,
         excerpt,
         products: finalProducts.map(p => ({ title: p.title, asin: p.asin })),
-        featureImage: featureImageUrl,
       }),
       { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );

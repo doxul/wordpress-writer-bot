@@ -175,29 +175,54 @@ async function processJob(jobId: string, supabaseUrl: string, serviceRoleKey: st
         throw new Error(`Failed to save post: ${saveError.message}`);
       }
       
-      // If auto-publish is enabled, publish to WordPress
+      // If auto-publish is enabled, publish to WordPress directly
       if (job.auto_publish && siteInfo && savedPost) {
         try {
-          const publishResponse = await fetch(`${supabaseUrl}/functions/v1/publish-post`, {
+          console.log(`Publishing to WordPress: ${siteInfo.site_url}`);
+          
+          // Build WordPress API URL
+          let wpUrl = siteInfo.site_url.trim();
+          if (!wpUrl.startsWith('http://') && !wpUrl.startsWith('https://')) {
+            wpUrl = 'https://' + wpUrl;
+          }
+          if (!wpUrl.endsWith('/')) wpUrl += '/';
+          const wpApiUrl = `${wpUrl}wp-json/wp/v2/posts`;
+          
+          // Create Basic Auth header
+          const credentials = btoa(`${siteInfo.username}:${siteInfo.application_password}`);
+          
+          // Prepare the post data for WordPress
+          const wpPostData = {
+            title: savedPost.title,
+            content: savedPost.content,
+            excerpt: savedPost.excerpt || '',
+            status: 'publish',
+          };
+          
+          console.log(`Sending to WordPress API: ${wpApiUrl}`);
+          
+          // Send to WordPress
+          const wpResponse = await fetch(wpApiUrl, {
             method: 'POST',
             headers: {
+              'Authorization': `Basic ${credentials}`,
               'Content-Type': 'application/json',
-              'Authorization': `Bearer ${serviceRoleKey}`,
             },
-            body: JSON.stringify({
-              postId: savedPost.id,
-              siteId: job.site_id,
-            }),
+            body: JSON.stringify(wpPostData),
           });
           
-          const publishResult = await publishResponse.json();
+          const wpResponseText = await wpResponse.text();
+          console.log(`WordPress response status: ${wpResponse.status}`);
           
-          if (publishResult.success) {
+          if (wpResponse.ok) {
+            const wpResult = JSON.parse(wpResponseText);
+            console.log(`WordPress post created with ID: ${wpResult.id}`);
+            
             await supabase
               .from('posts')
               .update({ 
                 status: 'published',
-                wordpress_post_id: publishResult.wordpressPostId,
+                wordpress_post_id: wpResult.id,
                 published_at: new Date().toISOString(),
               })
               .eq('id', savedPost.id);
@@ -205,24 +230,30 @@ async function processJob(jobId: string, supabaseUrl: string, serviceRoleKey: st
             completedPosts.push({
               topic: topic.name,
               postId: savedPost.id,
-              wordpressPostId: publishResult.wordpressPostId,
+              wordpressPostId: wpResult.id,
               published: true,
             });
           } else {
-              await supabase
-                .from('posts')
-                .update({ status: 'error', error: publishResult.error })
-                .eq('id', savedPost.id);
+            console.error(`WordPress API error: ${wpResponseText}`);
+            await supabase
+              .from('posts')
+              .update({ status: 'error', error: `WordPress error: ${wpResponse.status}` })
+              .eq('id', savedPost.id);
             
             completedPosts.push({
               topic: topic.name,
               postId: savedPost.id,
               published: false,
-              error: publishResult.error,
+              error: `WordPress error: ${wpResponse.status}`,
             });
           }
         } catch (publishError) {
           console.error('Publish error:', publishError);
+          await supabase
+            .from('posts')
+            .update({ status: 'error', error: publishError instanceof Error ? publishError.message : 'Publish failed' })
+            .eq('id', savedPost.id);
+          
           completedPosts.push({
             topic: topic.name,
             postId: savedPost.id,

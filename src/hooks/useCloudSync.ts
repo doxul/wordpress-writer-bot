@@ -77,6 +77,7 @@ export function useCloudSync(user: User | null) {
             name: t.name,
             keywords: t.keywords ?? [],
             postsCount: t.posts_count ?? 0,
+            siteId: t.site_id ?? undefined,
           }));
           setTopics(mappedTopics);
         }

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Tags, Plus, Trash2, Sparkles, FileText } from 'lucide-react';
+import { Tags, Plus, Trash2, Sparkles, FileText, Globe } from 'lucide-react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -7,16 +7,21 @@ import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Textarea } from '@/components/ui/textarea';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useToast } from '@/hooks/use-toast';
 import { useAppStore } from '@/stores/appStore';
 
 export function Topics() {
   const { toast } = useToast();
-  const { topics, addTopic, removeTopic } = useAppStore();
+  const { topics, addTopic, removeTopic, wordpressConfig } = useAppStore();
   const [newTopicName, setNewTopicName] = useState('');
   const [newKeywords, setNewKeywords] = useState('');
+  const [selectedSiteId, setSelectedSiteId] = useState<string>('');
   const [bulkTopics, setBulkTopics] = useState('');
+  const [bulkSiteId, setBulkSiteId] = useState<string>('');
   const [isBulkAdding, setIsBulkAdding] = useState(false);
+
+  const sites = wordpressConfig?.sites || [];
 
   const handleAddTopic = async () => {
     if (!newTopicName.trim()) {
@@ -24,10 +29,16 @@ export function Topics() {
       return;
     }
 
+    if (!selectedSiteId) {
+      toast({ title: 'Please select a website', variant: 'destructive' });
+      return;
+    }
+
     await addTopic({
       name: newTopicName,
       keywords: newKeywords.split(',').map(k => k.trim()).filter(Boolean),
       postsCount: 0,
+      siteId: selectedSiteId,
     });
 
     setNewTopicName('');
@@ -43,6 +54,11 @@ export function Topics() {
       return;
     }
 
+    if (!bulkSiteId) {
+      toast({ title: 'Please select a website', variant: 'destructive' });
+      return;
+    }
+
     setIsBulkAdding(true);
     
     let addedCount = 0;
@@ -51,6 +67,7 @@ export function Topics() {
         name: topicName,
         keywords: [],
         postsCount: 0,
+        siteId: bulkSiteId,
       });
       addedCount++;
     }
@@ -68,6 +85,22 @@ export function Topics() {
     toast({ title: 'Topic deleted' });
   };
 
+  const getSiteName = (siteId?: string) => {
+    if (!siteId) return 'No site';
+    const site = sites.find(s => s.id === siteId);
+    return site?.name || 'Unknown site';
+  };
+
+  // Group topics by site
+  const topicsBySite = topics.reduce((acc, topic) => {
+    const siteId = topic.siteId || 'unassigned';
+    if (!acc[siteId]) {
+      acc[siteId] = [];
+    }
+    acc[siteId].push(topic);
+    return acc;
+  }, {} as Record<string, typeof topics>);
+
   return (
     <div className="space-y-6">
       <div className="grid gap-6 lg:grid-cols-3">
@@ -78,9 +111,31 @@ export function Topics() {
               <Plus className="w-5 h-5 text-primary" />
               Add Single Topic
             </CardTitle>
-            <CardDescription>Create a topic with keywords</CardDescription>
+            <CardDescription>Create a topic with keywords for a specific site</CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
+            <div className="space-y-2">
+              <Label className="flex items-center gap-2">
+                <Globe className="w-4 h-4" />
+                Website
+              </Label>
+              <Select value={selectedSiteId} onValueChange={setSelectedSiteId}>
+                <SelectTrigger className="bg-input">
+                  <SelectValue placeholder="Select a website..." />
+                </SelectTrigger>
+                <SelectContent>
+                  {sites.length === 0 ? (
+                    <SelectItem value="none" disabled>No sites added</SelectItem>
+                  ) : (
+                    sites.map((site) => (
+                      <SelectItem key={site.id} value={site.id}>
+                        {site.name}
+                      </SelectItem>
+                    ))
+                  )}
+                </SelectContent>
+              </Select>
+            </div>
             <div className="space-y-2">
               <Label>Topic Name</Label>
               <Input
@@ -113,16 +168,38 @@ export function Topics() {
               <FileText className="w-5 h-5 text-primary" />
               Bulk Add Topics
             </CardTitle>
-            <CardDescription>Add multiple topics at once (one per line)</CardDescription>
+            <CardDescription>Add multiple topics at once for a specific site</CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
+            <div className="space-y-2">
+              <Label className="flex items-center gap-2">
+                <Globe className="w-4 h-4" />
+                Website
+              </Label>
+              <Select value={bulkSiteId} onValueChange={setBulkSiteId}>
+                <SelectTrigger className="bg-input">
+                  <SelectValue placeholder="Select a website..." />
+                </SelectTrigger>
+                <SelectContent>
+                  {sites.length === 0 ? (
+                    <SelectItem value="none" disabled>No sites added</SelectItem>
+                  ) : (
+                    sites.map((site) => (
+                      <SelectItem key={site.id} value={site.id}>
+                        {site.name}
+                      </SelectItem>
+                    ))
+                  )}
+                </SelectContent>
+              </Select>
+            </div>
             <div className="space-y-2">
               <Label>Topics (one per line)</Label>
               <Textarea
                 placeholder={"Best Kitchen Gadgets\nGift Ideas for Mom\nHome Office Setup\nTravel Accessories"}
                 value={bulkTopics}
                 onChange={(e) => setBulkTopics(e.target.value)}
-                className="bg-input min-h-[140px]"
+                className="bg-input min-h-[100px]"
               />
             </div>
             <div className="flex items-center justify-between text-sm text-muted-foreground">
@@ -162,32 +239,41 @@ export function Topics() {
                   <p>No topics yet</p>
                 </div>
               ) : (
-                <div className="space-y-3">
-                  {topics.map((topic) => (
-                    <div
-                      key={topic.id}
-                      className="p-4 rounded-lg border border-border bg-secondary/30 hover:bg-secondary/50 transition-colors"
-                    >
-                      <div className="flex items-start justify-between">
-                        <div>
-                          <h4 className="font-medium">{topic.name}</h4>
-                          {topic.keywords.length > 0 && (
-                            <div className="flex flex-wrap gap-1 mt-2">
-                              {topic.keywords.map((keyword) => (
-                                <Badge key={keyword} variant="secondary" className="text-xs">
-                                  {keyword}
-                                </Badge>
-                              ))}
-                            </div>
-                          )}
-                          <p className="text-xs text-muted-foreground mt-2">
-                            {topic.postsCount} posts
-                          </p>
-                        </div>
-                        <Button variant="ghost" size="icon" onClick={() => handleDeleteTopic(topic.id)}>
-                          <Trash2 className="w-4 h-4 text-destructive" />
-                        </Button>
+                <div className="space-y-4">
+                  {Object.entries(topicsBySite).map(([siteId, siteTopics]) => (
+                    <div key={siteId} className="space-y-2">
+                      <div className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
+                        <Globe className="w-4 h-4" />
+                        {siteId === 'unassigned' ? 'Unassigned' : getSiteName(siteId)}
+                        <Badge variant="secondary" className="text-xs">{siteTopics.length}</Badge>
                       </div>
+                      {siteTopics.map((topic) => (
+                        <div
+                          key={topic.id}
+                          className="p-4 rounded-lg border border-border bg-secondary/30 hover:bg-secondary/50 transition-colors ml-4"
+                        >
+                          <div className="flex items-start justify-between">
+                            <div>
+                              <h4 className="font-medium">{topic.name}</h4>
+                              {topic.keywords.length > 0 && (
+                                <div className="flex flex-wrap gap-1 mt-2">
+                                  {topic.keywords.map((keyword) => (
+                                    <Badge key={keyword} variant="secondary" className="text-xs">
+                                      {keyword}
+                                    </Badge>
+                                  ))}
+                                </div>
+                              )}
+                              <p className="text-xs text-muted-foreground mt-2">
+                                {topic.postsCount} posts
+                              </p>
+                            </div>
+                            <Button variant="ghost" size="icon" onClick={() => handleDeleteTopic(topic.id)}>
+                              <Trash2 className="w-4 h-4 text-destructive" />
+                            </Button>
+                          </div>
+                        </div>
+                      ))}
                     </div>
                   ))}
                 </div>

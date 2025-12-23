@@ -401,6 +401,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
         name: topic.name,
         keywords: topic.keywords,
         posts_count: topic.postsCount,
+        site_id: topic.siteId || null,
       })
       .select()
       .single();
@@ -411,6 +412,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
         name: data.name,
         keywords: data.keywords ?? [],
         postsCount: data.posts_count ?? 0,
+        siteId: data.site_id ?? undefined,
       };
       set((state) => ({ topics: [...state.topics, newTopic] }));
     }
@@ -421,6 +423,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
     if (updates.name !== undefined) dbUpdates.name = updates.name;
     if (updates.keywords !== undefined) dbUpdates.keywords = updates.keywords;
     if (updates.postsCount !== undefined) dbUpdates.posts_count = updates.postsCount;
+    if (updates.siteId !== undefined) dbUpdates.site_id = updates.siteId;
 
     const { error } = await supabase
       .from('topics')

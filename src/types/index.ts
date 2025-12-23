@@ -79,4 +79,5 @@ export interface Topic {
   name: string;
   keywords: string[];
   postsCount: number;
+  siteId?: string;
 }

@@ -64,7 +64,7 @@ export interface AISettings {
 export interface ContentTemplate {
   id: string;
   name: string;
-  type: 'listicle' | 'howto' | 'review' | 'comparison';
+  type: 'listicle' | 'howto' | 'review' | 'comparison' | 'article';
   itemCount: number;
   includeImages: boolean;
   includeAffiliateLinks: boolean;
@@ -72,6 +72,7 @@ export interface ContentTemplate {
   description?: string;
   introPrompt?: string;
   productPrompt?: string;
+  contentPrompt?: string; // For article type - simple content generation prompt
 }
 
 export interface Topic {

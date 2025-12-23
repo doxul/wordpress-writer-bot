@@ -21,6 +21,8 @@ interface GenerateRequest {
   itemCount: number;
   introPrompt: string;
   productPrompt: string;
+  contentPrompt?: string; // For article type templates
+  templateType?: string; // 'listicle' | 'howto' | 'review' | 'comparison' | 'article'
   tone: string;
   includeImages: boolean;
   includeAffiliateLinks: boolean;
@@ -261,7 +263,7 @@ serve(async (req) => {
 
   try {
     const request: GenerateRequest = await req.json();
-    const { topic, keywords, itemCount, tone, includeImages, includeAffiliateLinks } = request;
+    const { topic, keywords, itemCount, tone, includeImages, includeAffiliateLinks, templateType, contentPrompt } = request;
     
     // Use provided prompts or fall back to sensible defaults
     const introPrompt = request.introPrompt?.trim() || 
@@ -271,12 +273,52 @@ serve(async (req) => {
       `Write a compelling 2-3 sentence product description for {{PRODUCT_TITLE}} in the context of {{TOPIC}}. Highlight the key benefits and why someone looking for {{TOPIC}} would love this product. Be specific and persuasive without being salesy. Use a ${tone} tone.`;
 
     console.log('Generating post for topic:', topic);
-    console.log('Using intro prompt:', introPrompt.length > 0 ? introPrompt.substring(0, 100) + '...' : 'EMPTY - using default');
-    console.log('Using product prompt:', productPrompt.length > 0 ? productPrompt.substring(0, 100) + '...' : 'EMPTY - using default');
+    console.log('Template type:', templateType || 'listicle (default)');
 
     // Use topic directly as the title (no AI generation needed)
     const title = topic;
     console.log('Using topic as title:', title);
+
+    // Check if this is an article template (no products, just content)
+    if (templateType === 'article') {
+      console.log('Generating simple article content...');
+      
+      const articlePrompt = contentPrompt?.trim() || 
+        `Write a comprehensive, informative blog article about {{TOPIC}}. Include an engaging introduction, well-organized body paragraphs with helpful information, and a thoughtful conclusion. Use clear headings to structure the content. Write in a ${tone} tone. Aim for 800-1200 words.`;
+      
+      const filledArticlePrompt = articlePrompt
+        .replace(/\{\{TOPIC\}\}/g, topic)
+        .replace(/\{topic\}/g, topic);
+      
+      console.log('Article prompt:', filledArticlePrompt.substring(0, 100) + '...');
+      
+      const articleContent = await generateWithAI(filledArticlePrompt);
+      
+      // Wrap content in styled div
+      const content = `
+<div style="font-size: 1.05rem; line-height: 1.8; color: #2d3748;">
+${articleContent}
+</div>`;
+
+      const excerpt = articleContent.substring(0, 160).replace(/\n/g, ' ').replace(/<[^>]*>/g, '').trim() + '...';
+
+      console.log('Article generation complete!');
+
+      return new Response(
+        JSON.stringify({
+          success: true,
+          title,
+          content,
+          excerpt,
+          products: [],
+        }),
+        { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
+    // Original listicle/product-based generation flow
+    console.log('Using intro prompt:', introPrompt.length > 0 ? introPrompt.substring(0, 100) + '...' : 'EMPTY - using default');
+    console.log('Using product prompt:', productPrompt.length > 0 ? productPrompt.substring(0, 100) + '...' : 'EMPTY - using default');
 
     // Step 1: Search Amazon for products
     console.log('Step 1: Searching Amazon for products...');

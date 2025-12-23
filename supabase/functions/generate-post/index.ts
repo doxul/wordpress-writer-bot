@@ -188,6 +188,59 @@ async function generateWithAI(prompt: string, model: string = "mistral-large-lat
   return data.choices?.[0]?.message?.content || "";
 }
 
+async function generateFeatureImage(topic: string): Promise<string | null> {
+  const LOVABLE_API_KEY = Deno.env.get("LOVABLE_API_KEY");
+  if (!LOVABLE_API_KEY) {
+    console.log('LOVABLE_API_KEY not configured, skipping feature image generation');
+    return null;
+  }
+
+  try {
+    console.log('Generating feature image for topic:', topic);
+    
+    const imagePrompt = `Create a professional, high-quality blog header image for an article about "${topic}". The image should be visually appealing, relevant to the topic, and suitable as a featured image for a product review blog post. Use warm, inviting colors and a clean, modern aesthetic. Photorealistic style. No text in the image.`;
+    
+    const response = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${LOVABLE_API_KEY}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        model: "google/gemini-2.5-flash-image-preview",
+        messages: [
+          { role: "user", content: imagePrompt }
+        ],
+        modalities: ["image", "text"]
+      }),
+    });
+
+    if (!response.ok) {
+      const errorText = await response.text();
+      console.error("Feature image generation error:", response.status, errorText);
+      if (response.status === 429) {
+        console.log('Rate limited on image generation, skipping feature image');
+        return null;
+      }
+      return null;
+    }
+
+    const data = await response.json();
+    const imageUrl = data.choices?.[0]?.message?.images?.[0]?.image_url?.url;
+    
+    if (imageUrl) {
+      console.log('Feature image generated successfully');
+      return imageUrl;
+    }
+    
+    console.log('No image URL in response');
+    return null;
+  } catch (error) {
+    console.error('Error generating feature image:', error);
+    return null;
+  }
+}
+
 serve(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
@@ -208,14 +261,23 @@ serve(async (req) => {
     console.log('Using intro prompt:', introPrompt.length > 0 ? introPrompt.substring(0, 100) + '...' : 'EMPTY - using default');
     console.log('Using product prompt:', productPrompt.length > 0 ? productPrompt.substring(0, 100) + '...' : 'EMPTY - using default');
 
-    // Step 1: Search Amazon for products
-    console.log('Step 1: Searching Amazon for products...');
-    let products = await searchAmazon(topic, itemCount);
+    // Use topic directly as the title (no AI generation needed)
+    const title = topic;
+    console.log('Using topic as title:', title);
+
+    // Step 1: Start multiple operations in parallel
+    console.log('Step 1: Starting parallel operations (Amazon search + Feature image)...');
+    
+    const [products, featureImageUrl] = await Promise.all([
+      searchAmazon(topic, itemCount),
+      generateFeatureImage(topic)
+    ]);
     
     // If no products found, create placeholder products
+    let finalProducts = products;
     if (products.length === 0) {
       console.log('No Amazon products found, using placeholders');
-      products = Array.from({ length: itemCount }, (_, i) => ({
+      finalProducts = Array.from({ length: itemCount }, (_, i) => ({
         asin: `placeholder-${i + 1}`,
         title: `Product ${i + 1} for ${topic}`,
         imageUrl: 'https://via.placeholder.com/300x300?text=Product+Image',
@@ -226,7 +288,8 @@ serve(async (req) => {
       }));
     }
 
-    console.log(`Found ${products.length} products`);
+    console.log(`Found ${finalProducts.length} products`);
+    console.log(`Feature image: ${featureImageUrl ? 'Generated' : 'Not available'}`);
 
     // Step 2: Generate intro using the template prompt
     console.log('Step 2: Generating intro paragraphs...');
@@ -237,20 +300,13 @@ serve(async (req) => {
     console.log('Filled intro prompt:', filledIntroPrompt);
     const introContent = await generateWithAI(filledIntroPrompt);
 
-    // Step 3: Generate title
-    console.log('Step 3: Generating title...');
-    const titlePrompt = `Generate a compelling, SEO-friendly blog post title for an article about "${topic}". The title should be catchy and include the main keyword. Return ONLY the title, nothing else.`;
-    const generatedTitle = await generateWithAI(titlePrompt);
-    const title = generatedTitle.replace(/["']/g, '').trim();
-
-    // Step 4: Generate product descriptions IN PARALLEL for speed
-    console.log('Step 4: Generating product descriptions in parallel...');
+    // Step 3: Generate product descriptions IN PARALLEL for speed
+    console.log('Step 3: Generating product descriptions in parallel...');
     
-    const productPromises = products.map(async (product, i) => {
+    const productPromises = finalProducts.map(async (product, i) => {
       console.log(`Generating description for product ${i + 1}: ${product.title}`);
       
       // Support multiple placeholder formats for flexibility
-      // {topic}, {{TOPIC}}, {product}, {{PRODUCT_TITLE}}, {product_name}, {product_title}
       const filledProductPrompt = productPrompt
         .replace(/\{\{TOPIC\}\}/gi, topic)
         .replace(/\{topic\}/gi, topic)
@@ -267,44 +323,49 @@ serve(async (req) => {
       
       const productDescription = await generateWithAI(filledProductPrompt);
       
-      // Build the product block HTML matching browensgifts.com style
+      // Build the product block HTML with IMAGE LEFT, TEXT RIGHT layout
       let productBlock = `
 <div class="product-block" style="background: #ffffff; border: 1px solid #e5e7eb; border-radius: 12px; padding: 24px; margin: 24px 0; box-shadow: 0 2px 8px rgba(0,0,0,0.06);">
-  <h3 style="font-size: 1.25rem; font-weight: 600; color: #1f2937; margin: 0 0 16px 0; text-align: center;">${i + 1}. ${product.title}</h3>
+  <h3 style="font-size: 1.25rem; font-weight: 600; color: #1f2937; margin: 0 0 20px 0;">${i + 1}. ${product.title}</h3>
+  
+  <div style="display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start;">
 `;
       
+      // Left side: Product image
       if (includeImages && product.imageUrl) {
         productBlock += `
-  <div style="text-align: center; margin-bottom: 20px;">
-    <a href="${product.detailPageUrl}" target="_blank" rel="noopener noreferrer nofollow">
-      <img src="${product.imageUrl}" alt="${product.title}" style="max-width: 300px; height: auto; border-radius: 8px; transition: transform 0.2s;" onmouseover="this.style.transform='scale(1.02)'" onmouseout="this.style.transform='scale(1)'" />
-    </a>
-  </div>
+    <div style="flex: 0 0 auto; width: 200px;">
+      <a href="${product.detailPageUrl}" target="_blank" rel="noopener noreferrer nofollow">
+        <img src="${product.imageUrl}" alt="${product.title}" style="width: 100%; height: auto; border-radius: 8px; transition: transform 0.2s;" onmouseover="this.style.transform='scale(1.02)'" onmouseout="this.style.transform='scale(1)'" />
+      </a>
+    </div>
 `;
       }
       
+      // Right side: Product description
       productBlock += `
-  <div style="color: #374151; line-height: 1.7; margin-bottom: 16px;">
-    ${productDescription}
-  </div>
-  
-  <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; padding-top: 16px; border-top: 1px solid #e5e7eb;">
-    <div style="display: flex; align-items: center; gap: 12px;">
-      <span style="font-size: 1.125rem; font-weight: 700; color: #059669;">${product.price}</span>
-      ${product.isPrime ? '<span style="background: #0066c0; color: white; padding: 2px 8px; border-radius: 4px; font-size: 0.75rem; font-weight: 600;">✓ Prime</span>' : ''}
-    </div>
+    <div style="flex: 1; min-width: 280px;">
+      <div style="color: #374151; line-height: 1.7; margin-bottom: 16px;">
+        ${productDescription}
+      </div>
+      
+      <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap;">
+        <span style="font-size: 1.125rem; font-weight: 700; color: #059669;">${product.price}</span>
+        ${product.isPrime ? '<span style="background: #0066c0; color: white; padding: 2px 8px; border-radius: 4px; font-size: 0.75rem; font-weight: 600;">✓ Prime</span>' : ''}
 `;
 
       if (includeAffiliateLinks) {
         productBlock += `
-    <a href="${product.detailPageUrl}" target="_blank" rel="noopener noreferrer nofollow" style="display: inline-flex; align-items: center; gap: 8px; background: linear-gradient(to bottom, #f7dfa5, #f0c14b); border: 1px solid #a88734; border-radius: 6px; padding: 10px 20px; color: #111; font-weight: 600; text-decoration: none; cursor: pointer; transition: all 0.2s;" onmouseover="this.style.background='linear-gradient(to bottom, #f5d78e, #eeb933)'" onmouseout="this.style.background='linear-gradient(to bottom, #f7dfa5, #f0c14b)'">
-      <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"/></svg>
-      Buy on Amazon
-    </a>
+        <a href="${product.detailPageUrl}" target="_blank" rel="noopener noreferrer nofollow" style="display: inline-flex; align-items: center; gap: 8px; background: linear-gradient(to bottom, #f7dfa5, #f0c14b); border: 1px solid #a88734; border-radius: 6px; padding: 10px 20px; color: #111; font-weight: 600; text-decoration: none; cursor: pointer; transition: all 0.2s; margin-left: auto;" onmouseover="this.style.background='linear-gradient(to bottom, #f5d78e, #eeb933)'" onmouseout="this.style.background='linear-gradient(to bottom, #f7dfa5, #f0c14b)'">
+          <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"/></svg>
+          Buy on Amazon
+        </a>
 `;
       }
 
       productBlock += `
+      </div>
+    </div>
   </div>
 </div>
 `;
@@ -318,12 +379,19 @@ serve(async (req) => {
       .sort((a, b) => a.index - b.index)
       .map(r => r.block);
 
-    // Step 5: Generate conclusion
-    console.log('Step 5: Generating conclusion...');
+    // Step 4: Generate conclusion
+    console.log('Step 4: Generating conclusion...');
     const conclusionPrompt = `Write a brief conclusion (2-3 sentences) for a listicle article about "${topic}". Summarize the value of the products mentioned and encourage the reader to make a choice. Tone: ${tone}.`;
     const conclusion = await generateWithAI(conclusionPrompt);
 
-    // Assemble final content with Amazon disclosure box like browensgifts.com
+    // Build feature image HTML if available
+    const featureImageHtml = featureImageUrl ? `
+<div style="margin: 0 0 32px 0; text-align: center;">
+  <img src="${featureImageUrl}" alt="${topic}" style="max-width: 100%; height: auto; border-radius: 12px; box-shadow: 0 4px 12px rgba(0,0,0,0.1);" />
+</div>
+` : '';
+
+    // Assemble final content with feature image at top
     const amazonDisclosure = `
 <div style="background: #D4E1EE; border: 1px solid #284D8E; border-radius: 8px; padding: 16px; margin: 24px 0; text-align: center;">
   <p style="margin: 0; color: #1e3a5f; font-size: 0.875rem;">
@@ -332,11 +400,13 @@ serve(async (req) => {
 </div>
 `;
 
-    const content = `${introContent}
+    const content = `${featureImageHtml}
+
+${introContent}
 
 ${amazonDisclosure}
 
-<h2 style="font-size: 1.75rem; font-weight: 700; color: #1f2937; margin: 32px 0 24px 0; text-align: center;">Top ${products.length} ${topic}</h2>
+<h2 style="font-size: 1.75rem; font-weight: 700; color: #1f2937; margin: 32px 0 24px 0;">Top ${finalProducts.length} ${topic}</h2>
 
 ${productBlocks.join('\n')}
 
@@ -356,7 +426,8 @@ ${conclusion}
         title,
         content,
         excerpt,
-        products: products.map(p => ({ title: p.title, asin: p.asin })),
+        products: finalProducts.map(p => ({ title: p.title, asin: p.asin })),
+        featureImage: featureImageUrl,
       }),
       { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );

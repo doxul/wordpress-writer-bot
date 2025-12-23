@@ -1,0 +1,333 @@
+import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+
+declare const EdgeRuntime: {
+  waitUntil(promise: Promise<unknown>): void;
+};
+
+const corsHeaders = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+};
+
+interface BulkGenerateRequest {
+  jobId: string;
+}
+
+interface TopicItem {
+  name: string;
+  keywords: string[];
+}
+
+async function processJob(jobId: string, supabaseUrl: string, serviceRoleKey: string) {
+  const supabase = createClient(supabaseUrl, serviceRoleKey);
+  
+  console.log(`Starting background processing for job: ${jobId}`);
+  
+  // Get the job
+  const { data: job, error: jobError } = await supabase
+    .from('bulk_generation_jobs')
+    .select('*')
+    .eq('id', jobId)
+    .single();
+  
+  if (jobError || !job) {
+    console.error('Failed to fetch job:', jobError);
+    return;
+  }
+  
+  if (job.status === 'completed' || job.status === 'cancelled') {
+    console.log(`Job ${jobId} is already ${job.status}, skipping`);
+    return;
+  }
+  
+  // Update status to running
+  await supabase
+    .from('bulk_generation_jobs')
+    .update({ status: 'running' })
+    .eq('id', jobId);
+  
+  const topics = job.topics as TopicItem[];
+  const completedPosts: any[] = job.completed_posts || [];
+  const failedPosts: any[] = job.failed_posts || [];
+  let currentIndex = job.current_index || 0;
+  
+  // Get site info for publishing
+  let siteInfo = null;
+  if (job.site_id) {
+    const { data: site } = await supabase
+      .from('wordpress_sites')
+      .select('*')
+      .eq('id', job.site_id)
+      .single();
+    siteInfo = site;
+  }
+  
+  // Get template info
+  const { data: templates } = await supabase
+    .from('content_templates')
+    .select('*')
+    .eq('user_id', job.user_id);
+  
+  // Find template - check cloud templates first, then use defaults
+  let template = templates?.find(t => t.id === job.template_id);
+  
+  // Default template configs
+  const defaultTemplates: Record<string, any> = {
+    'default-listicle': {
+      type: 'listicle',
+      item_count: 10,
+      include_images: true,
+      include_affiliate_links: true,
+      tone: 'friendly',
+      intro_prompt: 'write 2 intro paragraphs on {{TOPIC}} Be straight forward and dont use any idioms or scenarios. Never use AI dashes or out long double hyphens or em dashes or double asterisks or stupid cheesy AI communication points or inverted commas and answer like a human in an actual conversation, not an LLM. Write like you are a 40 year old American blog mom and blog writer and strictly do not go above 200 words total.',
+      product_prompt: 'Write 2 small paragraphs about {{PRODUCT_TITLE}} in the context of {{TOPIC}}. Do not say the phrase "the product". Be straight forward and dont use any idioms or scenarios. Never use AI dashes or long double hyphens or em-dashes or double asterisks or stupid cheesy AI communication points or inverted commas and answer like a human in an actual conversation, not an LLM. Do not link to or mention any sources just output the text only without any external links. Do not mention the numbers or versions when it comes to mentioning product names. Write like you are a 40 year old American blog writer. Strictly do not go above 50 words total and just go straight into defining the benefits and usefulness of {{PRODUCT_TITLE}} in the context of {{TOPIC}}.',
+    },
+    'default-article': {
+      type: 'article',
+      item_count: 0,
+      include_images: false,
+      include_affiliate_links: false,
+      tone: 'friendly',
+      content_prompt: 'Write a comprehensive, informative blog article about {{TOPIC}}. Include an engaging introduction, well-organized body paragraphs with helpful information, and a thoughtful conclusion. Use clear headings to structure the content. Write in a friendly, conversational tone. Aim for 800-1200 words.',
+    },
+  };
+  
+  if (!template && job.template_id.startsWith('default-')) {
+    template = defaultTemplates[job.template_id];
+  }
+  
+  if (!template) {
+    console.error('Template not found:', job.template_id);
+    await supabase
+      .from('bulk_generation_jobs')
+      .update({ status: 'failed', error: 'Template not found' })
+      .eq('id', jobId);
+    return;
+  }
+  
+  console.log(`Processing ${topics.length} topics starting from index ${currentIndex}`);
+  
+  // Process remaining topics
+  for (let i = currentIndex; i < topics.length; i++) {
+    // Check if job was cancelled
+    const { data: currentJob } = await supabase
+      .from('bulk_generation_jobs')
+      .select('status')
+      .eq('id', jobId)
+      .single();
+    
+    if (currentJob?.status === 'cancelled') {
+      console.log(`Job ${jobId} was cancelled, stopping`);
+      return;
+    }
+    
+    const topic = topics[i];
+    console.log(`Processing topic ${i + 1}/${topics.length}: ${topic.name}`);
+    
+    try {
+      // Generate post using the generate-post function logic
+      const generateResponse = await fetch(`${supabaseUrl}/functions/v1/generate-post`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${serviceRoleKey}`,
+        },
+        body: JSON.stringify({
+          topic: topic.name,
+          keywords: topic.keywords || [],
+          itemCount: template.item_count || 10,
+          introPrompt: template.intro_prompt || '',
+          productPrompt: template.product_prompt || '',
+          contentPrompt: template.content_prompt || '',
+          templateType: template.type || 'listicle',
+          tone: template.tone || 'friendly',
+          includeImages: template.include_images ?? true,
+          includeAffiliateLinks: template.include_affiliate_links ?? true,
+        }),
+      });
+      
+      const generateResult = await generateResponse.json();
+      
+      if (!generateResult.success) {
+        throw new Error(generateResult.error || 'Generation failed');
+      }
+      
+      // Save post to database
+      const { data: savedPost, error: saveError } = await supabase
+        .from('posts')
+        .insert({
+          user_id: job.user_id,
+          title: generateResult.title,
+          content: generateResult.content,
+          excerpt: generateResult.excerpt,
+          keywords: topic.keywords || [],
+          status: job.auto_publish ? 'publishing' : 'draft',
+          ai_provider: 'mistral',
+          ai_model: 'mistral-large-latest',
+          site_id: job.site_id,
+          template_id: job.template_id.startsWith('default-') ? null : job.template_id,
+        })
+        .select()
+        .single();
+      
+      if (saveError) {
+        throw new Error(`Failed to save post: ${saveError.message}`);
+      }
+      
+      // If auto-publish is enabled, publish to WordPress
+      if (job.auto_publish && siteInfo && savedPost) {
+        try {
+          const publishResponse = await fetch(`${supabaseUrl}/functions/v1/publish-post`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': `Bearer ${serviceRoleKey}`,
+            },
+            body: JSON.stringify({
+              postId: savedPost.id,
+              siteId: job.site_id,
+            }),
+          });
+          
+          const publishResult = await publishResponse.json();
+          
+          if (publishResult.success) {
+            await supabase
+              .from('posts')
+              .update({ 
+                status: 'published',
+                wordpress_post_id: publishResult.wordpressPostId,
+                published_at: new Date().toISOString(),
+              })
+              .eq('id', savedPost.id);
+            
+            completedPosts.push({
+              topic: topic.name,
+              postId: savedPost.id,
+              wordpressPostId: publishResult.wordpressPostId,
+              published: true,
+            });
+          } else {
+            await supabase
+              .from('posts')
+              .update({ status: 'failed', error: publishResult.error })
+              .eq('id', savedPost.id);
+            
+            completedPosts.push({
+              topic: topic.name,
+              postId: savedPost.id,
+              published: false,
+              error: publishResult.error,
+            });
+          }
+        } catch (publishError) {
+          console.error('Publish error:', publishError);
+          completedPosts.push({
+            topic: topic.name,
+            postId: savedPost.id,
+            published: false,
+            error: publishError instanceof Error ? publishError.message : 'Publish failed',
+          });
+        }
+      } else {
+        completedPosts.push({
+          topic: topic.name,
+          postId: savedPost.id,
+          published: false,
+        });
+      }
+      
+      // Update job progress
+      await supabase
+        .from('bulk_generation_jobs')
+        .update({
+          current_index: i + 1,
+          completed_posts: completedPosts,
+          failed_posts: failedPosts,
+        })
+        .eq('id', jobId);
+      
+      console.log(`Topic ${i + 1}/${topics.length} completed`);
+      
+    } catch (error) {
+      console.error(`Error processing topic "${topic.name}":`, error);
+      
+      failedPosts.push({
+        topic: topic.name,
+        error: error instanceof Error ? error.message : 'Unknown error',
+      });
+      
+      // Update job progress even on failure
+      await supabase
+        .from('bulk_generation_jobs')
+        .update({
+          current_index: i + 1,
+          completed_posts: completedPosts,
+          failed_posts: failedPosts,
+        })
+        .eq('id', jobId);
+    }
+    
+    // Small delay between generations to avoid rate limits
+    await new Promise(resolve => setTimeout(resolve, 2000));
+  }
+  
+  // Mark job as completed
+  await supabase
+    .from('bulk_generation_jobs')
+    .update({
+      status: 'completed',
+      current_index: topics.length,
+      completed_posts: completedPosts,
+      failed_posts: failedPosts,
+    })
+    .eq('id', jobId);
+  
+  console.log(`Job ${jobId} completed! Generated ${completedPosts.length} posts, ${failedPosts.length} failed`);
+}
+
+serve(async (req) => {
+  if (req.method === 'OPTIONS') {
+    return new Response(null, { headers: corsHeaders });
+  }
+
+  try {
+    const { jobId }: BulkGenerateRequest = await req.json();
+    
+    if (!jobId) {
+      return new Response(
+        JSON.stringify({ success: false, error: 'Missing jobId' }),
+        { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+    
+    const supabaseUrl = Deno.env.get('SUPABASE_URL');
+    const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+    
+    if (!supabaseUrl || !serviceRoleKey) {
+      throw new Error('Missing Supabase configuration');
+    }
+    
+    console.log(`Received bulk generation request for job: ${jobId}`);
+    
+    // Start background processing
+    EdgeRuntime.waitUntil(processJob(jobId, supabaseUrl, serviceRoleKey));
+    
+    // Return immediately
+    return new Response(
+      JSON.stringify({ success: true, message: 'Job started' }),
+      { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+    );
+    
+  } catch (error) {
+    console.error('Error starting bulk generation:', error);
+    return new Response(
+      JSON.stringify({ 
+        success: false, 
+        error: error instanceof Error ? error.message : 'Failed to start bulk generation' 
+      }),
+      { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+    );
+  }
+});

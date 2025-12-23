@@ -28,6 +28,7 @@ export interface GeneratedPost {
   createdAt: Date;
   wordpressPostId?: number;
   error?: string;
+  siteId?: string;
 }
 
 export interface WordPressSite {

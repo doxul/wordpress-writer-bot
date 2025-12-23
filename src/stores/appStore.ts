@@ -112,6 +112,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
         ai_model: post.aiModel,
         wordpress_post_id: post.wordpressPostId,
         error: post.error,
+        site_id: post.siteId,
       })
       .select()
       .single();
@@ -131,6 +132,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
         createdAt: new Date(data.created_at),
         wordpressPostId: data.wordpress_post_id ?? undefined,
         error: data.error ?? undefined,
+        siteId: data.site_id ?? undefined,
       };
       set((state) => ({ posts: [newPost, ...state.posts] }));
     }

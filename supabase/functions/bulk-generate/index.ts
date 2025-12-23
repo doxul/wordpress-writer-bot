@@ -162,7 +162,7 @@ async function processJob(jobId: string, supabaseUrl: string, serviceRoleKey: st
           content: generateResult.content,
           excerpt: generateResult.excerpt,
           keywords: topic.keywords || [],
-          status: job.auto_publish ? 'publishing' : 'draft',
+          status: job.auto_publish ? 'ready' : 'draft',
           ai_provider: 'mistral',
           ai_model: 'mistral-large-latest',
           site_id: job.site_id,
@@ -209,10 +209,10 @@ async function processJob(jobId: string, supabaseUrl: string, serviceRoleKey: st
               published: true,
             });
           } else {
-            await supabase
-              .from('posts')
-              .update({ status: 'failed', error: publishResult.error })
-              .eq('id', savedPost.id);
+              await supabase
+                .from('posts')
+                .update({ status: 'error', error: publishResult.error })
+                .eq('id', savedPost.id);
             
             completedPosts.push({
               topic: topic.name,

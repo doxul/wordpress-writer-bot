@@ -1,11 +1,12 @@
 import { useState } from 'react';
-import { Tags, Plus, Trash2, Sparkles } from 'lucide-react';
+import { Tags, Plus, Trash2, Sparkles, FileText } from 'lucide-react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { ScrollArea } from '@/components/ui/scroll-area';
+import { Textarea } from '@/components/ui/textarea';
 import { useToast } from '@/hooks/use-toast';
 import { useAppStore } from '@/stores/appStore';
 
@@ -14,6 +15,8 @@ export function Topics() {
   const { topics, addTopic, removeTopic } = useAppStore();
   const [newTopicName, setNewTopicName] = useState('');
   const [newKeywords, setNewKeywords] = useState('');
+  const [bulkTopics, setBulkTopics] = useState('');
+  const [isBulkAdding, setIsBulkAdding] = useState(false);
 
   const handleAddTopic = async () => {
     if (!newTopicName.trim()) {
@@ -32,6 +35,34 @@ export function Topics() {
     toast({ title: 'Topic added', description: `"${newTopicName}" has been added.` });
   };
 
+  const handleBulkAddTopics = async () => {
+    const topicLines = bulkTopics.split('\n').map(t => t.trim()).filter(Boolean);
+    
+    if (topicLines.length === 0) {
+      toast({ title: 'No topics entered', variant: 'destructive' });
+      return;
+    }
+
+    setIsBulkAdding(true);
+    
+    let addedCount = 0;
+    for (const topicName of topicLines) {
+      await addTopic({
+        name: topicName,
+        keywords: [],
+        postsCount: 0,
+      });
+      addedCount++;
+    }
+
+    setBulkTopics('');
+    setIsBulkAdding(false);
+    toast({ 
+      title: 'Bulk topics added', 
+      description: `${addedCount} topics have been added.` 
+    });
+  };
+
   const handleDeleteTopic = async (id: string) => {
     await removeTopic(id);
     toast({ title: 'Topic deleted' });
@@ -39,15 +70,15 @@ export function Topics() {
 
   return (
     <div className="space-y-6">
-      <div className="grid gap-6 lg:grid-cols-2">
-        {/* Add Topic */}
+      <div className="grid gap-6 lg:grid-cols-3">
+        {/* Add Single Topic */}
         <Card variant="glow" className="animate-fade-in">
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
               <Plus className="w-5 h-5 text-primary" />
-              Add New Topic
+              Add Single Topic
             </CardTitle>
-            <CardDescription>Create topics to organize your content</CardDescription>
+            <CardDescription>Create a topic with keywords</CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="space-y-2">
@@ -75,6 +106,46 @@ export function Topics() {
           </CardContent>
         </Card>
 
+        {/* Bulk Add Topics */}
+        <Card variant="glow" className="animate-fade-in" style={{ animationDelay: '50ms' }}>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <FileText className="w-5 h-5 text-primary" />
+              Bulk Add Topics
+            </CardTitle>
+            <CardDescription>Add multiple topics at once (one per line)</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <div className="space-y-2">
+              <Label>Topics (one per line)</Label>
+              <Textarea
+                placeholder={"Best Kitchen Gadgets\nGift Ideas for Mom\nHome Office Setup\nTravel Accessories"}
+                value={bulkTopics}
+                onChange={(e) => setBulkTopics(e.target.value)}
+                className="bg-input min-h-[140px]"
+              />
+            </div>
+            <div className="flex items-center justify-between text-sm text-muted-foreground">
+              <span>{bulkTopics.split('\n').filter(t => t.trim()).length} topics</span>
+            </div>
+            <Button 
+              variant="gradient" 
+              className="w-full" 
+              onClick={handleBulkAddTopics}
+              disabled={isBulkAdding}
+            >
+              {isBulkAdding ? (
+                <>Adding...</>
+              ) : (
+                <>
+                  <Plus className="w-4 h-4 mr-2" />
+                  Add All Topics
+                </>
+              )}
+            </Button>
+          </CardContent>
+        </Card>
+
         {/* Topics List */}
         <Card className="animate-fade-in" style={{ animationDelay: '100ms' }}>
           <CardHeader>
@@ -84,7 +155,7 @@ export function Topics() {
             </CardTitle>
           </CardHeader>
           <CardContent>
-            <ScrollArea className="h-[350px] pr-4">
+            <ScrollArea className="h-[300px] pr-4">
               {topics.length === 0 ? (
                 <div className="text-center py-12 text-muted-foreground">
                   <Tags className="w-12 h-12 mx-auto mb-3 opacity-50" />
@@ -100,13 +171,15 @@ export function Topics() {
                       <div className="flex items-start justify-between">
                         <div>
                           <h4 className="font-medium">{topic.name}</h4>
-                          <div className="flex flex-wrap gap-1 mt-2">
-                            {topic.keywords.map((keyword) => (
-                              <Badge key={keyword} variant="secondary" className="text-xs">
-                                {keyword}
-                              </Badge>
-                            ))}
-                          </div>
+                          {topic.keywords.length > 0 && (
+                            <div className="flex flex-wrap gap-1 mt-2">
+                              {topic.keywords.map((keyword) => (
+                                <Badge key={keyword} variant="secondary" className="text-xs">
+                                  {keyword}
+                                </Badge>
+                              ))}
+                            </div>
+                          )}
                           <p className="text-xs text-muted-foreground mt-2">
                             {topic.postsCount} posts
                           </p>

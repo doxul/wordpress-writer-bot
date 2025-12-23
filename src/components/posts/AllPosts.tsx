@@ -84,7 +84,9 @@ export function AllPosts() {
       return;
     }
 
-    const siteId = wordpressConfig.defaultSiteId || wordpressConfig.sites[0].id;
+    // Get the post's associated site, fall back to default if not set
+    const post = posts.find(p => p.id === postId);
+    const siteId = post?.siteId || wordpressConfig.defaultSiteId || wordpressConfig.sites[0].id;
     setPublishingPostId(postId);
 
     try {

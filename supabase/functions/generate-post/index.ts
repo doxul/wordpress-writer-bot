@@ -166,9 +166,22 @@ async function generateWithAI(prompt: string, model: string = "mistral-large-lat
     body: JSON.stringify({
       model: model,
       messages: [
-        { role: "system", content: "You are a professional content writer. Write engaging, SEO-friendly content. Return only the requested content without any meta commentary or markdown code blocks." },
+        { 
+          role: "system", 
+          content: `You are a professional content writer. You MUST follow the user's instructions EXACTLY as written.
+
+CRITICAL RULES:
+- Follow ALL formatting instructions in the prompt (word limits, paragraph counts, style requirements)
+- Do NOT add any extra content, headers, or formatting not requested
+- Do NOT use markdown formatting unless specifically asked
+- Do NOT add meta commentary like "Here's the content:" or "I hope this helps"
+- Output ONLY the requested text, nothing else
+- Match the exact tone and style specified in the prompt
+- If the prompt says "do not use" something, you MUST avoid it completely` 
+        },
         { role: "user", content: prompt }
       ],
+      temperature: 0.7,
     }),
   });
 

@@ -68,8 +68,11 @@ serve(async (req) => {
 
     console.log('Publishing to WordPress site:', site.site_url);
 
-    // Build WordPress API URL
+    // Build WordPress API URL - ensure https:// prefix
     let wpUrl = site.site_url.trim();
+    if (!wpUrl.startsWith('http://') && !wpUrl.startsWith('https://')) {
+      wpUrl = 'https://' + wpUrl;
+    }
     if (!wpUrl.endsWith('/')) wpUrl += '/';
     const wpApiUrl = `${wpUrl}wp-json/wp/v2/posts`;
 

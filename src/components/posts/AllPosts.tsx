@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { FileText, Search, Filter, Trash2, Send, Eye, Clock, History, List, Maximize2, X, Copy, RefreshCw, CheckCircle, XCircle, Code } from 'lucide-react';
+import { FileText, Search, Filter, Trash2, Send, Eye, Clock, History, List, Maximize2, X, Copy, RefreshCw, CheckCircle, XCircle, Code, Loader2 } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -10,6 +10,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useAppStore } from '@/stores/appStore';
 import { useToast } from '@/hooks/use-toast';
+import { supabase } from '@/integrations/supabase/client';
 import type { PostStatus, GeneratedPost } from '@/types';
 
 const statusColors: Record<PostStatus, string> = {
@@ -71,6 +72,8 @@ export function AllPosts() {
     return acc;
   }, {} as Record<string, GeneratedPost[]>);
 
+  const [publishingPostId, setPublishingPostId] = useState<string | null>(null);
+
   const handlePublish = async (postId: string) => {
     if (!wordpressConfig?.sites?.length) {
       toast({
@@ -80,8 +83,50 @@ export function AllPosts() {
       });
       return;
     }
-    await updatePost(postId, { status: 'published', publishedAt: new Date() });
-    toast({ title: 'Published!', description: 'Post published to WordPress.' });
+
+    const siteId = wordpressConfig.defaultSiteId || wordpressConfig.sites[0].id;
+    setPublishingPostId(postId);
+
+    try {
+      const { data, error } = await supabase.functions.invoke('publish-post', {
+        body: { postId, siteId }
+      });
+
+      if (error) {
+        console.error('Publish error:', error);
+        toast({
+          title: 'Publishing failed',
+          description: error.message || 'Failed to publish to WordPress.',
+          variant: 'destructive',
+        });
+        return;
+      }
+
+      if (!data?.success) {
+        toast({
+          title: 'Publishing failed',
+          description: data?.error || 'Failed to publish to WordPress.',
+          variant: 'destructive',
+        });
+        return;
+      }
+
+      // Update local state
+      await updatePost(postId, { status: 'published', publishedAt: new Date() });
+      toast({ 
+        title: 'Published!', 
+        description: data.wordpressUrl ? `Post is live at ${data.wordpressUrl}` : 'Post published to WordPress.' 
+      });
+    } catch (err) {
+      console.error('Publish error:', err);
+      toast({
+        title: 'Publishing failed',
+        description: 'An unexpected error occurred.',
+        variant: 'destructive',
+      });
+    } finally {
+      setPublishingPostId(null);
+    }
   };
 
   const handleDelete = async (postId: string) => {

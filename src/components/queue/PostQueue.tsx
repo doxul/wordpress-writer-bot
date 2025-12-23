@@ -1,10 +1,12 @@
-import { Clock, Send, Trash2, Play, Pause, CheckCircle, XCircle, RefreshCw, Edit2 } from 'lucide-react';
+import { useState } from 'react';
+import { Clock, Send, Trash2, Play, Pause, CheckCircle, XCircle, RefreshCw, Edit2, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { useAppStore } from '@/stores/appStore';
 import { useToast } from '@/hooks/use-toast';
+import { supabase } from '@/integrations/supabase/client';
 import type { PostStatus } from '@/types';
 
 const statusConfig: Record<PostStatus, { color: string; icon: React.ElementType; label: string }> = {
@@ -20,12 +22,13 @@ const statusConfig: Record<PostStatus, { color: string; icon: React.ElementType;
 export function PostQueue() {
   const { posts, updatePost, removePost, wordpressConfig } = useAppStore();
   const { toast } = useToast();
+  const [publishingPostId, setPublishingPostId] = useState<string | null>(null);
 
   const scheduledPosts = posts.filter(p => p.status === 'scheduled');
   const readyPosts = posts.filter(p => p.status === 'ready');
   const publishedPosts = posts.filter(p => p.status === 'published');
 
-  const handlePublish = (postId: string) => {
+  const handlePublish = async (postId: string) => {
     if (!wordpressConfig?.sites?.length) {
       toast({
         title: 'WordPress not connected',
@@ -35,12 +38,49 @@ export function PostQueue() {
       return;
     }
 
-    // Simulate publishing
-    updatePost(postId, { status: 'published', publishedAt: new Date() });
-    toast({
-      title: 'Published!',
-      description: 'Your post has been published to WordPress.',
-    });
+    const siteId = wordpressConfig.defaultSiteId || wordpressConfig.sites[0].id;
+    setPublishingPostId(postId);
+
+    try {
+      const { data, error } = await supabase.functions.invoke('publish-post', {
+        body: { postId, siteId }
+      });
+
+      if (error) {
+        console.error('Publish error:', error);
+        toast({
+          title: 'Publishing failed',
+          description: error.message || 'Failed to publish to WordPress.',
+          variant: 'destructive',
+        });
+        return;
+      }
+
+      if (!data?.success) {
+        toast({
+          title: 'Publishing failed',
+          description: data?.error || 'Failed to publish to WordPress.',
+          variant: 'destructive',
+        });
+        return;
+      }
+
+      // Update local state
+      await updatePost(postId, { status: 'published', publishedAt: new Date() });
+      toast({ 
+        title: 'Published!', 
+        description: data.wordpressUrl ? `Post is live at ${data.wordpressUrl}` : 'Post published to WordPress.' 
+      });
+    } catch (err) {
+      console.error('Publish error:', err);
+      toast({
+        title: 'Publishing failed',
+        description: 'An unexpected error occurred.',
+        variant: 'destructive',
+      });
+    } finally {
+      setPublishingPostId(null);
+    }
   };
 
   const handleCancelSchedule = (postId: string) => {
@@ -104,9 +144,14 @@ export function PostQueue() {
                           size="sm"
                           onClick={() => handlePublish(post.id)}
                           className="flex-1"
+                          disabled={publishingPostId === post.id}
                         >
-                          <Send className="w-4 h-4 mr-1" />
-                          Publish
+                          {publishingPostId === post.id ? (
+                            <Loader2 className="w-4 h-4 mr-1 animate-spin" />
+                          ) : (
+                            <Send className="w-4 h-4 mr-1" />
+                          )}
+                          {publishingPostId === post.id ? 'Publishing...' : 'Publish'}
                         </Button>
                         <Button
                           size="sm"

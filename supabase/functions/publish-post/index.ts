@@ -1,0 +1,162 @@
+import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+
+const corsHeaders = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+};
+
+interface PublishRequest {
+  postId: string;
+  siteId: string;
+}
+
+serve(async (req) => {
+  if (req.method === 'OPTIONS') {
+    return new Response(null, { headers: corsHeaders });
+  }
+
+  try {
+    const authHeader = req.headers.get('Authorization');
+    if (!authHeader) {
+      console.error('No authorization header');
+      return new Response(
+        JSON.stringify({ success: false, error: 'Unauthorized' }),
+        { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
+    // Create Supabase client with user's auth
+    const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
+    const supabaseAnonKey = Deno.env.get('SUPABASE_ANON_KEY')!;
+    const supabase = createClient(supabaseUrl, supabaseAnonKey, {
+      global: { headers: { Authorization: authHeader } }
+    });
+
+    const { postId, siteId }: PublishRequest = await req.json();
+    console.log('Publishing post:', postId, 'to site:', siteId);
+
+    // Fetch the post
+    const { data: post, error: postError } = await supabase
+      .from('posts')
+      .select('*')
+      .eq('id', postId)
+      .single();
+
+    if (postError || !post) {
+      console.error('Post not found:', postError);
+      return new Response(
+        JSON.stringify({ success: false, error: 'Post not found' }),
+        { status: 404, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
+    // Fetch the WordPress site
+    const { data: site, error: siteError } = await supabase
+      .from('wordpress_sites')
+      .select('*')
+      .eq('id', siteId)
+      .single();
+
+    if (siteError || !site) {
+      console.error('WordPress site not found:', siteError);
+      return new Response(
+        JSON.stringify({ success: false, error: 'WordPress site not found' }),
+        { status: 404, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
+    console.log('Publishing to WordPress site:', site.site_url);
+
+    // Build WordPress API URL
+    let wpUrl = site.site_url.trim();
+    if (!wpUrl.endsWith('/')) wpUrl += '/';
+    const wpApiUrl = `${wpUrl}wp-json/wp/v2/posts`;
+
+    // Create Basic Auth header
+    const credentials = btoa(`${site.username}:${site.application_password}`);
+
+    // Prepare the post data for WordPress
+    const wpPostData = {
+      title: post.title,
+      content: post.content,
+      excerpt: post.excerpt || '',
+      status: 'publish',
+    };
+
+    console.log('Sending to WordPress API:', wpApiUrl);
+
+    // Send to WordPress
+    const wpResponse = await fetch(wpApiUrl, {
+      method: 'POST',
+      headers: {
+        'Authorization': `Basic ${credentials}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(wpPostData),
+    });
+
+    const wpResponseText = await wpResponse.text();
+    console.log('WordPress response status:', wpResponse.status);
+
+    if (!wpResponse.ok) {
+      console.error('WordPress API error:', wpResponseText);
+      
+      // Update post status to failed
+      await supabase
+        .from('posts')
+        .update({ status: 'failed', error: `WordPress error: ${wpResponse.status}` })
+        .eq('id', postId);
+
+      return new Response(
+        JSON.stringify({ 
+          success: false, 
+          error: `WordPress API error: ${wpResponse.status}`,
+          details: wpResponseText
+        }),
+        { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
+    // Parse WordPress response
+    const wpResult = JSON.parse(wpResponseText);
+    console.log('WordPress post created with ID:', wpResult.id);
+
+    // Update post status in database
+    const { error: updateError } = await supabase
+      .from('posts')
+      .update({ 
+        status: 'published', 
+        published_at: new Date().toISOString(),
+        wordpress_post_id: wpResult.id,
+        site_id: siteId,
+        error: null
+      })
+      .eq('id', postId);
+
+    if (updateError) {
+      console.error('Failed to update post status:', updateError);
+    }
+
+    console.log('Post published successfully!');
+
+    return new Response(
+      JSON.stringify({ 
+        success: true, 
+        wordpressPostId: wpResult.id,
+        wordpressUrl: wpResult.link
+      }),
+      { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+    );
+
+  } catch (error) {
+    console.error('Error publishing post:', error);
+    return new Response(
+      JSON.stringify({ 
+        success: false, 
+        error: error instanceof Error ? error.message : 'Failed to publish post' 
+      }),
+      { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+    );
+  }
+});

@@ -63,7 +63,7 @@ export function GenerateForm() {
 
     setIsGenerating(true);
 
-    // Create a placeholder post
+    // Create a placeholder post with site_id
     const newPost: Omit<GeneratedPost, 'id' | 'createdAt'> = {
       title: `Generating: ${topic}...`,
       content: '',
@@ -72,6 +72,7 @@ export function GenerateForm() {
       status: 'generating',
       aiProvider: 'mistral',
       aiModel: 'mistral-large-latest',
+      siteId: selectedSiteId,
     };
 
     await addPost(newPost);

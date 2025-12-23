@@ -1,6 +1,8 @@
-import { Bell } from 'lucide-react';
+import { Bell, LogOut } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useAppStore } from '@/stores/appStore';
+import { useAuth } from '@/hooks/useAuth';
+import { useToast } from '@/hooks/use-toast';
 
 const tabTitles: Record<string, { title: string; subtitle: string }> = {
   'dashboard': { title: 'Dashboard', subtitle: 'Overview and statistics' },
@@ -15,8 +17,21 @@ const tabTitles: Record<string, { title: string; subtitle: string }> = {
 
 export function Header() {
   const { activeTab, wordpressConfig } = useAppStore();
+  const { signOut, user } = useAuth();
+  const { toast } = useToast();
   const { title, subtitle } = tabTitles[activeTab] || { title: 'Dashboard', subtitle: '' };
   const sitesCount = wordpressConfig?.sites?.length || 0;
+
+  const handleLogout = async () => {
+    const { error } = await signOut();
+    if (error) {
+      toast({
+        title: 'Error',
+        description: 'Failed to log out. Please try again.',
+        variant: 'destructive',
+      });
+    }
+  };
 
   return (
     <header className="h-16 border-b border-border bg-background/50 backdrop-blur-sm flex items-center justify-between px-6">
@@ -38,9 +53,21 @@ export function Header() {
           </span>
         </div>
 
+        {/* User email */}
+        {user?.email && (
+          <span className="text-sm text-muted-foreground hidden sm:block">
+            {user.email}
+          </span>
+        )}
+
         {/* Notifications */}
         <Button variant="ghost" size="icon">
           <Bell className="w-5 h-5" />
+        </Button>
+
+        {/* Logout */}
+        <Button variant="ghost" size="icon" onClick={handleLogout} title="Logout">
+          <LogOut className="w-5 h-5" />
         </Button>
       </div>
     </header>

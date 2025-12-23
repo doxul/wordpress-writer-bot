@@ -104,9 +104,9 @@ export default {
         "gradient-primary": "linear-gradient(135deg, hsl(var(--primary)) 0%, hsl(var(--accent)) 100%)",
       },
       boxShadow: {
-        glow: "0 0 40px hsl(var(--primary) / 0.2)",
-        "glow-lg": "0 0 60px hsl(var(--primary) / 0.3)",
-        card: "0 4px 24px hsl(222 47% 4% / 0.5)",
+        glow: "0 0 40px hsl(var(--primary) / 0.15)",
+        "glow-lg": "0 0 60px hsl(var(--primary) / 0.2)",
+        card: "0 4px 24px hsl(220 13% 91% / 0.6)",
       },
     },
   },

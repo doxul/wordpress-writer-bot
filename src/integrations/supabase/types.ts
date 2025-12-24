@@ -111,6 +111,7 @@ export type Database = {
       }
       content_templates: {
         Row: {
+          content_prompt: string | null
           created_at: string
           description: string | null
           id: string
@@ -127,6 +128,7 @@ export type Database = {
           user_id: string
         }
         Insert: {
+          content_prompt?: string | null
           created_at?: string
           description?: string | null
           id?: string
@@ -143,6 +145,7 @@ export type Database = {
           user_id: string
         }
         Update: {
+          content_prompt?: string | null
           created_at?: string
           description?: string | null
           id?: string

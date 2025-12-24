@@ -294,6 +294,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
         description: template.description,
         intro_prompt: template.introPrompt,
         product_prompt: template.productPrompt,
+        content_prompt: template.contentPrompt,
       })
       .select()
       .single();
@@ -310,6 +311,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
         description: data.description ?? undefined,
         introPrompt: data.intro_prompt ?? undefined,
         productPrompt: data.product_prompt ?? undefined,
+        contentPrompt: data.content_prompt ?? undefined,
       };
       set((state) => ({ templates: [...state.templates, newTemplate] }));
     }
@@ -336,6 +338,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
     if (updates.description !== undefined) dbUpdates.description = updates.description;
     if (updates.introPrompt !== undefined) dbUpdates.intro_prompt = updates.introPrompt;
     if (updates.productPrompt !== undefined) dbUpdates.product_prompt = updates.productPrompt;
+    if (updates.contentPrompt !== undefined) dbUpdates.content_prompt = updates.contentPrompt;
 
     const { error } = await supabase
       .from('content_templates')

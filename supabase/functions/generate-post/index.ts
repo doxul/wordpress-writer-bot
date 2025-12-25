@@ -292,7 +292,33 @@ serve(async (req) => {
       
       console.log('Article prompt:', filledArticlePrompt.substring(0, 100) + '...');
       
-      const articleContent = await generateWithAI(filledArticlePrompt);
+      // Generate article content and tags/keywords in parallel
+      const tagsPrompt = `Given this blog post topic: "${topic}"
+
+Generate exactly 4 short, relevant tags that would be good for SEO and categorization on WordPress.
+Tags should be 1-3 words each, lowercase, no hashtags.
+
+Output ONLY the 4 tags separated by commas, nothing else. Example: mobile homes, manufactured housing, home buying, real estate`;
+
+      const keywordsPrompt = `Given this blog post title: "${topic}"
+
+Generate 3-4 keyword variations that someone might search for to find this article.
+Keywords should be natural search phrases, 2-5 words each.
+
+Output ONLY the keywords separated by commas, nothing else. Example: how long do mobile homes last, mobile home lifespan, manufactured home durability`;
+
+      const [articleContent, tagsResult, keywordsResult] = await Promise.all([
+        generateWithAI(filledArticlePrompt),
+        generateWithAI(tagsPrompt),
+        generateWithAI(keywordsPrompt)
+      ]);
+      
+      // Parse tags and keywords
+      const tags = tagsResult.split(',').map(t => t.trim()).filter(t => t.length > 0).slice(0, 4);
+      const generatedKeywords = keywordsResult.split(',').map(k => k.trim()).filter(k => k.length > 0).slice(0, 4);
+      
+      console.log('Generated tags:', tags);
+      console.log('Generated keywords:', generatedKeywords);
       
       // Wrap content in styled div
       const content = `
@@ -311,6 +337,8 @@ ${articleContent}
           content,
           excerpt,
           products: [],
+          tags,
+          keywords: [...(keywords || []), ...generatedKeywords],
         }),
         { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
@@ -342,16 +370,44 @@ ${articleContent}
 
     console.log(`Found ${finalProducts.length} products`);
 
-    // Step 2: Generate intro using the template prompt
-    console.log('Step 2: Generating intro paragraphs...');
+    // Step 2: Generate intro and tags/keywords using the template prompts
+    console.log('Step 2: Generating intro paragraphs, tags, and keywords...');
+    
+    const tagsPrompt = `Given this blog post topic: "${topic}"
+
+Generate exactly 4 short, relevant tags that would be good for SEO and categorization on WordPress.
+Tags should be 1-3 words each, lowercase, no hashtags.
+
+Output ONLY the 4 tags separated by commas, nothing else. Example: mobile homes, manufactured housing, home buying, real estate`;
+
+    const keywordsPrompt = `Given this blog post title: "${topic}"
+
+Generate 3-4 keyword variations that someone might search for to find this article.
+Keywords should be natural search phrases, 2-5 words each.
+
+Output ONLY the keywords separated by commas, nothing else. Example: how long do mobile homes last, mobile home lifespan, manufactured home durability`;
+
     // Support both {topic} and {{TOPIC}} placeholders for flexibility
     const filledIntroPrompt = introPrompt
       .replace(/\{\{TOPIC\}\}/g, topic)
       .replace(/\{topic\}/g, topic);
     console.log('Filled intro prompt:', filledIntroPrompt);
-    const introContent = await generateWithAI(filledIntroPrompt);
+    
+    // Generate intro, tags, and keywords in parallel
+    const [introContent, tagsResult, keywordsResult] = await Promise.all([
+      generateWithAI(filledIntroPrompt),
+      generateWithAI(tagsPrompt),
+      generateWithAI(keywordsPrompt)
+    ]);
+    
+    // Parse tags and keywords
+    const tags = tagsResult.split(',').map(t => t.trim()).filter(t => t.length > 0).slice(0, 4);
+    const generatedKeywords = keywordsResult.split(',').map(k => k.trim()).filter(k => k.length > 0).slice(0, 4);
+    
+    console.log('Generated tags:', tags);
+    console.log('Generated keywords:', generatedKeywords);
 
-// Step 3: Generate product descriptions and clean titles IN PARALLEL for speed
+    // Step 3: Generate product descriptions and clean titles IN PARALLEL for speed
     console.log('Step 3: Generating product descriptions and clean titles in parallel...');
     
     const productPromises = finalProducts.map(async (product, i) => {
@@ -416,7 +472,7 @@ Output ONLY the clean product name, nothing else. No quotes, no explanations.`;
     const sortedResults = productResults.sort((a, b) => a.index - b.index);
     const productBlocks = sortedResults.map(r => r.block);
 
-    console.log('Step 4: Assembling final content...');
+    console.log('Step 5: Assembling final content...');
 
     // Assemble final content - simple intro + product blocks only
     const content = `
@@ -437,6 +493,8 @@ ${productBlocks.join('\n')}`;
         content,
         excerpt,
         products: finalProducts.map(p => ({ title: p.title, asin: p.asin })),
+        tags,
+        keywords: [...(keywords || []), ...generatedKeywords],
       }),
       { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );

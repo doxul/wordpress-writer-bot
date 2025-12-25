@@ -160,7 +160,10 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         throw new Error(generateResult.error || 'Generation failed');
       }
       
-      // Save post to database
+      // Save post to database - use generated keywords/tags from AI
+      const postKeywords = generateResult.keywords || topic.keywords || [];
+      const postTags = generateResult.tags || [];
+      
       const { data: savedPost, error: saveError } = await supabase
         .from('posts')
         .insert({
@@ -168,7 +171,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           title: generateResult.title,
           content: generateResult.content,
           excerpt: generateResult.excerpt,
-          keywords: topic.keywords || [],
+          keywords: postKeywords,
           status: job.auto_publish ? 'ready' : 'draft',
           ai_provider: 'mistral',
           ai_model: 'mistral-large-latest',
@@ -198,13 +201,62 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           // Create Basic Auth header
           const credentials = btoa(`${siteInfo.username}:${siteInfo.application_password}`);
           
+          // First, get or create tags in WordPress
+          let tagIds: number[] = [];
+          const tagsToCreate = [...postTags, ...postKeywords].slice(0, 5); // Use tags + keywords, limit to 5
+          
+          if (tagsToCreate.length > 0) {
+            console.log(`Processing tags for WordPress: ${tagsToCreate.join(', ')}`);
+            
+            for (const tagName of tagsToCreate) {
+              try {
+                // Check if tag exists
+                const searchResponse = await fetch(`${wpUrl}wp-json/wp/v2/tags?search=${encodeURIComponent(tagName)}`, {
+                  headers: { 'Authorization': `Basic ${credentials}` }
+                });
+                const existingTags = await searchResponse.json();
+                
+                const exactMatch = existingTags.find((t: any) => t.name.toLowerCase() === tagName.toLowerCase());
+                
+                if (exactMatch) {
+                  tagIds.push(exactMatch.id);
+                  console.log(`Found existing tag: ${tagName} (ID: ${exactMatch.id})`);
+                } else {
+                  // Create new tag
+                  const createResponse = await fetch(`${wpUrl}wp-json/wp/v2/tags`, {
+                    method: 'POST',
+                    headers: {
+                      'Authorization': `Basic ${credentials}`,
+                      'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify({ name: tagName }),
+                  });
+                  
+                  if (createResponse.ok) {
+                    const newTag = await createResponse.json();
+                    tagIds.push(newTag.id);
+                    console.log(`Created new tag: ${tagName} (ID: ${newTag.id})`);
+                  }
+                }
+              } catch (tagError) {
+                console.error(`Error processing tag "${tagName}":`, tagError);
+              }
+            }
+          }
+          
           // Prepare the post data for WordPress
-          const wpPostData = {
+          const wpPostData: any = {
             title: savedPost.title,
             content: savedPost.content,
             excerpt: savedPost.excerpt || '',
             status: 'publish',
           };
+          
+          // Add tags if we have any
+          if (tagIds.length > 0) {
+            wpPostData.tags = tagIds;
+            console.log(`Adding ${tagIds.length} tags to WordPress post`);
+          }
           
           console.log(`Sending to WordPress API: ${wpApiUrl}`);
           

@@ -351,8 +351,8 @@ ${articleContent}
     console.log('Filled intro prompt:', filledIntroPrompt);
     const introContent = await generateWithAI(filledIntroPrompt);
 
-    // Step 3: Generate product descriptions IN PARALLEL for speed
-    console.log('Step 3: Generating product descriptions in parallel...');
+// Step 3: Generate product descriptions and clean titles IN PARALLEL for speed
+    console.log('Step 3: Generating product descriptions and clean titles in parallel...');
     
     const productPromises = finalProducts.map(async (product, i) => {
       console.log(`Generating description for product ${i + 1}: ${product.title}`);
@@ -372,17 +372,34 @@ ${articleContent}
         console.log('Filled product prompt (sample):', filledProductPrompt);
       }
       
-      const productDescription = await generateWithAI(filledProductPrompt);
+      // Generate product description and clean title in parallel
+      const cleanTitlePrompt = `Given this Amazon product title: "${product.title}"
       
-      // Truncate title to max 10 words
-      const truncatedTitle = product.title.split(' ').slice(0, 10).join(' ') + (product.title.split(' ').length > 10 ? '...' : '');
+Create a short, clean, generic product name (3-7 words max) that describes what the product is in a user-friendly way.
+
+Examples:
+- "Jack and Jill Kids Tale Hardcover Book First Edition" → "A Great Story Book for Kids"
+- "DEWALT 20V MAX Cordless Drill Driver Kit 1/2-Inch DCD771C2" → "Cordless Power Drill Kit"
+- "Instant Pot Duo 7-in-1 Electric Pressure Cooker 6 Quart Stainless Steel" → "Multi-Function Electric Pressure Cooker"
+
+Output ONLY the clean product name, nothing else. No quotes, no explanations.`;
+      
+      const [productDescription, cleanTitle] = await Promise.all([
+        generateWithAI(filledProductPrompt),
+        generateWithAI(cleanTitlePrompt)
+      ]);
+      
+      // Use the AI-generated clean title, fallback to truncated original if empty
+      const displayTitle = cleanTitle.trim() || (product.title.split(' ').slice(0, 10).join(' ') + (product.title.split(' ').length > 10 ? '...' : ''));
+      console.log(`Product ${i + 1} clean title: "${displayTitle}" (original: "${product.title.substring(0, 50)}...")`);
+
       
       // Build the simplified product block HTML (no shadows on images)
       const productBlock = `
 <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 25px; margin: 30px 0;">
-  <h3 style="font-size: 1.3rem; font-weight: 700; color: #1a202c; margin: 0 0 20px 0;"><a href="${product.detailPageUrl}" target="_blank" rel="noopener noreferrer nofollow" style="color: #1a202c; text-decoration: none;" onmouseover="this.style.color='#FA5FAA'" onmouseout="this.style.color='#1a202c'">${i + 1}. ${truncatedTitle}</a></h3>
+  <h3 style="font-size: 1.3rem; font-weight: 700; color: #1a202c; margin: 0 0 20px 0;"><a href="${product.detailPageUrl}" target="_blank" rel="noopener noreferrer nofollow" style="color: #1a202c; text-decoration: none;" onmouseover="this.style.color='#FA5FAA'" onmouseout="this.style.color='#1a202c'">${i + 1}. ${displayTitle}</a></h3>
   <div style="display: flex; gap: 25px; align-items: flex-start;">
-    <div style="flex: 0 0 33%; text-align: center;">${product.imageUrl ? `<a href="${product.detailPageUrl}" target="_blank" rel="noopener noreferrer nofollow"><img src="${product.imageUrl}" alt="${truncatedTitle}" style="max-width: 100%; height: auto; border-radius: 6px; box-shadow: none !important;" /></a>` : ''}</div>
+    <div style="flex: 0 0 33%; text-align: center;">${product.imageUrl ? `<a href="${product.detailPageUrl}" target="_blank" rel="noopener noreferrer nofollow"><img src="${product.imageUrl}" alt="${displayTitle}" style="max-width: 100%; height: auto; border-radius: 6px; box-shadow: none !important;" /></a>` : ''}</div>
     <div style="flex: 0 0 67%;">
       <div style="color: #4a5568; line-height: 1.8; font-size: 1rem; margin-bottom: 20px;">${productDescription}</div>
       <a href="${product.detailPageUrl}" target="_blank" rel="noopener noreferrer nofollow" style="display: inline-block; background: #FA5FAA; border: 1px solid #FA5FAA; border-radius: 4px; padding: 10px 24px; color: #fff; font-weight: 600; font-size: 1rem; text-decoration: none;" onmouseover="this.style.color='#000'" onmouseout="this.style.color='#fff'">Buy on Amazon</a>
@@ -391,7 +408,7 @@ ${articleContent}
 </div>
 `;
       
-      return { index: i, block: productBlock, title: truncatedTitle };
+      return { index: i, block: productBlock, title: displayTitle };
     });
 
     const productResults = await Promise.all(productPromises);

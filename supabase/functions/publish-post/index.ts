@@ -79,13 +79,62 @@ serve(async (req) => {
     // Create Basic Auth header
     const credentials = btoa(`${site.username}:${site.application_password}`);
 
+    // First, get or create tags in WordPress
+    let tagIds: number[] = [];
+    const postKeywords = post.keywords || [];
+    
+    if (postKeywords.length > 0) {
+      console.log('Processing tags:', postKeywords);
+      
+      for (const tagName of postKeywords.slice(0, 5)) { // Limit to 5 tags
+        try {
+          // Check if tag exists
+          const searchResponse = await fetch(`${wpUrl}wp-json/wp/v2/tags?search=${encodeURIComponent(tagName)}`, {
+            headers: { 'Authorization': `Basic ${credentials}` }
+          });
+          const existingTags = await searchResponse.json();
+          
+          const exactMatch = existingTags.find((t: any) => t.name.toLowerCase() === tagName.toLowerCase());
+          
+          if (exactMatch) {
+            tagIds.push(exactMatch.id);
+            console.log(`Found existing tag: ${tagName} (ID: ${exactMatch.id})`);
+          } else {
+            // Create new tag
+            const createResponse = await fetch(`${wpUrl}wp-json/wp/v2/tags`, {
+              method: 'POST',
+              headers: {
+                'Authorization': `Basic ${credentials}`,
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify({ name: tagName }),
+            });
+            
+            if (createResponse.ok) {
+              const newTag = await createResponse.json();
+              tagIds.push(newTag.id);
+              console.log(`Created new tag: ${tagName} (ID: ${newTag.id})`);
+            }
+          }
+        } catch (tagError) {
+          console.error(`Error processing tag "${tagName}":`, tagError);
+        }
+      }
+    }
+
     // Prepare the post data for WordPress
-    const wpPostData = {
+    const wpPostData: any = {
       title: post.title,
       content: post.content,
       excerpt: post.excerpt || '',
       status: 'publish',
     };
+    
+    // Add tags if we have any
+    if (tagIds.length > 0) {
+      wpPostData.tags = tagIds;
+      console.log('Adding tag IDs to post:', tagIds);
+    }
 
     console.log('Sending to WordPress API:', wpApiUrl);
 

@@ -133,28 +133,46 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
     }
     
     try {
-      // Generate post using the generate-post function logic
-      const generateResponse = await fetch(`${supabaseUrl}/functions/v1/generate-post`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${serviceRoleKey}`,
-        },
-        body: JSON.stringify({
-          topic: topic.name,
-          keywords: topic.keywords || [],
-          itemCount: template.item_count || 10,
-          introPrompt: template.intro_prompt || '',
-          productPrompt: template.product_prompt || '',
-          contentPrompt: template.content_prompt || '',
-          templateType: template.type || 'listicle',
-          tone: template.tone || 'friendly',
-          includeImages: template.include_images ?? true,
-          includeAffiliateLinks: template.include_affiliate_links ?? true,
-        }),
-      });
+      // Create an AbortController for timeout (5 minutes = 300000ms)
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => {
+        controller.abort();
+        console.log(`Topic "${topic.name}" timed out after 5 minutes, skipping...`);
+      }, 300000);
       
-      const generateResult = await generateResponse.json();
+      let generateResult;
+      try {
+        // Generate post using the generate-post function logic
+        const generateResponse = await fetch(`${supabaseUrl}/functions/v1/generate-post`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${serviceRoleKey}`,
+          },
+          body: JSON.stringify({
+            topic: topic.name,
+            keywords: topic.keywords || [],
+            itemCount: template.item_count || 10,
+            introPrompt: template.intro_prompt || '',
+            productPrompt: template.product_prompt || '',
+            contentPrompt: template.content_prompt || '',
+            templateType: template.type || 'listicle',
+            tone: template.tone || 'friendly',
+            includeImages: template.include_images ?? true,
+            includeAffiliateLinks: template.include_affiliate_links ?? true,
+          }),
+          signal: controller.signal,
+        });
+        
+        clearTimeout(timeoutId);
+        generateResult = await generateResponse.json();
+      } catch (fetchError) {
+        clearTimeout(timeoutId);
+        if (fetchError instanceof Error && fetchError.name === 'AbortError') {
+          throw new Error('Generation timed out after 5 minutes');
+        }
+        throw fetchError;
+      }
       
       if (!generateResult.success) {
         throw new Error(generateResult.error || 'Generation failed');
@@ -348,15 +366,22 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         error: error instanceof Error ? error.message : 'Unknown error',
       });
       
-      // Update job progress even on failure
-      await supabase
-        .from('bulk_generation_jobs')
-        .update({
-          current_index: i + 1,
-          completed_posts: completedPosts,
-          failed_posts: failedPosts,
-        })
-        .eq('id', jobId);
+      // Update job progress even on failure - CONTINUE to next topic
+      try {
+        await supabase
+          .from('bulk_generation_jobs')
+          .update({
+            current_index: i + 1,
+            completed_posts: completedPosts,
+            failed_posts: failedPosts,
+          })
+          .eq('id', jobId);
+      } catch (updateError) {
+        console.error('Failed to update job progress:', updateError);
+      }
+      
+      console.log(`Skipping topic "${topic.name}" due to error, moving to next...`);
+      // Continue to next topic - don't break the loop
     }
     
     // Small delay between generations to avoid rate limits
@@ -364,18 +389,27 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
   }
   
   // Mark job as completed
-  await supabase
-    .from('bulk_generation_jobs')
-    .update({
-      status: 'completed',
-      current_index: topics.length,
-      completed_posts: completedPosts,
-      failed_posts: failedPosts,
-    })
-    .eq('id', jobId);
-  
-  console.log(`Job ${jobId} completed! Generated ${completedPosts.length} posts, ${failedPosts.length} failed`);
+  try {
+    await supabase
+      .from('bulk_generation_jobs')
+      .update({
+        status: 'completed',
+        current_index: topics.length,
+        completed_posts: completedPosts,
+        failed_posts: failedPosts,
+      })
+      .eq('id', jobId);
+    
+    console.log(`Job ${jobId} completed! Generated ${completedPosts.length} posts, ${failedPosts.length} failed`);
+  } catch (finalError) {
+    console.error('Failed to mark job as completed:', finalError);
+  }
 }
+
+// Add shutdown handler to log when function is shutting down
+addEventListener('beforeunload', (ev: any) => {
+  console.log('Function shutdown triggered:', ev.detail?.reason || 'unknown reason');
+});
 
 serve(async (req) => {
   if (req.method === 'OPTIONS') {

@@ -24,24 +24,29 @@ interface TopicItem {
   keywords: string[];
 }
 
-async function selfContinue(jobId: string, supabaseUrl: string, serviceRoleKey: string) {
+async function selfContinue(jobId: string, supabaseUrl: string, anonKey: string) {
   console.log(`Self-continuing job ${jobId}...`);
   try {
+    // Use apikey header for function invocation (no JWT verification needed)
     const response = await fetch(`${supabaseUrl}/functions/v1/bulk-generate`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'Authorization': `Bearer ${serviceRoleKey}`,
+        'apikey': anonKey,
       },
       body: JSON.stringify({ jobId }),
     });
     console.log(`Self-continue response status: ${response.status}`);
+    if (!response.ok) {
+      const text = await response.text();
+      console.error(`Self-continue error: ${text}`);
+    }
   } catch (error) {
     console.error('Failed to self-continue:', error);
   }
 }
 
-async function processJob(jobId: string, supabaseUrl: string, serviceRoleKey: string) {
+async function processJob(jobId: string, supabaseUrl: string, serviceRoleKey: string, anonKey: string) {
   const startTime = Date.now();
   const supabase = createClient(supabaseUrl, serviceRoleKey);
   
@@ -164,7 +169,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         .eq('id', jobId);
       
       // Self-continue to process remaining topics
-      await selfContinue(jobId, supabaseUrl, serviceRoleKey);
+      await selfContinue(jobId, supabaseUrl, anonKey);
       return;
     }
     
@@ -484,15 +489,16 @@ serve(async (req) => {
     
     const supabaseUrl = Deno.env.get('SUPABASE_URL');
     const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+    const anonKey = Deno.env.get('SUPABASE_ANON_KEY');
     
-    if (!supabaseUrl || !serviceRoleKey) {
+    if (!supabaseUrl || !serviceRoleKey || !anonKey) {
       throw new Error('Missing Supabase configuration');
     }
     
     console.log(`Received bulk generation request for job: ${jobId}`);
     
     // Start background processing
-    EdgeRuntime.waitUntil(processJob(jobId, supabaseUrl, serviceRoleKey));
+    EdgeRuntime.waitUntil(processJob(jobId, supabaseUrl, serviceRoleKey, anonKey));
     
     return new Response(
       JSON.stringify({ success: true, message: 'Bulk generation started in background' }),

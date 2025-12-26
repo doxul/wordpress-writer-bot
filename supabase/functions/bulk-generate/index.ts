@@ -10,6 +10,11 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
 
+// Maximum time to run before self-continuing (50 seconds to leave buffer before wall clock)
+const MAX_EXECUTION_TIME = 50000;
+// Maximum topics to process per invocation
+const MAX_TOPICS_PER_RUN = 10;
+
 interface BulkGenerateRequest {
   jobId: string;
 }
@@ -19,7 +24,25 @@ interface TopicItem {
   keywords: string[];
 }
 
+async function selfContinue(jobId: string, supabaseUrl: string, serviceRoleKey: string) {
+  console.log(`Self-continuing job ${jobId}...`);
+  try {
+    const response = await fetch(`${supabaseUrl}/functions/v1/bulk-generate`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${serviceRoleKey}`,
+      },
+      body: JSON.stringify({ jobId }),
+    });
+    console.log(`Self-continue response status: ${response.status}`);
+  } catch (error) {
+    console.error('Failed to self-continue:', error);
+  }
+}
+
 async function processJob(jobId: string, supabaseUrl: string, serviceRoleKey: string) {
+  const startTime = Date.now();
   const supabase = createClient(supabaseUrl, serviceRoleKey);
   
   console.log(`Starting background processing for job: ${jobId}`);
@@ -51,6 +74,18 @@ async function processJob(jobId: string, supabaseUrl: string, serviceRoleKey: st
   const completedPosts: any[] = job.completed_posts || [];
   const failedPosts: any[] = job.failed_posts || [];
   let currentIndex = job.current_index || 0;
+  
+  console.log(`Job ${jobId}: Starting from index ${currentIndex}, total topics: ${topics.length}`);
+  
+  // Check if already done
+  if (currentIndex >= topics.length) {
+    console.log(`Job ${jobId} already processed all topics`);
+    await supabase
+      .from('bulk_generation_jobs')
+      .update({ status: 'completed' })
+      .eq('id', jobId);
+    return;
+  }
   
   // Get site info for publishing
   let siteInfo = null;
@@ -109,10 +144,30 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
     return;
   }
   
-  console.log(`Processing ${topics.length} topics starting from index ${currentIndex}`);
+  let topicsProcessedThisRun = 0;
   
   // Process remaining topics
   for (let i = currentIndex; i < topics.length; i++) {
+    // Check if we should self-continue (time or batch limit reached)
+    const elapsedTime = Date.now() - startTime;
+    if (elapsedTime > MAX_EXECUTION_TIME || topicsProcessedThisRun >= MAX_TOPICS_PER_RUN) {
+      console.log(`Time/batch limit reached (${elapsedTime}ms, ${topicsProcessedThisRun} topics). Self-continuing...`);
+      
+      // Update progress before self-continuing
+      await supabase
+        .from('bulk_generation_jobs')
+        .update({
+          current_index: i,
+          completed_posts: completedPosts,
+          failed_posts: failedPosts,
+        })
+        .eq('id', jobId);
+      
+      // Self-continue to process remaining topics
+      await selfContinue(jobId, supabaseUrl, serviceRoleKey);
+      return;
+    }
+    
     // Check if job was cancelled
     const { data: currentJob } = await supabase
       .from('bulk_generation_jobs')
@@ -128,17 +183,14 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
     const topic = topics[i];
     console.log(`Processing topic ${i + 1}/${topics.length}: ${topic.name}`);
     console.log(`Template type: ${template.type}, has content_prompt: ${!!template.content_prompt}`);
-    if (template.content_prompt) {
-      console.log(`Content prompt (first 100 chars): ${template.content_prompt.substring(0, 100)}...`);
-    }
     
     try {
-      // Create an AbortController for timeout (5 minutes = 300000ms)
+      // Create an AbortController for timeout (3 minutes = 180000ms per topic)
       const controller = new AbortController();
       const timeoutId = setTimeout(() => {
         controller.abort();
-        console.log(`Topic "${topic.name}" timed out after 5 minutes, skipping...`);
-      }, 300000);
+        console.log(`Topic "${topic.name}" timed out after 3 minutes, skipping...`);
+      }, 180000);
       
       let generateResult;
       try {
@@ -169,7 +221,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       } catch (fetchError) {
         clearTimeout(timeoutId);
         if (fetchError instanceof Error && fetchError.name === 'AbortError') {
-          throw new Error('Generation timed out after 5 minutes');
+          throw new Error('Generation timed out after 3 minutes');
         }
         throw fetchError;
       }
@@ -346,7 +398,9 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         });
       }
       
-      // Update job progress
+      topicsProcessedThisRun++;
+      
+      // Update job progress after each successful topic
       await supabase
         .from('bulk_generation_jobs')
         .update({
@@ -365,6 +419,8 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         topic: topic.name,
         error: error instanceof Error ? error.message : 'Unknown error',
       });
+      
+      topicsProcessedThisRun++;
       
       // Update job progress even on failure - CONTINUE to next topic
       try {
@@ -385,7 +441,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
     }
     
     // Small delay between generations to avoid rate limits
-    await new Promise(resolve => setTimeout(resolve, 2000));
+    await new Promise(resolve => setTimeout(resolve, 1000));
   }
   
   // Mark job as completed
@@ -438,19 +494,14 @@ serve(async (req) => {
     // Start background processing
     EdgeRuntime.waitUntil(processJob(jobId, supabaseUrl, serviceRoleKey));
     
-    // Return immediately
     return new Response(
-      JSON.stringify({ success: true, message: 'Job started' }),
+      JSON.stringify({ success: true, message: 'Bulk generation started in background' }),
       { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
-    
   } catch (error) {
     console.error('Error starting bulk generation:', error);
     return new Response(
-      JSON.stringify({ 
-        success: false, 
-        error: error instanceof Error ? error.message : 'Failed to start bulk generation' 
-      }),
+      JSON.stringify({ success: false, error: error instanceof Error ? error.message : 'Unknown error' }),
       { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
   }

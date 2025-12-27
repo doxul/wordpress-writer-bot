@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Tags, Plus, Trash2, Sparkles, FileText, Globe } from 'lucide-react';
+import { useState, useMemo } from 'react';
+import { Tags, Plus, Trash2, Sparkles, FileText, Globe, CheckSquare, Square, XSquare } from 'lucide-react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -8,6 +8,7 @@ import { Badge } from '@/components/ui/badge';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Textarea } from '@/components/ui/textarea';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Checkbox } from '@/components/ui/checkbox';
 import { useToast } from '@/hooks/use-toast';
 import { useAppStore } from '@/stores/appStore';
 
@@ -20,6 +21,8 @@ export function Topics() {
   const [bulkTopics, setBulkTopics] = useState('');
   const [bulkSiteId, setBulkSiteId] = useState<string>('');
   const [isBulkAdding, setIsBulkAdding] = useState(false);
+  const [selectedTopicIds, setSelectedTopicIds] = useState<Set<string>>(new Set());
+  const [isDeleting, setIsDeleting] = useState(false);
 
   const sites = wordpressConfig?.sites || [];
 
@@ -82,7 +85,50 @@ export function Topics() {
 
   const handleDeleteTopic = async (id: string) => {
     await removeTopic(id);
+    setSelectedTopicIds(prev => {
+      const next = new Set(prev);
+      next.delete(id);
+      return next;
+    });
     toast({ title: 'Topic deleted' });
+  };
+
+  const handleBulkDelete = async () => {
+    if (selectedTopicIds.size === 0) {
+      toast({ title: 'No topics selected', variant: 'destructive' });
+      return;
+    }
+
+    setIsDeleting(true);
+    const count = selectedTopicIds.size;
+    
+    for (const id of selectedTopicIds) {
+      await removeTopic(id);
+    }
+    
+    setSelectedTopicIds(new Set());
+    setIsDeleting(false);
+    toast({ title: 'Topics deleted', description: `${count} topics have been deleted.` });
+  };
+
+  const toggleTopicSelection = (id: string) => {
+    setSelectedTopicIds(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
+      }
+      return next;
+    });
+  };
+
+  const selectAllTopics = () => {
+    setSelectedTopicIds(new Set(topics.map(t => t.id)));
+  };
+
+  const deselectAllTopics = () => {
+    setSelectedTopicIds(new Set());
   };
 
   const getSiteName = (siteId?: string) => {
@@ -92,14 +138,14 @@ export function Topics() {
   };
 
   // Group topics by site
-  const topicsBySite = topics.reduce((acc, topic) => {
+  const topicsBySite = useMemo(() => topics.reduce((acc, topic) => {
     const siteId = topic.siteId || 'unassigned';
     if (!acc[siteId]) {
       acc[siteId] = [];
     }
     acc[siteId].push(topic);
     return acc;
-  }, {} as Record<string, typeof topics>);
+  }, {} as Record<string, typeof topics>), [topics]);
 
   return (
     <div className="space-y-6">
@@ -230,6 +276,41 @@ export function Topics() {
               <Tags className="w-5 h-5" />
               Your Topics ({topics.length})
             </CardTitle>
+            {topics.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2 pt-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={selectAllTopics}
+                  className="text-xs"
+                >
+                  <CheckSquare className="w-3 h-3 mr-1" />
+                  Select All
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={deselectAllTopics}
+                  className="text-xs"
+                  disabled={selectedTopicIds.size === 0}
+                >
+                  <XSquare className="w-3 h-3 mr-1" />
+                  Deselect
+                </Button>
+                {selectedTopicIds.size > 0 && (
+                  <Button
+                    variant="destructive"
+                    size="sm"
+                    onClick={handleBulkDelete}
+                    disabled={isDeleting}
+                    className="text-xs"
+                  >
+                    <Trash2 className="w-3 h-3 mr-1" />
+                    {isDeleting ? 'Deleting...' : `Delete ${selectedTopicIds.size} Selected`}
+                  </Button>
+                )}
+              </div>
+            )}
           </CardHeader>
           <CardContent>
             <ScrollArea className="h-[300px] pr-4">
@@ -250,10 +331,19 @@ export function Topics() {
                       {siteTopics.map((topic) => (
                         <div
                           key={topic.id}
-                          className="p-4 rounded-lg border border-border bg-secondary/30 hover:bg-secondary/50 transition-colors ml-4"
+                          className={`p-4 rounded-lg border transition-colors ml-4 ${
+                            selectedTopicIds.has(topic.id) 
+                              ? 'border-primary bg-primary/10' 
+                              : 'border-border bg-secondary/30 hover:bg-secondary/50'
+                          }`}
                         >
-                          <div className="flex items-start justify-between">
-                            <div>
+                          <div className="flex items-start gap-3">
+                            <Checkbox
+                              checked={selectedTopicIds.has(topic.id)}
+                              onCheckedChange={() => toggleTopicSelection(topic.id)}
+                              className="mt-1"
+                            />
+                            <div className="flex-1">
                               <h4 className="font-medium">{topic.name}</h4>
                               {topic.keywords.length > 0 && (
                                 <div className="flex flex-wrap gap-1 mt-2">

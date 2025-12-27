@@ -458,7 +458,7 @@ Output ONLY the clean product name, nothing else. No quotes, no explanations.`;
     <div style="flex: 0 0 33%; text-align: center;">${product.imageUrl ? `<a href="${product.detailPageUrl}" target="_blank" rel="noopener noreferrer nofollow"><img src="${product.imageUrl}" alt="${displayTitle}" style="max-width: 100%; height: auto; border-radius: 6px; box-shadow: none !important; transition: transform 0.3s ease;" onmouseover="this.style.transform='scale(1.05)'" onmouseout="this.style.transform='scale(1)'" /></a>` : ''}</div>
     <div style="flex: 0 0 67%;">
       <div style="color: #4a5568; line-height: 1.8; font-size: 1rem; margin-bottom: 20px;">${productDescription}</div>
-      <a href="${product.detailPageUrl}" target="_blank" rel="noopener noreferrer nofollow" style="display: inline-block; background: #FA5FAA; border: 1px solid #FA5FAA; border-radius: 4px; padding: 10px 24px; color: #fff; font-weight: 600; font-size: 1rem; text-decoration: none;" onmouseover="this.style.color='#000'" onmouseout="this.style.color='#fff'">Buy on Amazon</a>
+      <a href="${product.detailPageUrl}" target="_blank" rel="noopener noreferrer nofollow" class="amzbutton">Buy on Amazon</a>
     </div>
   </div>
 </div>

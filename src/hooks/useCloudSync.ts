@@ -35,6 +35,7 @@ export function useCloudSync(user: User | null) {
             username: s.username,
             applicationPassword: s.application_password,
             isConnected: s.is_connected ?? true,
+            amazonAffiliateTag: s.amazon_affiliate_tag ?? undefined,
           }));
           setWordPressSites(mappedSites);
           // Set first site as default if none set

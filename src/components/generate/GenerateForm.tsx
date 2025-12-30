@@ -95,6 +95,7 @@ export function GenerateForm() {
           tone: selectedTemplate.tone || 'friendly',
           includeImages: selectedTemplate.includeImages ?? true,
           includeAffiliateLinks: selectedTemplate.includeAffiliateLinks ?? true,
+          amazonAffiliateTag: selectedSite?.amazonAffiliateTag || '',
         },
       });
 

@@ -217,6 +217,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
             tone: template.tone || 'friendly',
             includeImages: template.include_images ?? true,
             includeAffiliateLinks: template.include_affiliate_links ?? true,
+            amazonAffiliateTag: siteInfo?.amazon_affiliate_tag || '',
           }),
           signal: controller.signal,
         });

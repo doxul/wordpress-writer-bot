@@ -26,17 +26,23 @@ interface GenerateRequest {
   tone: string;
   includeImages: boolean;
   includeAffiliateLinks: boolean;
+  amazonAffiliateTag?: string; // Site-specific Amazon affiliate tag
 }
 
-async function searchAmazon(query: string, itemCount: number): Promise<AmazonProduct[]> {
+async function searchAmazon(query: string, itemCount: number, customTag?: string): Promise<AmazonProduct[]> {
   const accessKey = Deno.env.get('AMAZON_ACCESS_KEY');
   const secretKey = Deno.env.get('AMAZON_SECRET_KEY');
-  const partnerTag = Deno.env.get('AMAZON_PARTNER_TAG');
+  const defaultTag = Deno.env.get('AMAZON_PARTNER_TAG');
+  
+  // Use custom tag if provided, otherwise fall back to default
+  const partnerTag = customTag || defaultTag;
 
   if (!accessKey || !secretKey || !partnerTag) {
     console.log('Amazon API credentials not configured, using placeholders');
     return [];
   }
+  
+  console.log('Using Amazon affiliate tag:', partnerTag);
 
   try {
     // Helper functions for AWS signature
@@ -263,7 +269,7 @@ serve(async (req) => {
 
   try {
     const request: GenerateRequest = await req.json();
-    const { topic, keywords, itemCount, tone, includeImages, includeAffiliateLinks, templateType, contentPrompt } = request;
+    const { topic, keywords, itemCount, tone, includeImages, includeAffiliateLinks, templateType, contentPrompt, amazonAffiliateTag } = request;
     
     // Use provided prompts or fall back to sensible defaults
     const introPrompt = request.introPrompt?.trim() || 
@@ -351,7 +357,7 @@ ${articleContent}
     // Step 1: Search Amazon for products
     console.log('Step 1: Searching Amazon for products...');
     
-    const products = await searchAmazon(topic, itemCount);
+    const products = await searchAmazon(topic, itemCount, amazonAffiliateTag);
     
     // If no products found, create placeholder products
     let finalProducts = products;

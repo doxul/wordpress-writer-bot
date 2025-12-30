@@ -281,6 +281,7 @@ export type Database = {
       }
       wordpress_sites: {
         Row: {
+          amazon_affiliate_tag: string | null
           application_password: string
           created_at: string
           id: string
@@ -292,6 +293,7 @@ export type Database = {
           username: string
         }
         Insert: {
+          amazon_affiliate_tag?: string | null
           application_password: string
           created_at?: string
           id?: string
@@ -303,6 +305,7 @@ export type Database = {
           username: string
         }
         Update: {
+          amazon_affiliate_tag?: string | null
           application_password?: string
           created_at?: string
           id?: string

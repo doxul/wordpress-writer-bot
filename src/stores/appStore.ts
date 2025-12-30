@@ -208,6 +208,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
         username: site.username,
         application_password: site.applicationPassword,
         is_connected: site.isConnected,
+        amazon_affiliate_tag: site.amazonAffiliateTag,
       })
       .select()
       .single();
@@ -220,6 +221,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
         username: data.username,
         applicationPassword: data.application_password,
         isConnected: data.is_connected ?? true,
+        amazonAffiliateTag: data.amazon_affiliate_tag ?? undefined,
       };
       set((state) => ({
         wordpressConfig: {
@@ -238,6 +240,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
     if (updates.username !== undefined) dbUpdates.username = updates.username;
     if (updates.applicationPassword !== undefined) dbUpdates.application_password = updates.applicationPassword;
     if (updates.isConnected !== undefined) dbUpdates.is_connected = updates.isConnected;
+    if (updates.amazonAffiliateTag !== undefined) dbUpdates.amazon_affiliate_tag = updates.amazonAffiliateTag;
 
     const { error } = await supabase
       .from('wordpress_sites')

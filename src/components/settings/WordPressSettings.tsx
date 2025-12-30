@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Globe, Link2, Unlink, CheckCircle2, AlertCircle, ExternalLink, Plus, Trash2 } from 'lucide-react';
+import { Globe, Link2, Unlink, CheckCircle2, AlertCircle, ExternalLink, Plus, Trash2, Tag, Save } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -17,7 +17,10 @@ export function WordPressSettings() {
   const [siteUrl, setSiteUrl] = useState('');
   const [username, setUsername] = useState('');
   const [appPassword, setAppPassword] = useState('');
+  const [affiliateTag, setAffiliateTag] = useState('');
   const [isTesting, setIsTesting] = useState(false);
+  const [editingTagId, setEditingTagId] = useState<string | null>(null);
+  const [editingTagValue, setEditingTagValue] = useState('');
 
   const handleAddSite = async () => {
     if (!siteName || !siteUrl || !username || !appPassword) {
@@ -40,6 +43,7 @@ export function WordPressSettings() {
         username,
         applicationPassword: appPassword,
         isConnected: true,
+        amazonAffiliateTag: affiliateTag || undefined,
       };
       
       addWordPressSite(newSite);
@@ -50,6 +54,7 @@ export function WordPressSettings() {
       setSiteUrl('');
       setUsername('');
       setAppPassword('');
+      setAffiliateTag('');
       
       toast({
         title: 'Site added!',
@@ -63,6 +68,21 @@ export function WordPressSettings() {
     toast({
       title: 'Site removed',
       description: `${site.name} has been disconnected.`,
+    });
+  };
+
+  const handleEditTag = (site: WordPressSite) => {
+    setEditingTagId(site.id);
+    setEditingTagValue(site.amazonAffiliateTag || '');
+  };
+
+  const handleSaveTag = async (siteId: string) => {
+    await updateWordPressSite(siteId, { amazonAffiliateTag: editingTagValue || undefined });
+    setEditingTagId(null);
+    setEditingTagValue('');
+    toast({
+      title: 'Affiliate tag updated',
+      description: 'Amazon affiliate tag has been saved.',
     });
   };
 
@@ -100,6 +120,39 @@ export function WordPressSettings() {
                       )}
                     </div>
                     <p className="text-sm text-muted-foreground">{site.siteUrl}</p>
+                    {/* Affiliate Tag Section */}
+                    <div className="flex items-center gap-2 mt-2">
+                      <Tag className="w-3 h-3 text-muted-foreground" />
+                      {editingTagId === site.id ? (
+                        <div className="flex items-center gap-2">
+                          <Input
+                            value={editingTagValue}
+                            onChange={(e) => setEditingTagValue(e.target.value)}
+                            placeholder="e.g., mysite-20"
+                            className="h-7 text-xs w-32"
+                          />
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="h-7 w-7"
+                            onClick={() => handleSaveTag(site.id)}
+                          >
+                            <Save className="w-3 h-3" />
+                          </Button>
+                        </div>
+                      ) : (
+                        <button
+                          onClick={() => handleEditTag(site)}
+                          className="text-xs text-muted-foreground hover:text-primary transition-colors"
+                        >
+                          {site.amazonAffiliateTag ? (
+                            <span className="text-primary">{site.amazonAffiliateTag}</span>
+                          ) : (
+                            <span className="italic">Click to add affiliate tag</span>
+                          )}
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
@@ -194,6 +247,23 @@ export function WordPressSettings() {
             />
             <p className="text-xs text-muted-foreground">
               Generate an application password from WordPress admin: Users → Profile → Application Passwords
+            </p>
+          </div>
+
+          <div className="space-y-2">
+            <Label htmlFor="affiliateTag" className="flex items-center gap-2">
+              <Tag className="w-4 h-4" />
+              Amazon Affiliate Tag (optional)
+            </Label>
+            <Input
+              id="affiliateTag"
+              placeholder="e.g., mysite-20"
+              value={affiliateTag}
+              onChange={(e) => setAffiliateTag(e.target.value)}
+              className="bg-input"
+            />
+            <p className="text-xs text-muted-foreground">
+              Your unique Amazon Associates tag for this site's affiliate links
             </p>
           </div>
 

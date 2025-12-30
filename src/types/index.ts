@@ -38,6 +38,7 @@ export interface WordPressSite {
   username: string;
   applicationPassword: string;
   isConnected: boolean;
+  amazonAffiliateTag?: string;
 }
 
 export interface WordPressConfig {

@@ -131,6 +131,34 @@ export function Topics() {
     setSelectedTopicIds(new Set());
   };
 
+  const selectAllTopicsForSite = (siteId: string) => {
+    const siteTopics = topicsBySite[siteId] || [];
+    setSelectedTopicIds(prev => {
+      const next = new Set(prev);
+      siteTopics.forEach(t => next.add(t.id));
+      return next;
+    });
+  };
+
+  const deselectAllTopicsForSite = (siteId: string) => {
+    const siteTopics = topicsBySite[siteId] || [];
+    setSelectedTopicIds(prev => {
+      const next = new Set(prev);
+      siteTopics.forEach(t => next.delete(t.id));
+      return next;
+    });
+  };
+
+  const isAllSiteTopicsSelected = (siteId: string) => {
+    const siteTopics = topicsBySite[siteId] || [];
+    return siteTopics.length > 0 && siteTopics.every(t => selectedTopicIds.has(t.id));
+  };
+
+  const isSomeSiteTopicsSelected = (siteId: string) => {
+    const siteTopics = topicsBySite[siteId] || [];
+    return siteTopics.some(t => selectedTopicIds.has(t.id));
+  };
+
   const getSiteName = (siteId?: string) => {
     if (!siteId) return 'No site';
     const site = sites.find(s => s.id === siteId);
@@ -323,10 +351,35 @@ export function Topics() {
                 <div className="space-y-4">
                   {Object.entries(topicsBySite).map(([siteId, siteTopics]) => (
                     <div key={siteId} className="space-y-2">
-                      <div className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
-                        <Globe className="w-4 h-4" />
-                        {siteId === 'unassigned' ? 'Unassigned' : getSiteName(siteId)}
-                        <Badge variant="secondary" className="text-xs">{siteTopics.length}</Badge>
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
+                          <Globe className="w-4 h-4" />
+                          {siteId === 'unassigned' ? 'Unassigned' : getSiteName(siteId)}
+                          <Badge variant="secondary" className="text-xs">{siteTopics.length}</Badge>
+                        </div>
+                        <div className="flex items-center gap-1">
+                          {isAllSiteTopicsSelected(siteId) ? (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => deselectAllTopicsForSite(siteId)}
+                              className="text-xs h-6 px-2"
+                            >
+                              <XSquare className="w-3 h-3 mr-1" />
+                              Deselect Site
+                            </Button>
+                          ) : (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => selectAllTopicsForSite(siteId)}
+                              className="text-xs h-6 px-2"
+                            >
+                              <CheckSquare className="w-3 h-3 mr-1" />
+                              Select Site
+                            </Button>
+                          )}
+                        </div>
                       </div>
                       {siteTopics.map((topic) => (
                         <div

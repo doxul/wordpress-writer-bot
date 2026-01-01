@@ -292,7 +292,10 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
                 });
                 const existingTags = await searchResponse.json();
                 
-                const exactMatch = existingTags.find((t: any) => t.name.toLowerCase() === tagName.toLowerCase());
+                // Ensure existingTags is an array before calling .find()
+                const exactMatch = Array.isArray(existingTags) 
+                  ? existingTags.find((t: any) => t.name.toLowerCase() === tagName.toLowerCase())
+                  : null;
                 
                 if (exactMatch) {
                   tagIds.push(exactMatch.id);

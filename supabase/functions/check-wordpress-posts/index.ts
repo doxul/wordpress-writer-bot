@@ -64,7 +64,12 @@ Deno.serve(async (req) => {
       );
     }
 
-    const wpUrl = site.site_url.endsWith('/') ? site.site_url : `${site.site_url}/`;
+    // Ensure URL has protocol
+    let siteUrl = site.site_url;
+    if (!siteUrl.startsWith('http://') && !siteUrl.startsWith('https://')) {
+      siteUrl = `https://${siteUrl}`;
+    }
+    const wpUrl = siteUrl.endsWith('/') ? siteUrl : `${siteUrl}/`;
     const credentials = btoa(`${site.username}:${site.application_password}`);
     
     const existingPosts: ExistingPost[] = [];

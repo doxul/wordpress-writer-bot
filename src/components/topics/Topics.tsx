@@ -1,5 +1,5 @@
 import { useState, useMemo } from 'react';
-import { Tags, Plus, Trash2, Sparkles, FileText, Globe, CheckSquare, Square, XSquare } from 'lucide-react';
+import { Tags, Plus, Trash2, Sparkles, FileText, Globe, CheckSquare, Square, XSquare, Loader2, AlertCircle } from 'lucide-react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -11,6 +11,13 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Checkbox } from '@/components/ui/checkbox';
 import { useToast } from '@/hooks/use-toast';
 import { useAppStore } from '@/stores/appStore';
+import { supabase } from '@/integrations/supabase/client';
+
+interface ExistingPost {
+  topicName: string;
+  postTitle: string;
+  postId: number;
+}
 
 export function Topics() {
   const { toast } = useToast();
@@ -23,8 +30,29 @@ export function Topics() {
   const [isBulkAdding, setIsBulkAdding] = useState(false);
   const [selectedTopicIds, setSelectedTopicIds] = useState<Set<string>>(new Set());
   const [isDeleting, setIsDeleting] = useState(false);
+  const [isCheckingWP, setIsCheckingWP] = useState(false);
+  const [skippedTopics, setSkippedTopics] = useState<ExistingPost[]>([]);
 
   const sites = wordpressConfig?.sites || [];
+
+  // Check WordPress for existing posts
+  const checkWordPressForPosts = async (siteId: string, topicNames: string[]): Promise<ExistingPost[]> => {
+    try {
+      const { data, error } = await supabase.functions.invoke('check-wordpress-posts', {
+        body: { siteId, topicNames }
+      });
+      
+      if (error) {
+        console.error('Error checking WordPress:', error);
+        return [];
+      }
+      
+      return data?.existingPosts || [];
+    } catch (err) {
+      console.error('Failed to check WordPress:', err);
+      return [];
+    }
+  };
 
   const handleAddTopic = async () => {
     if (!newTopicName.trim()) {
@@ -34,6 +62,22 @@ export function Topics() {
 
     if (!selectedSiteId) {
       toast({ title: 'Please select a website', variant: 'destructive' });
+      return;
+    }
+
+    setIsCheckingWP(true);
+    
+    // Check if topic already exists on WordPress
+    const existingPosts = await checkWordPressForPosts(selectedSiteId, [newTopicName.trim()]);
+    
+    setIsCheckingWP(false);
+    
+    if (existingPosts.length > 0) {
+      toast({ 
+        title: 'Topic already published', 
+        description: `"${existingPosts[0].postTitle}" already exists on this WordPress site.`,
+        variant: 'destructive' 
+      });
       return;
     }
 
@@ -63,9 +107,17 @@ export function Topics() {
     }
 
     setIsBulkAdding(true);
+    setSkippedTopics([]);
+    
+    // Check WordPress for existing posts
+    toast({ title: 'Checking WordPress...', description: 'Verifying which topics already exist on the site.' });
+    const existingPosts = await checkWordPressForPosts(bulkSiteId, topicLines);
+    
+    const existingTopicNames = new Set(existingPosts.map(p => p.topicName.toLowerCase()));
+    const topicsToAdd = topicLines.filter(t => !existingTopicNames.has(t.toLowerCase()));
     
     let addedCount = 0;
-    for (const topicName of topicLines) {
+    for (const topicName of topicsToAdd) {
       await addTopic({
         name: topicName,
         keywords: [],
@@ -77,10 +129,20 @@ export function Topics() {
 
     setBulkTopics('');
     setIsBulkAdding(false);
-    toast({ 
-      title: 'Bulk topics added', 
-      description: `${addedCount} topics have been added.` 
-    });
+    setSkippedTopics(existingPosts);
+    
+    if (existingPosts.length > 0) {
+      toast({ 
+        title: 'Bulk topics added with skips', 
+        description: `${addedCount} topics added, ${existingPosts.length} skipped (already published).`,
+        variant: addedCount > 0 ? 'default' : 'destructive'
+      });
+    } else {
+      toast({ 
+        title: 'Bulk topics added', 
+        description: `${addedCount} topics have been added.` 
+      });
+    }
   };
 
   const handleDeleteTopic = async (id: string) => {
@@ -228,9 +290,18 @@ export function Topics() {
                 className="bg-input"
               />
             </div>
-            <Button variant="gradient" className="w-full" onClick={handleAddTopic}>
-              <Plus className="w-4 h-4 mr-2" />
-              Add Topic
+            <Button variant="gradient" className="w-full" onClick={handleAddTopic} disabled={isCheckingWP}>
+              {isCheckingWP ? (
+                <>
+                  <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                  Checking WordPress...
+                </>
+              ) : (
+                <>
+                  <Plus className="w-4 h-4 mr-2" />
+                  Add Topic
+                </>
+              )}
             </Button>
           </CardContent>
         </Card>
@@ -286,7 +357,10 @@ export function Topics() {
               disabled={isBulkAdding}
             >
               {isBulkAdding ? (
-                <>Adding...</>
+                <>
+                  <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                  Checking & Adding...
+                </>
               ) : (
                 <>
                   <Plus className="w-4 h-4 mr-2" />
@@ -294,6 +368,28 @@ export function Topics() {
                 </>
               )}
             </Button>
+            
+            {/* Show skipped topics */}
+            {skippedTopics.length > 0 && (
+              <div className="p-3 rounded-lg bg-destructive/10 border border-destructive/20">
+                <div className="flex items-center gap-2 text-destructive text-sm font-medium mb-2">
+                  <AlertCircle className="w-4 h-4" />
+                  {skippedTopics.length} topic(s) skipped (already published)
+                </div>
+                <div className="space-y-1 text-xs text-muted-foreground">
+                  {skippedTopics.slice(0, 5).map((post, idx) => (
+                    <div key={idx} className="truncate">
+                      "{post.topicName}" → "{post.postTitle}"
+                    </div>
+                  ))}
+                  {skippedTopics.length > 5 && (
+                    <div className="text-muted-foreground">
+                      ...and {skippedTopics.length - 5} more
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
           </CardContent>
         </Card>
 

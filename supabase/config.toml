@@ -11,3 +11,6 @@ verify_jwt = true
 
 [functions.bulk-generate]
 verify_jwt = false
+
+[functions.check-wordpress-posts]
+verify_jwt = false

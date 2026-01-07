@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
-import { FileStack, Play, Clock, Sparkles, Globe, LayoutTemplate, Check, X, Loader2, Pause, Trash2 } from 'lucide-react';
+import { FileStack, Play, Clock, Sparkles, Globe, LayoutTemplate, Check, X, Loader2, Pause, Trash2, Calendar } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Label } from '@/components/ui/label';
@@ -9,6 +9,7 @@ import { Badge } from '@/components/ui/badge';
 import { Checkbox } from '@/components/ui/checkbox';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Progress } from '@/components/ui/progress';
+import { Input } from '@/components/ui/input';
 import { useAppStore } from '@/stores/appStore';
 import { useToast } from '@/hooks/use-toast';
 import { supabase } from '@/integrations/supabase/client';
@@ -46,6 +47,8 @@ interface BulkJob {
   error: string | null;
   auto_publish: boolean;
   created_at: string;
+  schedule_interval_hours?: number;
+  schedule_first_immediate?: boolean;
 }
 
 export function BulkGenerator() {
@@ -58,6 +61,8 @@ export function BulkGenerator() {
   const [provider, setProvider] = useState<AIProvider>(aiSettings.defaultProvider);
   const [model, setModel] = useState<string>(provider === 'mistral' ? aiSettings.defaultMistralModel : aiSettings.defaultGeminiModel);
   const [autoPublish, setAutoPublish] = useState(true);
+  const [scheduleEnabled, setScheduleEnabled] = useState(false);
+  const [scheduleIntervalHours, setScheduleIntervalHours] = useState(4);
   const [activeJobs, setActiveJobs] = useState<BulkJob[]>([]);
   const [isStartingJob, setIsStartingJob] = useState(false);
 
@@ -200,6 +205,8 @@ export function BulkGenerator() {
           current_index: 0,
           total_count: selectedTopics.length,
           auto_publish: autoPublish,
+          schedule_interval_hours: scheduleEnabled ? scheduleIntervalHours : 0,
+          schedule_first_immediate: true,
         })
         .select()
         .single();
@@ -289,7 +296,7 @@ export function BulkGenerator() {
                   <div>
                     <p className="font-medium">{getSiteName(job.site_id)}</p>
                     <p className="text-sm text-muted-foreground">
-                      Template: {getTemplateName(job.template_id)} • {job.auto_publish ? 'Auto-publish' : 'Draft only'}
+                      Template: {getTemplateName(job.template_id)} • {job.auto_publish ? (job.schedule_interval_hours && job.schedule_interval_hours > 0 ? `Scheduled ${job.schedule_interval_hours}h apart` : 'Auto-publish') : 'Draft only'}
                     </p>
                   </div>
                   <div className="flex items-center gap-2">
@@ -501,7 +508,7 @@ export function BulkGenerator() {
                 <div>
                   <Label>Auto-Publish</Label>
                   <p className="text-xs text-muted-foreground mt-1">
-                    Publish immediately after generation
+                    Publish to WordPress after generation
                   </p>
                 </div>
                 <Switch
@@ -509,6 +516,46 @@ export function BulkGenerator() {
                   onCheckedChange={setAutoPublish}
                 />
               </div>
+
+              {autoPublish && (
+                <>
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <Label className="flex items-center gap-2">
+                        <Calendar className="w-4 h-4" />
+                        Schedule Posts
+                      </Label>
+                      <p className="text-xs text-muted-foreground mt-1">
+                        First post publishes now, rest scheduled
+                      </p>
+                    </div>
+                    <Switch
+                      checked={scheduleEnabled}
+                      onCheckedChange={setScheduleEnabled}
+                    />
+                  </div>
+
+                  {scheduleEnabled && (
+                    <div className="space-y-2 pl-6 border-l-2 border-primary/30">
+                      <Label>Hours between posts</Label>
+                      <div className="flex items-center gap-2">
+                        <Input
+                          type="number"
+                          min={1}
+                          max={72}
+                          value={scheduleIntervalHours}
+                          onChange={(e) => setScheduleIntervalHours(Math.max(1, Math.min(72, parseInt(e.target.value) || 4)))}
+                          className="w-20 bg-input"
+                        />
+                        <span className="text-sm text-muted-foreground">hours</span>
+                      </div>
+                      <p className="text-xs text-muted-foreground">
+                        E.g. with {selectedCount} posts at {scheduleIntervalHours}h intervals, last post schedules ~{Math.round((selectedCount - 1) * scheduleIntervalHours)} hours from now
+                      </p>
+                    </div>
+                  )}
+                </>
+              )}
             </div>
 
             <Button

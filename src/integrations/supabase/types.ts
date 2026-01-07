@@ -59,6 +59,8 @@ export type Database = {
           error: string | null
           failed_posts: Json
           id: string
+          schedule_first_immediate: boolean | null
+          schedule_interval_hours: number | null
           site_id: string | null
           status: string
           template_id: string
@@ -75,6 +77,8 @@ export type Database = {
           error?: string | null
           failed_posts?: Json
           id?: string
+          schedule_first_immediate?: boolean | null
+          schedule_interval_hours?: number | null
           site_id?: string | null
           status?: string
           template_id: string
@@ -91,6 +95,8 @@ export type Database = {
           error?: string | null
           failed_posts?: Json
           id?: string
+          schedule_first_immediate?: boolean | null
+          schedule_interval_hours?: number | null
           site_id?: string | null
           status?: string
           template_id?: string

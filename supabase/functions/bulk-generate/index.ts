@@ -264,7 +264,26 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       // If auto-publish is enabled, publish to WordPress directly
       if (job.auto_publish && siteInfo && savedPost) {
         try {
-          console.log(`Publishing to WordPress: ${siteInfo.site_url}`);
+          // Calculate schedule time if scheduling is enabled
+          const scheduleIntervalHours = job.schedule_interval_hours || 0;
+          const scheduleFirstImmediate = job.schedule_first_immediate ?? true;
+          
+          // Determine if this post should be scheduled or published immediately
+          const isFirstPost = i === 0;
+          const shouldSchedule = scheduleIntervalHours > 0 && (!isFirstPost || !scheduleFirstImmediate);
+          
+          let scheduledDate: Date | null = null;
+          let wpPostStatus = 'publish';
+          
+          if (shouldSchedule) {
+            // Calculate the scheduled time based on post index
+            const hoursFromNow = isFirstPost ? 0 : i * scheduleIntervalHours;
+            scheduledDate = new Date(Date.now() + hoursFromNow * 60 * 60 * 1000);
+            wpPostStatus = 'future';
+            console.log(`Scheduling post for: ${scheduledDate.toISOString()} (${hoursFromNow} hours from now)`);
+          } else {
+            console.log(`Publishing post immediately to WordPress: ${siteInfo.site_url}`);
+          }
           
           // Build WordPress API URL
           let wpUrl = siteInfo.site_url.trim();
@@ -328,8 +347,13 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
             title: savedPost.title,
             content: savedPost.content,
             excerpt: savedPost.excerpt || '',
-            status: 'publish',
+            status: wpPostStatus,
           };
+          
+          // Add scheduled date for future posts
+          if (scheduledDate && wpPostStatus === 'future') {
+            wpPostData.date = scheduledDate.toISOString();
+          }
           
           // Add tags if we have any
           if (tagIds.length > 0) {
@@ -354,22 +378,32 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           
           if (wpResponse.ok) {
             const wpResult = JSON.parse(wpResponseText);
-            console.log(`WordPress post created with ID: ${wpResult.id}`);
+            console.log(`WordPress post created with ID: ${wpResult.id}, status: ${wpPostStatus}`);
+            
+            const postStatus = wpPostStatus === 'future' ? 'scheduled' : 'published';
+            const updateData: any = { 
+              status: postStatus,
+              wordpress_post_id: wpResult.id,
+            };
+            
+            if (wpPostStatus === 'future' && scheduledDate) {
+              updateData.scheduled_time = scheduledDate.toISOString();
+            } else {
+              updateData.published_at = new Date().toISOString();
+            }
             
             await supabase
               .from('posts')
-              .update({ 
-                status: 'published',
-                wordpress_post_id: wpResult.id,
-                published_at: new Date().toISOString(),
-              })
+              .update(updateData)
               .eq('id', savedPost.id);
             
             completedPosts.push({
               topic: topic.name,
               postId: savedPost.id,
               wordpressPostId: wpResult.id,
-              published: true,
+              published: wpPostStatus === 'publish',
+              scheduled: wpPostStatus === 'future',
+              scheduledFor: scheduledDate?.toISOString(),
             });
           } else {
             console.error(`WordPress API error: ${wpResponseText}`);

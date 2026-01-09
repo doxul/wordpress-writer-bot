@@ -109,39 +109,28 @@ export function Topics() {
     setIsBulkAdding(true);
     setSkippedTopics([]);
     
-    // Check WordPress for existing posts
-    toast({ title: 'Checking WordPress...', description: 'Verifying which topics already exist on the site.' });
-    const existingPosts = await checkWordPressForPosts(bulkSiteId, topicLines);
+    // WordPress duplicate check disabled for performance
+    // TODO: Re-enable when needed by uncommenting the check below
+    // toast({ title: 'Checking WordPress...', description: 'Verifying which topics already exist on the site.' });
+    // const existingPosts = await checkWordPressForPosts(bulkSiteId, topicLines);
+    // const existingTopicNames = new Set(existingPosts.map(p => p.topicName.toLowerCase()));
+    // const topicsToAdd = topicLines.filter(t => !existingTopicNames.has(t.toLowerCase()));
     
-    const existingTopicNames = new Set(existingPosts.map(p => p.topicName.toLowerCase()));
-    const topicsToAdd = topicLines.filter(t => !existingTopicNames.has(t.toLowerCase()));
-    
-    // Use bulk insert instead of one-by-one
-    if (topicsToAdd.length > 0) {
-      await addTopicsBulk(topicsToAdd.map(name => ({
-        name,
-        keywords: [],
-        postsCount: 0,
-        siteId: bulkSiteId,
-      })));
-    }
+    // Add all topics directly without WordPress check
+    await addTopicsBulk(topicLines.map(name => ({
+      name,
+      keywords: [],
+      postsCount: 0,
+      siteId: bulkSiteId,
+    })));
 
     setBulkTopics('');
     setIsBulkAdding(false);
-    setSkippedTopics(existingPosts);
     
-    if (existingPosts.length > 0) {
-      toast({ 
-        title: 'Bulk topics added with skips', 
-        description: `${topicsToAdd.length} topics added, ${existingPosts.length} skipped (already published).`,
-        variant: topicsToAdd.length > 0 ? 'default' : 'destructive'
-      });
-    } else {
-      toast({ 
-        title: 'Bulk topics added', 
-        description: `${topicsToAdd.length} topics have been added.` 
-      });
-    }
+    toast({ 
+      title: 'Bulk topics added', 
+      description: `${topicLines.length} topics have been added.` 
+    });
   };
 
   const handleDeleteTopic = async (id: string) => {

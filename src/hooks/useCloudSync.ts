@@ -66,21 +66,37 @@ export function useCloudSync(user: User | null) {
           setTemplates(mappedTemplates);
         }
 
-        // Load topics
-        const { data: cloudTopics } = await supabase
-          .from('topics')
-          .select('*')
-          .order('created_at', { ascending: true });
+        // Load topics with pagination (Supabase default limit is 1000)
+        const allTopics: Topic[] = [];
+        let topicsPage = 0;
+        const topicsPageSize = 1000;
+        let hasMoreTopics = true;
+        
+        while (hasMoreTopics) {
+          const { data: cloudTopics } = await supabase
+            .from('topics')
+            .select('*')
+            .order('created_at', { ascending: true })
+            .range(topicsPage * topicsPageSize, (topicsPage + 1) * topicsPageSize - 1);
 
-        if (cloudTopics && cloudTopics.length > 0) {
-          const mappedTopics: Topic[] = cloudTopics.map((t) => ({
-            id: t.id,
-            name: t.name,
-            keywords: t.keywords ?? [],
-            postsCount: t.posts_count ?? 0,
-            siteId: t.site_id ?? undefined,
-          }));
-          setTopics(mappedTopics);
+          if (cloudTopics && cloudTopics.length > 0) {
+            const mappedTopics: Topic[] = cloudTopics.map((t) => ({
+              id: t.id,
+              name: t.name,
+              keywords: t.keywords ?? [],
+              postsCount: t.posts_count ?? 0,
+              siteId: t.site_id ?? undefined,
+            }));
+            allTopics.push(...mappedTopics);
+            topicsPage++;
+            hasMoreTopics = cloudTopics.length === topicsPageSize;
+          } else {
+            hasMoreTopics = false;
+          }
+        }
+        
+        if (allTopics.length > 0) {
+          setTopics(allTopics);
         }
 
         // Load posts

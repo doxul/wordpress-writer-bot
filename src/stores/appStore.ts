@@ -30,8 +30,10 @@ interface AppState {
   // Topics
   topics: Topic[];
   addTopic: (topic: Omit<Topic, 'id'>) => Promise<void>;
+  addTopicsBulk: (topics: Omit<Topic, 'id'>[]) => Promise<void>;
   updateTopic: (id: string, updates: Partial<Topic>) => Promise<void>;
   removeTopic: (id: string) => Promise<void>;
+  removeTopicsBulk: (ids: string[]) => Promise<void>;
   setTopics: (topics: Topic[]) => void;
 
   // AI Settings
@@ -406,6 +408,46 @@ export const useAppStore = create<AppState>()((set, get) => ({
     }
   },
 
+  addTopicsBulk: async (topicsToAdd) => {
+    const userId = await getUserId();
+    if (!userId || topicsToAdd.length === 0) return;
+
+    // Insert in batches of 500 for better performance
+    const batchSize = 500;
+    const allNewTopics: Topic[] = [];
+
+    for (let i = 0; i < topicsToAdd.length; i += batchSize) {
+      const batch = topicsToAdd.slice(i, i + batchSize);
+      const insertData = batch.map(topic => ({
+        user_id: userId,
+        name: topic.name,
+        keywords: topic.keywords,
+        posts_count: topic.postsCount,
+        site_id: topic.siteId || null,
+      }));
+
+      const { data, error } = await supabase
+        .from('topics')
+        .insert(insertData)
+        .select();
+
+      if (!error && data) {
+        const mappedTopics: Topic[] = data.map(d => ({
+          id: d.id,
+          name: d.name,
+          keywords: d.keywords ?? [],
+          postsCount: d.posts_count ?? 0,
+          siteId: d.site_id ?? undefined,
+        }));
+        allNewTopics.push(...mappedTopics);
+      }
+    }
+
+    if (allNewTopics.length > 0) {
+      set((state) => ({ topics: [...state.topics, ...allNewTopics] }));
+    }
+  },
+
   updateTopic: async (id, updates) => {
     const dbUpdates: Record<string, unknown> = {};
     if (updates.name !== undefined) dbUpdates.name = updates.name;
@@ -432,6 +474,33 @@ export const useAppStore = create<AppState>()((set, get) => ({
     if (!error) {
       set((state) => ({
         topics: state.topics.filter((t) => t.id !== id),
+      }));
+    }
+  },
+
+  removeTopicsBulk: async (ids) => {
+    if (ids.length === 0) return;
+
+    // Delete in batches of 500 for better performance
+    const batchSize = 500;
+    const deletedIds: string[] = [];
+
+    for (let i = 0; i < ids.length; i += batchSize) {
+      const batch = ids.slice(i, i + batchSize);
+      const { error } = await supabase
+        .from('topics')
+        .delete()
+        .in('id', batch);
+
+      if (!error) {
+        deletedIds.push(...batch);
+      }
+    }
+
+    if (deletedIds.length > 0) {
+      const deletedSet = new Set(deletedIds);
+      set((state) => ({
+        topics: state.topics.filter((t) => !deletedSet.has(t.id)),
       }));
     }
   },

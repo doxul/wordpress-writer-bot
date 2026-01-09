@@ -21,7 +21,7 @@ interface ExistingPost {
 
 export function Topics() {
   const { toast } = useToast();
-  const { topics, addTopic, removeTopic, wordpressConfig } = useAppStore();
+  const { topics, addTopic, addTopicsBulk, removeTopic, removeTopicsBulk, wordpressConfig } = useAppStore();
   const [newTopicName, setNewTopicName] = useState('');
   const [newKeywords, setNewKeywords] = useState('');
   const [selectedSiteId, setSelectedSiteId] = useState<string>('');
@@ -116,15 +116,14 @@ export function Topics() {
     const existingTopicNames = new Set(existingPosts.map(p => p.topicName.toLowerCase()));
     const topicsToAdd = topicLines.filter(t => !existingTopicNames.has(t.toLowerCase()));
     
-    let addedCount = 0;
-    for (const topicName of topicsToAdd) {
-      await addTopic({
-        name: topicName,
+    // Use bulk insert instead of one-by-one
+    if (topicsToAdd.length > 0) {
+      await addTopicsBulk(topicsToAdd.map(name => ({
+        name,
         keywords: [],
         postsCount: 0,
         siteId: bulkSiteId,
-      });
-      addedCount++;
+      })));
     }
 
     setBulkTopics('');
@@ -134,13 +133,13 @@ export function Topics() {
     if (existingPosts.length > 0) {
       toast({ 
         title: 'Bulk topics added with skips', 
-        description: `${addedCount} topics added, ${existingPosts.length} skipped (already published).`,
-        variant: addedCount > 0 ? 'default' : 'destructive'
+        description: `${topicsToAdd.length} topics added, ${existingPosts.length} skipped (already published).`,
+        variant: topicsToAdd.length > 0 ? 'default' : 'destructive'
       });
     } else {
       toast({ 
         title: 'Bulk topics added', 
-        description: `${addedCount} topics have been added.` 
+        description: `${topicsToAdd.length} topics have been added.` 
       });
     }
   };
@@ -164,9 +163,8 @@ export function Topics() {
     setIsDeleting(true);
     const count = selectedTopicIds.size;
     
-    for (const id of selectedTopicIds) {
-      await removeTopic(id);
-    }
+    // Use bulk delete instead of one-by-one
+    await removeTopicsBulk(Array.from(selectedTopicIds));
     
     setSelectedTopicIds(new Set());
     setIsDeleting(false);

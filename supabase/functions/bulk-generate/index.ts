@@ -94,6 +94,8 @@ async function processJob(jobId: string, supabaseUrl: string, serviceRoleKey: st
   
   // Get site info for publishing
   let siteInfo = null;
+  let editorIds: number[] = [];
+  
   if (job.site_id) {
     const { data: site } = await supabase
       .from('wordpress_sites')
@@ -101,6 +103,38 @@ async function processJob(jobId: string, supabaseUrl: string, serviceRoleKey: st
       .eq('id', job.site_id)
       .single();
     siteInfo = site;
+    
+    // Fetch WordPress editors for author assignment
+    if (site && job.auto_publish) {
+      try {
+        let wpUrl = site.site_url.trim();
+        if (!wpUrl.startsWith('http://') && !wpUrl.startsWith('https://')) {
+          wpUrl = 'https://' + wpUrl;
+        }
+        if (!wpUrl.endsWith('/')) wpUrl += '/';
+        
+        const credentials = btoa(`${site.username}:${site.application_password}`);
+        
+        // Fetch users with editor role (excludes admins)
+        const editorsResponse = await fetch(`${wpUrl}wp-json/wp/v2/users?roles=editor&per_page=100`, {
+          headers: { 'Authorization': `Basic ${credentials}` }
+        });
+        
+        if (editorsResponse.ok) {
+          const editors = await editorsResponse.json();
+          if (Array.isArray(editors) && editors.length > 0) {
+            editorIds = editors.map((e: any) => e.id);
+            console.log(`Found ${editorIds.length} editor(s) for post assignment: ${editorIds.join(', ')}`);
+          } else {
+            console.log('No editors found on WordPress site, posts will use default author');
+          }
+        } else {
+          console.warn('Failed to fetch WordPress editors:', editorsResponse.status);
+        }
+      } catch (error) {
+        console.error('Error fetching WordPress editors:', error);
+      }
+    }
   }
   
   // Get template info
@@ -349,6 +383,13 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
             excerpt: savedPost.excerpt || '',
             status: wpPostStatus,
           };
+          
+          // Assign post to an editor (round-robin distribution)
+          if (editorIds.length > 0) {
+            const editorIndex = i % editorIds.length;
+            wpPostData.author = editorIds[editorIndex];
+            console.log(`Assigning post to editor ID ${editorIds[editorIndex]} (editor ${editorIndex + 1} of ${editorIds.length})`);
+          }
           
           // Add scheduled date for future posts
           if (scheduledDate && wpPostStatus === 'future') {

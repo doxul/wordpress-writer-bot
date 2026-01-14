@@ -78,6 +78,28 @@ serve(async (req) => {
 
     // Create Basic Auth header
     const credentials = btoa(`${site.username}:${site.application_password}`);
+    
+    // Fetch WordPress editors for author assignment
+    let editorId: number | null = null;
+    try {
+      const editorsResponse = await fetch(`${wpUrl}wp-json/wp/v2/users?roles=editor&per_page=100`, {
+        headers: { 'Authorization': `Basic ${credentials}` }
+      });
+      
+      if (editorsResponse.ok) {
+        const editors = await editorsResponse.json();
+        if (Array.isArray(editors) && editors.length > 0) {
+          // Pick a random editor for single post publishing
+          const randomIndex = Math.floor(Math.random() * editors.length);
+          editorId = editors[randomIndex].id;
+          console.log(`Found ${editors.length} editor(s), assigning to editor ID: ${editorId}`);
+        } else {
+          console.log('No editors found on WordPress site, using default author');
+        }
+      }
+    } catch (error) {
+      console.error('Error fetching WordPress editors:', error);
+    }
 
     // First, get or create tags in WordPress
     let tagIds: number[] = [];
@@ -129,6 +151,12 @@ serve(async (req) => {
       excerpt: post.excerpt || '',
       status: 'publish',
     };
+    
+    // Assign post to editor if available
+    if (editorId) {
+      wpPostData.author = editorId;
+      console.log('Assigning post to editor ID:', editorId);
+    }
     
     // Add tags if we have any
     if (tagIds.length > 0) {

@@ -14,7 +14,8 @@ const mistralModels = [
   { value: 'mistral-small-latest', label: 'Mistral Small (Fast & Efficient)' },
   { value: 'open-mistral-nemo', label: 'Mistral Nemo (12B Open Weight)' },
   { value: 'codestral-latest', label: 'Codestral (Code Focused)' },
-  { value: 'ministral-3b-latest', label: 'Ministral 3B (Lightweight & Fast)' },
+  { value: 'ministral-3b-latest', label: 'Ministral 3B (Latest)' },
+  { value: 'ministral-3b-2512', label: 'Ministral 3B (Dec 2025)' },
 ];
 
 const geminiModels = [

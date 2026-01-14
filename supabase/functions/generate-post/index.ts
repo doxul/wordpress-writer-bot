@@ -480,11 +480,13 @@ Output ONLY the clean product name, nothing else. No quotes, no explanations.`;
 
     console.log('Step 5: Assembling final content...');
 
-    // Assemble final content - simple intro + product blocks only
+    // Assemble final content - simple intro + h2 heading + product blocks only
     const content = `
 <div style="font-size: 1.05rem; line-height: 1.8; color: #2d3748; margin-bottom: 30px;">
 ${introContent}
 </div>
+
+<h2 style="font-size: 1.75rem; font-weight: 700; color: #1a202c; margin: 40px 0 30px 0;">${topic} in 2026</h2>
 
 ${productBlocks.join('\n')}`;
 

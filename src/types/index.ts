@@ -5,6 +5,7 @@ export type MistralModel =
   | 'mistral-small-latest'
   | 'open-mistral-nemo'
   | 'codestral-latest'
+  | 'ministral-3b-latest'
   | 'mistral-embed';
 
 export type GeminiModel = 

@@ -19,6 +19,7 @@ const mistralModels = [
   { value: 'mistral-large-latest', label: 'Mistral Large' },
   { value: 'mistral-small-latest', label: 'Mistral Small' },
   { value: 'open-mistral-nemo', label: 'Mistral Nemo' },
+  { value: 'ministral-3b-latest', label: 'Ministral 3B' },
 ];
 
 const geminiModels = [

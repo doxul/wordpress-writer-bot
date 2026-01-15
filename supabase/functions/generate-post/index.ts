@@ -157,7 +157,10 @@ async function searchAmazon(query: string, itemCount: number, customTag?: string
   }
 }
 
-async function generateWithAI(prompt: string, model: string = "mistral-large-latest"): Promise<string> {
+async function generateWithAI(prompt: string): Promise<string> {
+  // Hardcoded model - always use ministral-3b-2512
+  const model = "ministral-3b-2512";
+  
   const MISTRAL_API_KEY = Deno.env.get("MISTRAL_API_KEY");
   if (!MISTRAL_API_KEY) {
     throw new Error("MISTRAL_API_KEY is not configured");

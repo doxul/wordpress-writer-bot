@@ -14,6 +14,10 @@ const corsHeaders = {
 const MAX_EXECUTION_TIME = 50000;
 // Maximum topics to process per invocation
 const MAX_TOPICS_PER_RUN = 10;
+// Timeout for generate-post calls (5 minutes = 300000ms)
+const GENERATE_POST_TIMEOUT = 300000;
+// Maximum retries per topic
+const MAX_RETRIES = 1;
 
 interface BulkGenerateRequest {
   jobId: string;
@@ -224,50 +228,88 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
     console.log(`Template type: ${template.type}, has content_prompt: ${!!template.content_prompt}`);
     
     try {
-      // Create an AbortController for timeout (3 minutes = 180000ms per topic)
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => {
-        controller.abort();
-        console.log(`Topic "${topic.name}" timed out after 3 minutes, skipping...`);
-      }, 180000);
-      
       let generateResult;
-      try {
-        // Generate post using the generate-post function logic
-        const generateResponse = await fetch(`${supabaseUrl}/functions/v1/generate-post`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${serviceRoleKey}`,
-          },
-          body: JSON.stringify({
-            topic: topic.name,
-            keywords: topic.keywords || [],
-            itemCount: template.item_count || 10,
-            introPrompt: template.intro_prompt || '',
-            productPrompt: template.product_prompt || '',
-            contentPrompt: template.content_prompt || '',
-            templateType: template.type || 'listicle',
-            tone: template.tone || 'friendly',
-            includeImages: template.include_images ?? true,
-            includeAffiliateLinks: template.include_affiliate_links ?? true,
-            amazonAffiliateTag: siteInfo?.amazon_affiliate_tag || '',
-          }),
-          signal: controller.signal,
-        });
-        
-        clearTimeout(timeoutId);
-        generateResult = await generateResponse.json();
-      } catch (fetchError) {
-        clearTimeout(timeoutId);
-        if (fetchError instanceof Error && fetchError.name === 'AbortError') {
-          throw new Error('Generation timed out after 3 minutes');
+      let lastError: Error | null = null;
+      
+      // Retry loop - try up to MAX_RETRIES + 1 times
+      for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+        if (attempt > 0) {
+          console.log(`Retrying topic "${topic.name}" (attempt ${attempt + 1}/${MAX_RETRIES + 1})...`);
+          // Wait a bit before retrying
+          await new Promise(resolve => setTimeout(resolve, 3000));
         }
-        throw fetchError;
+        
+        try {
+          // Create an AbortController for timeout
+          const controller = new AbortController();
+          const timeoutId = setTimeout(() => {
+            controller.abort();
+            console.log(`Topic "${topic.name}" timed out after ${GENERATE_POST_TIMEOUT / 60000} minutes (attempt ${attempt + 1})`);
+          }, GENERATE_POST_TIMEOUT);
+          
+          try {
+            // Generate post using the generate-post function logic
+            const generateResponse = await fetch(`${supabaseUrl}/functions/v1/generate-post`, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${serviceRoleKey}`,
+              },
+              body: JSON.stringify({
+                topic: topic.name,
+                keywords: topic.keywords || [],
+                itemCount: template.item_count || 10,
+                introPrompt: template.intro_prompt || '',
+                productPrompt: template.product_prompt || '',
+                contentPrompt: template.content_prompt || '',
+                templateType: template.type || 'listicle',
+                tone: template.tone || 'friendly',
+                includeImages: template.include_images ?? true,
+                includeAffiliateLinks: template.include_affiliate_links ?? true,
+                amazonAffiliateTag: siteInfo?.amazon_affiliate_tag || '',
+              }),
+              signal: controller.signal,
+            });
+            
+            clearTimeout(timeoutId);
+            
+            // Check if response is ok before parsing
+            if (!generateResponse.ok) {
+              const errorText = await generateResponse.text();
+              throw new Error(`Generate-post returned ${generateResponse.status}: ${errorText.substring(0, 200)}`);
+            }
+            
+            generateResult = await generateResponse.json();
+          } catch (fetchError) {
+            clearTimeout(timeoutId);
+            if (fetchError instanceof Error && fetchError.name === 'AbortError') {
+              throw new Error(`Generation timed out after ${GENERATE_POST_TIMEOUT / 60000} minutes`);
+            }
+            throw fetchError;
+          }
+          
+          if (!generateResult.success) {
+            throw new Error(generateResult.error || 'Generation failed');
+          }
+          
+          // Success! Break out of retry loop
+          lastError = null;
+          break;
+          
+        } catch (attemptError) {
+          lastError = attemptError instanceof Error ? attemptError : new Error('Unknown error');
+          console.error(`Attempt ${attempt + 1} failed for topic "${topic.name}":`, lastError.message);
+          
+          // If this was the last attempt, we'll fall through and handle the error
+          if (attempt === MAX_RETRIES) {
+            console.log(`All ${MAX_RETRIES + 1} attempts failed for topic "${topic.name}"`);
+          }
+        }
       }
       
-      if (!generateResult.success) {
-        throw new Error(generateResult.error || 'Generation failed');
+      // If all attempts failed, throw the last error
+      if (lastError) {
+        throw lastError;
       }
       
       // Save post to database - use generated keywords/tags from AI

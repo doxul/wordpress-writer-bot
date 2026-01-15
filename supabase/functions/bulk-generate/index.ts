@@ -13,11 +13,13 @@ const corsHeaders = {
 // Maximum time to run before self-continuing (50 seconds to leave buffer before wall clock)
 const MAX_EXECUTION_TIME = 50000;
 // Maximum topics to process per invocation
-const MAX_TOPICS_PER_RUN = 10;
+const MAX_TOPICS_PER_RUN = 12;
 // Timeout for generate-post calls (5 minutes = 300000ms)
 const GENERATE_POST_TIMEOUT = 300000;
 // Maximum retries per topic
 const MAX_RETRIES = 1;
+// Number of topics to process in parallel
+const PARALLEL_BATCH_SIZE = 3;
 
 interface BulkGenerateRequest {
   jobId: string;
@@ -97,7 +99,7 @@ async function processJob(jobId: string, supabaseUrl: string, serviceRoleKey: st
   }
   
   // Get site info for publishing
-  let siteInfo = null;
+  let siteInfo: { site_url: string; username: string; application_password: string; amazon_affiliate_tag: string | null } | null = null;
   let editorIds: number[] = [];
   
   if (job.site_id) {
@@ -189,42 +191,9 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
   
   let topicsProcessedThisRun = 0;
   
-  // Process remaining topics
-  for (let i = currentIndex; i < topics.length; i++) {
-    // Check if we should self-continue (time or batch limit reached)
-    const elapsedTime = Date.now() - startTime;
-    if (elapsedTime > MAX_EXECUTION_TIME || topicsProcessedThisRun >= MAX_TOPICS_PER_RUN) {
-      console.log(`Time/batch limit reached (${elapsedTime}ms, ${topicsProcessedThisRun} topics). Self-continuing...`);
-      
-      // Update progress before self-continuing
-      await supabase
-        .from('bulk_generation_jobs')
-        .update({
-          current_index: i,
-          completed_posts: completedPosts,
-          failed_posts: failedPosts,
-        })
-        .eq('id', jobId);
-      
-      // Self-continue to process remaining topics
-      await selfContinue(jobId, supabaseUrl, anonKey);
-      return;
-    }
-    
-    // Check if job was cancelled
-    const { data: currentJob } = await supabase
-      .from('bulk_generation_jobs')
-      .select('status')
-      .eq('id', jobId)
-      .single();
-    
-    if (currentJob?.status === 'cancelled') {
-      console.log(`Job ${jobId} was cancelled, stopping`);
-      return;
-    }
-    
-    const topic = topics[i];
-    console.log(`Processing topic ${i + 1}/${topics.length}: ${topic.name}`);
+  // Helper function to process a single topic
+  async function processSingleTopic(topicIndex: number, topic: TopicItem): Promise<{ success: boolean; result?: any; error?: string }> {
+    console.log(`Processing topic ${topicIndex + 1}/${topics.length}: ${topic.name}`);
     console.log(`Template type: ${template.type}, has content_prompt: ${!!template.content_prompt}`);
     
     try {
@@ -235,12 +204,10 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
         if (attempt > 0) {
           console.log(`Retrying topic "${topic.name}" (attempt ${attempt + 1}/${MAX_RETRIES + 1})...`);
-          // Wait a bit before retrying
           await new Promise(resolve => setTimeout(resolve, 3000));
         }
         
         try {
-          // Create an AbortController for timeout
           const controller = new AbortController();
           const timeoutId = setTimeout(() => {
             controller.abort();
@@ -248,7 +215,6 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           }, GENERATE_POST_TIMEOUT);
           
           try {
-            // Generate post using the generate-post function logic
             const generateResponse = await fetch(`${supabaseUrl}/functions/v1/generate-post`, {
               method: 'POST',
               headers: {
@@ -273,7 +239,6 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
             
             clearTimeout(timeoutId);
             
-            // Check if response is ok before parsing
             if (!generateResponse.ok) {
               const errorText = await generateResponse.text();
               throw new Error(`Generate-post returned ${generateResponse.status}: ${errorText.substring(0, 200)}`);
@@ -292,7 +257,6 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
             throw new Error(generateResult.error || 'Generation failed');
           }
           
-          // Success! Break out of retry loop
           lastError = null;
           break;
           
@@ -300,19 +264,34 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           lastError = attemptError instanceof Error ? attemptError : new Error('Unknown error');
           console.error(`Attempt ${attempt + 1} failed for topic "${topic.name}":`, lastError.message);
           
-          // If this was the last attempt, we'll fall through and handle the error
           if (attempt === MAX_RETRIES) {
             console.log(`All ${MAX_RETRIES + 1} attempts failed for topic "${topic.name}"`);
           }
         }
       }
       
-      // If all attempts failed, throw the last error
       if (lastError) {
         throw lastError;
       }
       
-      // Save post to database - use generated keywords/tags from AI
+      return { success: true, result: generateResult };
+      
+    } catch (error) {
+      console.error(`Error generating topic "${topic.name}":`, error);
+      return { 
+        success: false, 
+        error: error instanceof Error ? error.message : 'Unknown error' 
+      };
+    }
+  }
+  
+  // Helper function to save and optionally publish a post
+  async function saveAndPublishPost(
+    topicIndex: number, 
+    topic: TopicItem, 
+    generateResult: any
+  ): Promise<{ success: boolean; completedPost?: any; failedPost?: any }> {
+    try {
       const postKeywords = generateResult.keywords || topic.keywords || [];
       const postTags = generateResult.tags || [];
       
@@ -326,7 +305,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           keywords: postKeywords,
           status: job.auto_publish ? 'ready' : 'draft',
           ai_provider: 'mistral',
-          ai_model: 'mistral-large-latest',
+          ai_model: 'ministral-3b-2512',
           site_id: job.site_id,
           template_id: job.template_id.startsWith('default-') ? null : job.template_id,
         })
@@ -340,20 +319,17 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       // If auto-publish is enabled, publish to WordPress directly
       if (job.auto_publish && siteInfo && savedPost) {
         try {
-          // Calculate schedule time if scheduling is enabled
           const scheduleIntervalHours = job.schedule_interval_hours || 0;
           const scheduleFirstImmediate = job.schedule_first_immediate ?? true;
           
-          // Determine if this post should be scheduled or published immediately
-          const isFirstPost = i === 0;
+          const isFirstPost = topicIndex === 0;
           const shouldSchedule = scheduleIntervalHours > 0 && (!isFirstPost || !scheduleFirstImmediate);
           
           let scheduledDate: Date | null = null;
           let wpPostStatus = 'publish';
           
           if (shouldSchedule) {
-            // Calculate the scheduled time based on post index
-            const hoursFromNow = isFirstPost ? 0 : i * scheduleIntervalHours;
+            const hoursFromNow = isFirstPost ? 0 : topicIndex * scheduleIntervalHours;
             scheduledDate = new Date(Date.now() + hoursFromNow * 60 * 60 * 1000);
             wpPostStatus = 'future';
             console.log(`Scheduling post for: ${scheduledDate.toISOString()} (${hoursFromNow} hours from now)`);
@@ -361,7 +337,6 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
             console.log(`Publishing post immediately to WordPress: ${siteInfo.site_url}`);
           }
           
-          // Build WordPress API URL
           let wpUrl = siteInfo.site_url.trim();
           if (!wpUrl.startsWith('http://') && !wpUrl.startsWith('https://')) {
             wpUrl = 'https://' + wpUrl;
@@ -369,25 +344,22 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           if (!wpUrl.endsWith('/')) wpUrl += '/';
           const wpApiUrl = `${wpUrl}wp-json/wp/v2/posts`;
           
-          // Create Basic Auth header
           const credentials = btoa(`${siteInfo.username}:${siteInfo.application_password}`);
           
-          // First, get or create tags in WordPress
+          // Get or create tags in WordPress
           let tagIds: number[] = [];
-          const tagsToCreate = [...postTags, ...postKeywords].slice(0, 5); // Use tags + keywords, limit to 5
+          const tagsToCreate = [...postTags, ...postKeywords].slice(0, 5);
           
           if (tagsToCreate.length > 0) {
             console.log(`Processing tags for WordPress: ${tagsToCreate.join(', ')}`);
             
             for (const tagName of tagsToCreate) {
               try {
-                // Check if tag exists
                 const searchResponse = await fetch(`${wpUrl}wp-json/wp/v2/tags?search=${encodeURIComponent(tagName)}`, {
                   headers: { 'Authorization': `Basic ${credentials}` }
                 });
                 const existingTags = await searchResponse.json();
                 
-                // Ensure existingTags is an array before calling .find()
                 const exactMatch = Array.isArray(existingTags) 
                   ? existingTags.find((t: any) => t.name.toLowerCase() === tagName.toLowerCase())
                   : null;
@@ -396,7 +368,6 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
                   tagIds.push(exactMatch.id);
                   console.log(`Found existing tag: ${tagName} (ID: ${exactMatch.id})`);
                 } else {
-                  // Create new tag
                   const createResponse = await fetch(`${wpUrl}wp-json/wp/v2/tags`, {
                     method: 'POST',
                     headers: {
@@ -418,7 +389,6 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
             }
           }
           
-          // Prepare the post data for WordPress
           const wpPostData: any = {
             title: savedPost.title,
             content: savedPost.content,
@@ -426,19 +396,16 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
             status: wpPostStatus,
           };
           
-          // Assign post to an editor (round-robin distribution)
           if (editorIds.length > 0) {
-            const editorIndex = i % editorIds.length;
+            const editorIndex = topicIndex % editorIds.length;
             wpPostData.author = editorIds[editorIndex];
             console.log(`Assigning post to editor ID ${editorIds[editorIndex]} (editor ${editorIndex + 1} of ${editorIds.length})`);
           }
           
-          // Add scheduled date for future posts
           if (scheduledDate && wpPostStatus === 'future') {
             wpPostData.date = scheduledDate.toISOString();
           }
           
-          // Add tags if we have any
           if (tagIds.length > 0) {
             wpPostData.tags = tagIds;
             console.log(`Adding ${tagIds.length} tags to WordPress post`);
@@ -446,7 +413,6 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           
           console.log(`Sending to WordPress API: ${wpApiUrl}`);
           
-          // Send to WordPress
           const wpResponse = await fetch(wpApiUrl, {
             method: 'POST',
             headers: {
@@ -480,14 +446,17 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
               .update(updateData)
               .eq('id', savedPost.id);
             
-            completedPosts.push({
-              topic: topic.name,
-              postId: savedPost.id,
-              wordpressPostId: wpResult.id,
-              published: wpPostStatus === 'publish',
-              scheduled: wpPostStatus === 'future',
-              scheduledFor: scheduledDate?.toISOString(),
-            });
+            return {
+              success: true,
+              completedPost: {
+                topic: topic.name,
+                postId: savedPost.id,
+                wordpressPostId: wpResult.id,
+                published: wpPostStatus === 'publish',
+                scheduled: wpPostStatus === 'future',
+                scheduledFor: scheduledDate?.toISOString(),
+              }
+            };
           } else {
             console.error(`WordPress API error: ${wpResponseText}`);
             await supabase
@@ -495,12 +464,15 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
               .update({ status: 'error', error: `WordPress error: ${wpResponse.status}` })
               .eq('id', savedPost.id);
             
-            completedPosts.push({
-              topic: topic.name,
-              postId: savedPost.id,
-              published: false,
-              error: `WordPress error: ${wpResponse.status}`,
-            });
+            return {
+              success: true,
+              completedPost: {
+                topic: topic.name,
+                postId: savedPost.id,
+                published: false,
+                error: `WordPress error: ${wpResponse.status}`,
+              }
+            };
           }
         } catch (publishError) {
           console.error('Publish error:', publishError);
@@ -509,65 +481,119 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
             .update({ status: 'error', error: publishError instanceof Error ? publishError.message : 'Publish failed' })
             .eq('id', savedPost.id);
           
-          completedPosts.push({
+          return {
+            success: true,
+            completedPost: {
+              topic: topic.name,
+              postId: savedPost.id,
+              published: false,
+              error: publishError instanceof Error ? publishError.message : 'Publish failed',
+            }
+          };
+        }
+      } else {
+        return {
+          success: true,
+          completedPost: {
             topic: topic.name,
             postId: savedPost.id,
             published: false,
-            error: publishError instanceof Error ? publishError.message : 'Publish failed',
-          });
-        }
-      } else {
-        completedPosts.push({
-          topic: topic.name,
-          postId: savedPost.id,
-          published: false,
-        });
+          }
+        };
       }
+    } catch (error) {
+      console.error(`Error saving post for topic "${topic.name}":`, error);
+      return {
+        success: false,
+        failedPost: {
+          topic: topic.name,
+          error: error instanceof Error ? error.message : 'Unknown error',
+        }
+      };
+    }
+  }
+  
+  // Process topics in parallel batches
+  for (let batchStart = currentIndex; batchStart < topics.length; batchStart += PARALLEL_BATCH_SIZE) {
+    // Check if we should self-continue (time or batch limit reached)
+    const elapsedTime = Date.now() - startTime;
+    if (elapsedTime > MAX_EXECUTION_TIME || topicsProcessedThisRun >= MAX_TOPICS_PER_RUN) {
+      console.log(`Time/batch limit reached (${elapsedTime}ms, ${topicsProcessedThisRun} topics). Self-continuing...`);
       
-      topicsProcessedThisRun++;
-      
-      // Update job progress after each successful topic
       await supabase
         .from('bulk_generation_jobs')
         .update({
-          current_index: i + 1,
+          current_index: batchStart,
           completed_posts: completedPosts,
           failed_posts: failedPosts,
         })
         .eq('id', jobId);
       
-      console.log(`Topic ${i + 1}/${topics.length} completed`);
-      
-    } catch (error) {
-      console.error(`Error processing topic "${topic.name}":`, error);
-      
-      failedPosts.push({
-        topic: topic.name,
-        error: error instanceof Error ? error.message : 'Unknown error',
-      });
-      
-      topicsProcessedThisRun++;
-      
-      // Update job progress even on failure - CONTINUE to next topic
-      try {
-        await supabase
-          .from('bulk_generation_jobs')
-          .update({
-            current_index: i + 1,
-            completed_posts: completedPosts,
-            failed_posts: failedPosts,
-          })
-          .eq('id', jobId);
-      } catch (updateError) {
-        console.error('Failed to update job progress:', updateError);
-      }
-      
-      console.log(`Skipping topic "${topic.name}" due to error, moving to next...`);
-      // Continue to next topic - don't break the loop
+      await selfContinue(jobId, supabaseUrl, anonKey);
+      return;
     }
     
-    // Small delay between generations to avoid rate limits
-    await new Promise(resolve => setTimeout(resolve, 1000));
+    // Check if job was cancelled
+    const { data: currentJob } = await supabase
+      .from('bulk_generation_jobs')
+      .select('status')
+      .eq('id', jobId)
+      .single();
+    
+    if (currentJob?.status === 'cancelled') {
+      console.log(`Job ${jobId} was cancelled, stopping`);
+      return;
+    }
+    
+    // Get the batch of topics to process in parallel
+    const batchEnd = Math.min(batchStart + PARALLEL_BATCH_SIZE, topics.length);
+    const batchTopics = topics.slice(batchStart, batchEnd);
+    
+    console.log(`\n=== Processing batch of ${batchTopics.length} topics in parallel (indices ${batchStart + 1}-${batchEnd}/${topics.length}) ===`);
+    
+    // Step 1: Generate all posts in parallel
+    const generatePromises = batchTopics.map((topic, idx) => 
+      processSingleTopic(batchStart + idx, topic)
+    );
+    
+    const generateResults = await Promise.all(generatePromises);
+    
+    // Step 2: Save and publish successful generations (sequentially for WordPress to avoid race conditions)
+    for (let idx = 0; idx < batchTopics.length; idx++) {
+      const topic = batchTopics[idx];
+      const topicIndex = batchStart + idx;
+      const generateResult = generateResults[idx];
+      
+      if (generateResult.success && generateResult.result) {
+        const saveResult = await saveAndPublishPost(topicIndex, topic, generateResult.result);
+        
+        if (saveResult.completedPost) {
+          completedPosts.push(saveResult.completedPost);
+        }
+        if (saveResult.failedPost) {
+          failedPosts.push(saveResult.failedPost);
+        }
+      } else {
+        failedPosts.push({
+          topic: topic.name,
+          error: generateResult.error || 'Generation failed',
+        });
+      }
+      
+      topicsProcessedThisRun++;
+    }
+    
+    // Update job progress after each batch
+    await supabase
+      .from('bulk_generation_jobs')
+      .update({
+        current_index: batchEnd,
+        completed_posts: completedPosts,
+        failed_posts: failedPosts,
+      })
+      .eq('id', jobId);
+    
+    console.log(`Batch complete. Processed ${batchEnd}/${topics.length} topics total.`);
   }
   
   // Mark job as completed

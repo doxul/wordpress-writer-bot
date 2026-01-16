@@ -58,15 +58,41 @@ async function processJob(jobId: string, supabaseUrl: string, serviceRoleKey: st
   
   console.log(`Starting background processing for job: ${jobId}`);
   
-  // Get the job
-  const { data: job, error: jobError } = await supabase
-    .from('bulk_generation_jobs')
-    .select('*')
-    .eq('id', jobId)
-    .single();
+  // Get the job with retry logic
+  let job: any = null;
+  let jobError = null;
+  const maxJobRetries = 3;
+  
+  for (let retry = 0; retry < maxJobRetries; retry++) {
+    if (retry > 0) {
+      console.log(`Retrying job fetch (attempt ${retry + 1}/${maxJobRetries})...`);
+      await new Promise(resolve => setTimeout(resolve, 2000 * retry)); // Exponential backoff
+    }
+    
+    try {
+      const result = await supabase
+        .from('bulk_generation_jobs')
+        .select('*')
+        .eq('id', jobId)
+        .single();
+      
+      if (result.data) {
+        job = result.data;
+        jobError = null;
+        break;
+      }
+      jobError = result.error;
+    } catch (err) {
+      jobError = err;
+      console.error(`Job fetch attempt ${retry + 1} failed:`, err);
+    }
+  }
   
   if (jobError || !job) {
-    console.error('Failed to fetch job:', jobError);
+    console.error('Failed to fetch job after all retries:', jobError);
+    // Try to self-continue after a delay - the job might still be valid
+    await new Promise(resolve => setTimeout(resolve, 5000));
+    selfContinue(jobId, supabaseUrl, anonKey);
     return;
   }
   

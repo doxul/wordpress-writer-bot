@@ -559,7 +559,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       return;
     }
     
-    // Check if job was cancelled
+    // Check if job was cancelled or paused
     const { data: currentJob } = await supabase
       .from('bulk_generation_jobs')
       .select('status')
@@ -568,6 +568,19 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
     
     if (currentJob?.status === 'cancelled') {
       console.log(`Job ${jobId} was cancelled, stopping`);
+      return;
+    }
+    
+    if (currentJob?.status === 'paused') {
+      console.log(`Job ${jobId} was paused at index ${batchStart}, saving progress and stopping`);
+      await supabase
+        .from('bulk_generation_jobs')
+        .update({
+          current_index: batchStart,
+          completed_posts: completedPosts,
+          failed_posts: failedPosts,
+        })
+        .eq('id', jobId);
       return;
     }
     

@@ -98,7 +98,7 @@ export function BulkGenerator() {
         .from('bulk_generation_jobs')
         .select('*')
         .eq('user_id', user.id)
-        .in('status', ['pending', 'running'])
+        .in('status', ['pending', 'running', 'paused'])
         .order('created_at', { ascending: false });
 
       if (!error && data) {
@@ -262,6 +262,53 @@ export function BulkGenerator() {
     }
   };
 
+  const handlePauseJob = async (jobId: string) => {
+    try {
+      await supabase
+        .from('bulk_generation_jobs')
+        .update({ status: 'paused' })
+        .eq('id', jobId);
+
+      toast({
+        title: 'Job paused',
+        description: 'The bulk generation job has been paused. You can resume it later.',
+      });
+    } catch (error) {
+      console.error('Error pausing job:', error);
+    }
+  };
+
+  const handleResumeJob = async (jobId: string) => {
+    try {
+      // Update status to pending so the function knows to continue
+      await supabase
+        .from('bulk_generation_jobs')
+        .update({ status: 'pending' })
+        .eq('id', jobId);
+
+      // Invoke the bulk-generate function to restart processing
+      const { error: invokeError } = await supabase.functions.invoke('bulk-generate', {
+        body: { jobId },
+      });
+
+      if (invokeError) {
+        throw invokeError;
+      }
+
+      toast({
+        title: 'Job resumed',
+        description: 'The bulk generation job has been resumed.',
+      });
+    } catch (error) {
+      console.error('Error resuming job:', error);
+      toast({
+        title: 'Failed to resume',
+        description: error instanceof Error ? error.message : 'Unknown error',
+        variant: 'destructive',
+      });
+    }
+  };
+
   const models = provider === 'mistral' ? mistralModels : geminiModels;
   const selectedCount = topicStatuses.filter(t => t.selected).length;
 
@@ -302,14 +349,36 @@ export function BulkGenerator() {
                     </p>
                   </div>
                   <div className="flex items-center gap-2">
-                    <Badge variant={job.status === 'running' ? 'default' : 'secondary'}>
-                      {job.status === 'running' ? 'Running' : 'Pending'}
+                    <Badge variant={job.status === 'running' ? 'default' : job.status === 'paused' ? 'outline' : 'secondary'}>
+                      {job.status === 'running' ? 'Running' : job.status === 'paused' ? 'Paused' : 'Pending'}
                     </Badge>
+                    {job.status === 'paused' ? (
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        onClick={() => handleResumeJob(job.id)}
+                        className="h-8 w-8 text-green-500 hover:bg-green-500/20"
+                        title="Resume job"
+                      >
+                        <Play className="w-4 h-4" />
+                      </Button>
+                    ) : (
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        onClick={() => handlePauseJob(job.id)}
+                        className="h-8 w-8 text-amber-500 hover:bg-amber-500/20"
+                        title="Pause job"
+                      >
+                        <Pause className="w-4 h-4" />
+                      </Button>
+                    )}
                     <Button
                       variant="ghost"
                       size="icon"
                       onClick={() => handleCancelJob(job.id)}
                       className="h-8 w-8 text-destructive hover:bg-destructive/20"
+                      title="Cancel job"
                     >
                       <X className="w-4 h-4" />
                     </Button>

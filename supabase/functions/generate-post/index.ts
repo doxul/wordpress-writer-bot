@@ -158,15 +158,12 @@ async function searchAmazon(query: string, itemCount: number, customTag?: string
 }
 
 async function generateWithAI(prompt: string): Promise<string> {
-  // Hardcoded model - always use ministral-3b-2512
   const model = "ministral-3b-2512";
   
   const MISTRAL_API_KEY = Deno.env.get("MISTRAL_API_KEY");
   if (!MISTRAL_API_KEY) {
     throw new Error("MISTRAL_API_KEY is not configured");
   }
-
-  console.log(`Calling Mistral AI with model: ${model}`);
 
   const response = await fetch("https://api.mistral.ai/v1/chat/completions", {
     method: "POST",
@@ -177,19 +174,7 @@ async function generateWithAI(prompt: string): Promise<string> {
     body: JSON.stringify({
       model: model,
       messages: [
-        { 
-          role: "system", 
-          content: `You are a professional content writer. You MUST follow the user's instructions EXACTLY as written.
-
-CRITICAL RULES:
-- Follow ALL formatting instructions in the prompt (word limits, paragraph counts, style requirements)
-- Do NOT add any extra content, headers, or formatting not requested
-- Do NOT use markdown formatting unless specifically asked
-- Do NOT add meta commentary like "Here's the content:" or "I hope this helps"
-- Output ONLY the requested text, nothing else
-- Match the exact tone and style specified in the prompt
-- If the prompt says "do not use" something, you MUST avoid it completely` 
-        },
+        { role: "system", content: "Output ONLY what's requested. No intro, no markdown, no commentary." },
         { role: "user", content: prompt }
       ],
       temperature: 0.7,
@@ -199,12 +184,8 @@ CRITICAL RULES:
   if (!response.ok) {
     const errorText = await response.text();
     console.error("Mistral AI error:", response.status, errorText);
-    if (response.status === 429) {
-      throw new Error("Rate limits exceeded, please try again later.");
-    }
-    if (response.status === 401) {
-      throw new Error("Invalid Mistral API key.");
-    }
+    if (response.status === 429) throw new Error("Rate limits exceeded, please try again later.");
+    if (response.status === 401) throw new Error("Invalid Mistral API key.");
     throw new Error(`Mistral AI generation failed: ${errorText}`);
   }
 
@@ -301,30 +282,27 @@ serve(async (req) => {
       
       console.log('Article prompt:', filledArticlePrompt.substring(0, 100) + '...');
       
-      // Generate article content and tags/keywords in parallel
-      const tagsPrompt = `Given this blog post topic: "${topic}"
+      // Generate article content and tags/keywords in parallel (combined tags+keywords prompt)
+      const tagsKeywordsPrompt = `Topic: "${topic}"
 
-Generate exactly 4 short, relevant tags that would be good for SEO and categorization on WordPress.
-Tags should be 1-3 words each, lowercase, no hashtags.
+Generate:
+TAGS: 4 short SEO tags (1-3 words each, lowercase)
+KEYWORDS: 4 search phrases (2-5 words each)
 
-Output ONLY the 4 tags separated by commas, nothing else. Example: mobile homes, manufactured housing, home buying, real estate`;
+Format exactly:
+TAGS: tag1, tag2, tag3, tag4
+KEYWORDS: phrase1, phrase2, phrase3, phrase4`;
 
-      const keywordsPrompt = `Given this blog post title: "${topic}"
-
-Generate 3-4 keyword variations that someone might search for to find this article.
-Keywords should be natural search phrases, 2-5 words each.
-
-Output ONLY the keywords separated by commas, nothing else. Example: how long do mobile homes last, mobile home lifespan, manufactured home durability`;
-
-      const [articleContent, tagsResult, keywordsResult] = await Promise.all([
+      const [articleContent, tagsKeywordsResult] = await Promise.all([
         generateWithAI(filledArticlePrompt),
-        generateWithAI(tagsPrompt),
-        generateWithAI(keywordsPrompt)
+        generateWithAI(tagsKeywordsPrompt)
       ]);
       
-      // Parse tags and keywords
-      const tags = tagsResult.split(',').map(t => t.trim()).filter(t => t.length > 0).slice(0, 4);
-      const generatedKeywords = keywordsResult.split(',').map(k => k.trim()).filter(k => k.length > 0).slice(0, 4);
+      // Parse combined tags and keywords
+      const tagsMatch = tagsKeywordsResult.match(/TAGS:\s*(.+)/i);
+      const keywordsMatch = tagsKeywordsResult.match(/KEYWORDS:\s*(.+)/i);
+      const tags = tagsMatch ? tagsMatch[1].split(',').map(t => t.trim()).filter(t => t.length > 0).slice(0, 4) : [];
+      const generatedKeywords = keywordsMatch ? keywordsMatch[1].split(',').map(k => k.trim()).filter(k => k.length > 0).slice(0, 4) : [];
       
       console.log('Generated tags:', tags);
       console.log('Generated keywords:', generatedKeywords);
@@ -382,19 +360,15 @@ ${articleContent}
     // Step 2: Generate intro and tags/keywords using the template prompts
     console.log('Step 2: Generating intro paragraphs, tags, and keywords...');
     
-    const tagsPrompt = `Given this blog post topic: "${topic}"
+    const tagsKeywordsPrompt = `Topic: "${topic}"
 
-Generate exactly 4 short, relevant tags that would be good for SEO and categorization on WordPress.
-Tags should be 1-3 words each, lowercase, no hashtags.
+Generate:
+TAGS: 4 short SEO tags (1-3 words each, lowercase)
+KEYWORDS: 4 search phrases (2-5 words each)
 
-Output ONLY the 4 tags separated by commas, nothing else. Example: mobile homes, manufactured housing, home buying, real estate`;
-
-    const keywordsPrompt = `Given this blog post title: "${topic}"
-
-Generate 3-4 keyword variations that someone might search for to find this article.
-Keywords should be natural search phrases, 2-5 words each.
-
-Output ONLY the keywords separated by commas, nothing else. Example: how long do mobile homes last, mobile home lifespan, manufactured home durability`;
+Format exactly:
+TAGS: tag1, tag2, tag3, tag4
+KEYWORDS: phrase1, phrase2, phrase3, phrase4`;
 
     // Support both {topic} and {{TOPIC}} placeholders for flexibility
     const filledIntroPrompt = introPrompt
@@ -402,61 +376,53 @@ Output ONLY the keywords separated by commas, nothing else. Example: how long do
       .replace(/\{topic\}/g, topic);
     console.log('Filled intro prompt:', filledIntroPrompt);
     
-    // Generate intro, tags, and keywords in parallel
-    const [introContent, tagsResult, keywordsResult] = await Promise.all([
+    // Generate intro and tags/keywords in parallel (combined into one call)
+    const [introContent, tagsKeywordsResult] = await Promise.all([
       generateWithAI(filledIntroPrompt),
-      generateWithAI(tagsPrompt),
-      generateWithAI(keywordsPrompt)
+      generateWithAI(tagsKeywordsPrompt)
     ]);
     
-    // Parse tags and keywords
-    const tags = tagsResult.split(',').map(t => t.trim()).filter(t => t.length > 0).slice(0, 4);
-    const generatedKeywords = keywordsResult.split(',').map(k => k.trim()).filter(k => k.length > 0).slice(0, 4);
+    // Parse combined tags and keywords
+    const tagsMatch = tagsKeywordsResult.match(/TAGS:\s*(.+)/i);
+    const keywordsMatch = tagsKeywordsResult.match(/KEYWORDS:\s*(.+)/i);
+    const tags = tagsMatch ? tagsMatch[1].split(',').map(t => t.trim()).filter(t => t.length > 0).slice(0, 4) : [];
+    const generatedKeywords = keywordsMatch ? keywordsMatch[1].split(',').map(k => k.trim()).filter(k => k.length > 0).slice(0, 4) : [];
     
     console.log('Generated tags:', tags);
     console.log('Generated keywords:', generatedKeywords);
 
-    // Step 3: Generate product descriptions and clean titles IN PARALLEL for speed
+    // Step 3: Generate product descriptions and clean titles IN PARALLEL (combined into single call per product)
     console.log('Step 3: Generating product descriptions and clean titles in parallel...');
     
     const productPromises = finalProducts.map(async (product, i) => {
-      console.log(`Generating description for product ${i + 1}: ${product.title}`);
+      // Combined prompt for description + clean title in one API call
+      const combinedPrompt = `Topic: "${topic}"
+Product: "${product.title}"
+
+1. Write a compelling 2-3 sentence description for this product in context of ${topic}. Highlight key benefits. ${tone} tone.
+
+2. Create a short clean product name (3-7 words) from the title.
+
+Format exactly:
+DESCRIPTION: [your description here]
+TITLE: [clean title here]`;
       
-      // Support multiple placeholder formats for flexibility
-      const filledProductPrompt = productPrompt
-        .replace(/\{\{TOPIC\}\}/gi, topic)
-        .replace(/\{topic\}/gi, topic)
-        .replace(/\{\{PRODUCT_TITLE\}\}/gi, product.title)
-        .replace(/\{\{PRODUCT_NAME\}\}/gi, product.title)
-        .replace(/\{product\}/gi, product.title)
-        .replace(/\{product_name\}/gi, product.title)
-        .replace(/\{product_title\}/gi, product.title);
-      
-      // Log the filled prompt for the first product to verify it's working
       if (i === 0) {
-        console.log('Filled product prompt (sample):', filledProductPrompt);
+        console.log('Combined product prompt (sample):', combinedPrompt);
       }
       
-      // Generate product description and clean title in parallel
-      const cleanTitlePrompt = `Given this Amazon product title: "${product.title}"
+      const result = await generateWithAI(combinedPrompt);
       
-Create a short, clean, generic product name (3-7 words max) that describes what the product is in a user-friendly way.
-
-Examples:
-- "Jack and Jill Kids Tale Hardcover Book First Edition" → "A Great Story Book for Kids"
-- "DEWALT 20V MAX Cordless Drill Driver Kit 1/2-Inch DCD771C2" → "Cordless Power Drill Kit"
-- "Instant Pot Duo 7-in-1 Electric Pressure Cooker 6 Quart Stainless Steel" → "Multi-Function Electric Pressure Cooker"
-
-Output ONLY the clean product name, nothing else. No quotes, no explanations.`;
+      // Parse combined result
+      const descMatch = result.match(/DESCRIPTION:\s*(.+?)(?=TITLE:|$)/is);
+      const titleMatch = result.match(/TITLE:\s*(.+)/i);
       
-      const [productDescription, cleanTitle] = await Promise.all([
-        generateWithAI(filledProductPrompt),
-        generateWithAI(cleanTitlePrompt)
-      ]);
+      const productDescription = descMatch ? descMatch[1].trim() : result.split('\n')[0];
+      const cleanTitle = titleMatch ? titleMatch[1].trim() : '';
       
       // Use the AI-generated clean title, fallback to truncated original if empty
-      const displayTitle = cleanTitle.trim() || (product.title.split(' ').slice(0, 10).join(' ') + (product.title.split(' ').length > 10 ? '...' : ''));
-      console.log(`Product ${i + 1} clean title: "${displayTitle}" (original: "${product.title.substring(0, 50)}...")`);
+      const displayTitle = cleanTitle || (product.title.split(' ').slice(0, 10).join(' ') + (product.title.split(' ').length > 10 ? '...' : ''));
+      console.log(`Product ${i + 1} clean title: "${displayTitle}"`);
 
       
       // Build the simplified product block HTML (no shadows on images)

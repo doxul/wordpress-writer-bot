@@ -402,23 +402,11 @@ KEYWORDS: phrase1, phrase2, phrase3, phrase4`;
         .replace(/\{product_title\}/g, product.title)
         .replace(/\{topic\}/g, topic);
       
-      // Combined prompt for description + clean title in one API call
-      // User's product prompt takes priority - pass it directly to the AI
-      const combinedPrompt = `STRICT FORMATTING RULES - FOLLOW EXACTLY:
-- NO asterisks (*) anywhere
-- NO bold or italic formatting
-- NO markdown of any kind
-- Plain text only
+      // Send ONLY the user's prompt - no extra instructions that confuse the model
+      const combinedPrompt = `${filledProductPrompt}
 
-USER'S INSTRUCTIONS (follow these exactly):
-${filledProductPrompt}
-
-ADDITIONAL TASK:
-Create a short clean product name (3-7 words) from "${product.title}"
-
-REQUIRED OUTPUT FORMAT:
-DESCRIPTION: [your plain text description - no asterisks or formatting]
-TITLE: [clean product name]`;
+After writing the description, on a new line write:
+CLEAN_TITLE: [short 3-7 word product name from "${product.title}"]`;
       
       if (i === 0) {
         console.log('Combined product prompt (sample):', combinedPrompt);
@@ -426,12 +414,15 @@ TITLE: [clean product name]`;
       
       const result = await generateWithAI(combinedPrompt);
       
-      // Parse combined result
-      const descMatch = result.match(/DESCRIPTION:\s*(.+?)(?=TITLE:|$)/is);
-      const titleMatch = result.match(/TITLE:\s*(.+)/i);
+      // Parse result - description is everything before CLEAN_TITLE, title is after
+      const titleMatch = result.match(/CLEAN_TITLE:\s*(.+)/i);
       
-      // Strip any asterisks that slip through as a safety net
-      let productDescription = descMatch ? descMatch[1].trim() : result.split('\n')[0];
+      // Description is everything before CLEAN_TITLE (or entire result if no title marker)
+      let productDescription = titleMatch 
+        ? result.substring(0, result.indexOf('CLEAN_TITLE:')).trim()
+        : result.trim();
+      
+      // Strip any asterisks/formatting that slip through
       productDescription = productDescription.replace(/\*/g, '').replace(/\s+/g, ' ').trim();
       
       let cleanTitle = titleMatch ? titleMatch[1].trim() : '';

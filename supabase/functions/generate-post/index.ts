@@ -403,17 +403,22 @@ KEYWORDS: phrase1, phrase2, phrase3, phrase4`;
         .replace(/\{topic\}/g, topic);
       
       // Combined prompt for description + clean title in one API call
-      const combinedPrompt = `Topic: "${topic}"
-Product: "${product.title}"
+      // User's product prompt takes priority - pass it directly to the AI
+      const combinedPrompt = `STRICT FORMATTING RULES - FOLLOW EXACTLY:
+- NO asterisks (*) anywhere
+- NO bold or italic formatting
+- NO markdown of any kind
+- Plain text only
 
-INSTRUCTIONS (follow strictly - no asterisks, no bold, no markdown, plain text only):
+USER'S INSTRUCTIONS (follow these exactly):
 ${filledProductPrompt}
 
-Also create a short clean product name (3-7 words) from the title.
+ADDITIONAL TASK:
+Create a short clean product name (3-7 words) from "${product.title}"
 
-Format exactly:
-DESCRIPTION: [your description here - plain text, no asterisks or formatting]
-TITLE: [clean title here]`;
+REQUIRED OUTPUT FORMAT:
+DESCRIPTION: [your plain text description - no asterisks or formatting]
+TITLE: [clean product name]`;
       
       if (i === 0) {
         console.log('Combined product prompt (sample):', combinedPrompt);
@@ -425,8 +430,12 @@ TITLE: [clean title here]`;
       const descMatch = result.match(/DESCRIPTION:\s*(.+?)(?=TITLE:|$)/is);
       const titleMatch = result.match(/TITLE:\s*(.+)/i);
       
-      const productDescription = descMatch ? descMatch[1].trim() : result.split('\n')[0];
-      const cleanTitle = titleMatch ? titleMatch[1].trim() : '';
+      // Strip any asterisks that slip through as a safety net
+      let productDescription = descMatch ? descMatch[1].trim() : result.split('\n')[0];
+      productDescription = productDescription.replace(/\*/g, '').replace(/\s+/g, ' ').trim();
+      
+      let cleanTitle = titleMatch ? titleMatch[1].trim() : '';
+      cleanTitle = cleanTitle.replace(/\*/g, '').trim();
       
       // Use the AI-generated clean title, fallback to truncated original if empty
       const displayTitle = cleanTitle || (product.title.split(' ').slice(0, 10).join(' ') + (product.title.split(' ').length > 10 ? '...' : ''));

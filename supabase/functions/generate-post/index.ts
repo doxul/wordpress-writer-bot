@@ -455,7 +455,7 @@ TITLE: [clean title here]`;
 ${introContent}
 </div>
 
-<h2 style="font-size: 1.75rem; font-weight: 700; color: #1a202c; margin: 40px 0 30px 0;">${topic} in 2026</h2>
+<h2 style="font-size: 1.75rem; font-weight: 700; color: #1a202c; margin: 40px 0 30px 0; text-align: center;">${topic} in 2026</h2>
 
 ${productBlocks.join('\n')}`;
 

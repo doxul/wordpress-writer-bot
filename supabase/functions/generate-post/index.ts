@@ -174,7 +174,7 @@ async function generateWithAI(prompt: string): Promise<string> {
     body: JSON.stringify({
       model: model,
       messages: [
-        { role: "system", content: "Output ONLY what's requested. No intro, no markdown, no commentary." },
+        { role: "system", content: "Output ONLY what's requested. Plain text only - no markdown, no asterisks, no bold, no formatting. No intro or commentary." },
         { role: "user", content: prompt }
       ],
       temperature: 0.7,

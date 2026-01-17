@@ -395,16 +395,24 @@ KEYWORDS: phrase1, phrase2, phrase3, phrase4`;
     console.log('Step 3: Generating product descriptions and clean titles in parallel...');
     
     const productPromises = finalProducts.map(async (product, i) => {
+      // Use user's product prompt with placeholders replaced
+      const filledProductPrompt = productPrompt
+        .replace(/\{\{PRODUCT_TITLE\}\}/g, product.title)
+        .replace(/\{\{TOPIC\}\}/g, topic)
+        .replace(/\{product_title\}/g, product.title)
+        .replace(/\{topic\}/g, topic);
+      
       // Combined prompt for description + clean title in one API call
       const combinedPrompt = `Topic: "${topic}"
 Product: "${product.title}"
 
-1. Write a compelling 2-3 sentence description for this product in context of ${topic}. Highlight key benefits. ${tone} tone.
+INSTRUCTIONS (follow strictly - no asterisks, no bold, no markdown, plain text only):
+${filledProductPrompt}
 
-2. Create a short clean product name (3-7 words) from the title.
+Also create a short clean product name (3-7 words) from the title.
 
 Format exactly:
-DESCRIPTION: [your description here]
+DESCRIPTION: [your description here - plain text, no asterisks or formatting]
 TITLE: [clean title here]`;
       
       if (i === 0) {

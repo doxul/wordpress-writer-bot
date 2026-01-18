@@ -157,13 +157,18 @@ async function searchAmazon(query: string, itemCount: number, customTag?: string
   }
 }
 
-async function generateWithAI(prompt: string): Promise<string> {
+async function generateWithAI(prompt: string, strictUserPrompt: boolean = false): Promise<string> {
   const model = "ministral-3b-2512";
   
   const MISTRAL_API_KEY = Deno.env.get("MISTRAL_API_KEY");
   if (!MISTRAL_API_KEY) {
     throw new Error("MISTRAL_API_KEY is not configured");
   }
+
+  // When strictUserPrompt is true, the AI must follow the user's exact instructions
+  const systemContent = strictUserPrompt 
+    ? "You MUST follow the user's instructions EXACTLY. Write in their specified style and word count. Plain text only - no asterisks, no bold, no markdown. Output ONLY what they request."
+    : "Output ONLY what's requested. Plain text only - no markdown, no asterisks, no bold, no formatting. No intro or commentary.";
 
   const response = await fetch("https://api.mistral.ai/v1/chat/completions", {
     method: "POST",
@@ -174,7 +179,7 @@ async function generateWithAI(prompt: string): Promise<string> {
     body: JSON.stringify({
       model: model,
       messages: [
-        { role: "system", content: "Output ONLY what's requested. Plain text only - no markdown, no asterisks, no bold, no formatting. No intro or commentary." },
+        { role: "system", content: systemContent },
         { role: "user", content: prompt }
       ],
       temperature: 0.7,
@@ -402,35 +407,32 @@ KEYWORDS: phrase1, phrase2, phrase3, phrase4`;
         .replace(/\{product_title\}/g, product.title)
         .replace(/\{topic\}/g, topic);
       
-      // Send ONLY the user's prompt - no extra instructions that confuse the model
-      const combinedPrompt = `${filledProductPrompt}
-
-After writing the description, on a new line write:
-CLEAN_TITLE: [short 3-7 word product name from "${product.title}"]`;
-      
+      // STEP 1: Generate product description using ONLY the user's prompt (strict mode)
       if (i === 0) {
-        console.log('Combined product prompt (sample):', combinedPrompt);
+        console.log('Product description prompt (sample):', filledProductPrompt);
       }
       
-      const result = await generateWithAI(combinedPrompt);
-      
-      // Parse result - description is everything before CLEAN_TITLE, title is after
-      const titleMatch = result.match(/CLEAN_TITLE:\s*(.+)/i);
-      
-      // Description is everything before CLEAN_TITLE (or entire result if no title marker)
-      let productDescription = titleMatch 
-        ? result.substring(0, result.indexOf('CLEAN_TITLE:')).trim()
-        : result.trim();
+      let productDescription = await generateWithAI(filledProductPrompt, true);
       
       // Strip any asterisks/formatting that slip through
       productDescription = productDescription.replace(/\*/g, '').replace(/\s+/g, ' ').trim();
       
-      let cleanTitle = titleMatch ? titleMatch[1].trim() : '';
-      cleanTitle = cleanTitle.replace(/\*/g, '').trim();
+      // STEP 2: Generate clean title separately with specific instructions
+      const titlePrompt = `From this Amazon product title: "${product.title}"
       
-      // Use the AI-generated clean title, fallback to truncated original if empty
-      const displayTitle = cleanTitle || (product.title.split(' ').slice(0, 10).join(' ') + (product.title.split(' ').length > 10 ? '...' : ''));
-      console.log(`Product ${i + 1} clean title: "${displayTitle}"`);
+Create a SHORT clean product name (3-7 words max). Remove brand names, model numbers, sizes, colors, pack quantities. Keep only the core product type.
+
+Examples:
+- "BRISON Heel Grips Liner Cushions Inserts for Loose Shoes - Heel Pads for Women/Men 4 Pairs Black" → "Heel Grip Cushion Inserts"
+- "Dr. Scholl's Stylish Step High Heel Relief Insoles 1 Pair" → "High Heel Relief Insoles"
+
+Output ONLY the clean product name, nothing else:`;
+      
+      const cleanTitle = await generateWithAI(titlePrompt);
+      const displayTitle = cleanTitle.replace(/\*/g, '').replace(/"/g, '').trim() || 
+        (product.title.split(' ').slice(0, 10).join(' ') + (product.title.split(' ').length > 10 ? '...' : ''));
+      
+      console.log(`Product ${i + 1} - Original: "${product.title.substring(0, 50)}..." → Clean: "${displayTitle}"`);
 
       
       // Build the simplified product block HTML (no shadows on images)

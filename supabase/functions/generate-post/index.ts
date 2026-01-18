@@ -167,7 +167,7 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false)
 
   // When strictUserPrompt is true, the AI must follow the user's exact instructions
   const systemContent = strictUserPrompt 
-    ? "You MUST follow the user's instructions EXACTLY. Write in their specified style and word count. Plain text only - no asterisks, no bold, no markdown. Output ONLY what they request."
+    ? "CRITICAL RULES - FOLLOW EXACTLY:\n1. If user says '2 paragraphs', output EXACTLY 2 separate paragraphs with a blank line between them\n2. Follow their word count strictly\n3. Plain text only - no asterisks, no bold, no markdown\n4. Match their specified writing style\n5. Output ONLY what they request, nothing else"
     : "Output ONLY what's requested. Plain text only - no markdown, no asterisks, no bold, no formatting. No intro or commentary.";
 
   const response = await fetch("https://api.mistral.ai/v1/chat/completions", {

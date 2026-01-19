@@ -167,7 +167,13 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false)
 
   // When strictUserPrompt is true, the AI must follow the user's exact instructions
   const systemContent = strictUserPrompt 
-    ? "CRITICAL RULES - FOLLOW EXACTLY:\n1. If user says '2 paragraphs', output EXACTLY 2 separate paragraphs with a blank line between them\n2. Follow their word count strictly\n3. Plain text only - no asterisks, no bold, no markdown\n4. Match their specified writing style\n5. Output ONLY what they request, nothing else"
+    ? `ABSOLUTE REQUIREMENTS - VIOLATION MEANS FAILURE:
+1. WORD COUNT IS STRICT: If user says "75 words" or any word limit, you MUST stay UNDER that limit. Count your words before responding.
+2. PARAGRAPH FORMAT: If user says "2 paragraphs", output EXACTLY 2 paragraphs separated by a blank line.
+3. NO FORMATTING: Plain text only - no asterisks, no bold, no markdown, no quotes.
+4. BE CONCISE: Shorter is better. Aim for 10-15% UNDER the word limit.
+5. FOLLOW STYLE: Match their specified writing tone exactly.
+Output ONLY what they request, nothing else.`
     : "Output ONLY what's requested. Plain text only - no markdown, no asterisks, no bold, no formatting. No intro or commentary.";
 
   const response = await fetch("https://api.mistral.ai/v1/chat/completions", {
@@ -182,7 +188,7 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false)
         { role: "system", content: systemContent },
         { role: "user", content: prompt }
       ],
-      temperature: 0.7,
+      temperature: strictUserPrompt ? 0.3 : 0.7, // Lower temperature for strict prompts to follow instructions better
     }),
   });
 

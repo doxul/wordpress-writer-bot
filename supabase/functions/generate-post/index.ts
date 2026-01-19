@@ -420,12 +420,19 @@ KEYWORDS: phrase1, phrase2, phrase3, phrase4`;
       
       let productDescription = await generateWithAI(filledProductPrompt, true);
       
-      // Strip any asterisks/formatting but PRESERVE paragraph breaks (double newlines)
+      // Strip any asterisks/formatting but PRESERVE paragraph breaks
+      // Normalize various paragraph separators to double newlines
       productDescription = productDescription
         .replace(/\*/g, '')
-        .replace(/\n{3,}/g, '\n\n')  // Normalize multiple newlines to double
+        .replace(/\r\n/g, '\n')       // Normalize Windows line endings
+        .replace(/\n\s*\n/g, '\n\n')  // Any newline with whitespace between = paragraph break
+        .replace(/\n{3,}/g, '\n\n')   // Normalize multiple newlines to double
         .replace(/[ \t]+/g, ' ')      // Collapse spaces/tabs only (not newlines)
         .trim();
+      
+      // Log paragraph detection for debugging
+      const paragraphCount = productDescription.split('\n\n').filter(p => p.trim()).length;
+      console.log(`Product ${i + 1} paragraph count: ${paragraphCount}, has newlines: ${productDescription.includes('\n')}`);
       
       // STEP 2: Generate clean title separately with specific instructions
       const titlePrompt = `From this Amazon product title: "${product.title}"

@@ -414,8 +414,12 @@ KEYWORDS: phrase1, phrase2, phrase3, phrase4`;
       
       let productDescription = await generateWithAI(filledProductPrompt, true);
       
-      // Strip any asterisks/formatting that slip through
-      productDescription = productDescription.replace(/\*/g, '').replace(/\s+/g, ' ').trim();
+      // Strip any asterisks/formatting but PRESERVE paragraph breaks (double newlines)
+      productDescription = productDescription
+        .replace(/\*/g, '')
+        .replace(/\n{3,}/g, '\n\n')  // Normalize multiple newlines to double
+        .replace(/[ \t]+/g, ' ')      // Collapse spaces/tabs only (not newlines)
+        .trim();
       
       // STEP 2: Generate clean title separately with specific instructions
       const titlePrompt = `From this Amazon product title: "${product.title}"
@@ -442,7 +446,7 @@ Output ONLY the clean product name, nothing else:`;
   <div style="display: flex; gap: 25px; align-items: flex-start;">
     <div style="flex: 0 0 33%; text-align: center;">${product.imageUrl ? `<a href="${product.detailPageUrl}" target="_blank" rel="noopener noreferrer nofollow"><img src="${product.imageUrl}" alt="${displayTitle}" style="max-width: 100%; height: auto; border-radius: 6px; box-shadow: none !important; transition: transform 0.3s ease;" onmouseover="this.style.transform='scale(1.05)'" onmouseout="this.style.transform='scale(1)'" /></a>` : ''}</div>
     <div style="flex: 0 0 67%;">
-      <div style="color: #4a5568; line-height: 1.8; font-size: 1rem; margin-bottom: 20px;">${productDescription}</div>
+      <div style="color: #4a5568; line-height: 1.8; font-size: 1rem; margin-bottom: 20px;">${productDescription.split('\n\n').filter(p => p.trim()).map(p => `<p style="margin: 0 0 15px 0;">${p.trim()}</p>`).join('')}</div>
       <a href="${product.detailPageUrl}" target="_blank" rel="noopener noreferrer nofollow" class="amzbutton">Buy on Amazon</a>
     </div>
   </div>

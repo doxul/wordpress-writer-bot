@@ -586,14 +586,93 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
     
     // Get the batch of topics to process in parallel
     const batchEnd = Math.min(batchStart + PARALLEL_BATCH_SIZE, topics.length);
-    const batchTopics = topics.slice(batchStart, batchEnd);
+    let batchTopics = topics.slice(batchStart, batchEnd);
     
     console.log(`\n=== Processing batch of ${batchTopics.length} topics in parallel (indices ${batchStart + 1}-${batchEnd}/${topics.length}) ===`);
     
+    // Check WordPress for existing posts before generating
+    if (siteInfo && job.auto_publish) {
+      const topicNames = batchTopics.map(t => t.name);
+      console.log(`Checking WordPress for existing posts: ${topicNames.join(', ')}`);
+      
+      try {
+        let wpUrl = siteInfo.site_url.trim();
+        if (!wpUrl.startsWith('http://') && !wpUrl.startsWith('https://')) {
+          wpUrl = 'https://' + wpUrl;
+        }
+        if (!wpUrl.endsWith('/')) wpUrl += '/';
+        
+        const credentials = btoa(`${siteInfo.username}:${siteInfo.application_password}`);
+        const existingTopics: Set<string> = new Set();
+        
+        // Check each topic against WordPress
+        for (const topicName of topicNames) {
+          try {
+            const searchUrl = `${wpUrl}wp-json/wp/v2/posts?search=${encodeURIComponent(topicName)}&per_page=50&status=publish,draft,pending,private,future`;
+            
+            const response = await fetch(searchUrl, {
+              headers: { 'Authorization': `Basic ${credentials}` }
+            });
+            
+            if (response.ok) {
+              const posts = await response.json();
+              
+              if (Array.isArray(posts)) {
+                for (const post of posts) {
+                  const postTitle = (post.title?.rendered || '').replace(/&#8217;/g, "'").replace(/&#8211;/g, "-").replace(/&amp;/g, "&");
+                  const topicLower = topicName.toLowerCase().trim();
+                  const titleLower = postTitle.toLowerCase().trim();
+                  
+                  // Match if the topic is part of the title or vice versa
+                  if (titleLower.includes(topicLower) || topicLower.includes(titleLower) || 
+                      titleLower.includes(`best ${topicLower}`) ||
+                      titleLower.startsWith(topicLower.split(' ')[0])) {
+                    existingTopics.add(topicName);
+                    console.log(`SKIPPING: "${topicName}" - already exists in WordPress as "${postTitle}" (ID: ${post.id})`);
+                    break;
+                  }
+                }
+              }
+            }
+          } catch (error) {
+            console.error(`Error checking WordPress for "${topicName}":`, error);
+          }
+        }
+        
+        // Filter out topics that already exist in WordPress
+        if (existingTopics.size > 0) {
+          const originalCount = batchTopics.length;
+          batchTopics = batchTopics.filter(t => !existingTopics.has(t.name));
+          console.log(`Filtered ${existingTopics.size} existing topics, ${batchTopics.length}/${originalCount} topics remaining in batch`);
+          
+          // Add skipped topics to completedPosts as already published
+          for (const topicName of existingTopics) {
+            completedPosts.push({
+              topic: topicName,
+              skipped: true,
+              reason: 'Already exists in WordPress',
+            });
+          }
+        }
+      } catch (checkError) {
+        console.error('Error checking WordPress for duplicates:', checkError);
+        // Continue with generation even if check fails
+      }
+    }
+    
+    // Skip if all topics in batch were duplicates
+    if (batchTopics.length === 0) {
+      console.log('All topics in batch already exist in WordPress, moving to next batch');
+      topicsProcessedThisRun += PARALLEL_BATCH_SIZE;
+      continue;
+    }
+    
     // Step 1: Generate all posts in parallel
-    const generatePromises = batchTopics.map((topic, idx) => 
-      processSingleTopic(batchStart + idx, topic)
-    );
+    const generatePromises = batchTopics.map((topic, idx) => {
+      // Calculate the correct topic index based on original batch position
+      const originalIdx = topics.findIndex(t => t.name === topic.name);
+      return processSingleTopic(originalIdx >= 0 ? originalIdx : batchStart + idx, topic);
+    });
     
     const generateResults = await Promise.all(generatePromises);
     

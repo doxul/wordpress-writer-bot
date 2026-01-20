@@ -399,14 +399,27 @@ export function BulkGenerator() {
                   />
                 </div>
                 <div className="flex gap-4 text-xs text-muted-foreground">
-                  <span className="flex items-center gap-1">
-                    <Check className="w-3 h-3 text-green-500" />
-                    {job.completed_posts?.length || 0} completed
-                  </span>
-                  <span className="flex items-center gap-1">
-                    <X className="w-3 h-3 text-destructive" />
-                    {job.failed_posts?.length || 0} failed
-                  </span>
+                  {(() => {
+                    const completedPosts = job.completed_posts || [];
+                    const skippedCount = completedPosts.filter((p: any) => p.skipped).length;
+                    const generatedCount = completedPosts.length - skippedCount;
+                    return (
+                      <>
+                        <span className="flex items-center gap-1">
+                          <Check className="w-3 h-3 text-green-500" />
+                          {generatedCount} completed
+                        </span>
+                        <span className="flex items-center gap-1">
+                          <span className="w-3 h-3 text-amber-500">⏭</span>
+                          {skippedCount} skipped
+                        </span>
+                        <span className="flex items-center gap-1">
+                          <X className="w-3 h-3 text-destructive" />
+                          {job.failed_posts?.length || 0} failed
+                        </span>
+                      </>
+                    );
+                  })()}
                 </div>
               </div>
             ))}

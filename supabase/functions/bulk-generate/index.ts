@@ -605,10 +605,23 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         const credentials = btoa(`${siteInfo.username}:${siteInfo.application_password}`);
         const existingTopics: Set<string> = new Set();
         
+        // Helper function to generate expected slug from topic
+        const generateSlug = (text: string): string => {
+          return text.toLowerCase().trim()
+            .replace(/[^a-z0-9\s-]/g, '') // Remove special chars
+            .replace(/\s+/g, '-')          // Replace spaces with hyphens
+            .replace(/-+/g, '-')           // Remove duplicate hyphens
+            .replace(/^-|-$/g, '');        // Remove leading/trailing hyphens
+        };
+        
         // Check each topic against WordPress
         for (const topicName of topicNames) {
           try {
-            const searchUrl = `${wpUrl}wp-json/wp/v2/posts?search=${encodeURIComponent(topicName)}&per_page=50&status=publish,draft,pending,private,future`;
+            // Generate expected slugs for this topic
+            const topicSlug = generateSlug(topicName);
+            const bestTopicSlug = generateSlug(`best ${topicName}`);
+            
+            const searchUrl = `${wpUrl}wp-json/wp/v2/posts?search=${encodeURIComponent(topicName)}&per_page=100&status=publish,draft,pending,private,future`;
             
             const response = await fetch(searchUrl, {
               headers: { 'Authorization': `Basic ${credentials}` }
@@ -620,15 +633,26 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
               if (Array.isArray(posts)) {
                 for (const post of posts) {
                   const postTitle = (post.title?.rendered || '').replace(/&#8217;/g, "'").replace(/&#8211;/g, "-").replace(/&amp;/g, "&");
+                  const postSlug = (post.slug || '').toLowerCase();
                   const topicLower = topicName.toLowerCase().trim();
                   const titleLower = postTitle.toLowerCase().trim();
                   
-                  // Match if the topic is part of the title or vice versa
-                  if (titleLower.includes(topicLower) || topicLower.includes(titleLower) || 
-                      titleLower.includes(`best ${topicLower}`) ||
-                      titleLower.startsWith(topicLower.split(' ')[0])) {
+                  // STRICT MATCHING - must match one of these:
+                  // 1. Exact title match (topic = title)
+                  // 2. Title is "Best [topic]" format
+                  // 3. Exact slug match (topic-slug matches post slug)
+                  // 4. Slug is "best-[topic-slug]" format
+                  const isExactTitleMatch = titleLower === topicLower;
+                  const isBestTitleMatch = titleLower === `best ${topicLower}`;
+                  const isExactSlugMatch = postSlug === topicSlug;
+                  const isBestSlugMatch = postSlug === bestTopicSlug;
+                  
+                  if (isExactTitleMatch || isBestTitleMatch || isExactSlugMatch || isBestSlugMatch) {
                     existingTopics.add(topicName);
-                    console.log(`SKIPPING: "${topicName}" - already exists in WordPress as "${postTitle}" (ID: ${post.id})`);
+                    const matchType = isExactTitleMatch ? 'exact title' : 
+                                     isBestTitleMatch ? 'best title' : 
+                                     isExactSlugMatch ? 'exact slug' : 'best slug';
+                    console.log(`SKIPPING: "${topicName}" - already exists in WordPress as "${postTitle}" (slug: ${postSlug}, ID: ${post.id}, match: ${matchType})`);
                     break;
                   }
                 }

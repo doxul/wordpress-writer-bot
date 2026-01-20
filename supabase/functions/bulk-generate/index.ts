@@ -614,46 +614,80 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
             .replace(/^-|-$/g, '');        // Remove leading/trailing hyphens
         };
         
-        // Check each topic against WordPress
+        // Check each topic against WordPress using BOTH search and direct slug lookup
         for (const topicName of topicNames) {
           try {
             // Generate expected slugs for this topic
             const topicSlug = generateSlug(topicName);
             const bestTopicSlug = generateSlug(`best ${topicName}`);
             
-            const searchUrl = `${wpUrl}wp-json/wp/v2/posts?search=${encodeURIComponent(topicName)}&per_page=100&status=publish,draft,pending,private,future`;
+            let foundMatch = false;
             
-            const response = await fetch(searchUrl, {
+            // Method 1: Direct slug lookup (most reliable)
+            // Check for exact slug match
+            const slugUrl = `${wpUrl}wp-json/wp/v2/posts?slug=${encodeURIComponent(topicSlug)}&status=publish,draft,pending,private,future`;
+            const slugResponse = await fetch(slugUrl, {
               headers: { 'Authorization': `Basic ${credentials}` }
             });
             
-            if (response.ok) {
-              const posts = await response.json();
+            if (slugResponse.ok) {
+              const slugPosts = await slugResponse.json();
+              if (Array.isArray(slugPosts) && slugPosts.length > 0) {
+                const post = slugPosts[0];
+                existingTopics.add(topicName);
+                console.log(`SKIPPING: "${topicName}" - already exists in WordPress (slug: ${topicSlug}, ID: ${post.id}, match: exact slug lookup)`);
+                foundMatch = true;
+              }
+            }
+            
+            // Check for "best-[topic]" slug match if no exact match found
+            if (!foundMatch) {
+              const bestSlugUrl = `${wpUrl}wp-json/wp/v2/posts?slug=${encodeURIComponent(bestTopicSlug)}&status=publish,draft,pending,private,future`;
+              const bestSlugResponse = await fetch(bestSlugUrl, {
+                headers: { 'Authorization': `Basic ${credentials}` }
+              });
               
-              if (Array.isArray(posts)) {
-                for (const post of posts) {
-                  const postTitle = (post.title?.rendered || '').replace(/&#8217;/g, "'").replace(/&#8211;/g, "-").replace(/&amp;/g, "&");
-                  const postSlug = (post.slug || '').toLowerCase();
-                  const topicLower = topicName.toLowerCase().trim();
-                  const titleLower = postTitle.toLowerCase().trim();
-                  
-                  // STRICT MATCHING - must match one of these:
-                  // 1. Exact title match (topic = title)
-                  // 2. Title is "Best [topic]" format
-                  // 3. Exact slug match (topic-slug matches post slug)
-                  // 4. Slug is "best-[topic-slug]" format
-                  const isExactTitleMatch = titleLower === topicLower;
-                  const isBestTitleMatch = titleLower === `best ${topicLower}`;
-                  const isExactSlugMatch = postSlug === topicSlug;
-                  const isBestSlugMatch = postSlug === bestTopicSlug;
-                  
-                  if (isExactTitleMatch || isBestTitleMatch || isExactSlugMatch || isBestSlugMatch) {
-                    existingTopics.add(topicName);
-                    const matchType = isExactTitleMatch ? 'exact title' : 
-                                     isBestTitleMatch ? 'best title' : 
-                                     isExactSlugMatch ? 'exact slug' : 'best slug';
-                    console.log(`SKIPPING: "${topicName}" - already exists in WordPress as "${postTitle}" (slug: ${postSlug}, ID: ${post.id}, match: ${matchType})`);
-                    break;
+              if (bestSlugResponse.ok) {
+                const bestSlugPosts = await bestSlugResponse.json();
+                if (Array.isArray(bestSlugPosts) && bestSlugPosts.length > 0) {
+                  const post = bestSlugPosts[0];
+                  existingTopics.add(topicName);
+                  console.log(`SKIPPING: "${topicName}" - already exists in WordPress (slug: ${bestTopicSlug}, ID: ${post.id}, match: best slug lookup)`);
+                  foundMatch = true;
+                }
+              }
+            }
+            
+            // Method 2: Fallback to search (for edge cases with modified slugs)
+            if (!foundMatch) {
+              const searchUrl = `${wpUrl}wp-json/wp/v2/posts?search=${encodeURIComponent(topicName)}&per_page=100&status=publish,draft,pending,private,future`;
+              
+              const response = await fetch(searchUrl, {
+                headers: { 'Authorization': `Basic ${credentials}` }
+              });
+              
+              if (response.ok) {
+                const posts = await response.json();
+                
+                if (Array.isArray(posts)) {
+                  for (const post of posts) {
+                    const postTitle = (post.title?.rendered || '').replace(/&#8217;/g, "'").replace(/&#8211;/g, "-").replace(/&amp;/g, "&");
+                    const postSlug = (post.slug || '').toLowerCase();
+                    const topicLower = topicName.toLowerCase().trim();
+                    const titleLower = postTitle.toLowerCase().trim();
+                    
+                    // STRICT MATCHING - must match one of these:
+                    // 1. Exact title match (topic = title)
+                    // 2. Title is "Best [topic]" format
+                    const isExactTitleMatch = titleLower === topicLower;
+                    const isBestTitleMatch = titleLower === `best ${topicLower}`;
+                    
+                    if (isExactTitleMatch || isBestTitleMatch) {
+                      existingTopics.add(topicName);
+                      const matchType = isExactTitleMatch ? 'exact title' : 'best title';
+                      console.log(`SKIPPING: "${topicName}" - already exists in WordPress as "${postTitle}" (slug: ${postSlug}, ID: ${post.id}, match: ${matchType})`);
+                      break;
+                    }
                   }
                 }
               }

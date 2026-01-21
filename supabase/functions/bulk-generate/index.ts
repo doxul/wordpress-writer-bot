@@ -30,6 +30,59 @@ interface TopicItem {
   keywords: string[];
 }
 
+// Time threshold for considering a job as stuck (10 minutes)
+const STUCK_JOB_THRESHOLD_MINUTES = 10;
+
+async function recoverStuckJobs(supabase: any, supabaseUrl: string, anonKey: string) {
+  try {
+    // Find jobs that are stuck in 'running' status for more than 10 minutes
+    const stuckThreshold = new Date(Date.now() - STUCK_JOB_THRESHOLD_MINUTES * 60 * 1000).toISOString();
+    
+    const { data: stuckJobs, error } = await supabase
+      .from('bulk_generation_jobs')
+      .select('id, updated_at, current_index, total_count')
+      .eq('status', 'running')
+      .lt('updated_at', stuckThreshold);
+    
+    if (error) {
+      console.error('Error checking for stuck jobs:', error);
+      return;
+    }
+    
+    if (!stuckJobs || stuckJobs.length === 0) {
+      return;
+    }
+    
+    console.log(`Found ${stuckJobs.length} stuck job(s), recovering...`);
+    
+    for (const stuckJob of stuckJobs) {
+      console.log(`Recovering stuck job ${stuckJob.id} (last updated: ${stuckJob.updated_at}, progress: ${stuckJob.current_index}/${stuckJob.total_count})`);
+      
+      // Reset job status to 'pending' so it can be claimed again
+      const { error: updateError } = await supabase
+        .from('bulk_generation_jobs')
+        .update({ 
+          status: 'pending', 
+          updated_at: new Date().toISOString() 
+        })
+        .eq('id', stuckJob.id)
+        .eq('status', 'running'); // Only update if still running (prevent race)
+      
+      if (updateError) {
+        console.error(`Failed to recover stuck job ${stuckJob.id}:`, updateError);
+        continue;
+      }
+      
+      console.log(`Successfully recovered stuck job ${stuckJob.id}, triggering continuation...`);
+      
+      // Trigger the job to continue processing
+      selfContinue(stuckJob.id, supabaseUrl, anonKey);
+    }
+  } catch (err) {
+    console.error('Error in recoverStuckJobs:', err);
+  }
+}
+
 async function selfContinue(jobId: string, supabaseUrl: string, anonKey: string) {
   console.log(`Self-continuing job ${jobId}...`);
   try {
@@ -842,7 +895,13 @@ serve(async (req) => {
     
     console.log(`Received bulk generation request for job: ${jobId}`);
     
-    // Start background processing
+    // Create a service client to check for stuck jobs
+    const supabase = createClient(supabaseUrl, serviceRoleKey);
+    
+    // Check for and recover any stuck jobs (runs in background, non-blocking)
+    EdgeRuntime.waitUntil(recoverStuckJobs(supabase, supabaseUrl, anonKey));
+    
+    // Start background processing for the requested job
     EdgeRuntime.waitUntil(processJob(jobId, supabaseUrl, serviceRoleKey, anonKey));
     
     return new Response(

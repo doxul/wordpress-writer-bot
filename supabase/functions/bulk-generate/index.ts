@@ -101,11 +101,28 @@ async function processJob(jobId: string, supabaseUrl: string, serviceRoleKey: st
     return;
   }
   
-  // Update status to running
-  await supabase
+  // CRITICAL: Use atomic update to claim the job and prevent race conditions
+  // Only update to 'running' if the status is still 'pending' or 'paused' (not already 'running')
+  const { data: claimResult, error: claimError } = await supabase
     .from('bulk_generation_jobs')
-    .update({ status: 'running' })
-    .eq('id', jobId);
+    .update({ status: 'running', updated_at: new Date().toISOString() })
+    .eq('id', jobId)
+    .in('status', ['pending', 'paused']) // Only claim if not already running
+    .select('id')
+    .maybeSingle();
+  
+  if (claimError) {
+    console.error(`Failed to claim job ${jobId}:`, claimError);
+    return;
+  }
+  
+  if (!claimResult) {
+    // Job is already running by another invocation, or status changed
+    console.log(`Job ${jobId} is already being processed by another invocation (status: ${job.status}), skipping to prevent duplicates`);
+    return;
+  }
+  
+  console.log(`Successfully claimed job ${jobId} for processing`);
   
   const topics = job.topics as TopicItem[];
   const completedPosts: any[] = job.completed_posts || [];
@@ -546,14 +563,19 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
     if (elapsedTime > MAX_EXECUTION_TIME || topicsProcessedThisRun >= MAX_TOPICS_PER_RUN) {
       console.log(`Time/batch limit reached (${elapsedTime}ms, ${topicsProcessedThisRun} topics). Self-continuing...`);
       
+      // Set status to 'pending' so the next invocation can claim it atomically
       await supabase
         .from('bulk_generation_jobs')
         .update({
+          status: 'pending', // Release the lock so next invocation can claim it
           current_index: batchStart,
           completed_posts: completedPosts,
           failed_posts: failedPosts,
         })
         .eq('id', jobId);
+      
+      // Small delay to ensure DB update is committed before next invocation tries to claim
+      await new Promise(resolve => setTimeout(resolve, 500));
       
       await selfContinue(jobId, supabaseUrl, anonKey);
       return;

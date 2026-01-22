@@ -149,18 +149,20 @@ async function processJob(jobId: string, supabaseUrl: string, serviceRoleKey: st
     return;
   }
   
-  if (job.status === 'completed' || job.status === 'cancelled') {
-    console.log(`Job ${jobId} is already ${job.status}, skipping`);
+  // CRITICAL: Only process jobs that are in 'pending' status
+  // 'paused' and 'cancelled' jobs should NOT be automatically resumed
+  if (job.status === 'completed' || job.status === 'cancelled' || job.status === 'paused') {
+    console.log(`Job ${jobId} is ${job.status}, not processing (paused/cancelled jobs require manual resume)`);
     return;
   }
   
   // CRITICAL: Use atomic update to claim the job and prevent race conditions
-  // Only update to 'running' if the status is still 'pending' or 'paused' (not already 'running')
+  // Only update to 'running' if the status is still 'pending' (NOT paused - that requires manual resume)
   const { data: claimResult, error: claimError } = await supabase
     .from('bulk_generation_jobs')
     .update({ status: 'running', updated_at: new Date().toISOString() })
     .eq('id', jobId)
-    .in('status', ['pending', 'paused']) // Only claim if not already running
+    .eq('status', 'pending') // ONLY claim pending jobs - paused jobs need manual resume
     .select('id')
     .maybeSingle();
   
@@ -170,8 +172,8 @@ async function processJob(jobId: string, supabaseUrl: string, serviceRoleKey: st
   }
   
   if (!claimResult) {
-    // Job is already running by another invocation, or status changed
-    console.log(`Job ${jobId} is already being processed by another invocation (status: ${job.status}), skipping to prevent duplicates`);
+    // Job is already running by another invocation, or status changed to paused/cancelled
+    console.log(`Job ${jobId} could not be claimed (current status: ${job.status}), skipping`);
     return;
   }
   
@@ -635,9 +637,34 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
     // Check if we should self-continue (time or batch limit reached)
     const elapsedTime = Date.now() - startTime;
     if (elapsedTime > MAX_EXECUTION_TIME || topicsProcessedThisRun >= MAX_TOPICS_PER_RUN) {
-      console.log(`Time/batch limit reached (${elapsedTime}ms, ${topicsProcessedThisRun} topics). Self-continuing...`);
+      console.log(`Time/batch limit reached (${elapsedTime}ms, ${topicsProcessedThisRun} topics). Checking status before self-continue...`);
       
-      // Set status to 'pending' so the next invocation can claim it atomically
+      // CRITICAL: Check current status before self-continuing - user may have paused/cancelled
+      const { data: checkJob } = await supabase
+        .from('bulk_generation_jobs')
+        .select('status')
+        .eq('id', jobId)
+        .single();
+      
+      if (checkJob?.status === 'cancelled') {
+        console.log(`Job ${jobId} was cancelled during processing, stopping without self-continue`);
+        return;
+      }
+      
+      if (checkJob?.status === 'paused') {
+        console.log(`Job ${jobId} was paused during processing, saving progress and stopping`);
+        await supabase
+          .from('bulk_generation_jobs')
+          .update({
+            current_index: batchStart,
+            completed_posts: completedPosts,
+            failed_posts: failedPosts,
+          })
+          .eq('id', jobId);
+        return;
+      }
+      
+      // Only set to pending and self-continue if job is still running
       await supabase
         .from('bulk_generation_jobs')
         .update({
@@ -646,7 +673,8 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           completed_posts: completedPosts,
           failed_posts: failedPosts,
         })
-        .eq('id', jobId);
+        .eq('id', jobId)
+        .eq('status', 'running'); // Only update if still running (prevents overwriting paused/cancelled)
       
       // Small delay to ensure DB update is committed before next invocation tries to claim
       await new Promise(resolve => setTimeout(resolve, 500));

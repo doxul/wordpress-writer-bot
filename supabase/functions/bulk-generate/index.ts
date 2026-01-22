@@ -470,9 +470,10 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           const tagsToCreate = [...postTags, ...postKeywords].slice(0, 5);
           
           if (tagsToCreate.length > 0) {
-            console.log(`Processing tags for WordPress: ${tagsToCreate.join(', ')}`);
+            console.log(`Processing ${tagsToCreate.length} tags for WordPress in parallel`);
             
-            for (const tagName of tagsToCreate) {
+            // Process all tags in parallel for much faster execution
+            const tagPromises = tagsToCreate.map(async (tagName) => {
               try {
                 const searchResponse = await fetch(`${wpUrl}wp-json/wp/v2/tags?search=${encodeURIComponent(tagName)}`, {
                   headers: { 'Authorization': `Basic ${credentials}` }
@@ -484,8 +485,8 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
                   : null;
                 
                 if (exactMatch) {
-                  tagIds.push(exactMatch.id);
                   console.log(`Found existing tag: ${tagName} (ID: ${exactMatch.id})`);
+                  return exactMatch.id;
                 } else {
                   const createResponse = await fetch(`${wpUrl}wp-json/wp/v2/tags`, {
                     method: 'POST',
@@ -498,14 +499,20 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
                   
                   if (createResponse.ok) {
                     const newTag = await createResponse.json();
-                    tagIds.push(newTag.id);
                     console.log(`Created new tag: ${tagName} (ID: ${newTag.id})`);
+                    return newTag.id;
                   }
                 }
+                return null;
               } catch (tagError) {
                 console.error(`Error processing tag "${tagName}":`, tagError);
+                return null;
               }
-            }
+            });
+            
+            const tagResults = await Promise.all(tagPromises);
+            tagIds = tagResults.filter((id): id is number => id !== null);
+            console.log(`Resolved ${tagIds.length} tags in parallel`);
           }
           
           const wpPostData: any = {

@@ -287,30 +287,8 @@ serve(async (req) => {
       
       console.log('Article prompt:', filledArticlePrompt.substring(0, 100) + '...');
       
-      // Generate article content and tags/keywords in parallel (combined tags+keywords prompt)
-      const tagsKeywordsPrompt = `Topic: "${topic}"
-
-Generate:
-TAGS: 4 short SEO tags (1-3 words each, lowercase)
-KEYWORDS: 4 search phrases (2-5 words each)
-
-Format exactly:
-TAGS: tag1, tag2, tag3, tag4
-KEYWORDS: phrase1, phrase2, phrase3, phrase4`;
-
-      const [articleContent, tagsKeywordsResult] = await Promise.all([
-        generateWithAI(filledArticlePrompt),
-        generateWithAI(tagsKeywordsPrompt)
-      ]);
-      
-      // Parse combined tags and keywords
-      const tagsMatch = tagsKeywordsResult.match(/TAGS:\s*(.+)/i);
-      const keywordsMatch = tagsKeywordsResult.match(/KEYWORDS:\s*(.+)/i);
-      const tags = tagsMatch ? tagsMatch[1].split(',').map(t => t.trim()).filter(t => t.length > 0).slice(0, 4) : [];
-      const generatedKeywords = keywordsMatch ? keywordsMatch[1].split(',').map(k => k.trim()).filter(k => k.length > 0).slice(0, 4) : [];
-      
-      console.log('Generated tags:', tags);
-      console.log('Generated keywords:', generatedKeywords);
+      // Generate article content only (no tags/keywords generation to save API credits)
+      const articleContent = await generateWithAI(filledArticlePrompt);
       
       // Wrap content in styled div
       const content = `
@@ -329,8 +307,8 @@ ${articleContent}
           content,
           excerpt,
           products: [],
-          tags,
-          keywords: [...(keywords || []), ...generatedKeywords],
+          tags: [],
+          keywords: keywords || [],
         }),
         { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
@@ -362,39 +340,16 @@ ${articleContent}
 
     console.log(`Found ${finalProducts.length} products`);
 
-    // Step 2: Generate intro and tags/keywords using the template prompts
-    console.log('Step 2: Generating intro paragraphs, tags, and keywords...');
+    // Step 2: Generate intro paragraphs only (no tags/keywords to save API credits)
+    console.log('Step 2: Generating intro paragraphs...');
     
-    const tagsKeywordsPrompt = `Topic: "${topic}"
-
-Generate:
-TAGS: 4 short SEO tags (1-3 words each, lowercase)
-KEYWORDS: 4 search phrases (2-5 words each)
-
-Format exactly:
-TAGS: tag1, tag2, tag3, tag4
-KEYWORDS: phrase1, phrase2, phrase3, phrase4`;
-
     // Support both {topic} and {{TOPIC}} placeholders for flexibility
     const filledIntroPrompt = introPrompt
       .replace(/\{\{TOPIC\}\}/g, topic)
       .replace(/\{topic\}/g, topic);
     console.log('Filled intro prompt:', filledIntroPrompt);
     
-    // Generate intro and tags/keywords in parallel (combined into one call)
-    const [introContent, tagsKeywordsResult] = await Promise.all([
-      generateWithAI(filledIntroPrompt),
-      generateWithAI(tagsKeywordsPrompt)
-    ]);
-    
-    // Parse combined tags and keywords
-    const tagsMatch = tagsKeywordsResult.match(/TAGS:\s*(.+)/i);
-    const keywordsMatch = tagsKeywordsResult.match(/KEYWORDS:\s*(.+)/i);
-    const tags = tagsMatch ? tagsMatch[1].split(',').map(t => t.trim()).filter(t => t.length > 0).slice(0, 4) : [];
-    const generatedKeywords = keywordsMatch ? keywordsMatch[1].split(',').map(k => k.trim()).filter(k => k.length > 0).slice(0, 4) : [];
-    
-    console.log('Generated tags:', tags);
-    console.log('Generated keywords:', generatedKeywords);
+    const introContent = await generateWithAI(filledIntroPrompt);
 
     // Step 3: Generate product descriptions + clean titles in SINGLE CALL per product (TOKEN OPTIMIZED)
     // This saves ~200 tokens per product by combining 2 calls into 1
@@ -524,8 +479,8 @@ ${productBlocks.join('\n')}`;
         content,
         excerpt,
         products: finalProducts.map(p => ({ title: p.title, asin: p.asin })),
-        tags,
-        keywords: [...(keywords || []), ...generatedKeywords],
+        tags: [],
+        keywords: keywords || [],
       }),
       { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );

@@ -391,6 +391,27 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       const postKeywords = generateResult.keywords || topic.keywords || [];
       const postTags = generateResult.tags || [];
       
+      // CRITICAL: Check if a post with this exact title already exists in our DB to prevent duplicates
+      const { data: existingPosts } = await supabase
+        .from('posts')
+        .select('id, title')
+        .eq('user_id', job.user_id)
+        .eq('site_id', job.site_id)
+        .ilike('title', generateResult.title);
+      
+      if (existingPosts && existingPosts.length > 0) {
+        console.log(`SKIPPING DB SAVE: Post with title "${generateResult.title}" already exists in database (ID: ${existingPosts[0].id})`);
+        return {
+          success: true,
+          completedPost: {
+            topic: topic.name,
+            skipped: true,
+            reason: 'Already exists in database',
+            existingPostId: existingPosts[0].id,
+          }
+        };
+      }
+      
       const { data: savedPost, error: saveError } = await supabase
         .from('posts')
         .insert({
@@ -778,13 +799,17 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           batchTopics = batchTopics.filter(t => !existingTopics.has(t.name));
           console.log(`Filtered ${existingTopics.size} existing topics, ${batchTopics.length}/${originalCount} topics remaining in batch`);
           
-          // Add skipped topics to completedPosts as already published
+          // Add skipped topics to completedPosts as already published (only if not already tracked)
           for (const topicName of existingTopics) {
-            completedPosts.push({
-              topic: topicName,
-              skipped: true,
-              reason: 'Already exists in WordPress',
-            });
+            // Prevent duplicate entries in completedPosts
+            const alreadyTracked = completedPosts.some((p: any) => p.topic === topicName);
+            if (!alreadyTracked) {
+              completedPosts.push({
+                topic: topicName,
+                skipped: true,
+                reason: 'Already exists in WordPress',
+              });
+            }
           }
         }
       } catch (checkError) {
@@ -797,6 +822,19 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
     if (batchTopics.length === 0) {
       console.log('All topics in batch already exist in WordPress, moving to next batch');
       topicsProcessedThisRun += PARALLEL_BATCH_SIZE;
+      
+      // CRITICAL: Update current_index for skipped batches to prevent reprocessing on self-continue
+      const batchEnd = Math.min(batchStart + PARALLEL_BATCH_SIZE, topics.length);
+      await supabase
+        .from('bulk_generation_jobs')
+        .update({
+          current_index: batchEnd,
+          completed_posts: completedPosts,
+          failed_posts: failedPosts,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', jobId);
+      
       continue;
     }
     
@@ -834,13 +872,14 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       topicsProcessedThisRun++;
     }
     
-    // Update job progress after each batch
+    // Update job progress after each batch - include updated_at for stuck job detection
     await supabase
       .from('bulk_generation_jobs')
       .update({
         current_index: batchEnd,
         completed_posts: completedPosts,
         failed_posts: failedPosts,
+        updated_at: new Date().toISOString(),
       })
       .eq('id', jobId);
     

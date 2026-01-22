@@ -409,16 +409,15 @@ KEYWORDS: phrase1, phrase2, phrase3, phrase4`;
         .replace(/\{topic\}/g, topic);
       
       // COMBINED PROMPT: Description + Title in one call (saves ~200 tokens per product)
+      // Using END markers for more reliable parsing
       const combinedPrompt = `${filledProductPrompt}
 
----
-CLEAN TITLE: Create a 3-7 word product name from "${product.title}". Remove brand, model numbers, sizes, colors. Core product type only.
+After the description, output a clean short title (3-7 words) for this product. Remove brand names, model numbers, sizes, colors, quantities.
 
-Format response exactly:
-DESCRIPTION:
-[your 2 paragraph description here]
-
-TITLE: [clean product name]`;
+Format your response EXACTLY like this:
+[Your 2 paragraph description here]
+|||TITLE|||
+[Clean product name]`;
       
       if (i === 0) {
         console.log('Combined prompt (sample):', combinedPrompt.substring(0, 200) + '...');
@@ -426,15 +425,35 @@ TITLE: [clean product name]`;
       
       const combinedResult = await generateWithAI(combinedPrompt, true);
       
-      // Parse the combined result
-      const descMatch = combinedResult.match(/DESCRIPTION:\s*([\s\S]*?)(?=TITLE:|$)/i);
-      const titleMatch = combinedResult.match(/TITLE:\s*(.+)/i);
+      // Parse using |||TITLE||| delimiter - more reliable than labeled format
+      let productDescription: string;
+      let cleanTitle: string;
       
-      let productDescription = descMatch ? descMatch[1].trim() : combinedResult;
-      const cleanTitle = titleMatch ? titleMatch[1].trim() : '';
+      if (combinedResult.includes('|||TITLE|||')) {
+        const parts = combinedResult.split('|||TITLE|||');
+        productDescription = parts[0].trim();
+        cleanTitle = parts[1]?.trim() || '';
+      } else if (combinedResult.includes('TITLE:')) {
+        // Fallback: try TITLE: format
+        const titleMatch = combinedResult.match(/TITLE:\s*(.+?)$/im);
+        cleanTitle = titleMatch ? titleMatch[1].trim() : '';
+        productDescription = combinedResult.replace(/TITLE:\s*.+$/im, '').trim();
+      } else {
+        // Last fallback: use full response as description, generate simple title
+        productDescription = combinedResult;
+        // Extract a simple title from the Amazon product name
+        const words = product.title.split(/[\s\-–—,]+/).filter(w => 
+          w.length > 2 && 
+          !/^\d+/.test(w) && 
+          !/^(pack|pcs|oz|lb|inch|for|with|and|the|set|kit)$/i.test(w)
+        );
+        cleanTitle = words.slice(0, 4).join(' ');
+      }
       
-      // Strip any asterisks/formatting but PRESERVE paragraph breaks
+      // Clean up: remove any remaining TITLE markers or labels from description
       productDescription = productDescription
+        .replace(/\|{2,}TITLE\|{2,}/gi, '')
+        .replace(/^DESCRIPTION:\s*/i, '')
         .replace(/\*/g, '')
         .replace(/\r\n/g, '\n')
         .replace(/\n\s*\n/g, '\n\n')
@@ -442,11 +461,20 @@ TITLE: [clean product name]`;
         .replace(/[ \t]+/g, ' ')
         .trim();
       
+      // Clean title
+      cleanTitle = cleanTitle
+        .replace(/\*/g, '')
+        .replace(/"/g, '')
+        .replace(/^\[|\]$/g, '')
+        .trim();
+      
       const paragraphCount = productDescription.split('\n\n').filter(p => p.trim()).length;
       console.log(`Product ${i + 1} paragraph count: ${paragraphCount}`);
       
-      const displayTitle = cleanTitle.replace(/\*/g, '').replace(/"/g, '').trim() || 
-        (product.title.split(' ').slice(0, 10).join(' ') + (product.title.split(' ').length > 10 ? '...' : ''));
+      // Use cleaned title or create a smart fallback
+      const displayTitle = cleanTitle.length > 3 && cleanTitle.length < 60 
+        ? cleanTitle 
+        : product.title.split(/[\s\-–—]+/).slice(0, 5).filter(w => !/^\d+$/.test(w)).join(' ');
       
       console.log(`Product ${i + 1} - Clean title: "${displayTitle}"`);
       

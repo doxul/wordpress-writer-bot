@@ -390,8 +390,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
     generateResult: any
   ): Promise<{ success: boolean; completedPost?: any; failedPost?: any }> {
     try {
-      const postKeywords = generateResult.keywords || topic.keywords || [];
-      const postTags = generateResult.tags || [];
+      // Keywords and tags removed to save time and API credits
       
       // CRITICAL: Check if a post with this exact title already exists in our DB to prevent duplicates
       const { data: existingPosts } = await supabase
@@ -421,7 +420,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           title: generateResult.title,
           content: generateResult.content,
           excerpt: generateResult.excerpt,
-          keywords: postKeywords,
+          keywords: [],
           status: job.auto_publish ? 'ready' : 'draft',
           ai_provider: 'mistral',
           ai_model: 'ministral-3b-2512',
@@ -465,55 +464,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           
           const credentials = btoa(`${siteInfo.username}:${siteInfo.application_password}`);
           
-          // Get or create tags in WordPress
-          let tagIds: number[] = [];
-          const tagsToCreate = [...postTags, ...postKeywords].slice(0, 5);
-          
-          if (tagsToCreate.length > 0) {
-            console.log(`Processing ${tagsToCreate.length} tags for WordPress in parallel`);
-            
-            // Process all tags in parallel for much faster execution
-            const tagPromises = tagsToCreate.map(async (tagName) => {
-              try {
-                const searchResponse = await fetch(`${wpUrl}wp-json/wp/v2/tags?search=${encodeURIComponent(tagName)}`, {
-                  headers: { 'Authorization': `Basic ${credentials}` }
-                });
-                const existingTags = await searchResponse.json();
-                
-                const exactMatch = Array.isArray(existingTags) 
-                  ? existingTags.find((t: any) => t.name.toLowerCase() === tagName.toLowerCase())
-                  : null;
-                
-                if (exactMatch) {
-                  console.log(`Found existing tag: ${tagName} (ID: ${exactMatch.id})`);
-                  return exactMatch.id;
-                } else {
-                  const createResponse = await fetch(`${wpUrl}wp-json/wp/v2/tags`, {
-                    method: 'POST',
-                    headers: {
-                      'Authorization': `Basic ${credentials}`,
-                      'Content-Type': 'application/json',
-                    },
-                    body: JSON.stringify({ name: tagName }),
-                  });
-                  
-                  if (createResponse.ok) {
-                    const newTag = await createResponse.json();
-                    console.log(`Created new tag: ${tagName} (ID: ${newTag.id})`);
-                    return newTag.id;
-                  }
-                }
-                return null;
-              } catch (tagError) {
-                console.error(`Error processing tag "${tagName}":`, tagError);
-                return null;
-              }
-            });
-            
-            const tagResults = await Promise.all(tagPromises);
-            tagIds = tagResults.filter((id): id is number => id !== null);
-            console.log(`Resolved ${tagIds.length} tags in parallel`);
-          }
+          // Tags removed to save time and API credits - posts will be published without tags
           
           const wpPostData: any = {
             title: savedPost.title,
@@ -530,11 +481,6 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           
           if (scheduledDate && wpPostStatus === 'future') {
             wpPostData.date = scheduledDate.toISOString();
-          }
-          
-          if (tagIds.length > 0) {
-            wpPostData.tags = tagIds;
-            console.log(`Adding ${tagIds.length} tags to WordPress post`);
           }
           
           console.log(`Sending to WordPress API: ${wpApiUrl}`);

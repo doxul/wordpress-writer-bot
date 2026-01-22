@@ -453,6 +453,7 @@ Format your response EXACTLY like this:
       // Clean up: remove any remaining TITLE markers or labels from description
       productDescription = productDescription
         .replace(/\|{2,}TITLE\|{2,}/gi, '')
+        .replace(/\|{3}[^|]+\|{3}/g, '')  // Remove any |||text||| patterns (title in delimiters)
         .replace(/^DESCRIPTION:\s*/i, '')
         .replace(/\*/g, '')
         .replace(/\r\n/g, '\n')

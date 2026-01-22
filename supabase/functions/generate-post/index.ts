@@ -165,16 +165,10 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false)
     throw new Error("MISTRAL_API_KEY is not configured");
   }
 
-  // When strictUserPrompt is true, the AI must follow the user's exact instructions
+  // OPTIMIZED: Minimal system prompts to reduce input tokens (~65 tokens saved per call)
   const systemContent = strictUserPrompt 
-    ? `ABSOLUTE REQUIREMENTS - VIOLATION MEANS FAILURE:
-1. WORD COUNT IS STRICT: If user says "75 words" or any word limit, you MUST stay UNDER that limit. Count your words before responding.
-2. PARAGRAPH FORMAT: If user says "2 paragraphs", output EXACTLY 2 paragraphs separated by a blank line.
-3. NO FORMATTING: Plain text only - no asterisks, no bold, no markdown, no quotes.
-4. BE CONCISE: Shorter is better. Aim for 10-15% UNDER the word limit.
-5. FOLLOW STYLE: Match their specified writing tone exactly.
-Output ONLY what they request, nothing else.`
-    : "Output ONLY what's requested. Plain text only - no markdown, no asterisks, no bold, no formatting. No intro or commentary.";
+    ? "Plain text only. No markdown/asterisks. 2 paragraphs, max 75 words. Be concise."
+    : "Plain text only. No markdown. No commentary.";
 
   const response = await fetch("https://api.mistral.ai/v1/chat/completions", {
     method: "POST",
@@ -402,8 +396,9 @@ KEYWORDS: phrase1, phrase2, phrase3, phrase4`;
     console.log('Generated tags:', tags);
     console.log('Generated keywords:', generatedKeywords);
 
-    // Step 3: Generate product descriptions and clean titles IN PARALLEL (combined into single call per product)
-    console.log('Step 3: Generating product descriptions and clean titles in parallel...');
+    // Step 3: Generate product descriptions + clean titles in SINGLE CALL per product (TOKEN OPTIMIZED)
+    // This saves ~200 tokens per product by combining 2 calls into 1
+    console.log('Step 3: Generating product descriptions + titles (combined calls)...');
     
     const productPromises = finalProducts.map(async (product, i) => {
       // Use user's product prompt with placeholders replaced
@@ -413,46 +408,49 @@ KEYWORDS: phrase1, phrase2, phrase3, phrase4`;
         .replace(/\{product_title\}/g, product.title)
         .replace(/\{topic\}/g, topic);
       
-      // STEP 1: Generate product description using ONLY the user's prompt (strict mode)
+      // COMBINED PROMPT: Description + Title in one call (saves ~200 tokens per product)
+      const combinedPrompt = `${filledProductPrompt}
+
+---
+CLEAN TITLE: Create a 3-7 word product name from "${product.title}". Remove brand, model numbers, sizes, colors. Core product type only.
+
+Format response exactly:
+DESCRIPTION:
+[your 2 paragraph description here]
+
+TITLE: [clean product name]`;
+      
       if (i === 0) {
-        console.log('Product description prompt (sample):', filledProductPrompt);
+        console.log('Combined prompt (sample):', combinedPrompt.substring(0, 200) + '...');
       }
       
-      let productDescription = await generateWithAI(filledProductPrompt, true);
+      const combinedResult = await generateWithAI(combinedPrompt, true);
+      
+      // Parse the combined result
+      const descMatch = combinedResult.match(/DESCRIPTION:\s*([\s\S]*?)(?=TITLE:|$)/i);
+      const titleMatch = combinedResult.match(/TITLE:\s*(.+)/i);
+      
+      let productDescription = descMatch ? descMatch[1].trim() : combinedResult;
+      const cleanTitle = titleMatch ? titleMatch[1].trim() : '';
       
       // Strip any asterisks/formatting but PRESERVE paragraph breaks
-      // Normalize various paragraph separators to double newlines
       productDescription = productDescription
         .replace(/\*/g, '')
-        .replace(/\r\n/g, '\n')       // Normalize Windows line endings
-        .replace(/\n\s*\n/g, '\n\n')  // Any newline with whitespace between = paragraph break
-        .replace(/\n{3,}/g, '\n\n')   // Normalize multiple newlines to double
-        .replace(/[ \t]+/g, ' ')      // Collapse spaces/tabs only (not newlines)
+        .replace(/\r\n/g, '\n')
+        .replace(/\n\s*\n/g, '\n\n')
+        .replace(/\n{3,}/g, '\n\n')
+        .replace(/[ \t]+/g, ' ')
         .trim();
       
-      // Log paragraph detection for debugging
       const paragraphCount = productDescription.split('\n\n').filter(p => p.trim()).length;
-      console.log(`Product ${i + 1} paragraph count: ${paragraphCount}, has newlines: ${productDescription.includes('\n')}`);
+      console.log(`Product ${i + 1} paragraph count: ${paragraphCount}`);
       
-      // STEP 2: Generate clean title separately with specific instructions
-      const titlePrompt = `From this Amazon product title: "${product.title}"
-      
-Create a SHORT clean product name (3-7 words max). Remove brand names, model numbers, sizes, colors, pack quantities. Keep only the core product type.
-
-Examples:
-- "BRISON Heel Grips Liner Cushions Inserts for Loose Shoes - Heel Pads for Women/Men 4 Pairs Black" → "Heel Grip Cushion Inserts"
-- "Dr. Scholl's Stylish Step High Heel Relief Insoles 1 Pair" → "High Heel Relief Insoles"
-
-Output ONLY the clean product name, nothing else:`;
-      
-      const cleanTitle = await generateWithAI(titlePrompt);
       const displayTitle = cleanTitle.replace(/\*/g, '').replace(/"/g, '').trim() || 
         (product.title.split(' ').slice(0, 10).join(' ') + (product.title.split(' ').length > 10 ? '...' : ''));
       
-      console.log(`Product ${i + 1} - Original: "${product.title.substring(0, 50)}..." → Clean: "${displayTitle}"`);
-
+      console.log(`Product ${i + 1} - Clean title: "${displayTitle}"`);
       
-      // Build the simplified product block HTML (no shadows on images)
+      // Build the simplified product block HTML
       const productBlock = `
 <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 25px 40px 25px 25px; margin: 30px 0;">
   <h3 style="font-size: 1.3rem; font-weight: 700; color: #1a202c; margin: 0 0 20px 0;"><a href="${product.detailPageUrl}" target="_blank" rel="noopener noreferrer nofollow" style="color: #1a202c; text-decoration: none;" onmouseover="this.style.color='#FA5FAA'" onmouseout="this.style.color='#1a202c'">${i + 1}. ${displayTitle}</a></h3>

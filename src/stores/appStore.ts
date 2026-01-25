@@ -323,13 +323,55 @@ export const useAppStore = create<AppState>()((set, get) => ({
   },
 
   updateTemplate: async (id, updates) => {
-    // Skip if it's a default template (not in cloud)
+    const userId = await getUserId();
+    if (!userId) return;
+
+    // If it's a default template, save as NEW template to database
     if (id.startsWith('default-')) {
-      set((state) => ({
-        templates: state.templates.map((t) =>
-          t.id === id ? { ...t, ...updates } : t
-        ),
-      }));
+      const currentTemplate = get().templates.find(t => t.id === id);
+      if (!currentTemplate) return;
+
+      const mergedTemplate = { ...currentTemplate, ...updates };
+      
+      const { data, error } = await supabase
+        .from('content_templates')
+        .insert({
+          user_id: userId,
+          name: mergedTemplate.name,
+          type: mergedTemplate.type,
+          item_count: mergedTemplate.itemCount,
+          include_images: mergedTemplate.includeImages,
+          include_affiliate_links: mergedTemplate.includeAffiliateLinks,
+          tone: mergedTemplate.tone,
+          description: mergedTemplate.description,
+          intro_prompt: mergedTemplate.introPrompt,
+          product_prompt: mergedTemplate.productPrompt,
+          content_prompt: mergedTemplate.contentPrompt,
+        })
+        .select()
+        .single();
+
+      if (!error && data) {
+        const newTemplate: ContentTemplate = {
+          id: data.id,
+          name: data.name,
+          type: data.type as ContentTemplate['type'],
+          itemCount: data.item_count ?? 10,
+          includeImages: data.include_images ?? true,
+          includeAffiliateLinks: data.include_affiliate_links ?? true,
+          tone: (data.tone ?? 'friendly') as ContentTemplate['tone'],
+          description: data.description ?? undefined,
+          introPrompt: data.intro_prompt ?? undefined,
+          productPrompt: data.product_prompt ?? undefined,
+          contentPrompt: data.content_prompt ?? undefined,
+        };
+        // Replace the default template with the new database-backed one
+        set((state) => ({
+          templates: state.templates.map((t) =>
+            t.id === id ? newTemplate : t
+          ),
+        }));
+      }
       return;
     }
 

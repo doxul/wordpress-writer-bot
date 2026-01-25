@@ -1,5 +1,5 @@
-import { useState, useMemo } from 'react';
-import { Tags, Plus, Trash2, Sparkles, FileText, Globe, CheckSquare, Square, XSquare, Loader2, AlertCircle } from 'lucide-react';
+import { useState, useMemo, useCallback } from 'react';
+import { Tags, Plus, Trash2, Sparkles, FileText, Globe, CheckSquare, XSquare, Loader2, AlertCircle, ChevronLeft, ChevronRight } from 'lucide-react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -214,6 +214,10 @@ export function Topics() {
     return site?.name || 'Unknown site';
   };
 
+  // Pagination state - per site
+  const [sitePages, setSitePages] = useState<Record<string, number>>({});
+  const TOPICS_PER_PAGE = 100;
+
   // Group topics by site
   const topicsBySite = useMemo(() => topics.reduce((acc, topic) => {
     const siteId = topic.siteId || 'unassigned';
@@ -223,6 +227,29 @@ export function Topics() {
     acc[siteId].push(topic);
     return acc;
   }, {} as Record<string, typeof topics>), [topics]);
+
+  // Get current page for a site
+  const getPageForSite = useCallback((siteId: string) => {
+    return sitePages[siteId] || 0;
+  }, [sitePages]);
+
+  // Get paginated topics for a site
+  const getPaginatedTopics = useCallback((siteId: string, siteTopics: typeof topics) => {
+    const page = getPageForSite(siteId);
+    const start = page * TOPICS_PER_PAGE;
+    const end = start + TOPICS_PER_PAGE;
+    return siteTopics.slice(start, end);
+  }, [getPageForSite]);
+
+  // Get total pages for a site
+  const getTotalPages = useCallback((siteTopics: typeof topics) => {
+    return Math.ceil(siteTopics.length / TOPICS_PER_PAGE);
+  }, []);
+
+  // Navigate to a page for a site
+  const goToPage = useCallback((siteId: string, page: number) => {
+    setSitePages(prev => ({ ...prev, [siteId]: page }));
+  }, []);
 
   return (
     <div className="space-y-6">
@@ -432,76 +459,115 @@ export function Topics() {
                 </div>
               ) : (
                 <div className="space-y-4">
-                  {Object.entries(topicsBySite).map(([siteId, siteTopics]) => (
-                    <div key={siteId} className="space-y-2">
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
-                          <Globe className="w-4 h-4" />
-                          {siteId === 'unassigned' ? 'Unassigned' : getSiteName(siteId)}
-                          <Badge variant="secondary" className="text-xs">{siteTopics.length}</Badge>
-                        </div>
-                        <div className="flex items-center gap-1">
-                          {isAllSiteTopicsSelected(siteId) ? (
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => deselectAllTopicsForSite(siteId)}
-                              className="text-xs h-6 px-2"
-                            >
-                              <XSquare className="w-3 h-3 mr-1" />
-                              Deselect Site
-                            </Button>
-                          ) : (
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => selectAllTopicsForSite(siteId)}
-                              className="text-xs h-6 px-2"
-                            >
-                              <CheckSquare className="w-3 h-3 mr-1" />
-                              Select Site
-                            </Button>
-                          )}
-                        </div>
-                      </div>
-                      {siteTopics.map((topic) => (
-                        <div
-                          key={topic.id}
-                          className={`p-4 rounded-lg border transition-colors ml-4 ${
-                            selectedTopicIds.has(topic.id) 
-                              ? 'border-primary bg-primary/10' 
-                              : 'border-border bg-secondary/30 hover:bg-secondary/50'
-                          }`}
-                        >
-                          <div className="flex items-start gap-3">
-                            <Checkbox
-                              checked={selectedTopicIds.has(topic.id)}
-                              onCheckedChange={() => toggleTopicSelection(topic.id)}
-                              className="mt-1"
-                            />
-                            <div className="flex-1">
-                              <h4 className="font-medium">{topic.name}</h4>
-                              {topic.keywords.length > 0 && (
-                                <div className="flex flex-wrap gap-1 mt-2">
-                                  {topic.keywords.map((keyword) => (
-                                    <Badge key={keyword} variant="secondary" className="text-xs">
-                                      {keyword}
-                                    </Badge>
-                                  ))}
-                                </div>
-                              )}
-                              <p className="text-xs text-muted-foreground mt-2">
-                                {topic.postsCount} posts
-                              </p>
-                            </div>
-                            <Button variant="ghost" size="icon" onClick={() => handleDeleteTopic(topic.id)}>
-                              <Trash2 className="w-4 h-4 text-destructive" />
-                            </Button>
+                  {Object.entries(topicsBySite).map(([siteId, siteTopics]) => {
+                    const currentPage = getPageForSite(siteId);
+                    const totalPages = getTotalPages(siteTopics);
+                    const paginatedTopics = getPaginatedTopics(siteId, siteTopics);
+                    
+                    return (
+                      <div key={siteId} className="space-y-2">
+                        <div className="flex items-center justify-between">
+                          <div className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
+                            <Globe className="w-4 h-4" />
+                            {siteId === 'unassigned' ? 'Unassigned' : getSiteName(siteId)}
+                            <Badge variant="secondary" className="text-xs">{siteTopics.length}</Badge>
+                          </div>
+                          <div className="flex items-center gap-1">
+                            {isAllSiteTopicsSelected(siteId) ? (
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => deselectAllTopicsForSite(siteId)}
+                                className="text-xs h-6 px-2"
+                              >
+                                <XSquare className="w-3 h-3 mr-1" />
+                                Deselect Site
+                              </Button>
+                            ) : (
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => selectAllTopicsForSite(siteId)}
+                                className="text-xs h-6 px-2"
+                              >
+                                <CheckSquare className="w-3 h-3 mr-1" />
+                                Select Site
+                              </Button>
+                            )}
                           </div>
                         </div>
-                      ))}
-                    </div>
-                  ))}
+                        
+                        {/* Pagination controls - only show if more than 1 page */}
+                        {totalPages > 1 && (
+                          <div className="flex items-center justify-between ml-4 py-2 px-3 bg-secondary/20 rounded-lg">
+                            <span className="text-xs text-muted-foreground">
+                              Showing {currentPage * TOPICS_PER_PAGE + 1}-{Math.min((currentPage + 1) * TOPICS_PER_PAGE, siteTopics.length)} of {siteTopics.length}
+                            </span>
+                            <div className="flex items-center gap-1">
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => goToPage(siteId, currentPage - 1)}
+                                disabled={currentPage === 0}
+                                className="h-7 w-7 p-0"
+                              >
+                                <ChevronLeft className="w-4 h-4" />
+                              </Button>
+                              <span className="text-xs text-muted-foreground px-2">
+                                Page {currentPage + 1} of {totalPages}
+                              </span>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => goToPage(siteId, currentPage + 1)}
+                                disabled={currentPage >= totalPages - 1}
+                                className="h-7 w-7 p-0"
+                              >
+                                <ChevronRight className="w-4 h-4" />
+                              </Button>
+                            </div>
+                          </div>
+                        )}
+                        
+                        {paginatedTopics.map((topic) => (
+                          <div
+                            key={topic.id}
+                            className={`p-4 rounded-lg border transition-colors ml-4 ${
+                              selectedTopicIds.has(topic.id) 
+                                ? 'border-primary bg-primary/10' 
+                                : 'border-border bg-secondary/30 hover:bg-secondary/50'
+                            }`}
+                          >
+                            <div className="flex items-start gap-3">
+                              <Checkbox
+                                checked={selectedTopicIds.has(topic.id)}
+                                onCheckedChange={() => toggleTopicSelection(topic.id)}
+                                className="mt-1"
+                              />
+                              <div className="flex-1">
+                                <h4 className="font-medium">{topic.name}</h4>
+                                {topic.keywords.length > 0 && (
+                                  <div className="flex flex-wrap gap-1 mt-2">
+                                    {topic.keywords.map((keyword) => (
+                                      <Badge key={keyword} variant="secondary" className="text-xs">
+                                        {keyword}
+                                      </Badge>
+                                    ))}
+                                  </div>
+                                )}
+                                <p className="text-xs text-muted-foreground mt-2">
+                                  {topic.postsCount} posts
+                                </p>
+                              </div>
+                              <Button variant="ghost" size="icon" onClick={() => handleDeleteTopic(topic.id)}>
+                                <Trash2 className="w-4 h-4 text-destructive" />
+                              </Button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    );
+                  })}
                 </div>
               )}
             </ScrollArea>

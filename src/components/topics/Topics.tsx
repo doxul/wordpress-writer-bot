@@ -1,8 +1,7 @@
 import { useState, useMemo, useCallback } from 'react';
-import { Tags, Plus, Trash2, Sparkles, FileText, Globe, CheckSquare, XSquare, Loader2, AlertCircle, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Tags, Plus, Trash2, FileText, Globe, CheckSquare, XSquare, Loader2, AlertCircle, ChevronLeft, ChevronRight } from 'lucide-react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { ScrollArea } from '@/components/ui/scroll-area';
@@ -11,7 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Checkbox } from '@/components/ui/checkbox';
 import { useToast } from '@/hooks/use-toast';
 import { useAppStore } from '@/stores/appStore';
-import { supabase } from '@/integrations/supabase/client';
+
 
 interface ExistingPost {
   topicName: string;
@@ -21,77 +20,15 @@ interface ExistingPost {
 
 export function Topics() {
   const { toast } = useToast();
-  const { topics, addTopic, addTopicsBulk, removeTopic, removeTopicsBulk, wordpressConfig } = useAppStore();
-  const [newTopicName, setNewTopicName] = useState('');
-  const [newKeywords, setNewKeywords] = useState('');
-  const [selectedSiteId, setSelectedSiteId] = useState<string>('');
+  const { topics, addTopicsBulk, removeTopic, removeTopicsBulk, wordpressConfig } = useAppStore();
   const [bulkTopics, setBulkTopics] = useState('');
   const [bulkSiteId, setBulkSiteId] = useState<string>('');
   const [isBulkAdding, setIsBulkAdding] = useState(false);
   const [selectedTopicIds, setSelectedTopicIds] = useState<Set<string>>(new Set());
   const [isDeleting, setIsDeleting] = useState(false);
-  const [isCheckingWP, setIsCheckingWP] = useState(false);
   const [skippedTopics, setSkippedTopics] = useState<ExistingPost[]>([]);
 
   const sites = wordpressConfig?.sites || [];
-
-  // Check WordPress for existing posts
-  const checkWordPressForPosts = async (siteId: string, topicNames: string[]): Promise<ExistingPost[]> => {
-    try {
-      const { data, error } = await supabase.functions.invoke('check-wordpress-posts', {
-        body: { siteId, topicNames }
-      });
-      
-      if (error) {
-        console.error('Error checking WordPress:', error);
-        return [];
-      }
-      
-      return data?.existingPosts || [];
-    } catch (err) {
-      console.error('Failed to check WordPress:', err);
-      return [];
-    }
-  };
-
-  const handleAddTopic = async () => {
-    if (!newTopicName.trim()) {
-      toast({ title: 'Topic name required', variant: 'destructive' });
-      return;
-    }
-
-    if (!selectedSiteId) {
-      toast({ title: 'Please select a website', variant: 'destructive' });
-      return;
-    }
-
-    setIsCheckingWP(true);
-    
-    // Check if topic already exists on WordPress
-    const existingPosts = await checkWordPressForPosts(selectedSiteId, [newTopicName.trim()]);
-    
-    setIsCheckingWP(false);
-    
-    if (existingPosts.length > 0) {
-      toast({ 
-        title: 'Topic already published', 
-        description: `"${existingPosts[0].postTitle}" already exists on this WordPress site.`,
-        variant: 'destructive' 
-      });
-      return;
-    }
-
-    await addTopic({
-      name: newTopicName,
-      keywords: newKeywords.split(',').map(k => k.trim()).filter(Boolean),
-      postsCount: 0,
-      siteId: selectedSiteId,
-    });
-
-    setNewTopicName('');
-    setNewKeywords('');
-    toast({ title: 'Topic added', description: `"${newTopicName}" has been added.` });
-  };
 
   const handleBulkAddTopics = async () => {
     const topicLines = bulkTopics.split('\n').map(t => t.trim()).filter(Boolean);
@@ -253,75 +190,8 @@ export function Topics() {
 
   return (
     <div className="space-y-6">
-      <div className="grid gap-6 lg:grid-cols-3">
-        {/* Add Single Topic */}
-        <Card variant="glow" className="animate-fade-in">
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <Plus className="w-5 h-5 text-primary" />
-              Add Single Topic
-            </CardTitle>
-            <CardDescription>Create a topic with keywords for a specific site</CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="space-y-2">
-              <Label className="flex items-center gap-2">
-                <Globe className="w-4 h-4" />
-                Website
-              </Label>
-              <Select value={selectedSiteId} onValueChange={setSelectedSiteId}>
-                <SelectTrigger className="bg-input">
-                  <SelectValue placeholder="Select a website..." />
-                </SelectTrigger>
-                <SelectContent>
-                  {sites.length === 0 ? (
-                    <SelectItem value="none" disabled>No sites added</SelectItem>
-                  ) : (
-                    sites.map((site) => (
-                      <SelectItem key={site.id} value={site.id}>
-                        {site.name}
-                      </SelectItem>
-                    ))
-                  )}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-2">
-              <Label>Topic Name</Label>
-              <Input
-                placeholder="e.g., Gift Ideas for Elderly"
-                value={newTopicName}
-                onChange={(e) => setNewTopicName(e.target.value)}
-                className="bg-input"
-              />
-            </div>
-            <div className="space-y-2">
-              <Label>Keywords (comma separated)</Label>
-              <Input
-                placeholder="e.g., gifts, elderly, seniors, presents"
-                value={newKeywords}
-                onChange={(e) => setNewKeywords(e.target.value)}
-                className="bg-input"
-              />
-            </div>
-            <Button variant="gradient" className="w-full" onClick={handleAddTopic} disabled={isCheckingWP}>
-              {isCheckingWP ? (
-                <>
-                  <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                  Checking WordPress...
-                </>
-              ) : (
-                <>
-                  <Plus className="w-4 h-4 mr-2" />
-                  Add Topic
-                </>
-              )}
-            </Button>
-          </CardContent>
-        </Card>
-
-        {/* Bulk Add Topics */}
-        <Card variant="glow" className="animate-fade-in" style={{ animationDelay: '50ms' }}>
+      {/* Bulk Add Topics */}
+      <Card variant="glow" className="animate-fade-in">
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
               <FileText className="w-5 h-5 text-primary" />
@@ -407,8 +277,8 @@ export function Topics() {
           </CardContent>
         </Card>
 
-        {/* Topics List */}
-        <Card className="animate-fade-in" style={{ animationDelay: '100ms' }}>
+      {/* Topics List */}
+      <Card className="animate-fade-in" style={{ animationDelay: '50ms' }}>
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
               <Tags className="w-5 h-5" />
@@ -573,36 +443,6 @@ export function Topics() {
             </ScrollArea>
           </CardContent>
         </Card>
-      </div>
-
-      {/* AI Suggestions */}
-      <Card className="animate-fade-in" style={{ animationDelay: '200ms' }}>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <Sparkles className="w-5 h-5 text-accent" />
-            AI Topic Suggestions
-          </CardTitle>
-          <CardDescription>Popular niches that perform well</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-            {[
-              'Tech Gadgets', 'Home Decor', 'Fitness Equipment', 'Kitchen Tools',
-              'Pet Products', 'Baby Essentials', 'Outdoor Gear', 'Office Supplies'
-            ].map((suggestion) => (
-              <Button
-                key={suggestion}
-                variant="outline"
-                className="justify-start"
-                onClick={() => setNewTopicName(suggestion)}
-              >
-                <Plus className="w-4 h-4 mr-2" />
-                {suggestion}
-              </Button>
-            ))}
-          </div>
-        </CardContent>
-      </Card>
     </div>
   );
 }

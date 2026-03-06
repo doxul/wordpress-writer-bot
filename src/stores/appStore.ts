@@ -356,7 +356,12 @@ export const useAppStore = create<AppState>()((set, get) => ({
         .select()
         .single();
 
-      if (!error && data) {
+      if (error) {
+        console.error('Failed to save default template to cloud:', error);
+        return;
+      }
+
+      if (data) {
         const newTemplate: ContentTemplate = {
           id: data.id,
           name: data.name,

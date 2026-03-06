@@ -9,11 +9,12 @@ import { useAppStore } from '@/stores/appStore';
 import { TemplateEditor } from './TemplateEditor';
 import type { ContentTemplate } from '@/types';
 
-const typeColors = {
+const typeColors: Record<string, string> = {
   listicle: 'bg-primary/20 text-primary',
   howto: 'bg-success/20 text-success',
   review: 'bg-warning/20 text-warning',
   comparison: 'bg-accent/20 text-accent',
+  article: 'bg-secondary text-secondary-foreground',
 };
 
 export function Templates() {

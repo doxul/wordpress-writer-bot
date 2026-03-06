@@ -44,7 +44,7 @@ export function useCloudSync(user: User | null) {
           }
         }
 
-        // Load templates
+        // Load templates - merge cloud templates with defaults that aren't in cloud yet
         const { data: cloudTemplates } = await supabase
           .from('content_templates')
           .select('*')
@@ -62,8 +62,15 @@ export function useCloudSync(user: User | null) {
             description: t.description ?? undefined,
             introPrompt: t.intro_prompt ?? undefined,
             productPrompt: t.product_prompt ?? undefined,
+            contentPrompt: t.content_prompt ?? undefined,
           }));
-          setTemplates(mappedTemplates);
+          // Keep default templates that don't have a cloud counterpart (by type)
+          const cloudTypes = new Set(mappedTemplates.map(t => t.type));
+          const { templates: currentTemplates } = useAppStore.getState();
+          const defaultsToKeep = currentTemplates.filter(
+            t => t.id.startsWith('default-') && !cloudTypes.has(t.type)
+          );
+          setTemplates([...mappedTemplates, ...defaultsToKeep]);
         }
 
         // Load topics with pagination (Supabase default limit is 1000)

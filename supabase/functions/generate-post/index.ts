@@ -193,9 +193,10 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false)
     throw new Error("MISTRAL_API_KEY is not configured");
   }
 
-  // OPTIMIZED: Minimal system prompts to reduce input tokens (~65 tokens saved per call)
+  // System prompt only used for non-strict calls (intro paragraphs, etc.)
+  // Product descriptions (strictUserPrompt=true) use NO system prompt — only the user's custom prompt
   const systemContent = strictUserPrompt 
-    ? "Plain text only. No markdown/asterisks. 2 paragraphs, max 75 words. Be concise."
+    ? null
     : "Plain text only. No markdown. No commentary.";
 
   const response = await fetch("https://api.mistral.ai/v1/chat/completions", {

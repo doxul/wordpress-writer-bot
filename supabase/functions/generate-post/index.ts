@@ -394,15 +394,9 @@ Format your response EXACTLY like this:
         cleanTitle = titleMatch ? titleMatch[1].trim() : '';
         productDescription = combinedResult.replace(/TITLE:\s*.+$/im, '').trim();
       } else {
-        // Last fallback: use full response as description, generate simple title
+        // Last fallback: use full response as description, extract smart title from Amazon name
         productDescription = combinedResult;
-        // Extract a simple title from the Amazon product name
-        const words = product.title.split(/[\s\-–—,]+/).filter(w => 
-          w.length > 2 && 
-          !/^\d+/.test(w) && 
-          !/^(pack|pcs|oz|lb|inch|for|with|and|the|set|kit)$/i.test(w)
-        );
-        cleanTitle = words.slice(0, 4).join(' ');
+        cleanTitle = extractSmartTitle(product.title);
       }
       
       // Clean up: remove any remaining TITLE markers or labels from description

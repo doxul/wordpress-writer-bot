@@ -159,13 +159,9 @@ async function searchAmazon(query: string, itemCount: number, customTag?: string
 
 // Extract a meaningful product name from a verbose Amazon title
 function extractSmartTitle(amazonTitle: string): string {
-  // Amazon titles often follow: "BrandName ProductType - description, size, color..."
-  // Strategy: take brand + first meaningful product descriptor words
+  // Split on separators WITH spaces (preserves hyphenated words like "Pre-Strung")
+  const mainPart = amazonTitle.split(/\s[\-–—|]\s|,/)[0].trim();
   
-  // Split on common Amazon title separators
-  const mainPart = amazonTitle.split(/[,\-–—|]/)[0].trim();
-  
-  // Remove quantities, sizes, ages, and filler
   const stopWords = new Set([
     'for', 'with', 'and', 'the', 'set', 'kit', 'pack', 'pcs', 'piece',
     'oz', 'lb', 'inch', 'count', 'year', 'old', 'years', 'made', 'from',
@@ -173,17 +169,21 @@ function extractSmartTitle(amazonTitle: string): string {
     'great', 'good', 'perfect', 'ideal', 'premium', 'deluxe', 'super',
     'extra', 'ultra', 'multi', 'original', 'classic', 'special', 'unique',
     'gifts', 'gift', 'present', 'presents', 'ideas', 'idea',
+    'men', 'women', 'boys', 'girls', 'him', 'her', 'boy', 'girl',
+    'man', 'woman', 'male', 'female', 'son', 'daughter', 'mom', 'dad',
+    'husband', 'wife', 'friend', 'brother', 'sister',
   ]);
   
   const words = mainPart.split(/\s+/).filter(w => 
     w.length > 1 && 
-    !/^\d+/.test(w) &&
+    !/^\d+/.test(w) &&             // remove numbers like "86", "19"
+    !/^\d+(st|nd|rd|th)$/i.test(w) && // remove ordinals like "86th", "19th"
     !stopWords.has(w.toLowerCase()) &&
     !/^[\(\)\[\]]$/.test(w)
   );
   
-  // Take up to 4 meaningful words
-  const title = words.slice(0, 4).join(' ');
+  // Take up to 5 meaningful words
+  const title = words.slice(0, 5).join(' ');
   return title.length > 3 ? title : mainPart.split(/\s+/).slice(0, 4).join(' ');
 }
 
@@ -393,47 +393,21 @@ ${articleContent}
         .replace(/\{product_title\}/g, product.title)
         .replace(/\{topic\}/g, topic);
       
-      // COMBINED PROMPT: Description + Title in one call (saves ~200 tokens per product)
-      // Using END markers for more reliable parsing
-      const combinedPrompt = `${filledProductPrompt}
-
-After the description, output a clean short title (3-7 words) for this product. Remove brand names, model numbers, sizes, colors, quantities.
-
-Format your response EXACTLY like this:
-[Your 2 paragraph description here]
-|||TITLE|||
-[Clean product name]`;
+      // OPTIMIZED: Only ask AI for product description (no title - use deterministic extraction)
+      const combinedPrompt = filledProductPrompt;
       
       if (i === 0) {
-        console.log('Combined prompt (sample):', combinedPrompt.substring(0, 200) + '...');
+        console.log('Product prompt (sample):', combinedPrompt.substring(0, 200) + '...');
       }
       
-      const combinedResult = await generateWithAI(combinedPrompt, true);
+      const productDescription_raw = await generateWithAI(combinedPrompt, true);
       
-      // Parse using |||TITLE||| delimiter - more reliable than labeled format
-      let productDescription: string;
-      let cleanTitle: string;
-      
-      if (combinedResult.includes('|||TITLE|||')) {
-        const parts = combinedResult.split('|||TITLE|||');
-        productDescription = parts[0].trim();
-        cleanTitle = parts[1]?.trim() || '';
-      } else if (combinedResult.includes('TITLE:')) {
-        // Fallback: try TITLE: format
-        const titleMatch = combinedResult.match(/TITLE:\s*(.+?)$/im);
-        cleanTitle = titleMatch ? titleMatch[1].trim() : '';
-        productDescription = combinedResult.replace(/TITLE:\s*.+$/im, '').trim();
-      } else {
-        // Last fallback: use full response as description, extract smart title from Amazon name
-        productDescription = combinedResult;
-        cleanTitle = extractSmartTitle(product.title);
-      }
-      
-      // Clean up: remove any remaining TITLE markers or labels from description
-      productDescription = productDescription
+      // Clean up description
+      let productDescription = productDescription_raw
         .replace(/\|{2,}TITLE\|{2,}/gi, '')
-        .replace(/\|{3}[^|]+\|{3}/g, '')  // Remove any |||text||| patterns (title in delimiters)
+        .replace(/\|{3}[^|]+\|{3}/g, '')
         .replace(/^DESCRIPTION:\s*/i, '')
+        .replace(/TITLE:\s*.+$/im, '')
         .replace(/\*/g, '')
         .replace(/\r\n/g, '\n')
         .replace(/\n\s*\n/g, '\n\n')
@@ -441,22 +415,13 @@ Format your response EXACTLY like this:
         .replace(/[ \t]+/g, ' ')
         .trim();
       
-      // Clean title
-      cleanTitle = cleanTitle
-        .replace(/\*/g, '')
-        .replace(/"/g, '')
-        .replace(/^\[|\]$/g, '')
-        .trim();
-      
       const paragraphCount = productDescription.split('\n\n').filter(p => p.trim()).length;
       console.log(`Product ${i + 1} paragraph count: ${paragraphCount}`);
       
-      // Use cleaned title or create a smart fallback
-      const displayTitle = cleanTitle.length > 3 && cleanTitle.length < 60 
-        ? cleanTitle 
-        : extractSmartTitle(product.title);
+      // Always use deterministic title extraction from Amazon product name
+      const displayTitle = extractSmartTitle(product.title);
       
-      console.log(`Product ${i + 1} - Clean title: "${displayTitle}"`);
+      console.log(`Product ${i + 1} - Amazon: "${product.title.substring(0, 60)}..." → Clean: "${displayTitle}"`);
       
       // Build the simplified product block HTML
       const productBlock = `

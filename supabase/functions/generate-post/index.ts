@@ -159,13 +159,9 @@ async function searchAmazon(query: string, itemCount: number, customTag?: string
 
 // Extract a meaningful product name from a verbose Amazon title
 function extractSmartTitle(amazonTitle: string): string {
-  // Amazon titles often follow: "BrandName ProductType - description, size, color..."
-  // Strategy: take brand + first meaningful product descriptor words
+  // Split on separators WITH spaces (preserves hyphenated words like "Pre-Strung")
+  const mainPart = amazonTitle.split(/\s[\-–—|]\s|,/)[0].trim();
   
-  // Split on common Amazon title separators
-  const mainPart = amazonTitle.split(/[,\-–—|]/)[0].trim();
-  
-  // Remove quantities, sizes, ages, and filler
   const stopWords = new Set([
     'for', 'with', 'and', 'the', 'set', 'kit', 'pack', 'pcs', 'piece',
     'oz', 'lb', 'inch', 'count', 'year', 'old', 'years', 'made', 'from',
@@ -173,17 +169,21 @@ function extractSmartTitle(amazonTitle: string): string {
     'great', 'good', 'perfect', 'ideal', 'premium', 'deluxe', 'super',
     'extra', 'ultra', 'multi', 'original', 'classic', 'special', 'unique',
     'gifts', 'gift', 'present', 'presents', 'ideas', 'idea',
+    'men', 'women', 'boys', 'girls', 'him', 'her', 'boy', 'girl',
+    'man', 'woman', 'male', 'female', 'son', 'daughter', 'mom', 'dad',
+    'husband', 'wife', 'friend', 'brother', 'sister',
   ]);
   
   const words = mainPart.split(/\s+/).filter(w => 
     w.length > 1 && 
-    !/^\d+/.test(w) &&
+    !/^\d+/.test(w) &&             // remove numbers like "86", "19"
+    !/^\d+(st|nd|rd|th)$/i.test(w) && // remove ordinals like "86th", "19th"
     !stopWords.has(w.toLowerCase()) &&
     !/^[\(\)\[\]]$/.test(w)
   );
   
-  // Take up to 4 meaningful words
-  const title = words.slice(0, 4).join(' ');
+  // Take up to 5 meaningful words
+  const title = words.slice(0, 5).join(' ');
   return title.length > 3 ? title : mainPart.split(/\s+/).slice(0, 4).join(' ');
 }
 

@@ -157,6 +157,36 @@ async function searchAmazon(query: string, itemCount: number, customTag?: string
   }
 }
 
+// Extract a meaningful product name from a verbose Amazon title
+function extractSmartTitle(amazonTitle: string): string {
+  // Amazon titles often follow: "BrandName ProductType - description, size, color..."
+  // Strategy: take brand + first meaningful product descriptor words
+  
+  // Split on common Amazon title separators
+  const mainPart = amazonTitle.split(/[,\-–—|]/)[0].trim();
+  
+  // Remove quantities, sizes, ages, and filler
+  const stopWords = new Set([
+    'for', 'with', 'and', 'the', 'set', 'kit', 'pack', 'pcs', 'piece',
+    'oz', 'lb', 'inch', 'count', 'year', 'old', 'years', 'made', 'from',
+    'that', 'this', 'your', 'our', 'his', 'her', 'pre', 'new', 'best',
+    'great', 'good', 'perfect', 'ideal', 'premium', 'deluxe', 'super',
+    'extra', 'ultra', 'multi', 'original', 'classic', 'special', 'unique',
+    'gifts', 'gift', 'present', 'presents', 'ideas', 'idea',
+  ]);
+  
+  const words = mainPart.split(/\s+/).filter(w => 
+    w.length > 1 && 
+    !/^\d+/.test(w) &&
+    !stopWords.has(w.toLowerCase()) &&
+    !/^[\(\)\[\]]$/.test(w)
+  );
+  
+  // Take up to 4 meaningful words
+  const title = words.slice(0, 4).join(' ');
+  return title.length > 3 ? title : mainPart.split(/\s+/).slice(0, 4).join(' ');
+}
+
 async function generateWithAI(prompt: string, strictUserPrompt: boolean = false): Promise<string> {
   const model = "ministral-3b-2512";
   
@@ -394,15 +424,9 @@ Format your response EXACTLY like this:
         cleanTitle = titleMatch ? titleMatch[1].trim() : '';
         productDescription = combinedResult.replace(/TITLE:\s*.+$/im, '').trim();
       } else {
-        // Last fallback: use full response as description, generate simple title
+        // Last fallback: use full response as description, extract smart title from Amazon name
         productDescription = combinedResult;
-        // Extract a simple title from the Amazon product name
-        const words = product.title.split(/[\s\-–—,]+/).filter(w => 
-          w.length > 2 && 
-          !/^\d+/.test(w) && 
-          !/^(pack|pcs|oz|lb|inch|for|with|and|the|set|kit)$/i.test(w)
-        );
-        cleanTitle = words.slice(0, 4).join(' ');
+        cleanTitle = extractSmartTitle(product.title);
       }
       
       // Clean up: remove any remaining TITLE markers or labels from description
@@ -430,7 +454,7 @@ Format your response EXACTLY like this:
       // Use cleaned title or create a smart fallback
       const displayTitle = cleanTitle.length > 3 && cleanTitle.length < 60 
         ? cleanTitle 
-        : product.title.split(/[\s\-–—]+/).slice(0, 5).filter(w => !/^\d+$/.test(w)).join(' ');
+        : extractSmartTitle(product.title);
       
       console.log(`Product ${i + 1} - Clean title: "${displayTitle}"`);
       

@@ -177,60 +177,83 @@ function extractSmartTitle(amazonTitle: string): string {
   const isWomen = womenKeywords.some((kw) => containsKeyword(kw));
   const isMen = menKeywords.some((kw) => containsKeyword(kw));
 
-  const genderPrefix = isWomen && !isMen ? "Women's" : isMen && !isWomen ? "Men's" : '';
-  const isFancy = hasAny(['fancy', 'luxury', 'premium', 'silk', 'lace', 'elegant', 'designer']);
+  const hasFunny = hasAny(['funny', 'humor', 'humorous', 'joke', 'sarcastic']);
+  const hasCozy = hasAny(['cozy', 'fuzzy', 'soft', 'warm', 'plush', 'fluffy', 'comfy']);
+  const hasVintage = hasAny(['vintage', 'retro', 'classic']);
+  const hasUnique = hasAny(['unique', 'personalized', 'custom', 'handmade', 'special']);
+  const hasFancy = hasAny(['fancy', 'luxury', 'premium', 'silk', 'lace', 'elegant', 'designer']);
 
-  const gendered = (base: string) => (genderPrefix ? `${genderPrefix} ${base}` : base);
-  const fancyGendered = (base: string) => (genderPrefix ? `Fancy ${genderPrefix} ${base}` : `Fancy ${base}`);
+  const bagLike = hasAny(['tote bag', 'canvas tote', 'handbag', 'shoulder bag', 'makeup bag', 'travel bag', 'bag', 'purse']);
 
-  let genericTitle = '';
+  type CategoryConfig = { baseTitle: string; useGender: boolean };
+  let category: CategoryConfig = { baseTitle: 'Gift Item', useGender: false };
 
   // Priority category mapping (strictly generic titles)
   if (hasAny(['underwear', 'boxer', 'brief', 'briefs', 'panty', 'panties', 'lingerie', 'bra', 'thong'])) {
-    genericTitle = isFancy ? fancyGendered('Underwear') : gendered('Underwear');
+    category = { baseTitle: 'Underwear', useGender: true };
   } else if (hasAny(['novel', 'fiction', 'story book', 'book'])) {
-    genericTitle = 'Fiction Story Book';
+    category = { baseTitle: 'Fiction Story Book', useGender: false };
   } else if (hasAny(['sock', 'socks'])) {
-    genericTitle = gendered('Socks');
+    category = { baseTitle: 'Socks', useGender: true };
+  } else if (bagLike) {
+    category = { baseTitle: 'Tote Bag', useGender: false };
   } else if (hasAny(['mug', 'cup'])) {
-    genericTitle = 'Gift Mug';
-  } else if (hasAny(['card', 'greeting card'])) {
-    genericTitle = 'Gift Card';
+    category = { baseTitle: 'Gift Mug', useGender: false };
+  } else if (!bagLike && hasAny(['greeting card', 'gift card', 'card'])) {
+    category = { baseTitle: 'Gift Card', useGender: false };
   } else if (hasAny(['t shirt', 'tee', 'hoodie', 'sweatshirt'])) {
-    genericTitle = gendered('Graphic Shirt');
+    category = { baseTitle: 'Graphic Shirt', useGender: true };
   } else if (hasAny(['watch'])) {
-    genericTitle = gendered('Watch');
-  } else if (hasAny(['bag', 'tote', 'pouch', 'makeup bag'])) {
-    genericTitle = gendered('Gift Bag');
+    category = { baseTitle: 'Watch', useGender: true };
   } else if (hasAny(['blanket', 'throw'])) {
-    genericTitle = gendered('Soft Blanket');
+    category = { baseTitle: 'Soft Blanket', useGender: false };
   } else if (hasAny(['pillow', 'cushion'])) {
-    genericTitle = gendered('Decorative Pillow');
+    category = { baseTitle: 'Decorative Pillow', useGender: false };
   } else if (hasAny(['bracelet', 'necklace', 'ring', 'earring', 'jewelry', 'jewellery'])) {
-    genericTitle = gendered('Jewelry Gift');
+    category = { baseTitle: 'Jewelry Gift', useGender: false };
   } else if (hasAny(['wallet'])) {
-    genericTitle = gendered('Wallet');
+    category = { baseTitle: 'Wallet', useGender: true };
   } else if (hasAny(['keychain', 'key chain'])) {
-    genericTitle = 'Gift Keychain';
+    category = { baseTitle: 'Gift Keychain', useGender: false };
   } else if (hasAny(['toy', 'game', 'puzzle', 'lego', 'stem'])) {
-    genericTitle = 'Kids Toy Gift';
+    category = { baseTitle: 'Kids Toy Gift', useGender: false };
   } else if (hasAny(['journal', 'notebook', 'planner'])) {
-    genericTitle = 'Gift Journal';
+    category = { baseTitle: 'Gift Journal', useGender: false };
   } else if (hasAny(['candle'])) {
-    genericTitle = 'Scented Candle';
+    category = { baseTitle: 'Scented Candle', useGender: false };
   } else if (hasAny(['ornament', 'decoration', 'decor'])) {
-    genericTitle = 'Home Decor Gift';
-  } else {
-    // Fallback should still be generic and safe
-    genericTitle = gendered('Gift Item');
+    category = { baseTitle: 'Home Decor Gift', useGender: false };
   }
 
-  return genericTitle
+  const styleWords: string[] = [];
+  if (hasVintage) styleWords.push('Vintage');
+  if (hasUnique) styleWords.push('Unique');
+
+  if (styleWords.length === 0) {
+    if (hasFunny) styleWords.push('Funny');
+    else if (hasCozy) styleWords.push('Cozy');
+    else if (hasFancy) styleWords.push('Fancy');
+  }
+
+  const genderPrefix = category.useGender
+    ? isWomen && !isMen
+      ? "Women's"
+      : isMen && !isWomen
+        ? "Men's"
+        : ''
+    : '';
+
+  const titleParts = [...styleWords.slice(0, 2), ...(genderPrefix ? [genderPrefix] : []), category.baseTitle];
+  const genericTitle = titleParts.join(' ').trim();
+
+  const cleaned = genericTitle
     .replace(/[\-–—,]/g, ' ')
     .replace(/\d+/g, ' ')
     .replace(/[^A-Za-z'\s]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+
+  return cleaned || 'Gift Item';
 }
 
 async function generateWithAI(prompt: string, strictUserPrompt: boolean = false): Promise<string> {

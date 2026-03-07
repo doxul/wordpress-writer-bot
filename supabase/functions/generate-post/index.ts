@@ -157,88 +157,79 @@ async function searchAmazon(query: string, itemCount: number, customTag?: string
   }
 }
 
-// Extract a clean, readable product name from a verbose Amazon title
+// Extract a clean, generic product title from a verbose Amazon title
 function extractSmartTitle(amazonTitle: string): string {
-  // Split on separators WITH spaces (preserves hyphenated words like "Pre-Strung")
-  const mainPart = amazonTitle.split(/\s[\-–—|]\s|,/)[0].trim();
-  
-  // Common English words that are NOT brand names (used to detect if first word is a brand)
-  const commonWords = new Set([
-    'the', 'a', 'an', 'funny', 'classic', 'cool', 'best', 'great', 'happy',
-    'vintage', 'retro', 'premium', 'deluxe', 'super', 'extra', 'ultra',
-    'original', 'special', 'unique', 'mini', 'large', 'small', 'big',
-    'personalized', 'custom', 'handmade', 'homemade', 'organic', 'natural',
-    'luxury', 'elegant', 'beautiful', 'cute', 'lovely', 'pretty', 'fancy',
-    'birthday', 'christmas', 'holiday', 'wedding', 'anniversary', 'graduation',
-    'mens', "men's", "women's", 'womens', 'kids', "kid's", 'baby', 'toddler',
-    'stainless', 'wooden', 'leather', 'cotton', 'silk', 'gold', 'silver',
-  ]);
+  const normalized = amazonTitle
+    .toLowerCase()
+    .replace(/[\-–—,]/g, ' ')
+    .replace(/\d+/g, ' ')
+    .replace(/[^a-z'\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
 
-  const stopWords = new Set([
-    'for', 'with', 'and', 'the', 'set', 'kit', 'pack', 'pcs', 'piece',
-    'oz', 'lb', 'inch', 'count', 'year', 'old', 'years', 'made', 'from',
-    'that', 'this', 'your', 'our', 'his', 'her', 'pre', 'new', 'best',
-    'great', 'good', 'perfect', 'ideal', 'premium', 'deluxe', 'super',
-    'extra', 'ultra', 'multi', 'original', 'classic', 'special', 'unique',
-    'gifts', 'gift', 'present', 'presents', 'ideas', 'idea',
-    'men', 'women', 'boys', 'girls', 'him', 'her', 'boy', 'girl',
-    'man', 'woman', 'male', 'female', 'son', 'daughter', 'mom', 'dad',
-    'husband', 'wife', 'friend', 'brother', 'sister',
-    'guys', 'gals', 'adults', 'teens', 'grandpa', 'grandma',
-    'happy', 'funny', 'cool', 'cute', 'vintage', 'retro',
-  ]);
+  const hasAny = (keywords: string[]) => keywords.some((kw) => normalized.includes(kw));
 
-  const words = mainPart.split(/\s+/);
-  
-  // Detect and skip brand name: first word is likely a brand if it's not a common English word
-  let startIndex = 0;
-  if (words.length > 2) {
-    const firstWord = words[0].toLowerCase().replace(/[^a-z]/g, '');
-    if (firstWord.length > 1 && !commonWords.has(firstWord) && !stopWords.has(firstWord)) {
-      startIndex = 1; // Skip brand name
-    }
+  const womenKeywords = [' women ', " women's ", ' woman ', ' female ', ' lady ', ' her ', ' girl ', ' girls '];
+  const menKeywords = [' men ', " men's ", ' man ', ' male ', ' him ', ' boy ', ' boys ', ' guy ', ' guys '];
+
+  const padded = ` ${normalized} `;
+  const isWomen = womenKeywords.some((kw) => padded.includes(kw));
+  const isMen = menKeywords.some((kw) => padded.includes(kw));
+
+  const genderPrefix = isWomen && !isMen ? "Women's" : isMen && !isWomen ? "Men's" : '';
+  const isFancy = hasAny(['fancy', 'luxury', 'premium', 'silk', 'lace', 'elegant', 'designer']);
+
+  const gendered = (base: string) => (genderPrefix ? `${genderPrefix} ${base}` : base);
+  const fancyGendered = (base: string) => (genderPrefix ? `Fancy ${genderPrefix} ${base}` : `Fancy ${base}`);
+
+  let genericTitle = '';
+
+  // Priority category mapping (strictly generic titles)
+  if (hasAny(['underwear', 'boxer', 'brief', 'briefs', 'panty', 'panties', 'lingerie', 'bra', 'thong'])) {
+    genericTitle = isFancy ? fancyGendered('Underwear') : gendered('Underwear');
+  } else if (hasAny(['novel', 'fiction', 'story book', 'book'])) {
+    genericTitle = 'Fiction Story Book';
+  } else if (hasAny(['sock', 'socks'])) {
+    genericTitle = gendered('Socks');
+  } else if (hasAny(['mug', 'cup'])) {
+    genericTitle = 'Gift Mug';
+  } else if (hasAny(['card', 'greeting card'])) {
+    genericTitle = 'Gift Card';
+  } else if (hasAny(['t shirt', 'tee', 'hoodie', 'sweatshirt'])) {
+    genericTitle = gendered('Graphic Shirt');
+  } else if (hasAny(['watch'])) {
+    genericTitle = gendered('Watch');
+  } else if (hasAny(['bag', 'tote', 'pouch', 'makeup bag'])) {
+    genericTitle = gendered('Gift Bag');
+  } else if (hasAny(['blanket', 'throw'])) {
+    genericTitle = gendered('Soft Blanket');
+  } else if (hasAny(['pillow', 'cushion'])) {
+    genericTitle = gendered('Decorative Pillow');
+  } else if (hasAny(['bracelet', 'necklace', 'ring', 'earring', 'jewelry', 'jewellery'])) {
+    genericTitle = gendered('Jewelry Gift');
+  } else if (hasAny(['wallet'])) {
+    genericTitle = gendered('Wallet');
+  } else if (hasAny(['keychain', 'key chain'])) {
+    genericTitle = 'Gift Keychain';
+  } else if (hasAny(['toy', 'game', 'puzzle', 'lego', 'stem'])) {
+    genericTitle = 'Kids Toy Gift';
+  } else if (hasAny(['journal', 'notebook', 'planner'])) {
+    genericTitle = 'Gift Journal';
+  } else if (hasAny(['candle'])) {
+    genericTitle = 'Scented Candle';
+  } else if (hasAny(['ornament', 'decoration', 'decor'])) {
+    genericTitle = 'Home Decor Gift';
+  } else {
+    // Fallback should still be generic and safe
+    genericTitle = gendered('Gift Item');
   }
 
-  const filtered = words.slice(startIndex).filter(w => {
-    const lower = w.toLowerCase().replace(/[^a-z']/g, '');
-    return (
-      lower.length > 1 &&
-      !/^\d+/.test(w) &&
-      !/^\d+(st|nd|rd|th)$/i.test(w) &&
-      !/^\d{4}$/.test(w) && // years like 1966
-      !stopWords.has(lower) &&
-      !/^[\(\)\[\]]$/.test(w)
-    );
-  });
-
-  // Deduplicate consecutive/repeated words (case-insensitive)
-  const seen = new Set<string>();
-  const deduped = filtered.filter(w => {
-    const key = w.toLowerCase().replace(/[^a-z]/g, '');
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
-
-  // Take up to 4 meaningful words, clean hyphens/dashes/commas/numbers
-  const cleanWords = deduped.slice(0, 4).map(w => 
-    w.replace(/[-–—,]/g, ' ').replace(/\d+/g, '').replace(/\s+/g, ' ').trim()
-  ).filter(w => w.length > 0);
-  
-  const title = cleanWords.join(' ');
-  
-  // If we ended up with something too short, try without brand removal
-  if (title.length <= 3) {
-    const fallback = words
-      .filter(w => w.length > 2 && !/^\d/.test(w) && !stopWords.has(w.toLowerCase()))
-      .slice(0, 4)
-      .map(w => w.replace(/[-–—,]/g, ' ').replace(/\d+/g, '').replace(/\s+/g, ' ').trim())
-      .filter(w => w.length > 0)
-      .join(' ');
-    return fallback || mainPart.split(/\s+/).slice(0, 3).join(' ');
-  }
-  
-  return title;
+  return genericTitle
+    .replace(/[\-–—,]/g, ' ')
+    .replace(/\d+/g, ' ')
+    .replace(/[^A-Za-z'\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 async function generateWithAI(prompt: string, strictUserPrompt: boolean = false): Promise<string> {

@@ -193,11 +193,8 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false)
     throw new Error("MISTRAL_API_KEY is not configured");
   }
 
-  // System prompt only used for non-strict calls (intro paragraphs, etc.)
-  // Product descriptions (strictUserPrompt=true) use NO system prompt — only the user's custom prompt
-  const systemContent = strictUserPrompt 
-    ? null
-    : "Plain text only. No markdown. No commentary.";
+  // No system prompt — user's custom prompt is the sole instruction
+  const messages = [{ role: "user", content: prompt }];
 
   const response = await fetch("https://api.mistral.ai/v1/chat/completions", {
     method: "POST",
@@ -207,10 +204,7 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false)
     },
     body: JSON.stringify({
       model: model,
-      messages: [
-        ...(systemContent ? [{ role: "system", content: systemContent }] : []),
-        { role: "user", content: prompt }
-      ],
+      messages: messages,
       temperature: strictUserPrompt ? 0.3 : 0.7,
     }),
   });

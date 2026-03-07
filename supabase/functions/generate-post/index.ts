@@ -187,7 +187,7 @@ function extractSmartTitle(amazonTitle: string): string {
   return title.length > 3 ? title : mainPart.split(/\s+/).slice(0, 4).join(' ');
 }
 
-
+async function generateWithAI(prompt: string, strictUserPrompt: boolean = false): Promise<string> {
   const model = "ministral-3b-2512";
   
   const MISTRAL_API_KEY = Deno.env.get("MISTRAL_API_KEY");

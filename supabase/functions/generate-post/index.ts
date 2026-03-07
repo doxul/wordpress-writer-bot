@@ -157,103 +157,32 @@ async function searchAmazon(query: string, itemCount: number, customTag?: string
   }
 }
 
-// Extract a clean, generic product title from a verbose Amazon title
-function extractSmartTitle(amazonTitle: string): string {
-  const normalized = amazonTitle
-    .toLowerCase()
-    .replace(/[\-–—,]/g, ' ')
-    .replace(/\d+/g, ' ')
-    .replace(/[^a-z'\s]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
+// AI-powered product title rewriting - generates a short, generic, relevant title
+async function rewriteProductTitle(amazonTitle: string, topic: string): Promise<string> {
+  try {
+    const prompt = `Rewrite this Amazon product title into a short generic product title (2-5 words). Remove brand names, numbers, years, sizes. Keep only the product type and 1-2 relevant descriptive words. Do NOT include the topic or occasion in the title.
 
-  const padded = ` ${normalized} `;
-  const containsKeyword = (keyword: string) => padded.includes(` ${keyword.trim()} `);
-  const hasAny = (keywords: string[]) => keywords.some((kw) => containsKeyword(kw));
+Amazon title: "${amazonTitle}"
+Post topic: "${topic}"
 
-  const womenKeywords = ["women", "women's", 'woman', 'female', 'lady', 'her', 'girl', 'girls'];
-  const menKeywords = ["men", "men's", 'man', 'male', 'him', 'boy', 'boys', 'guy', 'guys'];
+Examples:
+- "YeohJoy 37th Birthday Gifts for Her Canvas Tote Bag Travel Gear, Unique 37 Years Old Birthday Gifts" → "Vintage Unique Tote Bag"
+- "PAVOI 14K Gold Plated Sterling Silver Post Chunky Hoops" → "Gold Plated Hoop Earrings"
+- "Barefoot Dreams CozyChic Throw Blanket" → "Cozy Throw Blanket"
 
-  const isWomen = womenKeywords.some((kw) => containsKeyword(kw));
-  const isMen = menKeywords.some((kw) => containsKeyword(kw));
+Reply with ONLY the rewritten title, nothing else.`;
 
-  const hasFunny = hasAny(['funny', 'humor', 'humorous', 'joke', 'sarcastic']);
-  const hasCozy = hasAny(['cozy', 'fuzzy', 'soft', 'warm', 'plush', 'fluffy', 'comfy']);
-  const hasVintage = hasAny(['vintage', 'retro', 'classic']);
-  const hasUnique = hasAny(['unique', 'personalized', 'custom', 'handmade', 'special']);
-  const hasFancy = hasAny(['fancy', 'luxury', 'premium', 'silk', 'lace', 'elegant', 'designer']);
-
-  const bagLike = hasAny(['tote bag', 'canvas tote', 'handbag', 'shoulder bag', 'makeup bag', 'travel bag', 'bag', 'purse']);
-
-  type CategoryConfig = { baseTitle: string; useGender: boolean };
-  let category: CategoryConfig = { baseTitle: 'Gift Item', useGender: false };
-
-  // Priority category mapping (strictly generic titles)
-  if (hasAny(['underwear', 'boxer', 'brief', 'briefs', 'panty', 'panties', 'lingerie', 'bra', 'thong'])) {
-    category = { baseTitle: 'Underwear', useGender: true };
-  } else if (hasAny(['novel', 'fiction', 'story book', 'book'])) {
-    category = { baseTitle: 'Fiction Story Book', useGender: false };
-  } else if (hasAny(['sock', 'socks'])) {
-    category = { baseTitle: 'Socks', useGender: true };
-  } else if (bagLike) {
-    category = { baseTitle: 'Tote Bag', useGender: false };
-  } else if (hasAny(['mug', 'cup'])) {
-    category = { baseTitle: 'Gift Mug', useGender: false };
-  } else if (!bagLike && hasAny(['greeting card', 'gift card', 'card'])) {
-    category = { baseTitle: 'Gift Card', useGender: false };
-  } else if (hasAny(['t shirt', 'tee', 'hoodie', 'sweatshirt'])) {
-    category = { baseTitle: 'Graphic Shirt', useGender: true };
-  } else if (hasAny(['watch'])) {
-    category = { baseTitle: 'Watch', useGender: true };
-  } else if (hasAny(['blanket', 'throw'])) {
-    category = { baseTitle: 'Soft Blanket', useGender: false };
-  } else if (hasAny(['pillow', 'cushion'])) {
-    category = { baseTitle: 'Decorative Pillow', useGender: false };
-  } else if (hasAny(['bracelet', 'necklace', 'ring', 'earring', 'jewelry', 'jewellery'])) {
-    category = { baseTitle: 'Jewelry Gift', useGender: false };
-  } else if (hasAny(['wallet'])) {
-    category = { baseTitle: 'Wallet', useGender: true };
-  } else if (hasAny(['keychain', 'key chain'])) {
-    category = { baseTitle: 'Gift Keychain', useGender: false };
-  } else if (hasAny(['toy', 'game', 'puzzle', 'lego', 'stem'])) {
-    category = { baseTitle: 'Kids Toy Gift', useGender: false };
-  } else if (hasAny(['journal', 'notebook', 'planner'])) {
-    category = { baseTitle: 'Gift Journal', useGender: false };
-  } else if (hasAny(['candle'])) {
-    category = { baseTitle: 'Scented Candle', useGender: false };
-  } else if (hasAny(['ornament', 'decoration', 'decor'])) {
-    category = { baseTitle: 'Home Decor Gift', useGender: false };
+    const result = await generateWithAI(prompt);
+    const cleaned = result
+      .replace(/["']/g, '')
+      .replace(/\n/g, ' ')
+      .trim();
+    
+    return cleaned || 'Gift Item';
+  } catch (error) {
+    console.error('Error rewriting product title:', error);
+    return 'Gift Item';
   }
-
-  const styleWords: string[] = [];
-  if (hasVintage) styleWords.push('Vintage');
-  if (hasUnique) styleWords.push('Unique');
-
-  if (styleWords.length === 0) {
-    if (hasFunny) styleWords.push('Funny');
-    else if (hasCozy) styleWords.push('Cozy');
-    else if (hasFancy) styleWords.push('Fancy');
-  }
-
-  const genderPrefix = category.useGender
-    ? isWomen && !isMen
-      ? "Women's"
-      : isMen && !isWomen
-        ? "Men's"
-        : ''
-    : '';
-
-  const titleParts = [...styleWords.slice(0, 2), ...(genderPrefix ? [genderPrefix] : []), category.baseTitle];
-  const genericTitle = titleParts.join(' ').trim();
-
-  const cleaned = genericTitle
-    .replace(/[\-–—,]/g, ' ')
-    .replace(/\d+/g, ' ')
-    .replace(/[^A-Za-z'\s]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-
-  return cleaned || 'Gift Item';
 }
 
 async function generateWithAI(prompt: string, strictUserPrompt: boolean = false): Promise<string> {
@@ -487,10 +416,8 @@ ${articleContent}
       const paragraphCount = productDescription.split('\n\n').filter(p => p.trim()).length;
       console.log(`Product ${i + 1} paragraph count: ${paragraphCount}`);
       
-      // Always use deterministic title extraction from Amazon product name
-      const displayTitle = extractSmartTitle(product.title);
-      
-      console.log(`Product ${i + 1} - Amazon: "${product.title.substring(0, 60)}..." → Clean: "${displayTitle}"`);
+      // Use AI to rewrite the Amazon product title into a short generic title
+      const displayTitle = await rewriteProductTitle(product.title, topic);
       
       // Build the simplified product block HTML
       const productBlock = `

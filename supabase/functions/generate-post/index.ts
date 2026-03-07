@@ -416,10 +416,8 @@ ${articleContent}
       const paragraphCount = productDescription.split('\n\n').filter(p => p.trim()).length;
       console.log(`Product ${i + 1} paragraph count: ${paragraphCount}`);
       
-      // Always use deterministic title extraction from Amazon product name
-      const displayTitle = extractSmartTitle(product.title);
-      
-      console.log(`Product ${i + 1} - Amazon: "${product.title.substring(0, 60)}..." → Clean: "${displayTitle}"`);
+      // Use AI to rewrite the Amazon product title into a short generic title
+      const displayTitle = await rewriteProductTitle(product.title, topic);
       
       // Build the simplified product block HTML
       const productBlock = `

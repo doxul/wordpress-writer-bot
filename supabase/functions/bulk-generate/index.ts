@@ -392,26 +392,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
     try {
       // Keywords and tags removed to save time and API credits
       
-      // CRITICAL: Check if a post with this exact title already exists in our DB to prevent duplicates
-      const { data: existingPosts } = await supabase
-        .from('posts')
-        .select('id, title')
-        .eq('user_id', job.user_id)
-        .eq('site_id', job.site_id)
-        .ilike('title', generateResult.title);
-      
-      if (existingPosts && existingPosts.length > 0) {
-        console.log(`SKIPPING DB SAVE: Post with title "${generateResult.title}" already exists in database (ID: ${existingPosts[0].id})`);
-        return {
-          success: true,
-          completedPost: {
-            topic: topic.name,
-            skipped: true,
-            reason: 'Already exists in database',
-            existingPostId: existingPosts[0].id,
-          }
-        };
-      }
+      // NOTE: Duplicate checking is DISABLED - all posts will be published regardless
       
       const { data: savedPost, error: saveError } = await supabase
         .from('posts')

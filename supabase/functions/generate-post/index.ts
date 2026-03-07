@@ -157,11 +157,23 @@ async function searchAmazon(query: string, itemCount: number, customTag?: string
   }
 }
 
-// Extract a meaningful product name from a verbose Amazon title
+// Extract a clean, readable product name from a verbose Amazon title
 function extractSmartTitle(amazonTitle: string): string {
   // Split on separators WITH spaces (preserves hyphenated words like "Pre-Strung")
   const mainPart = amazonTitle.split(/\s[\-–—|]\s|,/)[0].trim();
   
+  // Common English words that are NOT brand names (used to detect if first word is a brand)
+  const commonWords = new Set([
+    'the', 'a', 'an', 'funny', 'classic', 'cool', 'best', 'great', 'happy',
+    'vintage', 'retro', 'premium', 'deluxe', 'super', 'extra', 'ultra',
+    'original', 'special', 'unique', 'mini', 'large', 'small', 'big',
+    'personalized', 'custom', 'handmade', 'homemade', 'organic', 'natural',
+    'luxury', 'elegant', 'beautiful', 'cute', 'lovely', 'pretty', 'fancy',
+    'birthday', 'christmas', 'holiday', 'wedding', 'anniversary', 'graduation',
+    'mens', "men's", "women's", 'womens', 'kids', "kid's", 'baby', 'toddler',
+    'stainless', 'wooden', 'leather', 'cotton', 'silk', 'gold', 'silver',
+  ]);
+
   const stopWords = new Set([
     'for', 'with', 'and', 'the', 'set', 'kit', 'pack', 'pcs', 'piece',
     'oz', 'lb', 'inch', 'count', 'year', 'old', 'years', 'made', 'from',
@@ -172,19 +184,61 @@ function extractSmartTitle(amazonTitle: string): string {
     'men', 'women', 'boys', 'girls', 'him', 'her', 'boy', 'girl',
     'man', 'woman', 'male', 'female', 'son', 'daughter', 'mom', 'dad',
     'husband', 'wife', 'friend', 'brother', 'sister',
+    'guys', 'gals', 'adults', 'teens', 'grandpa', 'grandma',
+    'happy', 'funny', 'cool', 'cute', 'vintage', 'retro',
   ]);
+
+  const words = mainPart.split(/\s+/);
   
-  const words = mainPart.split(/\s+/).filter(w => 
-    w.length > 1 && 
-    !/^\d+/.test(w) &&             // remove numbers like "86", "19"
-    !/^\d+(st|nd|rd|th)$/i.test(w) && // remove ordinals like "86th", "19th"
-    !stopWords.has(w.toLowerCase()) &&
-    !/^[\(\)\[\]]$/.test(w)
-  );
+  // Detect and skip brand name: first word is likely a brand if it's not a common English word
+  let startIndex = 0;
+  if (words.length > 2) {
+    const firstWord = words[0].toLowerCase().replace(/[^a-z]/g, '');
+    if (firstWord.length > 1 && !commonWords.has(firstWord) && !stopWords.has(firstWord)) {
+      startIndex = 1; // Skip brand name
+    }
+  }
+
+  const filtered = words.slice(startIndex).filter(w => {
+    const lower = w.toLowerCase().replace(/[^a-z']/g, '');
+    return (
+      lower.length > 1 &&
+      !/^\d+/.test(w) &&
+      !/^\d+(st|nd|rd|th)$/i.test(w) &&
+      !/^\d{4}$/.test(w) && // years like 1966
+      !stopWords.has(lower) &&
+      !/^[\(\)\[\]]$/.test(w)
+    );
+  });
+
+  // Deduplicate consecutive/repeated words (case-insensitive)
+  const seen = new Set<string>();
+  const deduped = filtered.filter(w => {
+    const key = w.toLowerCase().replace(/[^a-z]/g, '');
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+
+  // Take up to 4 meaningful words, clean hyphens/dashes/commas/numbers
+  const cleanWords = deduped.slice(0, 4).map(w => 
+    w.replace(/[-–—,]/g, ' ').replace(/\d+/g, '').replace(/\s+/g, ' ').trim()
+  ).filter(w => w.length > 0);
   
-  // Take up to 5 meaningful words
-  const title = words.slice(0, 5).join(' ');
-  return title.length > 3 ? title : mainPart.split(/\s+/).slice(0, 4).join(' ');
+  const title = cleanWords.join(' ');
+  
+  // If we ended up with something too short, try without brand removal
+  if (title.length <= 3) {
+    const fallback = words
+      .filter(w => w.length > 2 && !/^\d/.test(w) && !stopWords.has(w.toLowerCase()))
+      .slice(0, 4)
+      .map(w => w.replace(/[-–—,]/g, ' ').replace(/\d+/g, '').replace(/\s+/g, ' ').trim())
+      .filter(w => w.length > 0)
+      .join(' ');
+    return fallback || mainPart.split(/\s+/).slice(0, 3).join(' ');
+  }
+  
+  return title;
 }
 
 async function generateWithAI(prompt: string, strictUserPrompt: boolean = false): Promise<string> {

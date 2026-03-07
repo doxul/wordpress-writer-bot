@@ -392,26 +392,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
     try {
       // Keywords and tags removed to save time and API credits
       
-      // CRITICAL: Check if a post with this exact title already exists in our DB to prevent duplicates
-      const { data: existingPosts } = await supabase
-        .from('posts')
-        .select('id, title')
-        .eq('user_id', job.user_id)
-        .eq('site_id', job.site_id)
-        .ilike('title', generateResult.title);
-      
-      if (existingPosts && existingPosts.length > 0) {
-        console.log(`SKIPPING DB SAVE: Post with title "${generateResult.title}" already exists in database (ID: ${existingPosts[0].id})`);
-        return {
-          success: true,
-          completedPost: {
-            topic: topic.name,
-            skipped: true,
-            reason: 'Already exists in database',
-            existingPostId: existingPosts[0].id,
-          }
-        };
-      }
+      // NOTE: Duplicate checking is DISABLED - all posts will be published regardless
       
       const { data: savedPost, error: saveError } = await supabase
         .from('posts')
@@ -667,137 +648,8 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
     
     console.log(`\n=== Processing batch of ${batchTopics.length} topics in parallel (indices ${batchStart + 1}-${batchEnd}/${topics.length}) ===`);
     
-    // Check WordPress for existing posts before generating
-    if (siteInfo && job.auto_publish) {
-      const topicNames = batchTopics.map(t => t.name);
-      console.log(`Checking WordPress for existing posts: ${topicNames.join(', ')}`);
-      
-      try {
-        let wpUrl = siteInfo.site_url.trim();
-        if (!wpUrl.startsWith('http://') && !wpUrl.startsWith('https://')) {
-          wpUrl = 'https://' + wpUrl;
-        }
-        if (!wpUrl.endsWith('/')) wpUrl += '/';
-        
-        const credentials = btoa(`${siteInfo.username}:${siteInfo.application_password}`);
-        const existingTopics: Set<string> = new Set();
-        
-        // Helper function to generate expected slug from topic
-        const generateSlug = (text: string): string => {
-          return text.toLowerCase().trim()
-            .replace(/[^a-z0-9\s-]/g, '') // Remove special chars
-            .replace(/\s+/g, '-')          // Replace spaces with hyphens
-            .replace(/-+/g, '-')           // Remove duplicate hyphens
-            .replace(/^-|-$/g, '');        // Remove leading/trailing hyphens
-        };
-        
-        // Check each topic against WordPress using BOTH search and direct slug lookup
-        for (const topicName of topicNames) {
-          try {
-            // Generate expected slugs for this topic
-            const topicSlug = generateSlug(topicName);
-            const bestTopicSlug = generateSlug(`best ${topicName}`);
-            
-            let foundMatch = false;
-            
-            // Method 1: Direct slug lookup (most reliable)
-            // Check for exact slug match
-            const slugUrl = `${wpUrl}wp-json/wp/v2/posts?slug=${encodeURIComponent(topicSlug)}&status=publish,draft,pending,private,future`;
-            const slugResponse = await fetch(slugUrl, {
-              headers: { 'Authorization': `Basic ${credentials}` }
-            });
-            
-            if (slugResponse.ok) {
-              const slugPosts = await slugResponse.json();
-              if (Array.isArray(slugPosts) && slugPosts.length > 0) {
-                const post = slugPosts[0];
-                existingTopics.add(topicName);
-                console.log(`SKIPPING: "${topicName}" - already exists in WordPress (slug: ${topicSlug}, ID: ${post.id}, match: exact slug lookup)`);
-                foundMatch = true;
-              }
-            }
-            
-            // Check for "best-[topic]" slug match if no exact match found
-            if (!foundMatch) {
-              const bestSlugUrl = `${wpUrl}wp-json/wp/v2/posts?slug=${encodeURIComponent(bestTopicSlug)}&status=publish,draft,pending,private,future`;
-              const bestSlugResponse = await fetch(bestSlugUrl, {
-                headers: { 'Authorization': `Basic ${credentials}` }
-              });
-              
-              if (bestSlugResponse.ok) {
-                const bestSlugPosts = await bestSlugResponse.json();
-                if (Array.isArray(bestSlugPosts) && bestSlugPosts.length > 0) {
-                  const post = bestSlugPosts[0];
-                  existingTopics.add(topicName);
-                  console.log(`SKIPPING: "${topicName}" - already exists in WordPress (slug: ${bestTopicSlug}, ID: ${post.id}, match: best slug lookup)`);
-                  foundMatch = true;
-                }
-              }
-            }
-            
-            // Method 2: Fallback to search (for edge cases with modified slugs)
-            if (!foundMatch) {
-              const searchUrl = `${wpUrl}wp-json/wp/v2/posts?search=${encodeURIComponent(topicName)}&per_page=100&status=publish,draft,pending,private,future`;
-              
-              const response = await fetch(searchUrl, {
-                headers: { 'Authorization': `Basic ${credentials}` }
-              });
-              
-              if (response.ok) {
-                const posts = await response.json();
-                
-                if (Array.isArray(posts)) {
-                  for (const post of posts) {
-                    const postTitle = (post.title?.rendered || '').replace(/&#8217;/g, "'").replace(/&#8211;/g, "-").replace(/&amp;/g, "&");
-                    const postSlug = (post.slug || '').toLowerCase();
-                    const topicLower = topicName.toLowerCase().trim();
-                    const titleLower = postTitle.toLowerCase().trim();
-                    
-                    // STRICT MATCHING - must match one of these:
-                    // 1. Exact title match (topic = title)
-                    // 2. Title is "Best [topic]" format
-                    const isExactTitleMatch = titleLower === topicLower;
-                    const isBestTitleMatch = titleLower === `best ${topicLower}`;
-                    
-                    if (isExactTitleMatch || isBestTitleMatch) {
-                      existingTopics.add(topicName);
-                      const matchType = isExactTitleMatch ? 'exact title' : 'best title';
-                      console.log(`SKIPPING: "${topicName}" - already exists in WordPress as "${postTitle}" (slug: ${postSlug}, ID: ${post.id}, match: ${matchType})`);
-                      break;
-                    }
-                  }
-                }
-              }
-            }
-          } catch (error) {
-            console.error(`Error checking WordPress for "${topicName}":`, error);
-          }
-        }
-        
-        // Filter out topics that already exist in WordPress
-        if (existingTopics.size > 0) {
-          const originalCount = batchTopics.length;
-          batchTopics = batchTopics.filter(t => !existingTopics.has(t.name));
-          console.log(`Filtered ${existingTopics.size} existing topics, ${batchTopics.length}/${originalCount} topics remaining in batch`);
-          
-          // Add skipped topics to completedPosts as already published (only if not already tracked)
-          for (const topicName of existingTopics) {
-            // Prevent duplicate entries in completedPosts
-            const alreadyTracked = completedPosts.some((p: any) => p.topic === topicName);
-            if (!alreadyTracked) {
-              completedPosts.push({
-                topic: topicName,
-                skipped: true,
-                reason: 'Already exists in WordPress',
-              });
-            }
-          }
-        }
-      } catch (checkError) {
-        console.error('Error checking WordPress for duplicates:', checkError);
-        // Continue with generation even if check fails
-      }
-    }
+    // NOTE: WordPress duplicate checking is DISABLED - all posts will be published regardless
+    console.log(`Duplicate checking disabled - publishing all ${batchTopics.length} topics in batch`);
     
     // Skip if all topics in batch were duplicates
     if (batchTopics.length === 0) {

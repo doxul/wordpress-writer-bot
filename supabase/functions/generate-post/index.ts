@@ -167,14 +167,15 @@ function extractSmartTitle(amazonTitle: string): string {
     .replace(/\s+/g, ' ')
     .trim();
 
-  const hasAny = (keywords: string[]) => keywords.some((kw) => normalized.includes(kw));
-
-  const womenKeywords = [' women ', " women's ", ' woman ', ' female ', ' lady ', ' her ', ' girl ', ' girls '];
-  const menKeywords = [' men ', " men's ", ' man ', ' male ', ' him ', ' boy ', ' boys ', ' guy ', ' guys '];
-
   const padded = ` ${normalized} `;
-  const isWomen = womenKeywords.some((kw) => padded.includes(kw));
-  const isMen = menKeywords.some((kw) => padded.includes(kw));
+  const containsKeyword = (keyword: string) => padded.includes(` ${keyword.trim()} `);
+  const hasAny = (keywords: string[]) => keywords.some((kw) => containsKeyword(kw));
+
+  const womenKeywords = ["women", "women's", 'woman', 'female', 'lady', 'her', 'girl', 'girls'];
+  const menKeywords = ["men", "men's", 'man', 'male', 'him', 'boy', 'boys', 'guy', 'guys'];
+
+  const isWomen = womenKeywords.some((kw) => containsKeyword(kw));
+  const isMen = menKeywords.some((kw) => containsKeyword(kw));
 
   const genderPrefix = isWomen && !isMen ? "Women's" : isMen && !isWomen ? "Men's" : '';
   const isFancy = hasAny(['fancy', 'luxury', 'premium', 'silk', 'lace', 'elegant', 'designer']);

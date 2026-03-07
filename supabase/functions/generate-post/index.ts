@@ -208,10 +208,10 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false)
     body: JSON.stringify({
       model: model,
       messages: [
-        { role: "system", content: systemContent },
+        ...(systemContent ? [{ role: "system", content: systemContent }] : []),
         { role: "user", content: prompt }
       ],
-      temperature: strictUserPrompt ? 0.3 : 0.7, // Lower temperature for strict prompts to follow instructions better
+      temperature: strictUserPrompt ? 0.3 : 0.7,
     }),
   });
 

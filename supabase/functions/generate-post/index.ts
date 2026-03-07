@@ -454,7 +454,7 @@ Format your response EXACTLY like this:
       // Use cleaned title or create a smart fallback
       const displayTitle = cleanTitle.length > 3 && cleanTitle.length < 60 
         ? cleanTitle 
-        : product.title.split(/[\s\-–—]+/).slice(0, 5).filter(w => !/^\d+$/.test(w)).join(' ');
+        : extractSmartTitle(product.title);
       
       console.log(`Product ${i + 1} - Clean title: "${displayTitle}"`);
       

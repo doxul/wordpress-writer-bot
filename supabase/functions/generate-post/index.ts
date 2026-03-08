@@ -29,23 +29,85 @@ interface GenerateRequest {
   amazonAffiliateTag?: string; // Site-specific Amazon affiliate tag
 }
 
-async function searchAmazon(query: string, itemCount: number, customTag?: string): Promise<AmazonProduct[]> {
+// AI-powered diverse query generation from a topic
+async function generateDiverseQueries(topic: string): Promise<string[]> {
+  try {
+    const prompt = `Given the gift/product topic "${topic}", generate 4 diverse Amazon search queries that would return DIFFERENT types of products. Each query should target a completely different product category. Be specific and creative — avoid generic terms that return the same results.
+
+Examples for "Gift Ideas For 41-Year-Old Woman":
+- "luxury skincare set for women"
+- "personalized jewelry women"
+- "cozy cashmere throw blanket"
+- "women wellness spa gift basket"
+
+Reply with ONLY 4 queries, one per line, nothing else.`;
+
+    const result = await generateWithAI(prompt);
+    const queries = result
+      .split('\n')
+      .map(q => q.replace(/^[-\d.)\s]+/, '').replace(/["']/g, '').trim())
+      .filter(q => q.length > 3);
+    
+    console.log('Generated diverse queries:', queries);
+    return queries.length > 0 ? queries.slice(0, 4) : [topic];
+  } catch (error) {
+    console.error('Error generating diverse queries:', error);
+    return [topic];
+  }
+}
+
+// Deduplicate products by ASIN and title similarity
+function deduplicateProducts(products: AmazonProduct[]): AmazonProduct[] {
+  const seen = new Set<string>();
+  const seenTitleWords = new Map<string, number>();
+  const unique: AmazonProduct[] = [];
+
+  for (const product of products) {
+    // Skip duplicate ASINs
+    if (seen.has(product.asin)) continue;
+    seen.add(product.asin);
+
+    // Check title similarity — extract key words and see if too similar to existing
+    const titleWords = product.title.toLowerCase()
+      .replace(/[^a-z\s]/g, '')
+      .split(/\s+/)
+      .filter(w => w.length > 3)
+      .sort()
+      .join(' ');
+
+    // Count how many similar titles we already have
+    let tooSimilar = false;
+    for (const [existingWords, count] of seenTitleWords.entries()) {
+      const overlap = titleWords.split(' ').filter(w => existingWords.includes(w)).length;
+      const totalWords = Math.max(titleWords.split(' ').length, existingWords.split(' ').length);
+      if (totalWords > 0 && overlap / totalWords > 0.6) {
+        tooSimilar = true;
+        break;
+      }
+    }
+
+    if (!tooSimilar) {
+      unique.push(product);
+      seenTitleWords.set(titleWords, (seenTitleWords.get(titleWords) || 0) + 1);
+    }
+  }
+
+  return unique;
+}
+
+async function searchAmazon(query: string, itemCount: number, customTag?: string, searchIndex: string = 'All'): Promise<AmazonProduct[]> {
   const accessKey = Deno.env.get('AMAZON_ACCESS_KEY');
   const secretKey = Deno.env.get('AMAZON_SECRET_KEY');
   const defaultTag = Deno.env.get('AMAZON_PARTNER_TAG');
   
-  // Use custom tag if provided, otherwise fall back to default
   const partnerTag = customTag || defaultTag;
 
   if (!accessKey || !secretKey || !partnerTag) {
     console.log('Amazon API credentials not configured, using placeholders');
     return [];
   }
-  
-  console.log('Using Amazon affiliate tag:', partnerTag);
 
   try {
-    // Helper functions for AWS signature
     async function hmacSha256(key: ArrayBuffer, data: string): Promise<ArrayBuffer> {
       const cryptoKey = await crypto.subtle.importKey(
         "raw", key, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]
@@ -92,7 +154,7 @@ async function searchAmazon(query: string, itemCount: number, customTag?: string
         'Offers.Listings.Price',
         'Offers.Listings.DeliveryInfo.IsPrimeEligible'
       ],
-      SearchIndex: 'All',
+      SearchIndex: searchIndex,
       ItemCount: Math.min(itemCount, 10)
     });
 
@@ -120,7 +182,7 @@ async function searchAmazon(query: string, itemCount: number, customTag?: string
     const authorizationHeader = 
       `${algorithm} Credential=${accessKey}/${credentialScope}, SignedHeaders=${signedHeaders}, Signature=${signature}`;
 
-    console.log('Searching Amazon for:', query);
+    console.log(`Searching Amazon for: "${query}" in category: ${searchIndex}`);
 
     const response = await fetch(endpoint, {
       method: 'POST',
@@ -155,6 +217,40 @@ async function searchAmazon(query: string, itemCount: number, customTag?: string
     console.error('Error searching Amazon:', error);
     return [];
   }
+}
+
+// Search Amazon with diverse queries across categories, then deduplicate
+async function searchAmazonDiverse(topic: string, itemCount: number, customTag?: string): Promise<AmazonProduct[]> {
+  // Step 1: Generate diverse search queries using AI
+  const queries = await generateDiverseQueries(topic);
+  
+  // Step 2: Search each query across different categories in parallel
+  const categories = ['All', 'Beauty', 'Fashion', 'HomeAndKitchen'];
+  const searchPromises: Promise<AmazonProduct[]>[] = [];
+  
+  // Search each AI-generated query with 3 results each (to stay within API limits)
+  for (const query of queries) {
+    // Rotate through categories for diversity
+    const categoryIndex = queries.indexOf(query) % categories.length;
+    const category = categories[categoryIndex];
+    searchPromises.push(searchAmazon(query, 3, customTag, category));
+  }
+  
+  // Also search the original topic as fallback
+  searchPromises.push(searchAmazon(topic, 5, customTag, 'All'));
+  
+  const results = await Promise.all(searchPromises);
+  const allProducts = results.flat();
+  
+  console.log(`Total products fetched: ${allProducts.length} from ${queries.length + 1} queries`);
+  
+  // Step 3: Deduplicate and select the best diverse set
+  const uniqueProducts = deduplicateProducts(allProducts);
+  
+  console.log(`After deduplication: ${uniqueProducts.length} unique products`);
+  
+  // Return only the requested number
+  return uniqueProducts.slice(0, itemCount);
 }
 
 // AI-powered product title rewriting - generates a short, generic, relevant title
@@ -341,10 +437,10 @@ ${articleContent}
     console.log('Using intro prompt:', introPrompt.length > 0 ? introPrompt.substring(0, 100) + '...' : 'EMPTY - using default');
     console.log('Using product prompt:', productPrompt.length > 0 ? productPrompt.substring(0, 100) + '...' : 'EMPTY - using default');
 
-    // Step 1: Search Amazon for products
-    console.log('Step 1: Searching Amazon for products...');
+    // Step 1: Search Amazon with diverse queries + category diversification + deduplication
+    console.log('Step 1: Searching Amazon with diverse queries...');
     
-    const products = await searchAmazon(topic, itemCount, amazonAffiliateTag);
+    const products = await searchAmazonDiverse(topic, itemCount, amazonAffiliateTag);
     
     // If no products found, create placeholder products
     let finalProducts = products;

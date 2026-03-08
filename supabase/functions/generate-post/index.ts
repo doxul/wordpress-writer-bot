@@ -29,68 +29,30 @@ interface GenerateRequest {
   amazonAffiliateTag?: string; // Site-specific Amazon affiliate tag
 }
 
-// AI-powered diverse query generation from a topic
-async function generateDiverseQueries(topic: string): Promise<string[]> {
-  try {
-    const prompt = `Given the topic "${topic}", generate 4 SHORT Amazon search queries (3-6 words each) that would return DIFFERENT types of products. Each query must target a completely different product category.
-
-Example for "Gift Ideas For 41-Year-Old Woman":
-luxury skincare set women
-personalized jewelry women
-cozy cashmere throw blanket
-women spa gift basket
-
-Reply with ONLY 4 short queries, one per line. No bullets, no numbers, no quotes, no formatting.`;
-
-    const result = await generateWithAI(prompt);
-    console.log('Raw AI query response:', result);
-    const queries = result
-      .split('\n')
-      .map(q => q.replace(/^[-\d.)\s*]+/, '').replace(/["'*#]/g, '').trim())
-      .filter(q => q.length > 3);
-    
-    console.log('Generated diverse queries:', queries);
-    return queries.length > 0 ? queries.slice(0, 4) : [topic];
-  } catch (error) {
-    console.error('Error generating diverse queries:', error);
-    return [topic];
-  }
+function normalizeProductTitle(title: string): string {
+  return title
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
-// Deduplicate products by ASIN and title similarity
+// Deduplicate products strictly by ASIN + normalized title
 function deduplicateProducts(products: AmazonProduct[]): AmazonProduct[] {
-  const seen = new Set<string>();
-  const seenTitleWords = new Map<string, number>();
+  const seenAsins = new Set<string>();
+  const seenTitles = new Set<string>();
   const unique: AmazonProduct[] = [];
 
   for (const product of products) {
-    // Skip duplicate ASINs
-    if (seen.has(product.asin)) continue;
-    seen.add(product.asin);
+    const asin = (product.asin || '').trim().toUpperCase();
+    const normalizedTitle = normalizeProductTitle(product.title || '');
 
-    // Check title similarity — extract key words and see if too similar to existing
-    const titleWords = product.title.toLowerCase()
-      .replace(/[^a-z\s]/g, '')
-      .split(/\s+/)
-      .filter(w => w.length > 3)
-      .sort()
-      .join(' ');
+    if (!asin || seenAsins.has(asin)) continue;
+    if (normalizedTitle && seenTitles.has(normalizedTitle)) continue;
 
-    // Count how many similar titles we already have
-    let tooSimilar = false;
-    for (const [existingWords, count] of seenTitleWords.entries()) {
-      const overlap = titleWords.split(' ').filter(w => existingWords.includes(w)).length;
-      const totalWords = Math.max(titleWords.split(' ').length, existingWords.split(' ').length);
-      if (totalWords > 0 && overlap / totalWords > 0.8) {
-        tooSimilar = true;
-        break;
-      }
-    }
-
-    if (!tooSimilar) {
-      unique.push(product);
-      seenTitleWords.set(titleWords, (seenTitleWords.get(titleWords) || 0) + 1);
-    }
+    seenAsins.add(asin);
+    if (normalizedTitle) seenTitles.add(normalizedTitle);
+    unique.push({ ...product, asin });
   }
 
   return unique;

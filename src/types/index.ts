@@ -1,12 +1,12 @@
 export type AIProvider = 'mistral' | 'gemini' | 'lovable-ai';
 
 export type MistralModel = 
+  | 'mistral-large-2512'
   | 'mistral-large-latest'
   | 'mistral-small-latest'
   | 'open-mistral-nemo'
   | 'codestral-latest'
   | 'ministral-3b-latest'
-  | 'ministral-3b-2512'
   | 'mistral-embed';
 
 export type GeminiModel = 

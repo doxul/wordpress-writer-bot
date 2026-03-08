@@ -84,7 +84,7 @@ const defaultAISettings: AISettings = {
   mistralApiKey: '',
   geminiApiKey: '',
   defaultProvider: 'mistral',
-  defaultMistralModel: 'ministral-3b-2512',
+  defaultMistralModel: 'mistral-large-2512',
   defaultGeminiModel: 'gemini-1.5-flash',
 };
 

@@ -16,11 +16,11 @@ import { supabase } from '@/integrations/supabase/client';
 import type { AIProvider } from '@/types';
 
 const mistralModels = [
-  { value: 'mistral-large-latest', label: 'Mistral Large' },
+  { value: 'mistral-large-2512', label: 'Mistral Large 3 v25.12' },
+  { value: 'mistral-large-latest', label: 'Mistral Large (Latest)' },
   { value: 'mistral-small-latest', label: 'Mistral Small' },
   { value: 'open-mistral-nemo', label: 'Mistral Nemo' },
   { value: 'ministral-3b-latest', label: 'Ministral 3B (Latest)' },
-  { value: 'ministral-3b-2512', label: 'Ministral 3B (Dec 2025)' },
 ];
 
 const geminiModels = [

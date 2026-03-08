@@ -85,6 +85,8 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
       setIntroPrompt(template.introPrompt || defaultIntroPrompt);
       setProductPrompt(template.productPrompt || defaultProductPrompt);
       setContentPrompt(template.contentPrompt || defaultContentPrompt);
+      setSection1Prompt(template.section1Prompt || '');
+      setSection2Prompt(template.section2Prompt || '');
     }
   }, [template]);
 

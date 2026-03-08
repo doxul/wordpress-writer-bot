@@ -466,16 +466,26 @@ ${articleContent}
     console.log('Using intro prompt:', introPrompt.length > 0 ? introPrompt.substring(0, 100) + '...' : 'EMPTY - using default');
     console.log('Using product prompt:', productPrompt.length > 0 ? productPrompt.substring(0, 100) + '...' : 'EMPTY - using default');
 
-    // Step 1: Search Amazon with diverse queries + category diversification + deduplication
-    console.log('Step 1: Searching Amazon with diverse queries...');
-    
-    const products = await searchAmazonDiverse(topic, itemCount, amazonAffiliateTag);
-    
-    // If no products found, create placeholder products
-    let finalProducts = products;
-    if (products.length === 0) {
-      console.log('No Amazon products found, using placeholders');
-      finalProducts = Array.from({ length: itemCount }, (_, i) => ({
+    // Step 1: Search Amazon by exact topic/title and collect top 50 results
+    console.log('Step 1: Searching Amazon top results by title...');
+
+    const topAmazonResults = await searchAmazonTopResults(title, 50, amazonAffiliateTag);
+    const uniqueCandidates = deduplicateProducts(topAmazonResults);
+    console.log(`After strict deduplication: ${uniqueCandidates.length} unique candidates`);
+
+    let finalProducts = await selectUniqueProductsWithAI(topic, uniqueCandidates, itemCount);
+
+    // Safety fallback: fill from remaining unique candidates if AI returned too few
+    if (finalProducts.length < itemCount) {
+      const usedAsins = new Set(finalProducts.map(product => product.asin.toUpperCase()));
+      const remainingProducts = uniqueCandidates.filter(product => !usedAsins.has(product.asin.toUpperCase()));
+      finalProducts = [...finalProducts, ...remainingProducts.slice(0, itemCount - finalProducts.length)];
+    }
+
+    // Final safety fallback if Amazon returns too few products
+    if (finalProducts.length < itemCount) {
+      console.log(`Only ${finalProducts.length} Amazon products available, filling ${itemCount - finalProducts.length} placeholders`);
+      const placeholders = Array.from({ length: itemCount - finalProducts.length }, (_, i) => ({
         asin: `placeholder-${i + 1}`,
         title: `Product ${i + 1} for ${topic}`,
         imageUrl: 'https://via.placeholder.com/300x300?text=Product+Image',
@@ -484,9 +494,12 @@ ${articleContent}
         features: ['Quality product', 'Great reviews'],
         isPrime: false,
       }));
+      finalProducts = [...finalProducts, ...placeholders];
     }
 
-    console.log(`Found ${finalProducts.length} products`);
+    // Hard no-repeat enforcement for final output
+    finalProducts = deduplicateProducts(finalProducts).slice(0, itemCount);
+    console.log(`Selected ${finalProducts.length} final unique products`);
 
     // Step 2: Generate intro paragraphs only (no tags/keywords to save API credits)
     console.log('Step 2: Generating intro paragraphs...');

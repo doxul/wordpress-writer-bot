@@ -437,10 +437,10 @@ ${articleContent}
     console.log('Using intro prompt:', introPrompt.length > 0 ? introPrompt.substring(0, 100) + '...' : 'EMPTY - using default');
     console.log('Using product prompt:', productPrompt.length > 0 ? productPrompt.substring(0, 100) + '...' : 'EMPTY - using default');
 
-    // Step 1: Search Amazon for products
-    console.log('Step 1: Searching Amazon for products...');
+    // Step 1: Search Amazon with diverse queries + category diversification + deduplication
+    console.log('Step 1: Searching Amazon with diverse queries...');
     
-    const products = await searchAmazon(topic, itemCount, amazonAffiliateTag);
+    const products = await searchAmazonDiverse(topic, itemCount, amazonAffiliateTag);
     
     // If no products found, create placeholder products
     let finalProducts = products;

@@ -32,21 +32,22 @@ interface GenerateRequest {
 // AI-powered diverse query generation from a topic
 async function generateDiverseQueries(topic: string): Promise<string[]> {
   try {
-    const prompt = `Given the gift/product topic "${topic}", generate 4 diverse Amazon search queries that would return DIFFERENT types of products. Each query should target a completely different product category. Be specific and creative — avoid generic terms that return the same results.
+    const prompt = `Given the topic "${topic}", generate 4 SHORT Amazon search queries (3-6 words each) that would return DIFFERENT types of products. Each query must target a completely different product category.
 
-Examples for "Gift Ideas For 41-Year-Old Woman":
-- "luxury skincare set for women"
-- "personalized jewelry women"
-- "cozy cashmere throw blanket"
-- "women wellness spa gift basket"
+Example for "Gift Ideas For 41-Year-Old Woman":
+luxury skincare set women
+personalized jewelry women
+cozy cashmere throw blanket
+women spa gift basket
 
-Reply with ONLY 4 queries, one per line, nothing else.`;
+Reply with ONLY 4 short queries, one per line. No bullets, no numbers, no quotes, no formatting.`;
 
     const result = await generateWithAI(prompt);
+    console.log('Raw AI query response:', result);
     const queries = result
       .split('\n')
-      .map(q => q.replace(/^[-\d.)\s]+/, '').replace(/["'*]/g, '').trim())
-      .filter(q => q.length > 3 && q.length < 80);
+      .map(q => q.replace(/^[-\d.)\s*]+/, '').replace(/["'*#]/g, '').trim())
+      .filter(q => q.length > 3);
     
     console.log('Generated diverse queries:', queries);
     return queries.length > 0 ? queries.slice(0, 4) : [topic];

@@ -29,74 +29,42 @@ interface GenerateRequest {
   amazonAffiliateTag?: string; // Site-specific Amazon affiliate tag
 }
 
-// AI-powered diverse query generation from a topic
-async function generateDiverseQueries(topic: string): Promise<string[]> {
-  try {
-    const prompt = `Given the topic "${topic}", generate 4 SHORT Amazon search queries (3-6 words each) that would return DIFFERENT types of products. Each query must target a completely different product category.
-
-Example for "Gift Ideas For 41-Year-Old Woman":
-luxury skincare set women
-personalized jewelry women
-cozy cashmere throw blanket
-women spa gift basket
-
-Reply with ONLY 4 short queries, one per line. No bullets, no numbers, no quotes, no formatting.`;
-
-    const result = await generateWithAI(prompt);
-    console.log('Raw AI query response:', result);
-    const queries = result
-      .split('\n')
-      .map(q => q.replace(/^[-\d.)\s*]+/, '').replace(/["'*#]/g, '').trim())
-      .filter(q => q.length > 3);
-    
-    console.log('Generated diverse queries:', queries);
-    return queries.length > 0 ? queries.slice(0, 4) : [topic];
-  } catch (error) {
-    console.error('Error generating diverse queries:', error);
-    return [topic];
-  }
+function normalizeProductTitle(title: string): string {
+  return title
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
-// Deduplicate products by ASIN and title similarity
+// Deduplicate products strictly by ASIN + normalized title
 function deduplicateProducts(products: AmazonProduct[]): AmazonProduct[] {
-  const seen = new Set<string>();
-  const seenTitleWords = new Map<string, number>();
+  const seenAsins = new Set<string>();
+  const seenTitles = new Set<string>();
   const unique: AmazonProduct[] = [];
 
   for (const product of products) {
-    // Skip duplicate ASINs
-    if (seen.has(product.asin)) continue;
-    seen.add(product.asin);
+    const asin = (product.asin || '').trim().toUpperCase();
+    const normalizedTitle = normalizeProductTitle(product.title || '');
 
-    // Check title similarity — extract key words and see if too similar to existing
-    const titleWords = product.title.toLowerCase()
-      .replace(/[^a-z\s]/g, '')
-      .split(/\s+/)
-      .filter(w => w.length > 3)
-      .sort()
-      .join(' ');
+    if (!asin || seenAsins.has(asin)) continue;
+    if (normalizedTitle && seenTitles.has(normalizedTitle)) continue;
 
-    // Count how many similar titles we already have
-    let tooSimilar = false;
-    for (const [existingWords, count] of seenTitleWords.entries()) {
-      const overlap = titleWords.split(' ').filter(w => existingWords.includes(w)).length;
-      const totalWords = Math.max(titleWords.split(' ').length, existingWords.split(' ').length);
-      if (totalWords > 0 && overlap / totalWords > 0.8) {
-        tooSimilar = true;
-        break;
-      }
-    }
-
-    if (!tooSimilar) {
-      unique.push(product);
-      seenTitleWords.set(titleWords, (seenTitleWords.get(titleWords) || 0) + 1);
-    }
+    seenAsins.add(asin);
+    if (normalizedTitle) seenTitles.add(normalizedTitle);
+    unique.push({ ...product, asin });
   }
 
   return unique;
 }
 
-async function searchAmazon(query: string, itemCount: number, customTag?: string, searchIndex: string = 'All'): Promise<AmazonProduct[]> {
+async function searchAmazon(
+  query: string,
+  itemCount: number,
+  customTag?: string,
+  searchIndex: string = 'All',
+  itemPage: number = 1
+): Promise<AmazonProduct[]> {
   const accessKey = Deno.env.get('AMAZON_ACCESS_KEY');
   const secretKey = Deno.env.get('AMAZON_SECRET_KEY');
   const defaultTag = Deno.env.get('AMAZON_PARTNER_TAG');
@@ -156,7 +124,8 @@ async function searchAmazon(query: string, itemCount: number, customTag?: string
         'Offers.Listings.DeliveryInfo.IsPrimeEligible'
       ],
       SearchIndex: searchIndex,
-      ItemCount: Math.min(itemCount, 10)
+      ItemCount: Math.min(itemCount, 10),
+      ItemPage: Math.max(1, Math.min(itemPage, 10))
     });
 
     const payloadHash = await sha256(payload);
@@ -220,41 +189,117 @@ async function searchAmazon(query: string, itemCount: number, customTag?: string
   }
 }
 
-// Search Amazon with diverse queries across categories, then deduplicate
-// Uses sequential calls with delays to avoid Amazon API throttling
-async function searchAmazonDiverse(topic: string, itemCount: number, customTag?: string): Promise<AmazonProduct[]> {
-  // Step 1: Generate diverse search queries using AI
-  const queries = await generateDiverseQueries(topic);
-  
-  // Step 2: Search sequentially with 1s delay between calls to avoid throttling
-  const categories = ['All', 'Beauty', 'Fashion', 'HomeAndKitchen'];
+// Fetch top Amazon results for the exact topic/title (up to 50 via 5 pages)
+async function searchAmazonTopResults(topic: string, targetCount: number, customTag?: string): Promise<AmazonProduct[]> {
+  const cappedTarget = Math.max(10, Math.min(targetCount, 50));
+  const pageSize = 10;
+  const pagesNeeded = Math.min(5, Math.ceil(cappedTarget / pageSize));
   const allProducts: AmazonProduct[] = [];
-  
-  // First, search the original topic (most important)
-  const topicResults = await searchAmazon(topic, 5, customTag, 'All');
-  allProducts.push(...topicResults);
-  console.log(`Original topic search returned ${topicResults.length} products`);
-  
-  // Then search each AI-generated query with staggered delays
-  for (let i = 0; i < queries.length; i++) {
-    // Wait 1.1 seconds between requests to respect Amazon rate limits
-    await new Promise(resolve => setTimeout(resolve, 1100));
-    
-    const category = categories[i % categories.length];
-    const results = await searchAmazon(queries[i], 3, customTag, category);
-    allProducts.push(...results);
-    console.log(`Query ${i + 1} ("${queries[i].substring(0, 40)}...") returned ${results.length} products`);
+
+  for (let page = 1; page <= pagesNeeded; page++) {
+    if (page > 1) {
+      // Keep requests below throttle limits
+      await new Promise(resolve => setTimeout(resolve, 1200));
+    }
+
+    const pageResults = await searchAmazon(topic, pageSize, customTag, 'All', page);
+    allProducts.push(...pageResults);
+    console.log(`Top-results page ${page} returned ${pageResults.length} products`);
+
+    if (pageResults.length < pageSize) {
+      break;
+    }
   }
-  
-  console.log(`Total products fetched: ${allProducts.length} from ${queries.length + 1} queries`);
-  
-  // Step 3: Deduplicate (only removes near-identical products)
-  const uniqueProducts = deduplicateProducts(allProducts);
-  
-  console.log(`After deduplication: ${uniqueProducts.length} unique products`);
-  
-  // Return only the requested number
-  return uniqueProducts.slice(0, itemCount);
+
+  console.log(`Top-results search fetched ${allProducts.length} products`);
+  return allProducts;
+}
+
+async function selectUniqueProductsWithAI(
+  topic: string,
+  candidates: AmazonProduct[],
+  targetCount: number
+): Promise<AmazonProduct[]> {
+  const uniqueCandidates = deduplicateProducts(candidates).slice(0, 50);
+  if (uniqueCandidates.length <= targetCount) {
+    return uniqueCandidates;
+  }
+
+  const candidateMap = new Map(uniqueCandidates.map(product => [product.asin.toUpperCase(), product]));
+  const candidateList = uniqueCandidates
+    .map((product, index) => {
+      const shortFeatures = (product.features || []).slice(0, 2).join('; ');
+      return `${index + 1}. ASIN:${product.asin} | Title:${product.title} | Price:${product.price} | Features:${shortFeatures}`;
+    })
+    .join('\n');
+
+  const selectionPrompt = `Select exactly ${targetCount} UNIQUE products for the topic "${topic}" from the candidate list below.
+
+Rules:
+- Only select ASINs from this list
+- Return exactly ${targetCount} different ASINs
+- Prioritize product diversity (different product types/styles)
+- Never repeat an ASIN
+- Output strict JSON only in this format: {"asins":["ASIN1","ASIN2",...]} 
+
+Candidates:
+${candidateList}`;
+
+  try {
+    const aiResult = await generateWithAI(selectionPrompt, true);
+
+    let rawAsins: string[] = [];
+    const cleaned = aiResult.replace(/```json|```/gi, '').trim();
+
+    try {
+      const sanitized = cleaned
+        .replace(/\/\/.*$/gm, '')
+        .replace(/,\s*]/g, ']')
+        .replace(/,\s*}/g, '}');
+      const jsonMatch = sanitized.match(/\{[\s\S]*\}/);
+      if (jsonMatch) {
+        const parsed = JSON.parse(jsonMatch[0]);
+        if (Array.isArray(parsed?.asins)) {
+          rawAsins = parsed.asins.map((asin: unknown) => String(asin || '').trim().toUpperCase());
+        }
+      }
+    } catch {
+      // Fall back to ASIN extraction below
+    }
+
+    if (rawAsins.length === 0) {
+      rawAsins = (cleaned.match(/\b[A-Z0-9]{10}\b/g) || []).map(asin => asin.toUpperCase());
+    }
+
+    const selected: AmazonProduct[] = [];
+    const usedAsins = new Set<string>();
+
+    for (const rawAsin of rawAsins) {
+      const asin = String(rawAsin || '').trim().toUpperCase();
+      if (!asin || usedAsins.has(asin)) continue;
+      const product = candidateMap.get(asin);
+      if (!product) continue;
+      selected.push(product);
+      usedAsins.add(asin);
+      if (selected.length >= targetCount) break;
+    }
+
+    if (selected.length < targetCount) {
+      for (const product of uniqueCandidates) {
+        const asin = product.asin.toUpperCase();
+        if (usedAsins.has(asin)) continue;
+        selected.push(product);
+        usedAsins.add(asin);
+        if (selected.length >= targetCount) break;
+      }
+    }
+
+    console.log(`AI selected ${selected.length} unique products from ${uniqueCandidates.length} candidates`);
+    return selected.slice(0, targetCount);
+  } catch (error) {
+    console.error('AI selection failed, falling back to deterministic selection:', error);
+    return uniqueCandidates.slice(0, targetCount);
+  }
 }
 
 // AI-powered product title rewriting - generates a short, generic, relevant title
@@ -441,16 +486,26 @@ ${articleContent}
     console.log('Using intro prompt:', introPrompt.length > 0 ? introPrompt.substring(0, 100) + '...' : 'EMPTY - using default');
     console.log('Using product prompt:', productPrompt.length > 0 ? productPrompt.substring(0, 100) + '...' : 'EMPTY - using default');
 
-    // Step 1: Search Amazon with diverse queries + category diversification + deduplication
-    console.log('Step 1: Searching Amazon with diverse queries...');
-    
-    const products = await searchAmazonDiverse(topic, itemCount, amazonAffiliateTag);
-    
-    // If no products found, create placeholder products
-    let finalProducts = products;
-    if (products.length === 0) {
-      console.log('No Amazon products found, using placeholders');
-      finalProducts = Array.from({ length: itemCount }, (_, i) => ({
+    // Step 1: Search Amazon by exact topic/title and collect top 50 results
+    console.log('Step 1: Searching Amazon top results by title...');
+
+    const topAmazonResults = await searchAmazonTopResults(title, 50, amazonAffiliateTag);
+    const uniqueCandidates = deduplicateProducts(topAmazonResults);
+    console.log(`After strict deduplication: ${uniqueCandidates.length} unique candidates`);
+
+    let finalProducts = await selectUniqueProductsWithAI(topic, uniqueCandidates, itemCount);
+
+    // Safety fallback: fill from remaining unique candidates if AI returned too few
+    if (finalProducts.length < itemCount) {
+      const usedAsins = new Set(finalProducts.map(product => product.asin.toUpperCase()));
+      const remainingProducts = uniqueCandidates.filter(product => !usedAsins.has(product.asin.toUpperCase()));
+      finalProducts = [...finalProducts, ...remainingProducts.slice(0, itemCount - finalProducts.length)];
+    }
+
+    // Final safety fallback if Amazon returns too few products
+    if (finalProducts.length < itemCount) {
+      console.log(`Only ${finalProducts.length} Amazon products available, filling ${itemCount - finalProducts.length} placeholders`);
+      const placeholders = Array.from({ length: itemCount - finalProducts.length }, (_, i) => ({
         asin: `placeholder-${i + 1}`,
         title: `Product ${i + 1} for ${topic}`,
         imageUrl: 'https://via.placeholder.com/300x300?text=Product+Image',
@@ -459,9 +514,12 @@ ${articleContent}
         features: ['Quality product', 'Great reviews'],
         isPrime: false,
       }));
+      finalProducts = [...finalProducts, ...placeholders];
     }
 
-    console.log(`Found ${finalProducts.length} products`);
+    // Hard no-repeat enforcement for final output
+    finalProducts = deduplicateProducts(finalProducts).slice(0, itemCount);
+    console.log(`Selected ${finalProducts.length} final unique products`);
 
     // Step 2: Generate intro paragraphs only (no tags/keywords to save API credits)
     console.log('Step 2: Generating intro paragraphs...');

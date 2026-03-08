@@ -80,7 +80,7 @@ function deduplicateProducts(products: AmazonProduct[]): AmazonProduct[] {
     for (const [existingWords, count] of seenTitleWords.entries()) {
       const overlap = titleWords.split(' ').filter(w => existingWords.includes(w)).length;
       const totalWords = Math.max(titleWords.split(' ').length, existingWords.split(' ').length);
-      if (totalWords > 0 && overlap / totalWords > 0.6) {
+      if (totalWords > 0 && overlap / totalWords > 0.8) {
         tooSimilar = true;
         break;
       }

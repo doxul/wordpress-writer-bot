@@ -63,6 +63,8 @@ export function useCloudSync(user: User | null) {
             introPrompt: t.intro_prompt ?? undefined,
             productPrompt: t.product_prompt ?? undefined,
             contentPrompt: t.content_prompt ?? undefined,
+            section1Prompt: (t as any).section_1_prompt ?? undefined,
+            section2Prompt: (t as any).section_2_prompt ?? undefined,
           }));
           // Keep default templates that don't have a cloud counterpart (by type)
           const cloudTypes = new Set(mappedTemplates.map(t => t.type));

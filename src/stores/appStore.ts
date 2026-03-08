@@ -404,6 +404,8 @@ export const useAppStore = create<AppState>()((set, get) => ({
     if (updates.introPrompt !== undefined) dbUpdates.intro_prompt = updates.introPrompt;
     if (updates.productPrompt !== undefined) dbUpdates.product_prompt = updates.productPrompt;
     if (updates.contentPrompt !== undefined) dbUpdates.content_prompt = updates.contentPrompt;
+    if (updates.section1Prompt !== undefined) dbUpdates.section_1_prompt = updates.section1Prompt;
+    if (updates.section2Prompt !== undefined) dbUpdates.section_2_prompt = updates.section2Prompt;
 
     const { error } = await supabase
       .from('content_templates')

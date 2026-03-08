@@ -77,6 +77,8 @@ export interface ContentTemplate {
   introPrompt?: string;
   productPrompt?: string;
   contentPrompt?: string; // For article type - simple content generation prompt
+  section1Prompt?: string; // For article type - section 1 prompt
+  section2Prompt?: string; // For article type - section 2 prompt
 }
 
 export interface Topic {

@@ -305,15 +305,16 @@ ${candidateList}`;
 // AI-powered product title rewriting - generates a short, generic, relevant title
 async function rewriteProductTitle(amazonTitle: string, topic: string): Promise<string> {
   try {
-    const prompt = `Rewrite this Amazon product title into a short generic product title (2-5 words). Remove brand names, numbers, years, sizes. Keep only the product type and 1-2 relevant descriptive words. Do NOT include the topic or occasion in the title.
+    const prompt = `Rewrite this Amazon product title into a short product title (3-6 words). Start with the brand name (capitalize first letter), then add the product type and 1-2 relevant descriptive words. Remove numbers, years, sizes, model numbers, and unnecessary details. Do NOT include the topic or occasion in the title.
 
 Amazon title: "${amazonTitle}"
 Post topic: "${topic}"
 
 Examples:
-- "YeohJoy 37th Birthday Gifts for Her Canvas Tote Bag Travel Gear, Unique 37 Years Old Birthday Gifts" → "Vintage Unique Tote Bag"
-- "PAVOI 14K Gold Plated Sterling Silver Post Chunky Hoops" → "Gold Plated Hoop Earrings"
-- "Barefoot Dreams CozyChic Throw Blanket" → "Cozy Throw Blanket"
+- "YeohJoy 37th Birthday Gifts for Her Canvas Tote Bag Travel Gear, Unique 37 Years Old Birthday Gifts" → "Yeohjoy Vintage Tote Bag"
+- "PAVOI 14K Gold Plated Sterling Silver Post Chunky Hoops" → "Pavoi Gold Plated Hoop Earrings"
+- "Barefoot Dreams CozyChic Throw Blanket" → "Barefoot Dreams Cozy Throw Blanket"
+- "Braun IPL Long-lasting Laser Hair Removal Device" → "Braun Laser Hair Removal Device"
 
 Reply with ONLY the rewritten title, nothing else.`;
 

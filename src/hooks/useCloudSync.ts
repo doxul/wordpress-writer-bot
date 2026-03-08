@@ -142,7 +142,7 @@ export function useCloudSync(user: User | null) {
             mistralApiKey: cloudSettings.mistral_api_key ?? '',
             geminiApiKey: cloudSettings.gemini_api_key ?? '',
             defaultProvider: (cloudSettings.default_provider ?? 'mistral') as AISettings['defaultProvider'],
-            defaultMistralModel: (cloudSettings.default_mistral_model ?? 'mistral-large-latest') as AISettings['defaultMistralModel'],
+            defaultMistralModel: (cloudSettings.default_mistral_model ?? 'mistral-large-2512') as AISettings['defaultMistralModel'],
             defaultGeminiModel: (cloudSettings.default_gemini_model ?? 'gemini-1.5-flash') as AISettings['defaultGeminiModel'],
           });
         }

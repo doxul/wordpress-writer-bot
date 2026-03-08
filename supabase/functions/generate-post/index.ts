@@ -220,31 +220,34 @@ async function searchAmazon(query: string, itemCount: number, customTag?: string
 }
 
 // Search Amazon with diverse queries across categories, then deduplicate
+// Uses sequential calls with delays to avoid Amazon API throttling
 async function searchAmazonDiverse(topic: string, itemCount: number, customTag?: string): Promise<AmazonProduct[]> {
   // Step 1: Generate diverse search queries using AI
   const queries = await generateDiverseQueries(topic);
   
-  // Step 2: Search each query across different categories in parallel
+  // Step 2: Search sequentially with 1s delay between calls to avoid throttling
   const categories = ['All', 'Beauty', 'Fashion', 'HomeAndKitchen'];
-  const searchPromises: Promise<AmazonProduct[]>[] = [];
+  const allProducts: AmazonProduct[] = [];
   
-  // Search each AI-generated query with 3 results each (to stay within API limits)
-  for (const query of queries) {
-    // Rotate through categories for diversity
-    const categoryIndex = queries.indexOf(query) % categories.length;
-    const category = categories[categoryIndex];
-    searchPromises.push(searchAmazon(query, 3, customTag, category));
+  // First, search the original topic (most important)
+  const topicResults = await searchAmazon(topic, 5, customTag, 'All');
+  allProducts.push(...topicResults);
+  console.log(`Original topic search returned ${topicResults.length} products`);
+  
+  // Then search each AI-generated query with staggered delays
+  for (let i = 0; i < queries.length; i++) {
+    // Wait 1.1 seconds between requests to respect Amazon rate limits
+    await new Promise(resolve => setTimeout(resolve, 1100));
+    
+    const category = categories[i % categories.length];
+    const results = await searchAmazon(queries[i], 3, customTag, category);
+    allProducts.push(...results);
+    console.log(`Query ${i + 1} ("${queries[i].substring(0, 40)}...") returned ${results.length} products`);
   }
-  
-  // Also search the original topic as fallback
-  searchPromises.push(searchAmazon(topic, 5, customTag, 'All'));
-  
-  const results = await Promise.all(searchPromises);
-  const allProducts = results.flat();
   
   console.log(`Total products fetched: ${allProducts.length} from ${queries.length + 1} queries`);
   
-  // Step 3: Deduplicate and select the best diverse set
+  // Step 3: Deduplicate (only removes near-identical products)
   const uniqueProducts = deduplicateProducts(allProducts);
   
   console.log(`After deduplication: ${uniqueProducts.length} unique products`);

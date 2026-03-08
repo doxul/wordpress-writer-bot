@@ -247,10 +247,30 @@ ${candidateList}`;
 
   try {
     const aiResult = await generateWithAI(selectionPrompt, true);
-    const jsonMatch = aiResult.match(/\{[\s\S]*\}/);
-    const parsed = jsonMatch ? JSON.parse(jsonMatch[0]) : JSON.parse(aiResult);
 
-    const rawAsins: string[] = Array.isArray(parsed?.asins) ? parsed.asins : [];
+    let rawAsins: string[] = [];
+    const cleaned = aiResult.replace(/```json|```/gi, '').trim();
+
+    try {
+      const sanitized = cleaned
+        .replace(/\/\/.*$/gm, '')
+        .replace(/,\s*]/g, ']')
+        .replace(/,\s*}/g, '}');
+      const jsonMatch = sanitized.match(/\{[\s\S]*\}/);
+      if (jsonMatch) {
+        const parsed = JSON.parse(jsonMatch[0]);
+        if (Array.isArray(parsed?.asins)) {
+          rawAsins = parsed.asins.map((asin: unknown) => String(asin || '').trim().toUpperCase());
+        }
+      }
+    } catch {
+      // Fall back to ASIN extraction below
+    }
+
+    if (rawAsins.length === 0) {
+      rawAsins = (cleaned.match(/\b[A-Z0-9]{10}\b/g) || []).map(asin => asin.toUpperCase());
+    }
+
     const selected: AmazonProduct[] = [];
     const usedAsins = new Set<string>();
 

@@ -77,6 +77,8 @@ const defaultTemplates: ContentTemplate[] = [
 Before writing the article, please compose an outline that includes at least 10 headings and subheadings (including H1, H2, H3, and H4 headings). Then, proceed to write the article based on the outline step-by-step. The article should be 1500 words long, unique, SEO-optimized, and human-written in English. It should cover the given topic and include at least 10 headings and subheadings (including H1, H2, H3, and H4 headings). Please compose the article in your own words, avoiding copying and pasting from other sources.
 When producing content, please consider complexity and burstiness, striving to achieve high levels of both without sacrificing specificity or context. Use paragraphs that fully engage the reader, and write in a conversational style that is human-like. This means employing an informal tone, utilizing personal pronouns, keeping it simple, engaging the reader, utilizing the active voice, keeping it brief, asking rhetorical questions, and incorporating analogies and metaphors. Please end the article with a conclusion paragraph and 5 unique FAQs after the conclusion. Additionally, remember to bold the title and all headings of the article and use appropriate headings for H tags.
 Now, please write an article on {{TOPIC}} and out put the text with complete HTML with h1,h2 etc tags ready to be published to a website. Give the headings h2 tags and subheadings h3 tags and so forth. Do not output table one with outline just out put table two with proper html.`,
+    section1Prompt: '',
+    section2Prompt: '',
   },
 ];
 

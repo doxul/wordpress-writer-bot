@@ -58,7 +58,13 @@ function deduplicateProducts(products: AmazonProduct[]): AmazonProduct[] {
   return unique;
 }
 
-async function searchAmazon(query: string, itemCount: number, customTag?: string, searchIndex: string = 'All'): Promise<AmazonProduct[]> {
+async function searchAmazon(
+  query: string,
+  itemCount: number,
+  customTag?: string,
+  searchIndex: string = 'All',
+  itemPage: number = 1
+): Promise<AmazonProduct[]> {
   const accessKey = Deno.env.get('AMAZON_ACCESS_KEY');
   const secretKey = Deno.env.get('AMAZON_SECRET_KEY');
   const defaultTag = Deno.env.get('AMAZON_PARTNER_TAG');
@@ -118,7 +124,8 @@ async function searchAmazon(query: string, itemCount: number, customTag?: string
         'Offers.Listings.DeliveryInfo.IsPrimeEligible'
       ],
       SearchIndex: searchIndex,
-      ItemCount: Math.min(itemCount, 10)
+      ItemCount: Math.min(itemCount, 10),
+      ItemPage: Math.max(1, Math.min(itemPage, 10))
     });
 
     const payloadHash = await sha256(payload);

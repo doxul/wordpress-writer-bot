@@ -10,12 +10,12 @@ import { useToast } from '@/hooks/use-toast';
 import type { AIProvider, MistralModel, GeminiModel } from '@/types';
 
 const mistralModels = [
-  { value: 'mistral-large-latest', label: 'Mistral Large (Most Capable)' },
+  { value: 'mistral-large-2512', label: 'Mistral Large 3 v25.12 (Most Capable)' },
+  { value: 'mistral-large-latest', label: 'Mistral Large (Latest)' },
   { value: 'mistral-small-latest', label: 'Mistral Small (Fast & Efficient)' },
   { value: 'open-mistral-nemo', label: 'Mistral Nemo (12B Open Weight)' },
   { value: 'codestral-latest', label: 'Codestral (Code Focused)' },
   { value: 'ministral-3b-latest', label: 'Ministral 3B (Latest)' },
-  { value: 'ministral-3b-2512', label: 'Ministral 3B (Dec 2025)' },
 ];
 
 const geminiModels = [

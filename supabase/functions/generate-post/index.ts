@@ -331,7 +331,7 @@ Reply with ONLY the rewritten title, nothing else.`;
 }
 
 async function generateWithAI(prompt: string, strictUserPrompt: boolean = false): Promise<string> {
-  const model = "ministral-3b-2512";
+  const model = "mistral-large-2512";
   
   const MISTRAL_API_KEY = Deno.env.get("MISTRAL_API_KEY");
   if (!MISTRAL_API_KEY) {

@@ -68,6 +68,8 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
   const [introPrompt, setIntroPrompt] = useState(defaultIntroPrompt);
   const [productPrompt, setProductPrompt] = useState(defaultProductPrompt);
   const [contentPrompt, setContentPrompt] = useState(defaultContentPrompt);
+  const [section1Prompt, setSection1Prompt] = useState('');
+  const [section2Prompt, setSection2Prompt] = useState('');
 
   const isArticleType = type === 'article';
 
@@ -83,6 +85,8 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
       setIntroPrompt(template.introPrompt || defaultIntroPrompt);
       setProductPrompt(template.productPrompt || defaultProductPrompt);
       setContentPrompt(template.contentPrompt || defaultContentPrompt);
+      setSection1Prompt(template.section1Prompt || '');
+      setSection2Prompt(template.section2Prompt || '');
     }
   }, [template]);
 
@@ -112,6 +116,8 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
       introPrompt: isArticleType ? undefined : introPrompt.trim(),
       productPrompt: isArticleType ? undefined : productPrompt.trim(),
       contentPrompt: isArticleType ? contentPrompt.trim() : undefined,
+      section1Prompt: isArticleType ? section1Prompt.trim() : undefined,
+      section2Prompt: isArticleType ? section2Prompt.trim() : undefined,
     });
   };
 
@@ -291,6 +297,70 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
                 onChange={(e) => setContentPrompt(e.target.value)}
                 placeholder="Enter the prompt for generating the full article..."
                 className="min-h-[250px] font-mono text-sm"
+              />
+            </CardContent>
+          </Card>
+        )}
+
+        {/* Section 1 Prompt (for article type only) */}
+        {isArticleType && (
+          <Card className="animate-fade-in" style={{ animationDelay: '150ms' }}>
+            <CardHeader>
+              <div className="flex items-center justify-between">
+                <div>
+                  <CardTitle>Section 1 Prompt</CardTitle>
+                  <CardDescription>
+                    Additional prompt for generating a specific section of the article
+                  </CardDescription>
+                </div>
+                <Tooltip>
+                  <TooltipTrigger>
+                    <Info className="w-4 h-4 text-muted-foreground" />
+                  </TooltipTrigger>
+                  <TooltipContent className="max-w-xs">
+                    <p>Use <code className="bg-muted px-1 rounded">{'{{TOPIC}}'}</code> as a placeholder for the topic title</p>
+                  </TooltipContent>
+                </Tooltip>
+              </div>
+            </CardHeader>
+            <CardContent>
+              <Textarea
+                value={section1Prompt}
+                onChange={(e) => setSection1Prompt(e.target.value)}
+                placeholder="Enter a prompt for section 1 of the article..."
+                className="min-h-[180px] font-mono text-sm"
+              />
+            </CardContent>
+          </Card>
+        )}
+
+        {/* Section 2 Prompt (for article type only) */}
+        {isArticleType && (
+          <Card className="animate-fade-in" style={{ animationDelay: '200ms' }}>
+            <CardHeader>
+              <div className="flex items-center justify-between">
+                <div>
+                  <CardTitle>Section 2 Prompt</CardTitle>
+                  <CardDescription>
+                    Additional prompt for generating another section of the article
+                  </CardDescription>
+                </div>
+                <Tooltip>
+                  <TooltipTrigger>
+                    <Info className="w-4 h-4 text-muted-foreground" />
+                  </TooltipTrigger>
+                  <TooltipContent className="max-w-xs">
+                    <p>Use <code className="bg-muted px-1 rounded">{'{{TOPIC}}'}</code> as a placeholder for the topic title</p>
+                  </TooltipContent>
+                </Tooltip>
+              </div>
+            </CardHeader>
+            <CardContent>
+              <Textarea
+                value={section2Prompt}
+                onChange={(e) => setSection2Prompt(e.target.value)}
+                placeholder="Enter a prompt for section 2 of the article..."
+                className="min-h-[180px] font-mono text-sm"
               />
             </CardContent>
           </Card>

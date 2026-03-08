@@ -128,6 +128,8 @@ export type Database = {
           item_count: number | null
           name: string
           product_prompt: string | null
+          section_1_prompt: string | null
+          section_2_prompt: string | null
           tone: string | null
           type: string
           updated_at: string
@@ -145,6 +147,8 @@ export type Database = {
           item_count?: number | null
           name: string
           product_prompt?: string | null
+          section_1_prompt?: string | null
+          section_2_prompt?: string | null
           tone?: string | null
           type: string
           updated_at?: string
@@ -162,6 +166,8 @@ export type Database = {
           item_count?: number | null
           name?: string
           product_prompt?: string | null
+          section_1_prompt?: string | null
+          section_2_prompt?: string | null
           tone?: string | null
           type?: string
           updated_at?: string

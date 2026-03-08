@@ -114,6 +114,8 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
       introPrompt: isArticleType ? undefined : introPrompt.trim(),
       productPrompt: isArticleType ? undefined : productPrompt.trim(),
       contentPrompt: isArticleType ? contentPrompt.trim() : undefined,
+      section1Prompt: isArticleType ? section1Prompt.trim() : undefined,
+      section2Prompt: isArticleType ? section2Prompt.trim() : undefined,
     });
   };
 

@@ -189,41 +189,97 @@ async function searchAmazon(
   }
 }
 
-// Search Amazon with diverse queries across categories, then deduplicate
-// Uses sequential calls with delays to avoid Amazon API throttling
-async function searchAmazonDiverse(topic: string, itemCount: number, customTag?: string): Promise<AmazonProduct[]> {
-  // Step 1: Generate diverse search queries using AI
-  const queries = await generateDiverseQueries(topic);
-  
-  // Step 2: Search sequentially with 1s delay between calls to avoid throttling
-  const categories = ['All', 'Beauty', 'Fashion', 'HomeAndKitchen'];
+// Fetch top Amazon results for the exact topic/title (up to 50 via 5 pages)
+async function searchAmazonTopResults(topic: string, targetCount: number, customTag?: string): Promise<AmazonProduct[]> {
+  const cappedTarget = Math.max(10, Math.min(targetCount, 50));
+  const pageSize = 10;
+  const pagesNeeded = Math.min(5, Math.ceil(cappedTarget / pageSize));
   const allProducts: AmazonProduct[] = [];
-  
-  // First, search the original topic (most important)
-  const topicResults = await searchAmazon(topic, 5, customTag, 'All');
-  allProducts.push(...topicResults);
-  console.log(`Original topic search returned ${topicResults.length} products`);
-  
-  // Then search each AI-generated query with staggered delays
-  for (let i = 0; i < queries.length; i++) {
-    // Wait 1.1 seconds between requests to respect Amazon rate limits
-    await new Promise(resolve => setTimeout(resolve, 1100));
-    
-    const category = categories[i % categories.length];
-    const results = await searchAmazon(queries[i], 3, customTag, category);
-    allProducts.push(...results);
-    console.log(`Query ${i + 1} ("${queries[i].substring(0, 40)}...") returned ${results.length} products`);
+
+  for (let page = 1; page <= pagesNeeded; page++) {
+    if (page > 1) {
+      // Keep requests below throttle limits
+      await new Promise(resolve => setTimeout(resolve, 1200));
+    }
+
+    const pageResults = await searchAmazon(topic, pageSize, customTag, 'All', page);
+    allProducts.push(...pageResults);
+    console.log(`Top-results page ${page} returned ${pageResults.length} products`);
+
+    if (pageResults.length < pageSize) {
+      break;
+    }
   }
-  
-  console.log(`Total products fetched: ${allProducts.length} from ${queries.length + 1} queries`);
-  
-  // Step 3: Deduplicate (only removes near-identical products)
-  const uniqueProducts = deduplicateProducts(allProducts);
-  
-  console.log(`After deduplication: ${uniqueProducts.length} unique products`);
-  
-  // Return only the requested number
-  return uniqueProducts.slice(0, itemCount);
+
+  console.log(`Top-results search fetched ${allProducts.length} products`);
+  return allProducts;
+}
+
+async function selectUniqueProductsWithAI(
+  topic: string,
+  candidates: AmazonProduct[],
+  targetCount: number
+): Promise<AmazonProduct[]> {
+  const uniqueCandidates = deduplicateProducts(candidates).slice(0, 50);
+  if (uniqueCandidates.length <= targetCount) {
+    return uniqueCandidates;
+  }
+
+  const candidateMap = new Map(uniqueCandidates.map(product => [product.asin.toUpperCase(), product]));
+  const candidateList = uniqueCandidates
+    .map((product, index) => {
+      const shortFeatures = (product.features || []).slice(0, 2).join('; ');
+      return `${index + 1}. ASIN:${product.asin} | Title:${product.title} | Price:${product.price} | Features:${shortFeatures}`;
+    })
+    .join('\n');
+
+  const selectionPrompt = `Select exactly ${targetCount} UNIQUE products for the topic "${topic}" from the candidate list below.
+
+Rules:
+- Only select ASINs from this list
+- Return exactly ${targetCount} different ASINs
+- Prioritize product diversity (different product types/styles)
+- Never repeat an ASIN
+- Output strict JSON only in this format: {"asins":["ASIN1","ASIN2",...]} 
+
+Candidates:
+${candidateList}`;
+
+  try {
+    const aiResult = await generateWithAI(selectionPrompt, true);
+    const jsonMatch = aiResult.match(/\{[\s\S]*\}/);
+    const parsed = jsonMatch ? JSON.parse(jsonMatch[0]) : JSON.parse(aiResult);
+
+    const rawAsins: string[] = Array.isArray(parsed?.asins) ? parsed.asins : [];
+    const selected: AmazonProduct[] = [];
+    const usedAsins = new Set<string>();
+
+    for (const rawAsin of rawAsins) {
+      const asin = String(rawAsin || '').trim().toUpperCase();
+      if (!asin || usedAsins.has(asin)) continue;
+      const product = candidateMap.get(asin);
+      if (!product) continue;
+      selected.push(product);
+      usedAsins.add(asin);
+      if (selected.length >= targetCount) break;
+    }
+
+    if (selected.length < targetCount) {
+      for (const product of uniqueCandidates) {
+        const asin = product.asin.toUpperCase();
+        if (usedAsins.has(asin)) continue;
+        selected.push(product);
+        usedAsins.add(asin);
+        if (selected.length >= targetCount) break;
+      }
+    }
+
+    console.log(`AI selected ${selected.length} unique products from ${uniqueCandidates.length} candidates`);
+    return selected.slice(0, targetCount);
+  } catch (error) {
+    console.error('AI selection failed, falling back to deterministic selection:', error);
+    return uniqueCandidates.slice(0, targetCount);
+  }
 }
 
 // AI-powered product title rewriting - generates a short, generic, relevant title

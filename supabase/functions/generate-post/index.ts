@@ -45,8 +45,8 @@ Reply with ONLY 4 queries, one per line, nothing else.`;
     const result = await generateWithAI(prompt);
     const queries = result
       .split('\n')
-      .map(q => q.replace(/^[-\d.)\s]+/, '').replace(/["']/g, '').trim())
-      .filter(q => q.length > 3);
+      .map(q => q.replace(/^[-\d.)\s]+/, '').replace(/["'*]/g, '').trim())
+      .filter(q => q.length > 3 && q.length < 80);
     
     console.log('Generated diverse queries:', queries);
     return queries.length > 0 ? queries.slice(0, 4) : [topic];

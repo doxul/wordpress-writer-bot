@@ -300,6 +300,70 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
           </Card>
         )}
 
+        {/* Section 1 Prompt (for article type only) */}
+        {isArticleType && (
+          <Card className="animate-fade-in" style={{ animationDelay: '150ms' }}>
+            <CardHeader>
+              <div className="flex items-center justify-between">
+                <div>
+                  <CardTitle>Section 1 Prompt</CardTitle>
+                  <CardDescription>
+                    Additional prompt for generating a specific section of the article
+                  </CardDescription>
+                </div>
+                <Tooltip>
+                  <TooltipTrigger>
+                    <Info className="w-4 h-4 text-muted-foreground" />
+                  </TooltipTrigger>
+                  <TooltipContent className="max-w-xs">
+                    <p>Use <code className="bg-muted px-1 rounded">{'{{TOPIC}}'}</code> as a placeholder for the topic title</p>
+                  </TooltipContent>
+                </Tooltip>
+              </div>
+            </CardHeader>
+            <CardContent>
+              <Textarea
+                value={section1Prompt}
+                onChange={(e) => setSection1Prompt(e.target.value)}
+                placeholder="Enter a prompt for section 1 of the article..."
+                className="min-h-[180px] font-mono text-sm"
+              />
+            </CardContent>
+          </Card>
+        )}
+
+        {/* Section 2 Prompt (for article type only) */}
+        {isArticleType && (
+          <Card className="animate-fade-in" style={{ animationDelay: '200ms' }}>
+            <CardHeader>
+              <div className="flex items-center justify-between">
+                <div>
+                  <CardTitle>Section 2 Prompt</CardTitle>
+                  <CardDescription>
+                    Additional prompt for generating another section of the article
+                  </CardDescription>
+                </div>
+                <Tooltip>
+                  <TooltipTrigger>
+                    <Info className="w-4 h-4 text-muted-foreground" />
+                  </TooltipTrigger>
+                  <TooltipContent className="max-w-xs">
+                    <p>Use <code className="bg-muted px-1 rounded">{'{{TOPIC}}'}</code> as a placeholder for the topic title</p>
+                  </TooltipContent>
+                </Tooltip>
+              </div>
+            </CardHeader>
+            <CardContent>
+              <Textarea
+                value={section2Prompt}
+                onChange={(e) => setSection2Prompt(e.target.value)}
+                placeholder="Enter a prompt for section 2 of the article..."
+                className="min-h-[180px] font-mono text-sm"
+              />
+            </CardContent>
+          </Card>
+        )}
+
         {/* Intro Prompt (for non-article types) */}
         {!isArticleType && (
           <Card className="animate-fade-in" style={{ animationDelay: '100ms' }}>

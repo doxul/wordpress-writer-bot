@@ -17,6 +17,8 @@ export type Database = {
       ai_settings: {
         Row: {
           created_at: string
+          deepseek_api_key: string | null
+          default_deepseek_model: string | null
           default_gemini_model: string | null
           default_mistral_model: string | null
           default_provider: string | null
@@ -28,6 +30,8 @@ export type Database = {
         }
         Insert: {
           created_at?: string
+          deepseek_api_key?: string | null
+          default_deepseek_model?: string | null
           default_gemini_model?: string | null
           default_mistral_model?: string | null
           default_provider?: string | null
@@ -39,6 +43,8 @@ export type Database = {
         }
         Update: {
           created_at?: string
+          deepseek_api_key?: string | null
+          default_deepseek_model?: string | null
           default_gemini_model?: string | null
           default_mistral_model?: string | null
           default_provider?: string | null
@@ -52,6 +58,8 @@ export type Database = {
       }
       bulk_generation_jobs: {
         Row: {
+          ai_model: string | null
+          ai_provider: string | null
           auto_publish: boolean
           completed_posts: Json
           created_at: string
@@ -70,6 +78,8 @@ export type Database = {
           user_id: string
         }
         Insert: {
+          ai_model?: string | null
+          ai_provider?: string | null
           auto_publish?: boolean
           completed_posts?: Json
           created_at?: string
@@ -88,6 +98,8 @@ export type Database = {
           user_id: string
         }
         Update: {
+          ai_model?: string | null
+          ai_provider?: string | null
           auto_publish?: boolean
           completed_posts?: Json
           created_at?: string

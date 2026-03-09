@@ -11,7 +11,7 @@ import { supabase } from '@/integrations/supabase/client';
 import type { GeneratedPost } from '@/types';
 
 export function GenerateForm() {
-  const { wordpressConfig, templates, topics, addPost, isGenerating, setIsGenerating } = useAppStore();
+  const { wordpressConfig, templates, topics, aiSettings, addPost, isGenerating, setIsGenerating } = useAppStore();
   const { toast } = useToast();
   
   const [topic, setTopic] = useState('');

@@ -44,6 +44,7 @@ export function AISettings() {
     setAISettings({
       mistralApiKey: mistralKey,
       geminiApiKey: geminiKey,
+      deepseekApiKey: deepseekKey,
     });
     toast({
       title: 'Settings saved',

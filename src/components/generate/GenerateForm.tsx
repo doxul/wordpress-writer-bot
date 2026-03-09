@@ -102,7 +102,7 @@ export function GenerateForm() {
           aiModel: aiSettings.defaultProvider === 'mistral' ? aiSettings.defaultMistralModel :
                    aiSettings.defaultProvider === 'deepseek' ? aiSettings.defaultDeepSeekModel :
                    aiSettings.defaultGeminiModel,
-      });
+        },
 
       if (error) throw error;
 

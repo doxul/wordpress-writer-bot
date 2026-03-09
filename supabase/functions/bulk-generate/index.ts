@@ -331,6 +331,8 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
                 includeImages: template.include_images ?? true,
                 includeAffiliateLinks: template.include_affiliate_links ?? true,
                 amazonAffiliateTag: siteInfo?.amazon_affiliate_tag || '',
+                aiProvider: job.ai_provider || 'mistral',
+                aiModel: job.ai_model || 'mistral-large-2512',
               }),
               signal: controller.signal,
             });

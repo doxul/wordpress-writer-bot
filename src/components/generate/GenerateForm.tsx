@@ -98,7 +98,10 @@ export function GenerateForm() {
           includeImages: selectedTemplate.includeImages ?? true,
           includeAffiliateLinks: selectedTemplate.includeAffiliateLinks ?? true,
           amazonAffiliateTag: selectedSite?.amazonAffiliateTag || '',
-        },
+          aiProvider: aiSettings.defaultProvider,
+          aiModel: aiSettings.defaultProvider === 'mistral' ? aiSettings.defaultMistralModel :
+                   aiSettings.defaultProvider === 'deepseek' ? aiSettings.defaultDeepSeekModel :
+                   aiSettings.defaultGeminiModel,
       });
 
       if (error) throw error;

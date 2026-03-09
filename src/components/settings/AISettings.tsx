@@ -7,7 +7,7 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useAppStore } from '@/stores/appStore';
 import { useToast } from '@/hooks/use-toast';
-import type { AIProvider, MistralModel, GeminiModel } from '@/types';
+import type { AIProvider, MistralModel, GeminiModel, DeepSeekModel } from '@/types';
 
 const mistralModels = [
   { value: 'mistral-large-2512', label: 'Mistral Large 3 v25.12 (Most Capable)' },
@@ -24,19 +24,27 @@ const geminiModels = [
   { value: 'gemini-1.0-pro', label: 'Gemini 1.0 Pro (Stable)' },
 ];
 
+const deepseekModels = [
+  { value: 'deepseek-chat', label: 'DeepSeek V3 (Chat)' },
+  { value: 'deepseek-reasoner', label: 'DeepSeek R1 (Reasoner)' },
+];
+
 export function AISettings() {
   const { aiSettings, setAISettings } = useAppStore();
   const { toast } = useToast();
   
   const [showMistralKey, setShowMistralKey] = useState(false);
   const [showGeminiKey, setShowGeminiKey] = useState(false);
+  const [showDeepseekKey, setShowDeepseekKey] = useState(false);
   const [mistralKey, setMistralKey] = useState(aiSettings.mistralApiKey);
   const [geminiKey, setGeminiKey] = useState(aiSettings.geminiApiKey);
+  const [deepseekKey, setDeepseekKey] = useState(aiSettings.deepseekApiKey);
 
   const handleSave = () => {
     setAISettings({
       mistralApiKey: mistralKey,
       geminiApiKey: geminiKey,
+      deepseekApiKey: deepseekKey,
     });
     toast({
       title: 'Settings saved',
@@ -155,6 +163,40 @@ export function AISettings() {
         </CardContent>
       </Card>
 
+      {/* DeepSeek */}
+      <Card variant="glow" className="animate-fade-in" style={{ animationDelay: '150ms' }}>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <div className="w-8 h-8 rounded-lg bg-accent/20 flex items-center justify-center">🐋</div>
+            DeepSeek AI
+          </CardTitle>
+          <CardDescription>Configure your DeepSeek API key and default model</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-6">
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <Label htmlFor="deepseekKey">API Key</Label>
+              {deepseekKey && (<span className="flex items-center gap-1 text-xs text-success"><CheckCircle2 className="w-3 h-3" />Configured</span>)}
+            </div>
+            <div className="relative">
+              <Input id="deepseekKey" type={showDeepseekKey ? 'text' : 'password'} placeholder="Enter your DeepSeek API key" value={deepseekKey} onChange={(e) => setDeepseekKey(e.target.value)} className="bg-input pr-10" />
+              <Button type="button" variant="ghost" size="icon" className="absolute right-0 top-0 h-full px-3 hover:bg-transparent" onClick={() => setShowDeepseekKey(!showDeepseekKey)}>
+                {showDeepseekKey ? <EyeOff className="w-4 h-4 text-muted-foreground" /> : <Eye className="w-4 h-4 text-muted-foreground" />}
+              </Button>
+            </div>
+            <p className="text-xs text-muted-foreground">Get your API key from{' '}<a href="https://platform.deepseek.com/api_keys" target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">platform.deepseek.com</a></p>
+          </div>
+
+          <div className="space-y-2">
+            <Label>Default Model</Label>
+            <Select value={aiSettings.defaultDeepSeekModel} onValueChange={(v) => setAISettings({ defaultDeepSeekModel: v as DeepSeekModel })}>
+              <SelectTrigger className="bg-input"><SelectValue /></SelectTrigger>
+              <SelectContent>{deepseekModels.map((model) => (<SelectItem key={model.value} value={model.value}>{model.label}</SelectItem>))}</SelectContent>
+            </Select>
+          </div>
+        </CardContent>
+      </Card>
+
       {/* Default Provider */}
       <Card className="animate-fade-in" style={{ animationDelay: '200ms' }}>
         <CardHeader>
@@ -168,6 +210,7 @@ export function AISettings() {
               <SelectContent>
                 <SelectItem value="mistral">🔷 Mistral AI</SelectItem>
                 <SelectItem value="gemini">🌟 Google Gemini (Free)</SelectItem>
+                <SelectItem value="deepseek">🐋 DeepSeek AI</SelectItem>
               </SelectContent>
             </Select>
           </div>

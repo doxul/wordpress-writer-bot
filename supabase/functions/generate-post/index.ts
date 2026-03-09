@@ -27,6 +27,8 @@ interface GenerateRequest {
   includeImages: boolean;
   includeAffiliateLinks: boolean;
   amazonAffiliateTag?: string; // Site-specific Amazon affiliate tag
+  aiProvider?: string; // 'mistral' | 'gemini' | 'deepseek'
+  aiModel?: string;
 }
 
 function normalizeProductTitle(title: string): string {
@@ -331,28 +333,70 @@ Reply with ONLY the rewritten title, nothing else.`;
   }
 }
 
+// Global provider/model set per request
+let currentProvider = "mistral";
+let currentModel = "mistral-large-2512";
+
 async function generateWithAI(prompt: string, strictUserPrompt: boolean = false): Promise<string> {
-  const model = "mistral-large-2512";
-  
-  const MISTRAL_API_KEY = Deno.env.get("MISTRAL_API_KEY");
-  if (!MISTRAL_API_KEY) {
-    throw new Error("MISTRAL_API_KEY is not configured");
+  const messages = [{ role: "user", content: prompt }];
+  const temperature = strictUserPrompt ? 0.3 : 0.7;
+
+  if (currentProvider === "deepseek") {
+    const apiKey = Deno.env.get("DEEPSEEK_API_KEY");
+    if (!apiKey) throw new Error("DEEPSEEK_API_KEY is not configured");
+
+    const response = await fetch("https://api.deepseek.com/v1/chat/completions", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ model: currentModel, messages, temperature }),
+    });
+
+    if (!response.ok) {
+      const errorText = await response.text();
+      console.error("DeepSeek AI error:", response.status, errorText);
+      if (response.status === 429) throw new Error("Rate limits exceeded, please try again later.");
+      if (response.status === 401) throw new Error("Invalid DeepSeek API key.");
+      throw new Error(`DeepSeek AI generation failed: ${errorText}`);
+    }
+
+    const data = await response.json();
+    return data.choices?.[0]?.message?.content || "";
   }
 
-  // No system prompt — user's custom prompt is the sole instruction
-  const messages = [{ role: "user", content: prompt }];
+  if (currentProvider === "gemini") {
+    const apiKey = Deno.env.get("GEMINI_API_KEY");
+    if (!apiKey) throw new Error("GEMINI_API_KEY is not configured. Please add your Gemini API key in AI Settings.");
+
+    const geminiModel = currentModel || "gemini-1.5-flash";
+    const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${geminiModel}:generateContent?key=${apiKey}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: prompt }] }],
+        generationConfig: { temperature },
+      }),
+    });
+
+    if (!response.ok) {
+      const errorText = await response.text();
+      console.error("Gemini AI error:", response.status, errorText);
+      if (response.status === 429) throw new Error("Rate limits exceeded, please try again later.");
+      if (response.status === 401 || response.status === 403) throw new Error("Invalid Gemini API key.");
+      throw new Error(`Gemini AI generation failed: ${errorText}`);
+    }
+
+    const data = await response.json();
+    return data.candidates?.[0]?.content?.parts?.[0]?.text || "";
+  }
+
+  // Default: Mistral
+  const apiKey = Deno.env.get("MISTRAL_API_KEY");
+  if (!apiKey) throw new Error("MISTRAL_API_KEY is not configured");
 
   const response = await fetch("https://api.mistral.ai/v1/chat/completions", {
     method: "POST",
-    headers: {
-      Authorization: `Bearer ${MISTRAL_API_KEY}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      model: model,
-      messages: messages,
-      temperature: strictUserPrompt ? 0.3 : 0.7,
-    }),
+    headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ model: currentModel || "mistral-large-2512", messages, temperature }),
   });
 
   if (!response.ok) {
@@ -428,6 +472,11 @@ serve(async (req) => {
   try {
     const request: GenerateRequest = await req.json();
     const { topic, keywords, itemCount, tone, includeImages, includeAffiliateLinks, templateType, contentPrompt, amazonAffiliateTag } = request;
+    
+    // Set the AI provider/model for this request
+    currentProvider = request.aiProvider || "mistral";
+    currentModel = request.aiModel || "mistral-large-2512";
+    console.log(`Using AI provider: ${currentProvider}, model: ${currentModel}`);
     
     // Use provided prompts or fall back to sensible defaults
     const introPrompt = request.introPrompt?.trim() || 

@@ -28,6 +28,11 @@ const geminiModels = [
   { value: 'gemini-1.5-pro', label: 'Gemini 1.5 Pro' },
 ];
 
+const deepseekModels = [
+  { value: 'deepseek-chat', label: 'DeepSeek V3 (Chat)' },
+  { value: 'deepseek-reasoner', label: 'DeepSeek R1 (Reasoner)' },
+];
+
 interface TopicStatus {
   id: string;
   name: string;
@@ -61,7 +66,11 @@ export function BulkGenerator() {
   const [selectedSiteId, setSelectedSiteId] = useState<string>('');
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>(templates?.[0]?.id || '');
   const [provider, setProvider] = useState<AIProvider>(aiSettings.defaultProvider);
-  const [model, setModel] = useState<string>(provider === 'mistral' ? aiSettings.defaultMistralModel : aiSettings.defaultGeminiModel);
+  const [model, setModel] = useState<string>(
+    provider === 'mistral' ? aiSettings.defaultMistralModel :
+    provider === 'deepseek' ? aiSettings.defaultDeepSeekModel :
+    aiSettings.defaultGeminiModel
+  );
   const [autoPublish, setAutoPublish] = useState(true);
   const [scheduleEnabled, setScheduleEnabled] = useState(false);
   const [scheduleIntervalHours, setScheduleIntervalHours] = useState(4);
@@ -156,7 +165,9 @@ export function BulkGenerator() {
 
   const handleProviderChange = (newProvider: AIProvider) => {
     setProvider(newProvider);
-    setModel(newProvider === 'mistral' ? 'mistral-large-latest' : 'gemini-1.5-flash');
+    if (newProvider === 'mistral') setModel(aiSettings.defaultMistralModel);
+    else if (newProvider === 'deepseek') setModel(aiSettings.defaultDeepSeekModel);
+    else setModel(aiSettings.defaultGeminiModel);
   };
 
   const handleStartBulkGeneration = async () => {
@@ -209,6 +220,8 @@ export function BulkGenerator() {
           auto_publish: autoPublish,
           schedule_interval_hours: scheduleEnabled ? scheduleIntervalHours : 0,
           schedule_first_immediate: true,
+          ai_provider: provider,
+          ai_model: model,
         })
         .select()
         .single();
@@ -309,7 +322,7 @@ export function BulkGenerator() {
     }
   };
 
-  const models = provider === 'mistral' ? mistralModels : geminiModels;
+  const models = provider === 'mistral' ? mistralModels : provider === 'deepseek' ? deepseekModels : geminiModels;
   const selectedCount = topicStatuses.filter(t => t.selected).length;
 
   const getSiteName = (siteId: string | null) => {
@@ -567,6 +580,7 @@ export function BulkGenerator() {
                 <SelectContent>
                   <SelectItem value="mistral">🔷 Mistral AI</SelectItem>
                   <SelectItem value="gemini">🌟 Google Gemini</SelectItem>
+                  <SelectItem value="deepseek">🐋 DeepSeek AI</SelectItem>
                 </SelectContent>
               </Select>
             </div>

@@ -11,7 +11,7 @@ import { supabase } from '@/integrations/supabase/client';
 import type { GeneratedPost } from '@/types';
 
 export function GenerateForm() {
-  const { wordpressConfig, templates, topics, addPost, isGenerating, setIsGenerating } = useAppStore();
+  const { wordpressConfig, templates, topics, aiSettings, addPost, isGenerating, setIsGenerating } = useAppStore();
   const { toast } = useToast();
   
   const [topic, setTopic] = useState('');
@@ -70,8 +70,10 @@ export function GenerateForm() {
       excerpt: '',
       keywords: keywords.split(',').map(k => k.trim()).filter(Boolean),
       status: 'generating',
-      aiProvider: 'mistral',
-      aiModel: 'mistral-large-latest',
+      aiProvider: aiSettings.defaultProvider,
+      aiModel: aiSettings.defaultProvider === 'mistral' ? aiSettings.defaultMistralModel :
+               aiSettings.defaultProvider === 'deepseek' ? aiSettings.defaultDeepSeekModel :
+               aiSettings.defaultGeminiModel,
       siteId: selectedSiteId,
     };
 
@@ -96,10 +98,12 @@ export function GenerateForm() {
           includeImages: selectedTemplate.includeImages ?? true,
           includeAffiliateLinks: selectedTemplate.includeAffiliateLinks ?? true,
           amazonAffiliateTag: selectedSite?.amazonAffiliateTag || '',
+          aiProvider: aiSettings.defaultProvider,
+          aiModel: aiSettings.defaultProvider === 'mistral' ? aiSettings.defaultMistralModel :
+                   aiSettings.defaultProvider === 'deepseek' ? aiSettings.defaultDeepSeekModel :
+                   aiSettings.defaultGeminiModel,
         },
       });
-
-      if (error) throw error;
 
       if (!data.success) {
         throw new Error(data.error || 'Failed to generate content');

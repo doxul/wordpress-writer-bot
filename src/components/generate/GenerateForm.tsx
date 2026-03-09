@@ -70,8 +70,10 @@ export function GenerateForm() {
       excerpt: '',
       keywords: keywords.split(',').map(k => k.trim()).filter(Boolean),
       status: 'generating',
-      aiProvider: 'mistral',
-      aiModel: 'mistral-large-latest',
+      aiProvider: aiSettings.defaultProvider,
+      aiModel: aiSettings.defaultProvider === 'mistral' ? aiSettings.defaultMistralModel :
+               aiSettings.defaultProvider === 'deepseek' ? aiSettings.defaultDeepSeekModel :
+               aiSettings.defaultGeminiModel,
       siteId: selectedSiteId,
     };
 

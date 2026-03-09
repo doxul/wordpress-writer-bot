@@ -220,6 +220,8 @@ export function BulkGenerator() {
           auto_publish: autoPublish,
           schedule_interval_hours: scheduleEnabled ? scheduleIntervalHours : 0,
           schedule_first_immediate: true,
+          ai_provider: provider,
+          ai_model: model,
         })
         .select()
         .single();

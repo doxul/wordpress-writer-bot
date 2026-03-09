@@ -103,8 +103,7 @@ export function GenerateForm() {
                    aiSettings.defaultProvider === 'deepseek' ? aiSettings.defaultDeepSeekModel :
                    aiSettings.defaultGeminiModel,
         },
-
-      if (error) throw error;
+      });
 
       if (!data.success) {
         throw new Error(data.error || 'Failed to generate content');

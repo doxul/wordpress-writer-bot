@@ -1,4 +1,4 @@
-export type AIProvider = 'mistral' | 'gemini' | 'lovable-ai';
+export type AIProvider = 'mistral' | 'gemini' | 'deepseek' | 'lovable-ai';
 
 export type MistralModel = 
   | 'mistral-large-2512'
@@ -13,6 +13,10 @@ export type GeminiModel =
   | 'gemini-1.5-flash'
   | 'gemini-1.5-pro'
   | 'gemini-1.0-pro';
+
+export type DeepSeekModel =
+  | 'deepseek-chat'
+  | 'deepseek-reasoner';
 
 export type PostStatus = 'draft' | 'generating' | 'ready' | 'scheduled' | 'published' | 'failed' | 'error';
 

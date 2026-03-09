@@ -28,6 +28,11 @@ const geminiModels = [
   { value: 'gemini-1.5-pro', label: 'Gemini 1.5 Pro' },
 ];
 
+const deepseekModels = [
+  { value: 'deepseek-chat', label: 'DeepSeek V3 (Chat)' },
+  { value: 'deepseek-reasoner', label: 'DeepSeek R1 (Reasoner)' },
+];
+
 interface TopicStatus {
   id: string;
   name: string;

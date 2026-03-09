@@ -143,9 +143,11 @@ export function useCloudSync(user: User | null) {
           setAISettingsFromCloud({
             mistralApiKey: cloudSettings.mistral_api_key ?? '',
             geminiApiKey: cloudSettings.gemini_api_key ?? '',
+            deepseekApiKey: cloudSettings.deepseek_api_key ?? '',
             defaultProvider: (cloudSettings.default_provider ?? 'mistral') as AISettings['defaultProvider'],
             defaultMistralModel: (cloudSettings.default_mistral_model ?? 'mistral-large-2512') as AISettings['defaultMistralModel'],
             defaultGeminiModel: (cloudSettings.default_gemini_model ?? 'gemini-1.5-flash') as AISettings['defaultGeminiModel'],
+            defaultDeepSeekModel: (cloudSettings.default_deepseek_model ?? 'deepseek-chat') as AISettings['defaultDeepSeekModel'],
           });
         }
       } catch (error) {

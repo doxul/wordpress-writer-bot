@@ -24,6 +24,11 @@ const geminiModels = [
   { value: 'gemini-1.0-pro', label: 'Gemini 1.0 Pro (Stable)' },
 ];
 
+const deepseekModels = [
+  { value: 'deepseek-chat', label: 'DeepSeek V3 (Chat)' },
+  { value: 'deepseek-reasoner', label: 'DeepSeek R1 (Reasoner)' },
+];
+
 export function AISettings() {
   const { aiSettings, setAISettings } = useAppStore();
   const { toast } = useToast();

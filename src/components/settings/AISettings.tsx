@@ -210,6 +210,7 @@ export function AISettings() {
               <SelectContent>
                 <SelectItem value="mistral">🔷 Mistral AI</SelectItem>
                 <SelectItem value="gemini">🌟 Google Gemini (Free)</SelectItem>
+                <SelectItem value="deepseek">🐋 DeepSeek AI</SelectItem>
               </SelectContent>
             </Select>
           </div>

@@ -165,7 +165,9 @@ export function BulkGenerator() {
 
   const handleProviderChange = (newProvider: AIProvider) => {
     setProvider(newProvider);
-    setModel(newProvider === 'mistral' ? 'mistral-large-latest' : 'gemini-1.5-flash');
+    if (newProvider === 'mistral') setModel(aiSettings.defaultMistralModel);
+    else if (newProvider === 'deepseek') setModel(aiSettings.defaultDeepSeekModel);
+    else setModel(aiSettings.defaultGeminiModel);
   };
 
   const handleStartBulkGeneration = async () => {

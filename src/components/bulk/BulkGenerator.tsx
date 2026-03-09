@@ -66,7 +66,11 @@ export function BulkGenerator() {
   const [selectedSiteId, setSelectedSiteId] = useState<string>('');
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>(templates?.[0]?.id || '');
   const [provider, setProvider] = useState<AIProvider>(aiSettings.defaultProvider);
-  const [model, setModel] = useState<string>(provider === 'mistral' ? aiSettings.defaultMistralModel : aiSettings.defaultGeminiModel);
+  const [model, setModel] = useState<string>(
+    provider === 'mistral' ? aiSettings.defaultMistralModel :
+    provider === 'deepseek' ? aiSettings.defaultDeepSeekModel :
+    aiSettings.defaultGeminiModel
+  );
   const [autoPublish, setAutoPublish] = useState(true);
   const [scheduleEnabled, setScheduleEnabled] = useState(false);
   const [scheduleIntervalHours, setScheduleIntervalHours] = useState(4);

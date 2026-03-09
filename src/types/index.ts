@@ -64,9 +64,11 @@ export interface BulkGenerationConfig {
 export interface AISettings {
   mistralApiKey: string;
   geminiApiKey: string;
+  deepseekApiKey: string;
   defaultProvider: AIProvider;
   defaultMistralModel: MistralModel;
   defaultGeminiModel: GeminiModel;
+  defaultDeepSeekModel: DeepSeekModel;
 }
 
 export interface ContentTemplate {

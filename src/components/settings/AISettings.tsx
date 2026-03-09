@@ -163,6 +163,40 @@ export function AISettings() {
         </CardContent>
       </Card>
 
+      {/* DeepSeek */}
+      <Card variant="glow" className="animate-fade-in" style={{ animationDelay: '150ms' }}>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <div className="w-8 h-8 rounded-lg bg-accent/20 flex items-center justify-center">🐋</div>
+            DeepSeek AI
+          </CardTitle>
+          <CardDescription>Configure your DeepSeek API key and default model</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-6">
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <Label htmlFor="deepseekKey">API Key</Label>
+              {deepseekKey && (<span className="flex items-center gap-1 text-xs text-success"><CheckCircle2 className="w-3 h-3" />Configured</span>)}
+            </div>
+            <div className="relative">
+              <Input id="deepseekKey" type={showDeepseekKey ? 'text' : 'password'} placeholder="Enter your DeepSeek API key" value={deepseekKey} onChange={(e) => setDeepseekKey(e.target.value)} className="bg-input pr-10" />
+              <Button type="button" variant="ghost" size="icon" className="absolute right-0 top-0 h-full px-3 hover:bg-transparent" onClick={() => setShowDeepseekKey(!showDeepseekKey)}>
+                {showDeepseekKey ? <EyeOff className="w-4 h-4 text-muted-foreground" /> : <Eye className="w-4 h-4 text-muted-foreground" />}
+              </Button>
+            </div>
+            <p className="text-xs text-muted-foreground">Get your API key from{' '}<a href="https://platform.deepseek.com/api_keys" target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">platform.deepseek.com</a></p>
+          </div>
+
+          <div className="space-y-2">
+            <Label>Default Model</Label>
+            <Select value={aiSettings.defaultDeepSeekModel} onValueChange={(v) => setAISettings({ defaultDeepSeekModel: v as DeepSeekModel })}>
+              <SelectTrigger className="bg-input"><SelectValue /></SelectTrigger>
+              <SelectContent>{deepseekModels.map((model) => (<SelectItem key={model.value} value={model.value}>{model.label}</SelectItem>))}</SelectContent>
+            </Select>
+          </div>
+        </CardContent>
+      </Card>
+
       {/* Default Provider */}
       <Card className="animate-fade-in" style={{ animationDelay: '200ms' }}>
         <CardHeader>

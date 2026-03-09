@@ -35,8 +35,10 @@ export function AISettings() {
   
   const [showMistralKey, setShowMistralKey] = useState(false);
   const [showGeminiKey, setShowGeminiKey] = useState(false);
+  const [showDeepseekKey, setShowDeepseekKey] = useState(false);
   const [mistralKey, setMistralKey] = useState(aiSettings.mistralApiKey);
   const [geminiKey, setGeminiKey] = useState(aiSettings.geminiApiKey);
+  const [deepseekKey, setDeepseekKey] = useState(aiSettings.deepseekApiKey);
 
   const handleSave = () => {
     setAISettings({

@@ -473,6 +473,11 @@ serve(async (req) => {
     const request: GenerateRequest = await req.json();
     const { topic, keywords, itemCount, tone, includeImages, includeAffiliateLinks, templateType, contentPrompt, amazonAffiliateTag } = request;
     
+    // Set the AI provider/model for this request
+    currentProvider = request.aiProvider || "mistral";
+    currentModel = request.aiModel || "mistral-large-2512";
+    console.log(`Using AI provider: ${currentProvider}, model: ${currentModel}`);
+    
     // Use provided prompts or fall back to sensible defaults
     const introPrompt = request.introPrompt?.trim() || 
       `Write an engaging 2-paragraph introduction for a blog post about {{TOPIC}}. The first paragraph should hook the reader by addressing their pain points or desires. The second paragraph should preview what they will discover in the article. Keep it conversational and use a ${tone} tone.`;

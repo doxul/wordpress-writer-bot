@@ -335,6 +335,56 @@ Reply with ONLY the rewritten title, nothing else.`;
   }
 }
 
+// YouTube Data API v3 search — returns an iframe embed for the top result
+async function searchYouTube(query: string): Promise<string> {
+  const apiKey = Deno.env.get('YOUTUBE_API_KEY');
+  if (!apiKey) {
+    console.log('YOUTUBE_API_KEY not configured, skipping YouTube search');
+    return '';
+  }
+
+  try {
+    const params = new URLSearchParams({
+      part: 'snippet',
+      q: query,
+      type: 'video',
+      maxResults: '1',
+      key: apiKey,
+    });
+
+    console.log(`Searching YouTube for: "${query}"`);
+    const response = await fetch(`https://www.googleapis.com/youtube/v3/search?${params}`);
+
+    if (!response.ok) {
+      const errorText = await response.text();
+      console.error('YouTube API error:', response.status, errorText);
+      return '';
+    }
+
+    const data = await response.json();
+    const video = data.items?.[0];
+
+    if (!video) {
+      console.log('No YouTube video found for query:', query);
+      return '';
+    }
+
+    const videoId = video.id?.videoId;
+    const videoTitle = video.snippet?.title || query;
+
+    console.log(`Found YouTube video: ${videoTitle} (${videoId})`);
+
+    return `
+<div style="text-align:center; margin:30px 0;">
+  <h3 style="font-size:1.2rem; font-weight:600; margin-bottom:15px;">📺 Related Video: ${videoTitle}</h3>
+  <iframe width="560" height="315" src="https://www.youtube.com/embed/${videoId}" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen style="max-width:100%; border-radius:8px;"></iframe>
+</div>`;
+  } catch (error) {
+    console.error('Error searching YouTube:', error);
+    return '';
+  }
+}
+
 // Global provider/model set per request
 let currentProvider = "mistral";
 let currentModel = "mistral-large-2512";

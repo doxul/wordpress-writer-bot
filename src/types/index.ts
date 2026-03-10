@@ -1,4 +1,4 @@
-export type AIProvider = 'mistral' | 'gemini' | 'deepseek' | 'lovable-ai';
+export type AIProvider = 'mistral' | 'claude' | 'deepseek' | 'lovable-ai';
 
 export type MistralModel = 
   | 'mistral-large-2512'
@@ -9,10 +9,10 @@ export type MistralModel =
   | 'ministral-3b-latest'
   | 'mistral-embed';
 
-export type GeminiModel = 
-  | 'gemini-1.5-flash'
-  | 'gemini-1.5-pro'
-  | 'gemini-1.0-pro';
+export type ClaudeModel = 
+  | 'claude-sonnet-4-20250514'
+  | 'claude-opus-4-20250514'
+  | 'claude-3-5-haiku-20241022';
 
 export type DeepSeekModel =
   | 'deepseek-chat'
@@ -63,11 +63,11 @@ export interface BulkGenerationConfig {
 
 export interface AISettings {
   mistralApiKey: string;
-  geminiApiKey: string;
+  claudeApiKey: string;
   deepseekApiKey: string;
   defaultProvider: AIProvider;
   defaultMistralModel: MistralModel;
-  defaultGeminiModel: GeminiModel;
+  defaultClaudeModel: ClaudeModel;
   defaultDeepSeekModel: DeepSeekModel;
 }
 
@@ -82,9 +82,9 @@ export interface ContentTemplate {
   description?: string;
   introPrompt?: string;
   productPrompt?: string;
-  contentPrompt?: string; // For article type - simple content generation prompt
-  section1Prompt?: string; // For article type - section 1 prompt
-  section2Prompt?: string; // For article type - section 2 prompt
+  contentPrompt?: string;
+  section1Prompt?: string;
+  section2Prompt?: string;
 }
 
 export interface Topic {

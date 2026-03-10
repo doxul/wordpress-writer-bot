@@ -587,11 +587,11 @@ export const useAppStore = create<AppState>()((set, get) => ({
       .upsert({
         user_id: userId,
         mistral_api_key: newSettings.mistralApiKey,
-        gemini_api_key: newSettings.geminiApiKey,
+        claude_api_key: newSettings.claudeApiKey,
         deepseek_api_key: newSettings.deepseekApiKey,
         default_provider: newSettings.defaultProvider,
         default_mistral_model: newSettings.defaultMistralModel,
-        default_gemini_model: newSettings.defaultGeminiModel,
+        default_claude_model: newSettings.defaultClaudeModel,
         default_deepseek_model: newSettings.defaultDeepSeekModel,
       }, {
         onConflict: 'user_id',

@@ -7,7 +7,7 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useAppStore } from '@/stores/appStore';
 import { useToast } from '@/hooks/use-toast';
-import type { AIProvider, MistralModel, GeminiModel, DeepSeekModel } from '@/types';
+import type { AIProvider, MistralModel, ClaudeModel, DeepSeekModel } from '@/types';
 
 const mistralModels = [
   { value: 'mistral-large-2512', label: 'Mistral Large 3 v25.12 (Most Capable)' },
@@ -18,10 +18,10 @@ const mistralModels = [
   { value: 'ministral-3b-latest', label: 'Ministral 3B (Latest)' },
 ];
 
-const geminiModels = [
-  { value: 'gemini-1.5-flash', label: 'Gemini 1.5 Flash (Free & Fast)' },
-  { value: 'gemini-1.5-pro', label: 'Gemini 1.5 Pro (Most Capable)' },
-  { value: 'gemini-1.0-pro', label: 'Gemini 1.0 Pro (Stable)' },
+const claudeModels = [
+  { value: 'claude-sonnet-4-20250514', label: 'Claude Sonnet 4 (Balanced)' },
+  { value: 'claude-opus-4-20250514', label: 'Claude Opus 4 (Most Capable)' },
+  { value: 'claude-3-5-haiku-20241022', label: 'Claude 3.5 Haiku (Fast)' },
 ];
 
 const deepseekModels = [
@@ -34,16 +34,16 @@ export function AISettings() {
   const { toast } = useToast();
   
   const [showMistralKey, setShowMistralKey] = useState(false);
-  const [showGeminiKey, setShowGeminiKey] = useState(false);
+  const [showClaudeKey, setShowClaudeKey] = useState(false);
   const [showDeepseekKey, setShowDeepseekKey] = useState(false);
   const [mistralKey, setMistralKey] = useState(aiSettings.mistralApiKey);
-  const [geminiKey, setGeminiKey] = useState(aiSettings.geminiApiKey);
+  const [claudeKey, setClaudeKey] = useState(aiSettings.claudeApiKey);
   const [deepseekKey, setDeepseekKey] = useState(aiSettings.deepseekApiKey);
 
   const handleSave = () => {
     setAISettings({
       mistralApiKey: mistralKey,
-      geminiApiKey: geminiKey,
+      claudeApiKey: claudeKey,
       deepseekApiKey: deepseekKey,
     });
     toast({
@@ -128,36 +128,35 @@ export function AISettings() {
         </CardContent>
       </Card>
 
-      {/* Google Gemini */}
+      {/* Anthropic Claude */}
       <Card variant="glow" className="animate-fade-in" style={{ animationDelay: '100ms' }}>
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-lg bg-warning/20 flex items-center justify-center">🌟</div>
-            Google Gemini
-            <span className="ml-2 text-xs bg-success/20 text-success px-2 py-0.5 rounded-full">Free Tier</span>
+            <div className="w-8 h-8 rounded-lg bg-warning/20 flex items-center justify-center">🧠</div>
+            Anthropic Claude
           </CardTitle>
-          <CardDescription>Configure your Google Gemini API key for free AI content generation</CardDescription>
+          <CardDescription>Configure your Anthropic Claude API key and default model</CardDescription>
         </CardHeader>
         <CardContent className="space-y-6">
           <div className="space-y-2">
             <div className="flex items-center justify-between">
-              <Label htmlFor="geminiKey">API Key</Label>
-              {geminiKey && (<span className="flex items-center gap-1 text-xs text-success"><CheckCircle2 className="w-3 h-3" />Configured</span>)}
+              <Label htmlFor="claudeKey">API Key</Label>
+              {claudeKey && (<span className="flex items-center gap-1 text-xs text-success"><CheckCircle2 className="w-3 h-3" />Configured</span>)}
             </div>
             <div className="relative">
-              <Input id="geminiKey" type={showGeminiKey ? 'text' : 'password'} placeholder="Enter your Gemini API key" value={geminiKey} onChange={(e) => setGeminiKey(e.target.value)} className="bg-input pr-10" />
-              <Button type="button" variant="ghost" size="icon" className="absolute right-0 top-0 h-full px-3 hover:bg-transparent" onClick={() => setShowGeminiKey(!showGeminiKey)}>
-                {showGeminiKey ? <EyeOff className="w-4 h-4 text-muted-foreground" /> : <Eye className="w-4 h-4 text-muted-foreground" />}
+              <Input id="claudeKey" type={showClaudeKey ? 'text' : 'password'} placeholder="Enter your Claude API key" value={claudeKey} onChange={(e) => setClaudeKey(e.target.value)} className="bg-input pr-10" />
+              <Button type="button" variant="ghost" size="icon" className="absolute right-0 top-0 h-full px-3 hover:bg-transparent" onClick={() => setShowClaudeKey(!showClaudeKey)}>
+                {showClaudeKey ? <EyeOff className="w-4 h-4 text-muted-foreground" /> : <Eye className="w-4 h-4 text-muted-foreground" />}
               </Button>
             </div>
-            <p className="text-xs text-muted-foreground">Get your free API key from{' '}<a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">Google AI Studio</a></p>
+            <p className="text-xs text-muted-foreground">Get your API key from{' '}<a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">console.anthropic.com</a></p>
           </div>
 
           <div className="space-y-2">
             <Label>Default Model</Label>
-            <Select value={aiSettings.defaultGeminiModel} onValueChange={(v) => setAISettings({ defaultGeminiModel: v as GeminiModel })}>
+            <Select value={aiSettings.defaultClaudeModel} onValueChange={(v) => setAISettings({ defaultClaudeModel: v as ClaudeModel })}>
               <SelectTrigger className="bg-input"><SelectValue /></SelectTrigger>
-              <SelectContent>{geminiModels.map((model) => (<SelectItem key={model.value} value={model.value}>{model.label}</SelectItem>))}</SelectContent>
+              <SelectContent>{claudeModels.map((model) => (<SelectItem key={model.value} value={model.value}>{model.label}</SelectItem>))}</SelectContent>
             </Select>
           </div>
         </CardContent>
@@ -209,7 +208,7 @@ export function AISettings() {
               <SelectTrigger className="bg-input"><SelectValue /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="mistral">🔷 Mistral AI</SelectItem>
-                <SelectItem value="gemini">🌟 Google Gemini (Free)</SelectItem>
+                <SelectItem value="claude">🧠 Anthropic Claude</SelectItem>
                 <SelectItem value="deepseek">🐋 DeepSeek AI</SelectItem>
               </SelectContent>
             </Select>

@@ -16,39 +16,39 @@ export type Database = {
     Tables: {
       ai_settings: {
         Row: {
+          claude_api_key: string | null
           created_at: string
           deepseek_api_key: string | null
+          default_claude_model: string | null
           default_deepseek_model: string | null
-          default_gemini_model: string | null
           default_mistral_model: string | null
           default_provider: string | null
-          gemini_api_key: string | null
           id: string
           mistral_api_key: string | null
           updated_at: string
           user_id: string
         }
         Insert: {
+          claude_api_key?: string | null
           created_at?: string
           deepseek_api_key?: string | null
+          default_claude_model?: string | null
           default_deepseek_model?: string | null
-          default_gemini_model?: string | null
           default_mistral_model?: string | null
           default_provider?: string | null
-          gemini_api_key?: string | null
           id?: string
           mistral_api_key?: string | null
           updated_at?: string
           user_id: string
         }
         Update: {
+          claude_api_key?: string | null
           created_at?: string
           deepseek_api_key?: string | null
+          default_claude_model?: string | null
           default_deepseek_model?: string | null
-          default_gemini_model?: string | null
           default_mistral_model?: string | null
           default_provider?: string | null
-          gemini_api_key?: string | null
           id?: string
           mistral_api_key?: string | null
           updated_at?: string

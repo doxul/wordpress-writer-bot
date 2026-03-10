@@ -362,8 +362,9 @@ export const useAppStore = create<AppState>()((set, get) => ({
           intro_prompt: mergedTemplate.introPrompt,
           product_prompt: mergedTemplate.productPrompt,
           content_prompt: mergedTemplate.contentPrompt,
-          section_1_prompt: mergedTemplate.section1Prompt,
+           section_1_prompt: mergedTemplate.section1Prompt,
           section_2_prompt: mergedTemplate.section2Prompt,
+          heading_prompt: mergedTemplate.headingPrompt,
         })
         .select()
         .single();
@@ -388,6 +389,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
           contentPrompt: data.content_prompt ?? undefined,
           section1Prompt: (data as any).section_1_prompt ?? undefined,
           section2Prompt: (data as any).section_2_prompt ?? undefined,
+          headingPrompt: (data as any).heading_prompt ?? undefined,
         };
         // Replace the default template with the new database-backed one
         set((state) => ({

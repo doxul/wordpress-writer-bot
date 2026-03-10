@@ -490,6 +490,27 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
             const wpResult = JSON.parse(wpResponseText);
             console.log(`WordPress post created with ID: ${wpResult.id}, status: ${wpPostStatus}`);
             
+            // Set FIFU featured image meta if we have a featured image URL
+            if (generateResult.featuredImageUrl) {
+              try {
+                const fifuResponse = await fetch(`${wpUrl}wp-json/wp/v2/posts/${wpResult.id}`, {
+                  method: 'POST',
+                  headers: {
+                    'Authorization': `Basic ${credentials}`,
+                    'Content-Type': 'application/json',
+                  },
+                  body: JSON.stringify({ meta: { fifu_image_url: generateResult.featuredImageUrl } }),
+                });
+                if (fifuResponse.ok) {
+                  console.log(`FIFU featured image set for WP post ${wpResult.id}`);
+                } else {
+                  console.warn(`Failed to set FIFU meta: ${fifuResponse.status}`);
+                }
+              } catch (fifuError) {
+                console.error('Error setting FIFU meta:', fifuError);
+              }
+            }
+            
             const postStatus = wpPostStatus === 'future' ? 'scheduled' : 'published';
             const updateData: any = { 
               status: postStatus,

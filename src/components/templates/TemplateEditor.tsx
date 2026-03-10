@@ -302,15 +302,15 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
           </Card>
         )}
 
-        {/* Section 1 Prompt (for article type only) */}
+        {/* YouTube Search Keyword (for article type only) */}
         {isArticleType && (
           <Card className="animate-fade-in" style={{ animationDelay: '150ms' }}>
             <CardHeader>
               <div className="flex items-center justify-between">
                 <div>
-                  <CardTitle>Section 1 Prompt</CardTitle>
+                  <CardTitle>YouTube Video Search</CardTitle>
                   <CardDescription>
-                    Additional prompt for generating a specific section of the article
+                    Enter a keyword to search YouTube and embed a relevant video in the article
                   </CardDescription>
                 </div>
                 <Tooltip>
@@ -318,17 +318,16 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
                     <Info className="w-4 h-4 text-muted-foreground" />
                   </TooltipTrigger>
                   <TooltipContent className="max-w-xs">
-                    <p>Use <code className="bg-muted px-1 rounded">{'{{TOPIC}}'}</code> as a placeholder for the topic title</p>
+                    <p>Searches YouTube for a matching video and embeds it. Leave empty to use the topic name as the search keyword.</p>
                   </TooltipContent>
                 </Tooltip>
               </div>
             </CardHeader>
             <CardContent>
-              <Textarea
+              <Input
                 value={section1Prompt}
                 onChange={(e) => setSection1Prompt(e.target.value)}
-                placeholder="Enter a prompt for section 1 of the article..."
-                className="min-h-[180px] font-mono text-sm"
+                placeholder="e.g., best gifts for mom 2026 (defaults to topic name)"
               />
             </CardContent>
           </Card>

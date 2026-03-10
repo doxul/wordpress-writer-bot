@@ -335,6 +335,56 @@ Reply with ONLY the rewritten title, nothing else.`;
   }
 }
 
+// YouTube Data API v3 search — returns an iframe embed for the top result
+async function searchYouTube(query: string): Promise<string> {
+  const apiKey = Deno.env.get('YOUTUBE_API_KEY');
+  if (!apiKey) {
+    console.log('YOUTUBE_API_KEY not configured, skipping YouTube search');
+    return '';
+  }
+
+  try {
+    const params = new URLSearchParams({
+      part: 'snippet',
+      q: query,
+      type: 'video',
+      maxResults: '1',
+      key: apiKey,
+    });
+
+    console.log(`Searching YouTube for: "${query}"`);
+    const response = await fetch(`https://www.googleapis.com/youtube/v3/search?${params}`);
+
+    if (!response.ok) {
+      const errorText = await response.text();
+      console.error('YouTube API error:', response.status, errorText);
+      return '';
+    }
+
+    const data = await response.json();
+    const video = data.items?.[0];
+
+    if (!video) {
+      console.log('No YouTube video found for query:', query);
+      return '';
+    }
+
+    const videoId = video.id?.videoId;
+    const videoTitle = video.snippet?.title || query;
+
+    console.log(`Found YouTube video: ${videoTitle} (${videoId})`);
+
+    return `
+<div style="text-align:center; margin:30px 0;">
+  <h3 style="font-size:1.2rem; font-weight:600; margin-bottom:15px;">📺 Related Video: ${videoTitle}</h3>
+  <iframe width="560" height="315" src="https://www.youtube.com/embed/${videoId}" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen style="max-width:100%; border-radius:8px;"></iframe>
+</div>`;
+  } catch (error) {
+    console.error('Error searching YouTube:', error);
+    return '';
+  }
+}
+
 // Global provider/model set per request
 let currentProvider = "mistral";
 let currentModel = "mistral-large-2512";
@@ -519,15 +569,11 @@ serve(async (req) => {
       // Call 0: Main article content (always)
       aiCalls.push(generateWithAI(filledArticlePrompt));
       
-      // Call 1: Section 1 (e.g. YouTube links) if prompt provided
-      const section1Prompt = request.section1Prompt?.trim();
-      if (section1Prompt) {
-        const filledSection1 = section1Prompt
-          .replace(/\{\{TOPIC\}\}/g, topic)
-          .replace(/\{topic\}/g, topic);
-        console.log('Section 1 prompt:', filledSection1.substring(0, 100) + '...');
-        aiCalls.push(generateWithAI(filledSection1));
-      }
+      // Section 1: YouTube video search (not AI generation)
+      const section1Keyword = request.section1Prompt?.trim();
+      const youtubeQuery = section1Keyword || topic;
+      console.log('Section 1: Searching YouTube for:', youtubeQuery);
+      const youtubePromise = searchYouTube(youtubeQuery);
       
       // Call 2: Section 2 (e.g. FAQs) if prompt provided
       const section2Prompt = request.section2Prompt?.trim();
@@ -539,18 +585,19 @@ serve(async (req) => {
         aiCalls.push(generateWithAI(filledSection2));
       }
       
-      console.log(`Running ${aiCalls.length} AI calls in parallel...`);
-      const results = await Promise.all(aiCalls);
+      console.log(`Running ${aiCalls.length} AI calls + YouTube search in parallel...`);
+      const [aiResults, youtubeContent] = await Promise.all([
+        Promise.all(aiCalls),
+        youtubePromise,
+      ]);
       
-      const articleContent = results[0];
-      let resultIndex = 1;
-      const section1Content = section1Prompt ? results[resultIndex++] || '' : '';
-      const section2Content = section2Prompt ? results[resultIndex++] || '' : '';
+      const articleContent = aiResults[0];
+      const section2Content = section2Prompt ? aiResults[1] || '' : '';
       
-      // Assemble full article: main content + section 1 + section 2
+      // Assemble full article: main content + YouTube video + section 2
       let fullContent = articleContent;
-      if (section1Content) {
-        fullContent += '\n\n' + section1Content;
+      if (youtubeContent) {
+        fullContent += '\n\n' + youtubeContent;
       }
       if (section2Content) {
         fullContent += '\n\n' + section2Content;

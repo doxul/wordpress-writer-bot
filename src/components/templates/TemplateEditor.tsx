@@ -290,7 +290,7 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
                     <Info className="w-4 h-4 text-muted-foreground" />
                   </TooltipTrigger>
                   <TooltipContent className="max-w-xs">
-                    <p>Use <code className="bg-muted px-1 rounded">{'{{TOPIC}}'}</code> as a placeholder. AI should return just the figure (e.g. "$100 Million"). Output: <strong>Estimated Net Worth $100 Million (Updated 2026)</strong></p>
+                    <p>Use <code className="bg-muted px-1 rounded">{'{{TOPIC}}'}</code> as a placeholder. AI should return just the figure (e.g. "$100 Million"). Output: a styled box with "Estimated Net Worth" heading and the figure displayed prominently.</p>
                   </TooltipContent>
                 </Tooltip>
               </div>

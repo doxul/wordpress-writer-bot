@@ -376,7 +376,7 @@ async function searchYouTube(query: string): Promise<string> {
     console.log(`Found YouTube video: ${videoTitle} (${videoId})`);
 
     return `
-<div style="text-align:center; margin:30px 0;">
+<div style="text-align:left; margin:30px 0;">
   <iframe width="560" height="315" src="https://www.youtube.com/embed/${videoId}" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen style="max-width:100%; border-radius:8px;"></iframe>
 </div>`;
   } catch (error) {

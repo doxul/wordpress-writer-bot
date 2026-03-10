@@ -608,9 +608,18 @@ serve(async (req) => {
       
       const articleContent = aiResults[0];
       const section2Content = section2Prompt ? aiResults[1] || '' : '';
+      const headingFigure = headingCallIndex >= 0 ? (aiResults[headingCallIndex] || '').replace(/["'`\n]/g, '').trim() : '';
       
-      // Assemble full article: main content + YouTube video + section 2
-      let fullContent = articleContent;
+      // Assemble full article: heading + main content + YouTube video + section 2
+      let fullContent = '';
+      
+      // Add AI-generated heading if we got a figure
+      if (headingFigure) {
+        const currentYear = new Date().getFullYear();
+        fullContent += `<h2 style="font-size: 1.75rem; font-weight: 700; color: #1a202c; margin: 0 0 30px 0;">Estimated Net Worth ${headingFigure} (Updated ${currentYear})</h2>\n\n`;
+      }
+      
+      fullContent += articleContent;
       if (youtubeContent) {
         fullContent += '\n\n' + youtubeContent;
       }

@@ -274,6 +274,38 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
           </CardContent>
         </Card>
 
+        {/* Intro Heading Prompt (for article type only) */}
+        {isArticleType && (
+          <Card className="animate-fade-in" style={{ animationDelay: '75ms' }}>
+            <CardHeader>
+              <div className="flex items-center justify-between">
+                <div>
+                  <CardTitle>Intro Heading Prompt</CardTitle>
+                  <CardDescription>
+                    AI prompt to generate a net worth figure. The result will be shown as an H2 heading before the article content.
+                  </CardDescription>
+                </div>
+                <Tooltip>
+                  <TooltipTrigger>
+                    <Info className="w-4 h-4 text-muted-foreground" />
+                  </TooltipTrigger>
+                  <TooltipContent className="max-w-xs">
+                    <p>Use <code className="bg-muted px-1 rounded">{'{{TOPIC}}'}</code> as a placeholder. AI should return just the figure (e.g. "$100 Million"). Output: <strong>Estimated Net Worth $100 Million (Updated 2026)</strong></p>
+                  </TooltipContent>
+                </Tooltip>
+              </div>
+            </CardHeader>
+            <CardContent>
+              <Textarea
+                value={headingPrompt}
+                onChange={(e) => setHeadingPrompt(e.target.value)}
+                placeholder='e.g., What is the latest estimated net worth of {{TOPIC}}? Reply with ONLY the dollar figure, e.g. $100 Million'
+                className="min-h-[100px] font-mono text-sm"
+              />
+            </CardContent>
+          </Card>
+        )}
+
         {/* Article Content Prompt (for article type only) */}
         {isArticleType && (
           <Card className="animate-fade-in" style={{ animationDelay: '100ms' }}>

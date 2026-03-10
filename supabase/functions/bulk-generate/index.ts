@@ -655,24 +655,46 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
     
     console.log(`\n=== Processing batch: topics ${batchStart + 1}-${batchEnd}/${topics.length} (${batchTopics.length} in parallel) ===`);
     
-    // Check for existing posts with matching titles that are already published to WordPress
-    if (job.site_id) {
-      const topicNames = batchTopics.map(t => t.name);
-      const { data: existingPosts } = await supabase
-        .from('posts')
-        .select('title, wordpress_post_id')
-        .eq('site_id', job.site_id)
-        .not('wordpress_post_id', 'is', null)
-        .in('title', topicNames);
-      
-      if (existingPosts && existingPosts.length > 0) {
-        const existingTitles = new Set(existingPosts.map((p: any) => p.title));
-        const skippedTopics = batchTopics.filter(t => existingTitles.has(t.name));
-        batchTopics = batchTopics.filter(t => !existingTitles.has(t.name));
-        
-        for (const skipped of skippedTopics) {
-          console.log(`Skipping already-published topic: "${skipped.name}"`);
-          completedPosts.push({ topic: skipped.name, skipped: true, reason: 'Already published to WordPress' });
+    // Check WordPress in real-time for existing posts (any status: publish, draft, pending, future, private)
+    if (job.site_id && siteInfo) {
+      let wpUrl = siteInfo.site_url.trim();
+      if (!wpUrl.startsWith('http://') && !wpUrl.startsWith('https://')) {
+        wpUrl = 'https://' + wpUrl;
+      }
+      if (!wpUrl.endsWith('/')) wpUrl += '/';
+      const wpCredentials = btoa(`${siteInfo.username}:${siteInfo.application_password}`);
+
+      for (let i = batchTopics.length - 1; i >= 0; i--) {
+        const topic = batchTopics[i];
+        try {
+          const searchUrl = `${wpUrl}wp-json/wp/v2/posts?search=${encodeURIComponent(topic.name)}&per_page=100&status=publish,draft,pending,future,private`;
+          const wpResponse = await fetch(searchUrl, {
+            headers: { 'Authorization': `Basic ${wpCredentials}` }
+          });
+
+          if (wpResponse.ok) {
+            const wpPosts = await wpResponse.json();
+            if (Array.isArray(wpPosts)) {
+              const topicLower = topic.name.toLowerCase().trim();
+              const found = wpPosts.find((post: any) => {
+                const postTitle = (post.title?.rendered || '')
+                  .replace(/&#8217;/g, "'").replace(/&#8211;/g, "-").replace(/&amp;/g, "&");
+                const titleLower = postTitle.toLowerCase().trim();
+                return titleLower.includes(topicLower) || topicLower.includes(titleLower);
+              });
+
+              if (found) {
+                const status = found.status || 'unknown';
+                console.log(`Skipping topic "${topic.name}" — already on WordPress (status: ${status}, id: ${found.id})`);
+                completedPosts.push({ topic: topic.name, skipped: true, reason: `Already exists on WordPress (${status})` });
+                batchTopics.splice(i, 1);
+              }
+            }
+          } else {
+            console.warn(`WordPress search failed for "${topic.name}": ${wpResponse.status}`);
+          }
+        } catch (err) {
+          console.error(`Error checking WordPress for "${topic.name}":`, err);
         }
       }
     }

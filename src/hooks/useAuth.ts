@@ -2,6 +2,14 @@ import { useState, useEffect } from 'react';
 import { User, Session } from '@supabase/supabase-js';
 import { supabase } from '@/integrations/supabase/client';
 
+const clearStaleAuthStorage = () => {
+  for (const key of Object.keys(localStorage)) {
+    if (key.startsWith('sb-') && key.includes('-auth-token')) {
+      localStorage.removeItem(key);
+    }
+  }
+};
+
 export function useAuth() {
   const [user, setUser] = useState<User | null>(null);
   const [session, setSession] = useState<Session | null>(null);
@@ -10,35 +18,48 @@ export function useAuth() {
   useEffect(() => {
     // Set up auth state listener FIRST
     const { data: { subscription } } = supabase.auth.onAuthStateChange(
-      (event, session) => {
+      (_event, session) => {
         setSession(session);
         setUser(session?.user ?? null);
         setLoading(false);
       }
     );
 
-    // THEN check for existing session, auto-sign-in anonymously if none
-    supabase.auth.getSession().then(async ({ data: { session } }) => {
-      if (!session) {
-        // Auto sign in anonymously
-        const { data, error } = await supabase.auth.signInAnonymously();
-        if (!error && data.session) {
-          setSession(data.session);
-          setUser(data.session.user);
+    const initializeSession = async () => {
+      try {
+        const { data: { session }, error } = await supabase.auth.getSession();
+
+        if (error) {
+          console.warn('Session recovery failed, resetting local auth state:', error.message);
+          clearStaleAuthStorage();
+          await supabase.auth.signOut({ scope: 'local' });
         }
-      } else {
-        setSession(session);
-        setUser(session?.user ?? null);
+
+        if (!session) {
+          const { data, error: anonymousError } = await supabase.auth.signInAnonymously();
+          if (!anonymousError && data.session) {
+            setSession(data.session);
+            setUser(data.session.user);
+          }
+        } else {
+          setSession(session);
+          setUser(session.user ?? null);
+        }
+      } catch (error) {
+        console.error('Failed to initialize auth session:', error);
+      } finally {
+        setLoading(false);
       }
-      setLoading(false);
-    });
+    };
+
+    initializeSession();
 
     return () => subscription.unsubscribe();
   }, []);
 
   const signUp = async (email: string, password: string) => {
     const redirectUrl = `${window.location.origin}/`;
-    
+
     const { error } = await supabase.auth.signUp({
       email,
       password,

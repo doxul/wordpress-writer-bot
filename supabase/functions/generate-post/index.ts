@@ -24,6 +24,7 @@ interface GenerateRequest {
   contentPrompt?: string; // For article type templates
   section1Prompt?: string; // For article type - e.g. YouTube links
   section2Prompt?: string; // For article type - e.g. FAQs
+  headingPrompt?: string; // For article type - AI-generated heading (e.g. net worth figure)
   templateType?: string; // 'listicle' | 'howto' | 'review' | 'comparison' | 'article'
   tone: string;
   includeImages: boolean;
@@ -569,8 +570,6 @@ serve(async (req) => {
       aiCalls.push(generateWithAI(filledArticlePrompt));
       
       // Section 1: YouTube video search (not AI generation)
-      // Use section1Prompt as a short keyword override (with {{TOPIC}} substitution),
-      // but if it looks like a long AI prompt (>80 chars), ignore it and use the topic name
       const section1Raw = request.section1Prompt?.trim() || '';
       const section1WithTopic = section1Raw.replace(/\{\{TOPIC\}\}/gi, topic);
       const youtubeQuery = (section1WithTopic && section1WithTopic.length <= 80) 
@@ -579,7 +578,7 @@ serve(async (req) => {
       console.log('Section 1: Searching YouTube for:', youtubeQuery);
       const youtubePromise = searchYouTube(youtubeQuery);
       
-      // Call 2: Section 2 (e.g. FAQs) if prompt provided
+      // Call 1: Section 2 (e.g. FAQs) if prompt provided
       const section2Prompt = request.section2Prompt?.trim();
       if (section2Prompt) {
         const filledSection2 = section2Prompt
@@ -587,6 +586,18 @@ serve(async (req) => {
           .replace(/\{topic\}/g, topic);
         console.log('Section 2 prompt:', filledSection2.substring(0, 100) + '...');
         aiCalls.push(generateWithAI(filledSection2));
+      }
+      
+      // Call 2: Heading prompt (e.g. net worth figure) if provided
+      const headingPrompt = request.headingPrompt?.trim();
+      let headingCallIndex = -1;
+      if (headingPrompt) {
+        const filledHeading = headingPrompt
+          .replace(/\{\{TOPIC\}\}/g, topic)
+          .replace(/\{topic\}/g, topic);
+        console.log('Heading prompt:', filledHeading.substring(0, 100) + '...');
+        headingCallIndex = aiCalls.length;
+        aiCalls.push(generateWithAI(filledHeading));
       }
       
       console.log(`Running ${aiCalls.length} AI calls + YouTube search in parallel...`);
@@ -597,9 +608,18 @@ serve(async (req) => {
       
       const articleContent = aiResults[0];
       const section2Content = section2Prompt ? aiResults[1] || '' : '';
+      const headingFigure = headingCallIndex >= 0 ? (aiResults[headingCallIndex] || '').replace(/["'`\n]/g, '').trim() : '';
       
-      // Assemble full article: main content + YouTube video + section 2
-      let fullContent = articleContent;
+      // Assemble full article: heading + main content + YouTube video + section 2
+      let fullContent = '';
+      
+      // Add AI-generated heading if we got a figure
+      if (headingFigure) {
+        const currentYear = new Date().getFullYear();
+        fullContent += `<h2 style="font-size: 1.75rem; font-weight: 700; color: #1a202c; margin: 0 0 30px 0;">Estimated Net Worth ${headingFigure} (Updated ${currentYear})</h2>\n\n`;
+      }
+      
+      fullContent += articleContent;
       if (youtubeContent) {
         fullContent += '\n\n' + youtubeContent;
       }

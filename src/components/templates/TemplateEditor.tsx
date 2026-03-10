@@ -70,6 +70,7 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
   const [contentPrompt, setContentPrompt] = useState(defaultContentPrompt);
   const [section1Prompt, setSection1Prompt] = useState('');
   const [section2Prompt, setSection2Prompt] = useState('');
+  const [headingPrompt, setHeadingPrompt] = useState('');
 
   const isArticleType = type === 'article';
 
@@ -87,6 +88,7 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
       setContentPrompt(template.contentPrompt || defaultContentPrompt);
       setSection1Prompt(template.section1Prompt || '');
       setSection2Prompt(template.section2Prompt || '');
+      setHeadingPrompt(template.headingPrompt || '');
     }
   }, [template]);
 
@@ -118,6 +120,7 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
       contentPrompt: isArticleType ? contentPrompt.trim() : undefined,
       section1Prompt: isArticleType ? section1Prompt.trim() : undefined,
       section2Prompt: isArticleType ? section2Prompt.trim() : undefined,
+      headingPrompt: isArticleType ? headingPrompt.trim() : undefined,
     });
   };
 
@@ -245,6 +248,7 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
             {isArticleType ? (
               <ol className="text-sm text-muted-foreground space-y-2 list-decimal list-inside">
                 <li><strong>Title</strong> — Picked from your saved Topics</li>
+                <li><strong>Intro Heading</strong> — AI-generated net worth figure (if prompt provided)</li>
                 <li><strong>Content</strong> — AI-generated using your content prompt
                   <ul className="ml-6 mt-1 space-y-1 list-disc">
                     <li>Introduction</li>
@@ -269,6 +273,38 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
             )}
           </CardContent>
         </Card>
+
+        {/* Intro Heading Prompt (for article type only) */}
+        {isArticleType && (
+          <Card className="animate-fade-in" style={{ animationDelay: '75ms' }}>
+            <CardHeader>
+              <div className="flex items-center justify-between">
+                <div>
+                  <CardTitle>Intro Heading Prompt</CardTitle>
+                  <CardDescription>
+                    AI prompt to generate a net worth figure. The result will be shown as an H2 heading before the article content.
+                  </CardDescription>
+                </div>
+                <Tooltip>
+                  <TooltipTrigger>
+                    <Info className="w-4 h-4 text-muted-foreground" />
+                  </TooltipTrigger>
+                  <TooltipContent className="max-w-xs">
+                    <p>Use <code className="bg-muted px-1 rounded">{'{{TOPIC}}'}</code> as a placeholder. AI should return just the figure (e.g. "$100 Million"). Output: <strong>Estimated Net Worth $100 Million (Updated 2026)</strong></p>
+                  </TooltipContent>
+                </Tooltip>
+              </div>
+            </CardHeader>
+            <CardContent>
+              <Textarea
+                value={headingPrompt}
+                onChange={(e) => setHeadingPrompt(e.target.value)}
+                placeholder='e.g., What is the latest estimated net worth of {{TOPIC}}? Reply with ONLY the dollar figure, e.g. $100 Million'
+                className="min-h-[100px] font-mono text-sm"
+              />
+            </CardContent>
+          </Card>
+        )}
 
         {/* Article Content Prompt (for article type only) */}
         {isArticleType && (

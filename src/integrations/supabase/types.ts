@@ -132,6 +132,7 @@ export type Database = {
           content_prompt: string | null
           created_at: string
           description: string | null
+          heading_prompt: string | null
           id: string
           include_affiliate_links: boolean | null
           include_images: boolean | null
@@ -151,6 +152,7 @@ export type Database = {
           content_prompt?: string | null
           created_at?: string
           description?: string | null
+          heading_prompt?: string | null
           id?: string
           include_affiliate_links?: boolean | null
           include_images?: boolean | null
@@ -170,6 +172,7 @@ export type Database = {
           content_prompt?: string | null
           created_at?: string
           description?: string | null
+          heading_prompt?: string | null
           id?: string
           include_affiliate_links?: boolean | null
           include_images?: boolean | null

@@ -365,30 +365,36 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false)
     return data.choices?.[0]?.message?.content || "";
   }
 
-  if (currentProvider === "gemini") {
-    const apiKey = Deno.env.get("GEMINI_API_KEY");
-    if (!apiKey) throw new Error("GEMINI_API_KEY is not configured. Please add your Gemini API key in AI Settings.");
+  if (currentProvider === "claude") {
+    const apiKey = Deno.env.get("CLAUDE_API_KEY");
+    if (!apiKey) throw new Error("CLAUDE_API_KEY is not configured. Please add your Claude API key in AI Settings.");
 
-    const geminiModel = currentModel || "gemini-1.5-flash";
-    const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${geminiModel}:generateContent?key=${apiKey}`, {
+    const claudeModel = currentModel || "claude-sonnet-4-20250514";
+    const response = await fetch("https://api.anthropic.com/v1/messages", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "x-api-key": apiKey,
+        "anthropic-version": "2023-06-01",
+        "Content-Type": "application/json",
+      },
       body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: { temperature },
+        model: claudeModel,
+        max_tokens: 8192,
+        messages: [{ role: "user", content: prompt }],
+        temperature,
       }),
     });
 
     if (!response.ok) {
       const errorText = await response.text();
-      console.error("Gemini AI error:", response.status, errorText);
+      console.error("Claude AI error:", response.status, errorText);
       if (response.status === 429) throw new Error("Rate limits exceeded, please try again later.");
-      if (response.status === 401 || response.status === 403) throw new Error("Invalid Gemini API key.");
-      throw new Error(`Gemini AI generation failed: ${errorText}`);
+      if (response.status === 401) throw new Error("Invalid Claude API key.");
+      throw new Error(`Claude AI generation failed: ${errorText}`);
     }
 
     const data = await response.json();
-    return data.candidates?.[0]?.content?.parts?.[0]?.text || "";
+    return data.content?.[0]?.text || "";
   }
 
   // Default: Mistral

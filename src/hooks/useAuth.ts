@@ -17,10 +17,19 @@ export function useAuth() {
       }
     );
 
-    // THEN check for existing session
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      setSession(session);
-      setUser(session?.user ?? null);
+    // THEN check for existing session, auto-sign-in anonymously if none
+    supabase.auth.getSession().then(async ({ data: { session } }) => {
+      if (!session) {
+        // Auto sign in anonymously
+        const { data, error } = await supabase.auth.signInAnonymously();
+        if (!error && data.session) {
+          setSession(data.session);
+          setUser(data.session.user);
+        }
+      } else {
+        setSession(session);
+        setUser(session?.user ?? null);
+      }
       setLoading(false);
     });
 

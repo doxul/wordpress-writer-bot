@@ -21,8 +21,8 @@ const mistralModels = [
 const claudeModels = [
   { value: 'claude-sonnet-4-20250514', label: 'Claude Sonnet 4 (Balanced)' },
   { value: 'claude-opus-4-20250514', label: 'Claude Opus 4 (Most Capable)' },
+  { value: 'claude-haiku-4-5-20251001', label: 'Claude Haiku 4.5 (Fast & Cheap)' },
   { value: 'claude-3-5-sonnet-20241022', label: 'Claude 3.5 Sonnet (Previous Gen)' },
-  { value: 'claude-3-5-haiku-20241022', label: 'Claude 3.5 Haiku (Fast)' },
 ];
 
 const deepseekModels = [

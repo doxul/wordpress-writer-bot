@@ -102,13 +102,9 @@ export function BulkGenerator() {
   // Fetch active jobs on mount and subscribe to real-time updates
   useEffect(() => {
     const fetchJobs = async () => {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user) return;
-
       const { data, error } = await supabase
         .from('bulk_generation_jobs')
         .select('*')
-        .eq('user_id', user.id)
         .in('status', ['pending', 'running', 'paused'])
         .order('created_at', { ascending: false });
 

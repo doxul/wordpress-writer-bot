@@ -29,7 +29,7 @@ interface GenerateRequest {
   includeImages: boolean;
   includeAffiliateLinks: boolean;
   amazonAffiliateTag?: string; // Site-specific Amazon affiliate tag
-  aiProvider?: string; // 'mistral' | 'gemini' | 'deepseek'
+  aiProvider?: string; // 'mistral' | 'claude' | 'deepseek'
   aiModel?: string;
 }
 

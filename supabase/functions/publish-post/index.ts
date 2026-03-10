@@ -152,6 +152,12 @@ serve(async (req) => {
       status: 'publish',
     };
     
+    // Include FIFU meta in initial post creation so save_post hooks fire
+    if (post.featured_image_url) {
+      wpPostData.meta = { fifu_image_url: post.featured_image_url };
+      console.log('Including FIFU image URL in post creation:', post.featured_image_url);
+    }
+    
     // Assign post to editor if available
     if (editorId) {
       wpPostData.author = editorId;
@@ -201,27 +207,6 @@ serve(async (req) => {
     // Parse WordPress response
     const wpResult = JSON.parse(wpResponseText);
     console.log('WordPress post created with ID:', wpResult.id);
-
-    // Set FIFU featured image meta if the post has a featured_image_url
-    if (post.featured_image_url) {
-      try {
-        const fifuResponse = await fetch(`${wpUrl}wp-json/wp/v2/posts/${wpResult.id}`, {
-          method: 'POST',
-          headers: {
-            'Authorization': `Basic ${credentials}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({ meta: { fifu_image_url: post.featured_image_url, _thumbnail_id: "-1" } }),
-        });
-        if (fifuResponse.ok) {
-          console.log(`FIFU featured image set for WP post ${wpResult.id}`);
-        } else {
-          console.warn(`Failed to set FIFU meta: ${fifuResponse.status}`);
-        }
-      } catch (fifuError) {
-        console.error('Error setting FIFU meta:', fifuError);
-      }
-    }
 
     // Update post status in database
     const { error: updateError } = await supabase

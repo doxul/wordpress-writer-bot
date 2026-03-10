@@ -208,6 +208,30 @@ serve(async (req) => {
     const wpResult = JSON.parse(wpResponseText);
     console.log('WordPress post created with ID:', wpResult.id);
 
+    // Re-save the post to trigger FIFU save_post hooks for featured image
+    if (post.featured_image_url) {
+      try {
+        console.log('Re-saving post to trigger FIFU hooks...');
+        const resaveResponse = await fetch(`${wpApiUrl}/${wpResult.id}`, {
+          method: 'PUT',
+          headers: {
+            'Authorization': `Basic ${credentials}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            meta: { fifu_image_url: post.featured_image_url, _thumbnail_id: '-1' }
+          }),
+        });
+        console.log('FIFU re-save response status:', resaveResponse.status);
+        if (!resaveResponse.ok) {
+          const resaveText = await resaveResponse.text();
+          console.warn('FIFU re-save warning:', resaveText);
+        }
+      } catch (resaveError) {
+        console.warn('FIFU re-save failed (non-fatal):', resaveError);
+      }
+    }
+
     // Update post status in database
     const { error: updateError } = await supabase
       .from('posts')

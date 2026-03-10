@@ -19,18 +19,12 @@ function AppWrapper({ children }: { children: React.ReactNode }) {
 
 function AppContent() {
   return (
-    <Routes>
-      <Route path="/auth" element={<Auth />} />
-      <Route
-        path="/"
-        element={
-          <ProtectedRoute>
-            <Index />
-          </ProtectedRoute>
-        }
-      />
-      <Route path="*" element={<NotFound />} />
-    </Routes>
+    <AppWrapper>
+      <Routes>
+        <Route path="/" element={<Index />} />
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+    </AppWrapper>
   );
 }
 

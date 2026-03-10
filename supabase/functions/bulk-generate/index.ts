@@ -455,6 +455,48 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           
           // Tags removed to save time and API credits - posts will be published without tags
           
+          // Upload featured image as WordPress media attachment
+          let featuredMediaId: number | null = null;
+          if (generateResult.featuredImageUrl) {
+            try {
+              console.log('Downloading featured image:', generateResult.featuredImageUrl);
+              const imgResponse = await fetch(generateResult.featuredImageUrl, {
+                headers: { 'User-Agent': 'Mozilla/5.0 (compatible; BlogBot/1.0)' }
+              });
+              
+              if (imgResponse.ok) {
+                const imgBuffer = await imgResponse.arrayBuffer();
+                const contentType = imgResponse.headers.get('content-type') || 'image/jpeg';
+                const ext = contentType.includes('png') ? 'png' : contentType.includes('webp') ? 'webp' : 'jpg';
+                const filename = `featured-${Date.now()}.${ext}`;
+                
+                console.log(`Uploading image as media attachment (${imgBuffer.byteLength} bytes)...`);
+                const mediaResponse = await fetch(`${wpUrl}wp-json/wp/v2/media`, {
+                  method: 'POST',
+                  headers: {
+                    'Authorization': `Basic ${credentials}`,
+                    'Content-Disposition': `attachment; filename="${filename}"`,
+                    'Content-Type': contentType,
+                  },
+                  body: imgBuffer,
+                });
+                
+                if (mediaResponse.ok) {
+                  const mediaResult = await mediaResponse.json();
+                  featuredMediaId = mediaResult.id;
+                  console.log(`Media uploaded successfully, ID: ${featuredMediaId}`);
+                } else {
+                  const mediaError = await mediaResponse.text();
+                  console.warn('Media upload failed:', mediaResponse.status, mediaError);
+                }
+              } else {
+                console.warn('Failed to download image:', imgResponse.status);
+              }
+            } catch (imgError) {
+              console.warn('Featured image upload failed (non-fatal):', imgError);
+            }
+          }
+
           const wpPostData: any = {
             title: savedPost.title,
             content: savedPost.content,
@@ -462,10 +504,10 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
             status: wpPostStatus,
           };
           
-          // Include FIFU meta in initial post creation so save_post hooks fire
-          if (generateResult.featuredImageUrl) {
-            wpPostData.meta = { fifu_image_url: generateResult.featuredImageUrl };
-            console.log('Including FIFU image URL in post creation');
+          // Set featured image if uploaded
+          if (featuredMediaId) {
+            wpPostData.featured_media = featuredMediaId;
+            console.log('Setting featured_media to:', featuredMediaId);
           }
           
           if (editorIds.length > 0) {
@@ -495,35 +537,6 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           if (wpResponse.ok) {
             const wpResult = JSON.parse(wpResponseText);
             console.log(`WordPress post created with ID: ${wpResult.id}, status: ${wpPostStatus}`);
-            
-            // Re-save the post to trigger FIFU save_post hooks for featured image
-            if (generateResult.featuredImageUrl) {
-              try {
-                console.log('Re-saving post to trigger FIFU hooks...');
-                const resaveResponse = await fetch(`${wpApiUrl}/${wpResult.id}`, {
-                  method: 'PUT',
-                  headers: {
-                    'Authorization': `Basic ${credentials}`,
-                    'Content-Type': 'application/json',
-                  },
-                  body: JSON.stringify({
-                    meta: { fifu_image_url: generateResult.featuredImageUrl, _thumbnail_id: '-1' }
-                  }),
-                });
-                console.log('FIFU re-save response status:', resaveResponse.status);
-                if (!resaveResponse.ok) {
-                  const resaveText = await resaveResponse.text();
-                  console.warn('FIFU re-save warning:', resaveText);
-                }
-              } catch (resaveError) {
-                console.warn('FIFU re-save failed (non-fatal):', resaveError);
-              }
-            }
-            
-            const postStatus = wpPostStatus === 'future' ? 'scheduled' : 'published';
-            const updateData: any = { 
-              status: postStatus,
-              wordpress_post_id: wpResult.id,
             };
             
             if (wpPostStatus === 'future' && scheduledDate) {

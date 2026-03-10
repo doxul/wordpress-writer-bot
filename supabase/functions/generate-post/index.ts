@@ -585,18 +585,19 @@ serve(async (req) => {
         aiCalls.push(generateWithAI(filledSection2));
       }
       
-      console.log(`Running ${aiCalls.length} AI calls in parallel...`);
-      const results = await Promise.all(aiCalls);
+      console.log(`Running ${aiCalls.length} AI calls + YouTube search in parallel...`);
+      const [aiResults, youtubeContent] = await Promise.all([
+        Promise.all(aiCalls),
+        youtubePromise,
+      ]);
       
-      const articleContent = results[0];
-      let resultIndex = 1;
-      const section1Content = section1Prompt ? results[resultIndex++] || '' : '';
-      const section2Content = section2Prompt ? results[resultIndex++] || '' : '';
+      const articleContent = aiResults[0];
+      const section2Content = section2Prompt ? aiResults[1] || '' : '';
       
-      // Assemble full article: main content + section 1 + section 2
+      // Assemble full article: main content + YouTube video + section 2
       let fullContent = articleContent;
-      if (section1Content) {
-        fullContent += '\n\n' + section1Content;
+      if (youtubeContent) {
+        fullContent += '\n\n' + youtubeContent;
       }
       if (section2Content) {
         fullContent += '\n\n' + section2Content;

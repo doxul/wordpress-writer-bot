@@ -537,6 +537,11 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           if (wpResponse.ok) {
             const wpResult = JSON.parse(wpResponseText);
             console.log(`WordPress post created with ID: ${wpResult.id}, status: ${wpPostStatus}`);
+            
+            const postStatus = wpPostStatus === 'future' ? 'scheduled' : 'published';
+            const updateData: any = { 
+              status: postStatus,
+              wordpress_post_id: wpResult.id,
             };
             
             if (wpPostStatus === 'future' && scheduledDate) {

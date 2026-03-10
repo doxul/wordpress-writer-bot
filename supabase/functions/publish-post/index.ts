@@ -202,6 +202,27 @@ serve(async (req) => {
     const wpResult = JSON.parse(wpResponseText);
     console.log('WordPress post created with ID:', wpResult.id);
 
+    // Set FIFU featured image meta if the post has a featured_image_url
+    if (post.featured_image_url) {
+      try {
+        const fifuResponse = await fetch(`${wpUrl}wp-json/wp/v2/posts/${wpResult.id}`, {
+          method: 'POST',
+          headers: {
+            'Authorization': `Basic ${credentials}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ meta: { fifu_image_url: post.featured_image_url } }),
+        });
+        if (fifuResponse.ok) {
+          console.log(`FIFU featured image set for WP post ${wpResult.id}`);
+        } else {
+          console.warn(`Failed to set FIFU meta: ${fifuResponse.status}`);
+        }
+      } catch (fifuError) {
+        console.error('Error setting FIFU meta:', fifuError);
+      }
+    }
+
     // Update post status in database
     const { error: updateError } = await supabase
       .from('posts')

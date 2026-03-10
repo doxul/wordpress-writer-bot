@@ -23,9 +23,10 @@ const mistralModels = [
   { value: 'ministral-3b-latest', label: 'Ministral 3B (Latest)' },
 ];
 
-const geminiModels = [
-  { value: 'gemini-1.5-flash', label: 'Gemini 1.5 Flash' },
-  { value: 'gemini-1.5-pro', label: 'Gemini 1.5 Pro' },
+const claudeModels = [
+  { value: 'claude-sonnet-4-20250514', label: 'Claude Sonnet 4' },
+  { value: 'claude-opus-4-20250514', label: 'Claude Opus 4' },
+  { value: 'claude-3-5-haiku-20241022', label: 'Claude 3.5 Haiku' },
 ];
 
 const deepseekModels = [
@@ -69,7 +70,7 @@ export function BulkGenerator() {
   const [model, setModel] = useState<string>(
     provider === 'mistral' ? aiSettings.defaultMistralModel :
     provider === 'deepseek' ? aiSettings.defaultDeepSeekModel :
-    aiSettings.defaultGeminiModel
+    aiSettings.defaultClaudeModel
   );
   const [autoPublish, setAutoPublish] = useState(true);
   const [scheduleEnabled, setScheduleEnabled] = useState(false);
@@ -167,7 +168,7 @@ export function BulkGenerator() {
     setProvider(newProvider);
     if (newProvider === 'mistral') setModel(aiSettings.defaultMistralModel);
     else if (newProvider === 'deepseek') setModel(aiSettings.defaultDeepSeekModel);
-    else setModel(aiSettings.defaultGeminiModel);
+    else setModel(aiSettings.defaultClaudeModel);
   };
 
   const handleStartBulkGeneration = async () => {
@@ -322,7 +323,7 @@ export function BulkGenerator() {
     }
   };
 
-  const models = provider === 'mistral' ? mistralModels : provider === 'deepseek' ? deepseekModels : geminiModels;
+  const models = provider === 'mistral' ? mistralModels : provider === 'deepseek' ? deepseekModels : claudeModels;
   const selectedCount = topicStatuses.filter(t => t.selected).length;
 
   const getSiteName = (siteId: string | null) => {
@@ -579,7 +580,7 @@ export function BulkGenerator() {
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="mistral">🔷 Mistral AI</SelectItem>
-                  <SelectItem value="gemini">🌟 Google Gemini</SelectItem>
+                  <SelectItem value="claude">🧠 Anthropic Claude</SelectItem>
                   <SelectItem value="deepseek">🐋 DeepSeek AI</SelectItem>
                 </SelectContent>
               </Select>

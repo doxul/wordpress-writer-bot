@@ -96,6 +96,7 @@ export function GenerateForm() {
           contentPrompt: selectedTemplate.contentPrompt || '',
           section1Prompt: selectedTemplate.section1Prompt || '',
           section2Prompt: selectedTemplate.section2Prompt || '',
+          headingPrompt: selectedTemplate.headingPrompt || '',
           tone: selectedTemplate.tone || 'friendly',
           includeImages: selectedTemplate.includeImages ?? true,
           includeAffiliateLinks: selectedTemplate.includeAffiliateLinks ?? true,

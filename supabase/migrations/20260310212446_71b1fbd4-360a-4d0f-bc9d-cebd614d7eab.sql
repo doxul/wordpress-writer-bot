@@ -1,0 +1,1 @@
+ALTER TABLE public.posts ADD COLUMN featured_image_url text DEFAULT NULL;

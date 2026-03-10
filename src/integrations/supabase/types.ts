@@ -198,6 +198,7 @@ export type Database = {
           created_at: string
           error: string | null
           excerpt: string | null
+          featured_image_url: string | null
           id: string
           keywords: string[] | null
           published_at: string | null
@@ -217,6 +218,7 @@ export type Database = {
           created_at?: string
           error?: string | null
           excerpt?: string | null
+          featured_image_url?: string | null
           id?: string
           keywords?: string[] | null
           published_at?: string | null
@@ -236,6 +238,7 @@ export type Database = {
           created_at?: string
           error?: string | null
           excerpt?: string | null
+          featured_image_url?: string | null
           id?: string
           keywords?: string[] | null
           published_at?: string | null

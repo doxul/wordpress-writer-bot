@@ -655,8 +655,28 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
     
     console.log(`\n=== Processing batch: topics ${batchStart + 1}-${batchEnd}/${topics.length} (${batchTopics.length} in parallel) ===`);
     
-    // NOTE: WordPress duplicate checking is DISABLED - all posts will be published regardless
-    console.log(`Duplicate checking disabled - processing ${batchTopics.length} topic(s)`);
+    // Check for existing posts with matching titles that are already published to WordPress
+    if (job.site_id) {
+      const topicNames = batchTopics.map(t => t.name);
+      const { data: existingPosts } = await supabase
+        .from('posts')
+        .select('title, wordpress_post_id')
+        .eq('site_id', job.site_id)
+        .not('wordpress_post_id', 'is', null)
+        .in('title', topicNames);
+      
+      if (existingPosts && existingPosts.length > 0) {
+        const existingTitles = new Set(existingPosts.map((p: any) => p.title));
+        const skippedTopics = batchTopics.filter(t => existingTitles.has(t.name));
+        batchTopics = batchTopics.filter(t => !existingTitles.has(t.name));
+        
+        for (const skipped of skippedTopics) {
+          console.log(`Skipping already-published topic: "${skipped.name}"`);
+          completedPosts.push({ topic: skipped.name, skipped: true, reason: 'Already published to WordPress' });
+        }
+      }
+    }
+    console.log(`After duplicate check - processing ${batchTopics.length} topic(s)`);
     
     // Skip if all topics in batch were duplicates
     if (batchTopics.length === 0) {

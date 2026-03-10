@@ -1,0 +1,2 @@
+ALTER TABLE public.posts DROP CONSTRAINT IF EXISTS posts_ai_provider_check;
+ALTER TABLE public.posts ADD CONSTRAINT posts_ai_provider_check CHECK (ai_provider IN ('mistral', 'gemini', 'deepseek', 'lovable-ai'));

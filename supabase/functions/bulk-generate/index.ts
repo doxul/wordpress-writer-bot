@@ -458,7 +458,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           // Prepend featured image as <img> tag at top of post content
           let postContent = savedPost.content || '';
           if (generateResult.featuredImageUrl) {
-            const imgTag = `<img src="${generateResult.featuredImageUrl}" alt="${savedPost.title}" style="width:70%;height:auto;margin-bottom:20px;float:left;margin-right:20px;" />`;
+            const imgTag = `<img src="${generateResult.featuredImageUrl}" alt="${savedPost.title}" style="width:70%;height:auto;margin-bottom:20px;" />`;
             postContent = imgTag + '\n' + postContent;
             console.log('Prepended featured image to post content');
           }

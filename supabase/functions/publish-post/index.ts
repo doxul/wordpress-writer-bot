@@ -147,7 +147,7 @@ serve(async (req) => {
     // Prepend featured image as <img> tag at top of post content
     let postContent = post.content || '';
     if (post.featured_image_url) {
-      const imgTag = `<img src="${post.featured_image_url}" alt="${post.title}" style="width:70%;height:auto;margin-bottom:20px;float:left;margin-right:20px;" />`;
+      const imgTag = `<img src="${post.featured_image_url}" alt="${post.title}" style="width:70%;height:auto;margin-bottom:20px;" />`;
       postContent = imgTag + '\n' + postContent;
       console.log('Prepended featured image to post content:', post.featured_image_url);
     }

@@ -23,9 +23,10 @@ const mistralModels = [
   { value: 'ministral-3b-latest', label: 'Ministral 3B (Latest)' },
 ];
 
-const geminiModels = [
-  { value: 'gemini-1.5-flash', label: 'Gemini 1.5 Flash' },
-  { value: 'gemini-1.5-pro', label: 'Gemini 1.5 Pro' },
+const claudeModels = [
+  { value: 'claude-sonnet-4-20250514', label: 'Claude Sonnet 4' },
+  { value: 'claude-opus-4-20250514', label: 'Claude Opus 4' },
+  { value: 'claude-3-5-haiku-20241022', label: 'Claude 3.5 Haiku' },
 ];
 
 const deepseekModels = [

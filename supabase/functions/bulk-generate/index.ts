@@ -396,9 +396,27 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
     generateResult: any
   ): Promise<{ success: boolean; completedPost?: any; failedPost?: any }> {
     try {
-      // Keywords and tags removed to save time and API credits
+      // Check if this job already has a published post for this topic (prevents duplicates from race conditions)
+      const { data: existingPost } = await supabase
+        .from('posts')
+        .select('id, wordpress_post_id')
+        .eq('site_id', job.site_id)
+        .eq('title', generateResult.title)
+        .not('wordpress_post_id', 'is', null)
+        .maybeSingle();
       
-      // NOTE: Duplicate checking is DISABLED - all posts will be published regardless
+      if (existingPost) {
+        console.log(`Post "${generateResult.title}" already published (WP ID: ${existingPost.wordpress_post_id}), skipping duplicate`);
+        return {
+          success: true,
+          completedPost: {
+            topic: topic.name,
+            postId: existingPost.id,
+            published: true,
+            skippedDuplicate: true,
+          }
+        };
+      }
       
       const { data: savedPost, error: saveError } = await supabase
         .from('posts')

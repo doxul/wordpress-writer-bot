@@ -18,8 +18,8 @@ const MAX_TOPICS_PER_RUN = 12;
 const GENERATE_POST_TIMEOUT = 300000;
 // Maximum retries per topic
 const MAX_RETRIES = 1;
-// Number of topics to process in parallel
-const PARALLEL_BATCH_SIZE = 3;
+// Number of topics to process per batch (sequential to avoid API rate limits)
+const PARALLEL_BATCH_SIZE = 1;
 
 interface BulkGenerateRequest {
   jobId: string;
@@ -671,10 +671,10 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
     const batchEnd = Math.min(batchStart + PARALLEL_BATCH_SIZE, topics.length);
     let batchTopics = topics.slice(batchStart, batchEnd);
     
-    console.log(`\n=== Processing batch of ${batchTopics.length} topics in parallel (indices ${batchStart + 1}-${batchEnd}/${topics.length}) ===`);
+    console.log(`\n=== Processing topic ${batchStart + 1}/${topics.length} sequentially ===`);
     
     // NOTE: WordPress duplicate checking is DISABLED - all posts will be published regardless
-    console.log(`Duplicate checking disabled - publishing all ${batchTopics.length} topics in batch`);
+    console.log(`Duplicate checking disabled - processing topic`);
     
     // Skip if all topics in batch were duplicates
     if (batchTopics.length === 0) {
@@ -696,14 +696,13 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       continue;
     }
     
-    // Step 1: Generate all posts in parallel
-    const generatePromises = batchTopics.map((topic, idx) => {
-      // Calculate the correct topic index based on original batch position
+    // Process topics sequentially (one at a time) to avoid API rate limits
+    const generateResults = [];
+    for (const topic of batchTopics) {
       const originalIdx = topics.findIndex(t => t.name === topic.name);
-      return processSingleTopic(originalIdx >= 0 ? originalIdx : batchStart + idx, topic);
-    });
-    
-    const generateResults = await Promise.all(generatePromises);
+      const result = await processSingleTopic(originalIdx >= 0 ? originalIdx : batchStart, topic);
+      generateResults.push(result);
+    }
     
     // Step 2: Save and publish successful generations (sequentially for WordPress to avoid race conditions)
     for (let idx = 0; idx < batchTopics.length; idx++) {

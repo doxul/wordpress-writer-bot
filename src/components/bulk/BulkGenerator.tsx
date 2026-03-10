@@ -580,7 +580,7 @@ export function BulkGenerator() {
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="mistral">🔷 Mistral AI</SelectItem>
-                  <SelectItem value="gemini">🌟 Google Gemini</SelectItem>
+                  <SelectItem value="claude">🧠 Anthropic Claude</SelectItem>
                   <SelectItem value="deepseek">🐋 DeepSeek AI</SelectItem>
                 </SelectContent>
               </Select>

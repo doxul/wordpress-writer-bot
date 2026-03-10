@@ -692,12 +692,15 @@ ${fullContent}
 
       console.log('Article generation complete (content + section1 + section2)!');
 
+      console.log('Featured image URL:', featuredImageUrl || 'none found');
+      
       return new Response(
         JSON.stringify({
           success: true,
           title,
           content,
           excerpt,
+          featuredImageUrl: featuredImageUrl || null,
           products: [],
           tags: [],
           keywords: keywords || [],

@@ -120,6 +120,7 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
       contentPrompt: isArticleType ? contentPrompt.trim() : undefined,
       section1Prompt: isArticleType ? section1Prompt.trim() : undefined,
       section2Prompt: isArticleType ? section2Prompt.trim() : undefined,
+      headingPrompt: isArticleType ? headingPrompt.trim() : undefined,
     });
   };
 

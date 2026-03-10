@@ -336,6 +336,54 @@ Reply with ONLY the rewritten title, nothing else.`;
   }
 }
 
+// Google Image search via HTML scraping — returns the first relevant image URL
+async function searchGoogleImage(query: string): Promise<string> {
+  try {
+    const searchUrl = `https://www.google.com/search?q=${encodeURIComponent(query)}&tbm=isch`;
+    console.log(`Searching Google Images (scrape) for: "${query}"`);
+
+    const response = await fetch(searchUrl, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+        'Accept-Language': 'en-US,en;q=0.9',
+      },
+    });
+
+    if (!response.ok) {
+      console.error('Google Images scrape failed:', response.status);
+      return '';
+    }
+
+    const html = await response.text();
+    // Google embeds image URLs in JSON data; look for full-size image URLs
+    // Pattern matches URLs in the format ["https://...jpg",width,height]
+    const imgMatches = html.match(/\["(https?:\/\/[^"]+\.(?:jpg|jpeg|png|webp))",\d+,\d+\]/gi);
+    
+    if (imgMatches && imgMatches.length > 0) {
+      // Extract URL from the first match
+      const urlMatch = imgMatches[0].match(/\["(https?:\/\/[^"]+)"/);
+      if (urlMatch) {
+        const imageUrl = urlMatch[1];
+        console.log(`Found Google Image: ${imageUrl.substring(0, 80)}...`);
+        return imageUrl;
+      }
+    }
+    
+    // Fallback: try another pattern Google uses for image data
+    const fallbackMatch = html.match(/"ou":"(https?:\/\/[^"]+\.(?:jpg|jpeg|png|webp)[^"]*)"/i);
+    if (fallbackMatch) {
+      console.log(`Found Google Image (fallback): ${fallbackMatch[1].substring(0, 80)}...`);
+      return fallbackMatch[1];
+    }
+    
+    console.log('No Google Image found via scrape for:', query);
+    return '';
+  } catch (error) {
+    console.error('Error searching Google Images:', error);
+    return '';
+  }
+}
+
 // YouTube search via HTML scraping — returns an iframe embed for the top result
 async function searchYouTube(query: string): Promise<string> {
   try {

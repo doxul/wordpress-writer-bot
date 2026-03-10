@@ -1,0 +1,1 @@
+UPDATE bulk_generation_jobs SET status = 'cancelled' WHERE id = '2057b8bb-deb9-4f15-ad63-e58a531e1140' AND status = 'running'

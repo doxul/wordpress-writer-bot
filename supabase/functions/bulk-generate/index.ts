@@ -241,11 +241,10 @@ async function processJob(jobId: string, supabaseUrl: string, serviceRoleKey: st
     }
   }
   
-  // Get template info
+  // Get template info (no user_id filter - single-user mode with open RLS)
   const { data: templates } = await supabase
     .from('content_templates')
-    .select('*')
-    .eq('user_id', job.user_id);
+    .select('*');
   
   // Find template - check cloud templates first, then use defaults
   let template = templates?.find(t => t.id === job.template_id);

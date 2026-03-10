@@ -163,7 +163,7 @@ async function processJob(jobId: string, supabaseUrl: string, serviceRoleKey: st
     .update({ status: 'running', updated_at: new Date().toISOString() })
     .eq('id', jobId)
     .eq('status', 'pending') // ONLY claim pending jobs - paused jobs need manual resume
-    .select('id')
+    .select('*') // Return full job data to get latest state
     .maybeSingle();
   
   if (claimError) {
@@ -173,9 +173,12 @@ async function processJob(jobId: string, supabaseUrl: string, serviceRoleKey: st
   
   if (!claimResult) {
     // Job is already running by another invocation, or status changed to paused/cancelled
-    console.log(`Job ${jobId} could not be claimed (current status: ${job.status}), skipping`);
+    console.log(`Job ${jobId} could not be claimed (current status: ${job.status}), skipping duplicate invocation`);
     return;
   }
+  
+  // Use the CLAIMED result as our job data (most up-to-date state from DB)
+  job = claimResult;
   
   console.log(`Successfully claimed job ${jobId} for processing`);
   

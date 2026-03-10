@@ -326,6 +326,8 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
                 introPrompt: template.intro_prompt || '',
                 productPrompt: template.product_prompt || '',
                 contentPrompt: template.content_prompt || '',
+                section1Prompt: template.section_1_prompt || '',
+                section2Prompt: template.section_2_prompt || '',
                 templateType: template.type || 'listicle',
                 tone: template.tone || 'friendly',
                 includeImages: template.include_images ?? true,

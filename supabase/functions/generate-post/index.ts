@@ -496,7 +496,7 @@ serve(async (req) => {
 
     // Check if this is an article template (no products, just content)
     if (templateType === 'article') {
-      console.log('Generating simple article content...');
+      console.log('Generating article content with all prompts...');
       
       const articlePrompt = contentPrompt?.trim() || 
         `Write a comprehensive, informative blog article about {{TOPIC}}. Include an engaging introduction, well-organized body paragraphs with helpful information, and a thoughtful conclusion. Use clear headings to structure the content. Write in a ${tone} tone. Aim for 800-1200 words.`;
@@ -505,20 +505,53 @@ serve(async (req) => {
         .replace(/\{\{TOPIC\}\}/g, topic)
         .replace(/\{topic\}/g, topic);
       
-      console.log('Article prompt:', filledArticlePrompt.substring(0, 100) + '...');
+      console.log('Article content prompt:', filledArticlePrompt.substring(0, 100) + '...');
       
-      // Generate article content only (no tags/keywords generation to save API credits)
+      // Generate main article content
       const articleContent = await generateWithAI(filledArticlePrompt);
+      
+      // Generate Section 1 content (e.g. YouTube links) if prompt provided
+      let section1Content = '';
+      const section1Prompt = request.section1Prompt?.trim();
+      if (section1Prompt) {
+        console.log('Generating Section 1 content...');
+        const filledSection1 = section1Prompt
+          .replace(/\{\{TOPIC\}\}/g, topic)
+          .replace(/\{topic\}/g, topic);
+        console.log('Section 1 prompt:', filledSection1.substring(0, 100) + '...');
+        section1Content = await generateWithAI(filledSection1);
+      }
+      
+      // Generate Section 2 content (e.g. FAQs) if prompt provided
+      let section2Content = '';
+      const section2Prompt = request.section2Prompt?.trim();
+      if (section2Prompt) {
+        console.log('Generating Section 2 content...');
+        const filledSection2 = section2Prompt
+          .replace(/\{\{TOPIC\}\}/g, topic)
+          .replace(/\{topic\}/g, topic);
+        console.log('Section 2 prompt:', filledSection2.substring(0, 100) + '...');
+        section2Content = await generateWithAI(filledSection2);
+      }
+      
+      // Assemble full article: main content + section 1 + section 2
+      let fullContent = articleContent;
+      if (section1Content) {
+        fullContent += '\n\n' + section1Content;
+      }
+      if (section2Content) {
+        fullContent += '\n\n' + section2Content;
+      }
       
       // Wrap content in styled div
       const content = `
 <div style="font-size: 1.05rem; line-height: 1.8; color: #2d3748;">
-${articleContent}
+${fullContent}
 </div>`;
 
       const excerpt = articleContent.substring(0, 160).replace(/\n/g, ' ').replace(/<[^>]*>/g, '').trim() + '...';
 
-      console.log('Article generation complete!');
+      console.log('Article generation complete (content + section1 + section2)!');
 
       return new Response(
         JSON.stringify({

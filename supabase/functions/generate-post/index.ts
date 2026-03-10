@@ -569,15 +569,11 @@ serve(async (req) => {
       // Call 0: Main article content (always)
       aiCalls.push(generateWithAI(filledArticlePrompt));
       
-      // Call 1: Section 1 (e.g. YouTube links) if prompt provided
-      const section1Prompt = request.section1Prompt?.trim();
-      if (section1Prompt) {
-        const filledSection1 = section1Prompt
-          .replace(/\{\{TOPIC\}\}/g, topic)
-          .replace(/\{topic\}/g, topic);
-        console.log('Section 1 prompt:', filledSection1.substring(0, 100) + '...');
-        aiCalls.push(generateWithAI(filledSection1));
-      }
+      // Section 1: YouTube video search (not AI generation)
+      const section1Keyword = request.section1Prompt?.trim();
+      const youtubeQuery = section1Keyword || topic;
+      console.log('Section 1: Searching YouTube for:', youtubeQuery);
+      const youtubePromise = searchYouTube(youtubeQuery);
       
       // Call 2: Section 2 (e.g. FAQs) if prompt provided
       const section2Prompt = request.section2Prompt?.trim();

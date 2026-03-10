@@ -163,7 +163,7 @@ async function processJob(jobId: string, supabaseUrl: string, serviceRoleKey: st
     .update({ status: 'running', updated_at: new Date().toISOString() })
     .eq('id', jobId)
     .eq('status', 'pending') // ONLY claim pending jobs - paused jobs need manual resume
-    .select('id')
+    .select('*') // Return full job data to get latest state
     .maybeSingle();
   
   if (claimError) {
@@ -173,9 +173,12 @@ async function processJob(jobId: string, supabaseUrl: string, serviceRoleKey: st
   
   if (!claimResult) {
     // Job is already running by another invocation, or status changed to paused/cancelled
-    console.log(`Job ${jobId} could not be claimed (current status: ${job.status}), skipping`);
+    console.log(`Job ${jobId} could not be claimed (current status: ${job.status}), skipping duplicate invocation`);
     return;
   }
+  
+  // Use the CLAIMED result as our job data (most up-to-date state from DB)
+  job = claimResult;
   
   console.log(`Successfully claimed job ${jobId} for processing`);
   
@@ -393,9 +396,27 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
     generateResult: any
   ): Promise<{ success: boolean; completedPost?: any; failedPost?: any }> {
     try {
-      // Keywords and tags removed to save time and API credits
+      // Check if this job already has a published post for this topic (prevents duplicates from race conditions)
+      const { data: existingPost } = await supabase
+        .from('posts')
+        .select('id, wordpress_post_id')
+        .eq('site_id', job.site_id)
+        .eq('title', generateResult.title)
+        .not('wordpress_post_id', 'is', null)
+        .maybeSingle();
       
-      // NOTE: Duplicate checking is DISABLED - all posts will be published regardless
+      if (existingPost) {
+        console.log(`Post "${generateResult.title}" already published (WP ID: ${existingPost.wordpress_post_id}), skipping duplicate`);
+        return {
+          success: true,
+          completedPost: {
+            topic: topic.name,
+            postId: existingPost.id,
+            published: true,
+            skippedDuplicate: true,
+          }
+        };
+      }
       
       const { data: savedPost, error: saveError } = await supabase
         .from('posts')
@@ -722,9 +743,9 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
     console.log(`Batch complete. Processed ${batchEnd}/${topics.length} topics total.`);
   }
   
-  // Mark job as completed
+  // Mark job as completed - ATOMIC: only if still running (prevents overwriting if another instance already completed)
   try {
-    await supabase
+    const { data: completionResult } = await supabase
       .from('bulk_generation_jobs')
       .update({
         status: 'completed',
@@ -732,9 +753,16 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         completed_posts: completedPosts,
         failed_posts: failedPosts,
       })
-      .eq('id', jobId);
+      .eq('id', jobId)
+      .eq('status', 'running') // Only complete if WE are still the owner
+      .select('id')
+      .maybeSingle();
     
-    console.log(`Job ${jobId} completed! Generated ${completedPosts.length} posts, ${failedPosts.length} failed`);
+    if (completionResult) {
+      console.log(`Job ${jobId} completed! Generated ${completedPosts.length} posts, ${failedPosts.length} failed`);
+    } else {
+      console.log(`Job ${jobId} was already completed/cancelled by another process, skipping completion update`);
+    }
   } catch (finalError) {
     console.error('Failed to mark job as completed:', finalError);
   }

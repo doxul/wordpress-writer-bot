@@ -725,9 +725,9 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
     console.log(`Batch complete. Processed ${batchEnd}/${topics.length} topics total.`);
   }
   
-  // Mark job as completed
+  // Mark job as completed - ATOMIC: only if still running (prevents overwriting if another instance already completed)
   try {
-    await supabase
+    const { data: completionResult } = await supabase
       .from('bulk_generation_jobs')
       .update({
         status: 'completed',
@@ -735,9 +735,16 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         completed_posts: completedPosts,
         failed_posts: failedPosts,
       })
-      .eq('id', jobId);
+      .eq('id', jobId)
+      .eq('status', 'running') // Only complete if WE are still the owner
+      .select('id')
+      .maybeSingle();
     
-    console.log(`Job ${jobId} completed! Generated ${completedPosts.length} posts, ${failedPosts.length} failed`);
+    if (completionResult) {
+      console.log(`Job ${jobId} completed! Generated ${completedPosts.length} posts, ${failedPosts.length} failed`);
+    } else {
+      console.log(`Job ${jobId} was already completed/cancelled by another process, skipping completion update`);
+    }
   } catch (finalError) {
     console.error('Failed to mark job as completed:', finalError);
   }

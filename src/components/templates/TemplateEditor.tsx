@@ -248,6 +248,7 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
             {isArticleType ? (
               <ol className="text-sm text-muted-foreground space-y-2 list-decimal list-inside">
                 <li><strong>Title</strong> — Picked from your saved Topics</li>
+                <li><strong>Intro Heading</strong> — AI-generated net worth figure (if prompt provided)</li>
                 <li><strong>Content</strong> — AI-generated using your content prompt
                   <ul className="ml-6 mt-1 space-y-1 list-disc">
                     <li>Introduction</li>

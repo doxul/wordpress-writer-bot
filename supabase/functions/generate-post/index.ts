@@ -606,8 +606,18 @@ serve(async (req) => {
         youtubePromise,
       ]);
       
-      const articleContent = aiResults[0];
-      const section2Content = section2Prompt ? aiResults[1] || '' : '';
+      // Clean AI content: strip markdown bold/italic and remove Sources: blocks
+      function cleanAIContent(text: string): string {
+        return text
+          .replace(/\*\*/g, '')
+          .replace(/\*/g, '')
+          .replace(/Sources:\s*\n(https?:\/\/[^\s]+\s*\n?)+/gi, '')
+          .replace(/\n{3,}/g, '\n\n')
+          .trim();
+      }
+
+      const articleContent = cleanAIContent(aiResults[0]);
+      const section2Content = section2Prompt ? cleanAIContent(aiResults[1] || '') : '';
       const headingFigure = headingCallIndex >= 0 ? (aiResults[headingCallIndex] || '').replace(/["'`\n]/g, '').trim() : '';
       
       // Assemble full article: heading + main content + YouTube video + section 2

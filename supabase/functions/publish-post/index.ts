@@ -144,6 +144,48 @@ serve(async (req) => {
       }
     }
 
+    // Upload featured image as WordPress media attachment
+    let featuredMediaId: number | null = null;
+    if (post.featured_image_url) {
+      try {
+        console.log('Downloading featured image:', post.featured_image_url);
+        const imgResponse = await fetch(post.featured_image_url, {
+          headers: { 'User-Agent': 'Mozilla/5.0 (compatible; BlogBot/1.0)' }
+        });
+        
+        if (imgResponse.ok) {
+          const imgBuffer = await imgResponse.arrayBuffer();
+          const contentType = imgResponse.headers.get('content-type') || 'image/jpeg';
+          const ext = contentType.includes('png') ? 'png' : contentType.includes('webp') ? 'webp' : 'jpg';
+          const filename = `featured-${Date.now()}.${ext}`;
+          
+          console.log(`Uploading image as media attachment (${imgBuffer.byteLength} bytes)...`);
+          const mediaResponse = await fetch(`${wpUrl}wp-json/wp/v2/media`, {
+            method: 'POST',
+            headers: {
+              'Authorization': `Basic ${credentials}`,
+              'Content-Disposition': `attachment; filename="${filename}"`,
+              'Content-Type': contentType,
+            },
+            body: imgBuffer,
+          });
+          
+          if (mediaResponse.ok) {
+            const mediaResult = await mediaResponse.json();
+            featuredMediaId = mediaResult.id;
+            console.log(`Media uploaded successfully, ID: ${featuredMediaId}`);
+          } else {
+            const mediaError = await mediaResponse.text();
+            console.warn('Media upload failed:', mediaResponse.status, mediaError);
+          }
+        } else {
+          console.warn('Failed to download image:', imgResponse.status);
+        }
+      } catch (imgError) {
+        console.warn('Featured image upload failed (non-fatal):', imgError);
+      }
+    }
+
     // Prepare the post data for WordPress
     const wpPostData: any = {
       title: post.title,
@@ -152,10 +194,10 @@ serve(async (req) => {
       status: 'publish',
     };
     
-    // Include FIFU meta in initial post creation so save_post hooks fire
-    if (post.featured_image_url) {
-      wpPostData.meta = { fifu_image_url: post.featured_image_url };
-      console.log('Including FIFU image URL in post creation:', post.featured_image_url);
+    // Set featured image if uploaded
+    if (featuredMediaId) {
+      wpPostData.featured_media = featuredMediaId;
+      console.log('Setting featured_media to:', featuredMediaId);
     }
     
     // Assign post to editor if available
@@ -168,68 +210,6 @@ serve(async (req) => {
     if (tagIds.length > 0) {
       wpPostData.tags = tagIds;
       console.log('Adding tag IDs to post:', tagIds);
-    }
-
-    console.log('Sending to WordPress API:', wpApiUrl);
-
-    // Send to WordPress
-    const wpResponse = await fetch(wpApiUrl, {
-      method: 'POST',
-      headers: {
-        'Authorization': `Basic ${credentials}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(wpPostData),
-    });
-
-    const wpResponseText = await wpResponse.text();
-    console.log('WordPress response status:', wpResponse.status);
-
-    if (!wpResponse.ok) {
-      console.error('WordPress API error:', wpResponseText);
-      
-      // Update post status to failed
-      await supabase
-        .from('posts')
-        .update({ status: 'failed', error: `WordPress error: ${wpResponse.status}` })
-        .eq('id', postId);
-
-      return new Response(
-        JSON.stringify({ 
-          success: false, 
-          error: `WordPress API error: ${wpResponse.status}`,
-          details: wpResponseText
-        }),
-        { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-      );
-    }
-
-    // Parse WordPress response
-    const wpResult = JSON.parse(wpResponseText);
-    console.log('WordPress post created with ID:', wpResult.id);
-
-    // Re-save the post to trigger FIFU save_post hooks for featured image
-    if (post.featured_image_url) {
-      try {
-        console.log('Re-saving post to trigger FIFU hooks...');
-        const resaveResponse = await fetch(`${wpApiUrl}/${wpResult.id}`, {
-          method: 'PUT',
-          headers: {
-            'Authorization': `Basic ${credentials}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            meta: { fifu_image_url: post.featured_image_url, _thumbnail_id: '-1' }
-          }),
-        });
-        console.log('FIFU re-save response status:', resaveResponse.status);
-        if (!resaveResponse.ok) {
-          const resaveText = await resaveResponse.text();
-          console.warn('FIFU re-save warning:', resaveText);
-        }
-      } catch (resaveError) {
-        console.warn('FIFU re-save failed (non-fatal):', resaveError);
-      }
     }
 
     // Update post status in database

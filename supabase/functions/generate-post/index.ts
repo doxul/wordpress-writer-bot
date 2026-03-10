@@ -639,10 +639,14 @@ serve(async (req) => {
         aiCalls.push(generateWithAI(filledHeading));
       }
       
-      console.log(`Running ${aiCalls.length} AI calls + YouTube search in parallel...`);
-      const [aiResults, youtubeContent] = await Promise.all([
+      // Google Image search for featured image
+      const googleImagePromise = searchGoogleImage(topic);
+      
+      console.log(`Running ${aiCalls.length} AI calls + YouTube search + Google Image search in parallel...`);
+      const [aiResults, youtubeContent, featuredImageUrl] = await Promise.all([
         Promise.all(aiCalls),
         youtubePromise,
+        googleImagePromise,
       ]);
       
       // Clean AI content: strip markdown bold/italic and remove Sources: blocks

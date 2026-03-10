@@ -496,7 +496,7 @@ serve(async (req) => {
 
     // Check if this is an article template (no products, just content)
     if (templateType === 'article') {
-      console.log('Generating article content with all prompts...');
+      console.log('Generating article content with all prompts in PARALLEL...');
       
       const articlePrompt = contentPrompt?.trim() || 
         `Write a comprehensive, informative blog article about {{TOPIC}}. Include an engaging introduction, well-organized body paragraphs with helpful information, and a thoughtful conclusion. Use clear headings to structure the content. Write in a ${tone} tone. Aim for 800-1200 words.`;
@@ -507,32 +507,39 @@ serve(async (req) => {
       
       console.log('Article content prompt:', filledArticlePrompt.substring(0, 100) + '...');
       
-      // Generate main article content
-      const articleContent = await generateWithAI(filledArticlePrompt);
+      // Build all AI calls to run in parallel
+      const aiCalls: Promise<string>[] = [];
       
-      // Generate Section 1 content (e.g. YouTube links) if prompt provided
-      let section1Content = '';
+      // Call 0: Main article content (always)
+      aiCalls.push(generateWithAI(filledArticlePrompt));
+      
+      // Call 1: Section 1 (e.g. YouTube links) if prompt provided
       const section1Prompt = request.section1Prompt?.trim();
       if (section1Prompt) {
-        console.log('Generating Section 1 content...');
         const filledSection1 = section1Prompt
           .replace(/\{\{TOPIC\}\}/g, topic)
           .replace(/\{topic\}/g, topic);
         console.log('Section 1 prompt:', filledSection1.substring(0, 100) + '...');
-        section1Content = await generateWithAI(filledSection1);
+        aiCalls.push(generateWithAI(filledSection1));
       }
       
-      // Generate Section 2 content (e.g. FAQs) if prompt provided
-      let section2Content = '';
+      // Call 2: Section 2 (e.g. FAQs) if prompt provided
       const section2Prompt = request.section2Prompt?.trim();
       if (section2Prompt) {
-        console.log('Generating Section 2 content...');
         const filledSection2 = section2Prompt
           .replace(/\{\{TOPIC\}\}/g, topic)
           .replace(/\{topic\}/g, topic);
         console.log('Section 2 prompt:', filledSection2.substring(0, 100) + '...');
-        section2Content = await generateWithAI(filledSection2);
+        aiCalls.push(generateWithAI(filledSection2));
       }
+      
+      console.log(`Running ${aiCalls.length} AI calls in parallel...`);
+      const results = await Promise.all(aiCalls);
+      
+      const articleContent = results[0];
+      let resultIndex = 1;
+      const section1Content = section1Prompt ? results[resultIndex++] || '' : '';
+      const section2Content = section2Prompt ? results[resultIndex++] || '' : '';
       
       // Assemble full article: main content + section 1 + section 2
       let fullContent = articleContent;

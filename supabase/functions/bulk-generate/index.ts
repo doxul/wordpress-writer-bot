@@ -414,6 +414,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           ai_model: job.ai_model || 'mistral-large-2512',
           site_id: job.site_id,
           template_id: job.template_id.startsWith('default-') ? null : job.template_id,
+          featured_image_url: generateResult.featuredImageUrl || null,
         })
         .select()
         .single();

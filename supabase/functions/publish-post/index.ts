@@ -211,7 +211,7 @@ serve(async (req) => {
             'Authorization': `Basic ${credentials}`,
             'Content-Type': 'application/json',
           },
-          body: JSON.stringify({ meta: { fifu_image_url: post.featured_image_url } }),
+          body: JSON.stringify({ meta: { fifu_image_url: post.featured_image_url, _thumbnail_id: "-1" } }),
         });
         if (fifuResponse.ok) {
           console.log(`FIFU featured image set for WP post ${wpResult.id}`);

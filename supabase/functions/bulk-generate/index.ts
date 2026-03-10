@@ -455,60 +455,20 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           
           // Tags removed to save time and API credits - posts will be published without tags
           
-          // Upload featured image as WordPress media attachment
-          let featuredMediaId: number | null = null;
+          // Prepend featured image as <img> tag at top of post content
+          let postContent = savedPost.content || '';
           if (generateResult.featuredImageUrl) {
-            try {
-              console.log('Downloading featured image:', generateResult.featuredImageUrl);
-              const imgResponse = await fetch(generateResult.featuredImageUrl, {
-                headers: { 'User-Agent': 'Mozilla/5.0 (compatible; BlogBot/1.0)' }
-              });
-              
-              if (imgResponse.ok) {
-                const imgBuffer = await imgResponse.arrayBuffer();
-                const contentType = imgResponse.headers.get('content-type') || 'image/jpeg';
-                const ext = contentType.includes('png') ? 'png' : contentType.includes('webp') ? 'webp' : 'jpg';
-                const filename = `featured-${Date.now()}.${ext}`;
-                
-                console.log(`Uploading image as media attachment (${imgBuffer.byteLength} bytes)...`);
-                const mediaResponse = await fetch(`${wpUrl}wp-json/wp/v2/media`, {
-                  method: 'POST',
-                  headers: {
-                    'Authorization': `Basic ${credentials}`,
-                    'Content-Disposition': `attachment; filename="${filename}"`,
-                    'Content-Type': contentType,
-                  },
-                  body: imgBuffer,
-                });
-                
-                if (mediaResponse.ok) {
-                  const mediaResult = await mediaResponse.json();
-                  featuredMediaId = mediaResult.id;
-                  console.log(`Media uploaded successfully, ID: ${featuredMediaId}`);
-                } else {
-                  const mediaError = await mediaResponse.text();
-                  console.warn('Media upload failed:', mediaResponse.status, mediaError);
-                }
-              } else {
-                console.warn('Failed to download image:', imgResponse.status);
-              }
-            } catch (imgError) {
-              console.warn('Featured image upload failed (non-fatal):', imgError);
-            }
+            const imgTag = `<img src="${generateResult.featuredImageUrl}" alt="${savedPost.title}" style="width:100%;height:auto;margin-bottom:20px;" />`;
+            postContent = imgTag + '\n' + postContent;
+            console.log('Prepended featured image to post content');
           }
 
           const wpPostData: any = {
             title: savedPost.title,
-            content: savedPost.content,
+            content: postContent,
             excerpt: savedPost.excerpt || '',
             status: wpPostStatus,
           };
-          
-          // Set featured image if uploaded
-          if (featuredMediaId) {
-            wpPostData.featured_media = featuredMediaId;
-            console.log('Setting featured_media to:', featuredMediaId);
-          }
           
           if (editorIds.length > 0) {
             const editorIndex = topicIndex % editorIds.length;

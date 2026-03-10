@@ -336,44 +336,35 @@ Reply with ONLY the rewritten title, nothing else.`;
   }
 }
 
-// YouTube Data API v3 search — returns an iframe embed for the top result
+// YouTube search via HTML scraping — returns an iframe embed for the top result
 async function searchYouTube(query: string): Promise<string> {
-  const apiKey = Deno.env.get('YOUTUBE_API_KEY');
-  if (!apiKey) {
-    console.log('YOUTUBE_API_KEY not configured, skipping YouTube search');
-    return '';
-  }
-
   try {
-    const params = new URLSearchParams({
-      part: 'snippet',
-      q: query,
-      type: 'video',
-      maxResults: '1',
-      key: apiKey,
+    const searchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}`;
+    console.log(`Searching YouTube (scrape) for: "${query}"`);
+
+    const response = await fetch(searchUrl, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+        'Accept-Language': 'en-US,en;q=0.9',
+      },
     });
 
-    console.log(`Searching YouTube for: "${query}"`);
-    const response = await fetch(`https://www.googleapis.com/youtube/v3/search?${params}`);
-
     if (!response.ok) {
-      const errorText = await response.text();
-      console.error('YouTube API error:', response.status, errorText);
+      console.error('YouTube scrape failed:', response.status);
       return '';
     }
 
-    const data = await response.json();
-    const video = data.items?.[0];
+    const html = await response.text();
+    // Extract the first videoId from the page's JSON data
+    const match = html.match(/"videoId":"([a-zA-Z0-9_-]{11})"/);
 
-    if (!video) {
-      console.log('No YouTube video found for query:', query);
+    if (!match) {
+      console.log('No YouTube video found via scrape for:', query);
       return '';
     }
 
-    const videoId = video.id?.videoId;
-    const videoTitle = video.snippet?.title || query;
-
-    console.log(`Found YouTube video: ${videoTitle} (${videoId})`);
+    const videoId = match[1];
+    console.log(`Found YouTube video via scrape: ${videoId}`);
 
     return `
 <div style="text-align:left; margin:30px 0;">

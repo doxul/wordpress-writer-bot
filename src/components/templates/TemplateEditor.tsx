@@ -70,6 +70,7 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
   const [contentPrompt, setContentPrompt] = useState(defaultContentPrompt);
   const [section1Prompt, setSection1Prompt] = useState('');
   const [section2Prompt, setSection2Prompt] = useState('');
+  const [headingPrompt, setHeadingPrompt] = useState('');
 
   const isArticleType = type === 'article';
 

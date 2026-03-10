@@ -19,7 +19,9 @@ const GENERATE_POST_TIMEOUT = 300000;
 // Maximum retries per topic
 const MAX_RETRIES = 1;
 // Number of topics to process per batch (sequential to avoid API rate limits)
-const PARALLEL_BATCH_SIZE = 1;
+const PARALLEL_BATCH_SIZE = 2;
+// Delay between parallel topics in a batch (ms) to stagger API calls
+const INTER_TOPIC_DELAY = 3000;
 
 interface BulkGenerateRequest {
   jobId: string;

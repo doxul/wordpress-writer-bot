@@ -571,7 +571,9 @@ serve(async (req) => {
       
       // Section 1: YouTube video search (not AI generation)
       const section1Keyword = request.section1Prompt?.trim();
-      const youtubeQuery = section1Keyword || topic;
+      const youtubeQuery = section1Keyword 
+        ? section1Keyword.replace(/\{\{TOPIC\}\}/gi, topic)
+        : topic;
       console.log('Section 1: Searching YouTube for:', youtubeQuery);
       const youtubePromise = searchYouTube(youtubeQuery);
       

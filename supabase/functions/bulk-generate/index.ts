@@ -19,7 +19,9 @@ const GENERATE_POST_TIMEOUT = 300000;
 // Maximum retries per topic
 const MAX_RETRIES = 1;
 // Number of topics to process per batch (sequential to avoid API rate limits)
-const PARALLEL_BATCH_SIZE = 1;
+const PARALLEL_BATCH_SIZE = 2;
+// Delay between parallel topics in a batch (ms) to stagger API calls
+const INTER_TOPIC_DELAY = 3000;
 
 interface BulkGenerateRequest {
   jobId: string;
@@ -671,10 +673,10 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
     const batchEnd = Math.min(batchStart + PARALLEL_BATCH_SIZE, topics.length);
     let batchTopics = topics.slice(batchStart, batchEnd);
     
-    console.log(`\n=== Processing topic ${batchStart + 1}/${topics.length} sequentially ===`);
+    console.log(`\n=== Processing batch: topics ${batchStart + 1}-${batchEnd}/${topics.length} (${batchTopics.length} in parallel) ===`);
     
     // NOTE: WordPress duplicate checking is DISABLED - all posts will be published regardless
-    console.log(`Duplicate checking disabled - processing topic`);
+    console.log(`Duplicate checking disabled - processing ${batchTopics.length} topic(s)`);
     
     // Skip if all topics in batch were duplicates
     if (batchTopics.length === 0) {
@@ -696,13 +698,18 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       continue;
     }
     
-    // Process topics sequentially (one at a time) to avoid API rate limits
-    const generateResults = [];
-    for (const topic of batchTopics) {
+    // Process topics in parallel (2 at a time) with staggered starts to reduce API rate limit pressure
+    const generatePromises = batchTopics.map((topic, idx) => {
       const originalIdx = topics.findIndex(t => t.name === topic.name);
-      const result = await processSingleTopic(originalIdx >= 0 ? originalIdx : batchStart, topic);
-      generateResults.push(result);
-    }
+      const delay = idx * INTER_TOPIC_DELAY; // Stagger: 0ms, 3000ms
+      return new Promise<{ success: boolean; result?: any; error?: string }>(resolve => {
+        setTimeout(async () => {
+          const result = await processSingleTopic(originalIdx >= 0 ? originalIdx : batchStart + idx, topic);
+          resolve(result);
+        }, delay);
+      });
+    });
+    const generateResults = await Promise.all(generatePromises);
     
     // Step 2: Save and publish successful generations (sequentially for WordPress to avoid race conditions)
     for (let idx = 0; idx < batchTopics.length; idx++) {

@@ -611,7 +611,7 @@ serve(async (req) => {
         return text
           .replace(/\*\*/g, '')
           .replace(/\*/g, '')
-          .replace(/Sources:\s*\n(https?:\/\/[^\s]+\s*\n?)+/gi, '')
+          .replace(/Sources?:[\s\S]*$/gi, '')  // Remove Sources/Source block and everything after it
           .replace(/\n{3,}/g, '\n\n')
           .trim();
       }

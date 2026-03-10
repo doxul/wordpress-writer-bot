@@ -70,7 +70,7 @@ export function BulkGenerator() {
   const [model, setModel] = useState<string>(
     provider === 'mistral' ? aiSettings.defaultMistralModel :
     provider === 'deepseek' ? aiSettings.defaultDeepSeekModel :
-    aiSettings.defaultGeminiModel
+    aiSettings.defaultClaudeModel
   );
   const [autoPublish, setAutoPublish] = useState(true);
   const [scheduleEnabled, setScheduleEnabled] = useState(false);

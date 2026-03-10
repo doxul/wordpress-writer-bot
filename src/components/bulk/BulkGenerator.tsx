@@ -168,7 +168,7 @@ export function BulkGenerator() {
     setProvider(newProvider);
     if (newProvider === 'mistral') setModel(aiSettings.defaultMistralModel);
     else if (newProvider === 'deepseek') setModel(aiSettings.defaultDeepSeekModel);
-    else setModel(aiSettings.defaultGeminiModel);
+    else setModel(aiSettings.defaultClaudeModel);
   };
 
   const handleStartBulkGeneration = async () => {

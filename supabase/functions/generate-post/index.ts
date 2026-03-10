@@ -569,9 +569,12 @@ serve(async (req) => {
       aiCalls.push(generateWithAI(filledArticlePrompt));
       
       // Section 1: YouTube video search (not AI generation)
-      const section1Keyword = request.section1Prompt?.trim();
-      const youtubeQuery = section1Keyword 
-        ? section1Keyword.replace(/\{\{TOPIC\}\}/gi, topic)
+      // Use section1Prompt as a short keyword override (with {{TOPIC}} substitution),
+      // but if it looks like a long AI prompt (>80 chars), ignore it and use the topic name
+      const section1Raw = request.section1Prompt?.trim() || '';
+      const section1WithTopic = section1Raw.replace(/\{\{TOPIC\}\}/gi, topic);
+      const youtubeQuery = (section1WithTopic && section1WithTopic.length <= 80) 
+        ? section1WithTopic 
         : topic;
       console.log('Section 1: Searching YouTube for:', youtubeQuery);
       const youtubePromise = searchYouTube(youtubeQuery);

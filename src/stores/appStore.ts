@@ -306,6 +306,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
         content_prompt: template.contentPrompt,
         section_1_prompt: template.section1Prompt,
         section_2_prompt: template.section2Prompt,
+        heading_prompt: template.headingPrompt,
       })
       .select()
       .single();
@@ -330,6 +331,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
         contentPrompt: data.content_prompt ?? undefined,
         section1Prompt: (data as any).section_1_prompt ?? undefined,
         section2Prompt: (data as any).section_2_prompt ?? undefined,
+        headingPrompt: (data as any).heading_prompt ?? undefined,
       };
       set((state) => ({ templates: [...state.templates, newTemplate] }));
     }

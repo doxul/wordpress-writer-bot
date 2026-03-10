@@ -837,12 +837,17 @@ ${productBlocks.join('\n')}`;
 
     console.log('Post generation complete!');
 
+    // Google Image search for featured image (listicle)
+    const featuredImageUrl = await searchGoogleImage(topic);
+    console.log('Featured image URL:', featuredImageUrl || 'none found');
+
     return new Response(
       JSON.stringify({
         success: true,
         title,
         content,
         excerpt,
+        featuredImageUrl: featuredImageUrl || null,
         products: finalProducts.map(p => ({ title: p.title, asin: p.asin })),
         tags: [],
         keywords: keywords || [],

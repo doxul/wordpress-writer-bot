@@ -496,6 +496,30 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
             const wpResult = JSON.parse(wpResponseText);
             console.log(`WordPress post created with ID: ${wpResult.id}, status: ${wpPostStatus}`);
             
+            // Re-save the post to trigger FIFU save_post hooks for featured image
+            if (generateResult.featuredImageUrl) {
+              try {
+                console.log('Re-saving post to trigger FIFU hooks...');
+                const resaveResponse = await fetch(`${wpApiUrl}/${wpResult.id}`, {
+                  method: 'PUT',
+                  headers: {
+                    'Authorization': `Basic ${credentials}`,
+                    'Content-Type': 'application/json',
+                  },
+                  body: JSON.stringify({
+                    meta: { fifu_image_url: generateResult.featuredImageUrl, _thumbnail_id: '-1' }
+                  }),
+                });
+                console.log('FIFU re-save response status:', resaveResponse.status);
+                if (!resaveResponse.ok) {
+                  const resaveText = await resaveResponse.text();
+                  console.warn('FIFU re-save warning:', resaveText);
+                }
+              } catch (resaveError) {
+                console.warn('FIFU re-save failed (non-fatal):', resaveError);
+              }
+            }
+            
             const postStatus = wpPostStatus === 'future' ? 'scheduled' : 'published';
             const updateData: any = { 
               status: postStatus,

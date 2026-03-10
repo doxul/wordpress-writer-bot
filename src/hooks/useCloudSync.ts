@@ -108,29 +108,45 @@ export function useCloudSync(user: User | null) {
           setTopics(allTopics);
         }
 
-        // Load posts
-        const { data: cloudPosts } = await supabase
-          .from('posts')
-          .select('*')
-          .order('created_at', { ascending: false });
+        // Load posts with pagination (Supabase default limit is 1000)
+        const allPosts: GeneratedPost[] = [];
+        let postsPage = 0;
+        const postsPageSize = 1000;
+        let hasMorePosts = true;
 
-        if (cloudPosts && cloudPosts.length > 0) {
-          const mappedPosts: GeneratedPost[] = cloudPosts.map((p) => ({
-            id: p.id,
-            title: p.title,
-            content: p.content ?? '',
-            excerpt: p.excerpt ?? '',
-            keywords: p.keywords ?? [],
-            status: p.status as GeneratedPost['status'],
-            scheduledTime: p.scheduled_time ? new Date(p.scheduled_time) : undefined,
-            publishedAt: p.published_at ? new Date(p.published_at) : undefined,
-            aiProvider: p.ai_provider as GeneratedPost['aiProvider'],
-            aiModel: p.ai_model,
-            createdAt: new Date(p.created_at),
-            wordpressPostId: p.wordpress_post_id ?? undefined,
-            error: p.error ?? undefined,
-          }));
-          setPosts(mappedPosts);
+        while (hasMorePosts) {
+          const { data: cloudPosts } = await supabase
+            .from('posts')
+            .select('*')
+            .order('created_at', { ascending: false })
+            .range(postsPage * postsPageSize, (postsPage + 1) * postsPageSize - 1);
+
+          if (cloudPosts && cloudPosts.length > 0) {
+            const mappedPosts: GeneratedPost[] = cloudPosts.map((p) => ({
+              id: p.id,
+              title: p.title,
+              content: p.content ?? '',
+              excerpt: p.excerpt ?? '',
+              keywords: p.keywords ?? [],
+              status: p.status as GeneratedPost['status'],
+              scheduledTime: p.scheduled_time ? new Date(p.scheduled_time) : undefined,
+              publishedAt: p.published_at ? new Date(p.published_at) : undefined,
+              aiProvider: p.ai_provider as GeneratedPost['aiProvider'],
+              aiModel: p.ai_model,
+              createdAt: new Date(p.created_at),
+              wordpressPostId: p.wordpress_post_id ?? undefined,
+              error: p.error ?? undefined,
+            }));
+            allPosts.push(...mappedPosts);
+            postsPage++;
+            hasMorePosts = cloudPosts.length === postsPageSize;
+          } else {
+            hasMorePosts = false;
+          }
+        }
+
+        if (allPosts.length > 0) {
+          setPosts(allPosts);
         }
 
         // Load AI settings

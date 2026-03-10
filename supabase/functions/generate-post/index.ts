@@ -24,6 +24,7 @@ interface GenerateRequest {
   contentPrompt?: string; // For article type templates
   section1Prompt?: string; // For article type - e.g. YouTube links
   section2Prompt?: string; // For article type - e.g. FAQs
+  headingPrompt?: string; // For article type - AI-generated heading (e.g. net worth figure)
   templateType?: string; // 'listicle' | 'howto' | 'review' | 'comparison' | 'article'
   tone: string;
   includeImages: boolean;

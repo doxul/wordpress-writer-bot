@@ -664,7 +664,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
     
     console.log(`\n=== Processing batch: topics ${batchStart + 1}-${batchEnd}/${topics.length} (${batchTopics.length} in parallel) ===`);
     
-    // Check WordPress in real-time for existing posts (any status: publish, draft, pending, future, private)
+    // Check WordPress in real-time for existing posts - PARALLELIZED
     if (job.site_id && siteInfo) {
       let wpUrl = siteInfo.site_url.trim();
       if (!wpUrl.startsWith('http://') && !wpUrl.startsWith('https://')) {
@@ -673,39 +673,48 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       if (!wpUrl.endsWith('/')) wpUrl += '/';
       const wpCredentials = btoa(`${siteInfo.username}:${siteInfo.application_password}`);
 
-      for (let i = batchTopics.length - 1; i >= 0; i--) {
-        const topic = batchTopics[i];
-        try {
-          const searchUrl = `${wpUrl}wp-json/wp/v2/posts?search=${encodeURIComponent(topic.name)}&per_page=100&status=publish,draft,pending,future,private`;
-          const wpResponse = await fetch(searchUrl, {
-            headers: { 'Authorization': `Basic ${wpCredentials}` }
-          });
+      // Run all duplicate checks in parallel
+      const dupCheckResults = await Promise.all(
+        batchTopics.map(async (topic) => {
+          try {
+            const searchUrl = `${wpUrl}wp-json/wp/v2/posts?search=${encodeURIComponent(topic.name)}&per_page=100&status=publish,draft,pending,future,private`;
+            const wpResponse = await fetch(searchUrl, {
+              headers: { 'Authorization': `Basic ${wpCredentials}` }
+            });
 
-          if (wpResponse.ok) {
-            const wpPosts = await wpResponse.json();
-            if (Array.isArray(wpPosts)) {
-              const topicLower = topic.name.toLowerCase().trim();
-              const found = wpPosts.find((post: any) => {
-                const postTitle = (post.title?.rendered || '')
-                  .replace(/&#8217;/g, "'").replace(/&#8211;/g, "-").replace(/&amp;/g, "&");
-                const titleLower = postTitle.toLowerCase().trim();
-                return titleLower.includes(topicLower) || topicLower.includes(titleLower);
-              });
+            if (wpResponse.ok) {
+              const wpPosts = await wpResponse.json();
+              if (Array.isArray(wpPosts)) {
+                const topicLower = topic.name.toLowerCase().trim();
+                const found = wpPosts.find((post: any) => {
+                  const postTitle = (post.title?.rendered || '')
+                    .replace(/&#8217;/g, "'").replace(/&#8211;/g, "-").replace(/&amp;/g, "&");
+                  const titleLower = postTitle.toLowerCase().trim();
+                  return titleLower.includes(topicLower) || topicLower.includes(titleLower);
+                });
 
-              if (found) {
-                const status = found.status || 'unknown';
-                console.log(`Skipping topic "${topic.name}" — already on WordPress (status: ${status}, id: ${found.id})`);
-                completedPosts.push({ topic: topic.name, skipped: true, reason: `Already exists on WordPress (${status})` });
-                batchTopics.splice(i, 1);
+                if (found) {
+                  const status = found.status || 'unknown';
+                  console.log(`Skipping topic "${topic.name}" — already on WordPress (status: ${status}, id: ${found.id})`);
+                  return { topic, isDuplicate: true, status };
+                }
               }
+            } else {
+              console.warn(`WordPress search failed for "${topic.name}": ${wpResponse.status}`);
             }
-          } else {
-            console.warn(`WordPress search failed for "${topic.name}": ${wpResponse.status}`);
+          } catch (err) {
+            console.error(`Error checking WordPress for "${topic.name}":`, err);
           }
-        } catch (err) {
-          console.error(`Error checking WordPress for "${topic.name}":`, err);
-        }
+          return { topic, isDuplicate: false };
+        })
+      );
+
+      // Filter out duplicates
+      const duplicates = dupCheckResults.filter(r => r.isDuplicate);
+      for (const dup of duplicates) {
+        completedPosts.push({ topic: dup.topic.name, skipped: true, reason: `Already exists on WordPress (${dup.status})` });
       }
+      batchTopics = batchTopics.filter(t => !duplicates.some(d => d.topic.name === t.name));
     }
     console.log(`After duplicate check - processing ${batchTopics.length} topic(s)`);
     

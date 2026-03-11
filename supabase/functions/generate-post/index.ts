@@ -325,14 +325,67 @@ Reply with ONLY the rewritten title, nothing else.`;
 
     const result = await generateWithAI(prompt);
     const cleaned = result
-      .replace(/["']/g, '')
-      .replace(/\n/g, ' ')
+      .replace(/["'`\n]/g, '')
+      .replace(/\s+/g, ' ')
       .trim();
     
     return cleaned || 'Gift Item';
   } catch (error) {
     console.error('Error rewriting product title:', error);
     return 'Gift Item';
+  }
+}
+
+// OPTIMIZED: Combined product description + title rewrite in single AI call
+async function generateProductContentCombined(amazonTitle: string, topic: string, productPrompt: string): Promise<{ description: string; displayTitle: string }> {
+  try {
+    const combinedPrompt = `You have TWO tasks. Output them separated by |||SEPARATOR|||
+
+TASK 1 - PRODUCT DESCRIPTION:
+${productPrompt}
+
+TASK 2 - REWRITE TITLE:
+Rewrite this Amazon product title into a short product title (3-6 words). Start with the brand name (capitalize first letter), then add the product type and 1-2 relevant descriptive words. Remove numbers, years, sizes, model numbers, and unnecessary details. Do NOT include the topic or occasion in the title.
+Amazon title: "${amazonTitle}"
+
+Output format (strictly follow):
+[Your product description paragraphs here]
+|||SEPARATOR|||
+[Short rewritten title only]`;
+
+    const result = await generateWithAI(combinedPrompt, true);
+    
+    const parts = result.split('|||SEPARATOR|||');
+    
+    let description = (parts[0] || '')
+      .replace(/TASK\s*1[^:]*:/gi, '')
+      .replace(/PRODUCT DESCRIPTION[^:]*:/gi, '')
+      .replace(/\*\*/g, '')
+      .replace(/\*/g, '')
+      .replace(/\r\n/g, '\n')
+      .replace(/\n\s*\n/g, '\n\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .replace(/[ \t]+/g, ' ')
+      .trim();
+
+    let displayTitle = (parts[1] || '')
+      .replace(/TASK\s*2[^:]*:/gi, '')
+      .replace(/REWRITE TITLE[^:]*:/gi, '')
+      .replace(/["'`\n]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    if (!displayTitle || displayTitle.length > 60) {
+      displayTitle = await rewriteProductTitle(amazonTitle, topic);
+    }
+    if (!description) {
+      description = 'A great product for your needs.';
+    }
+
+    return { description, displayTitle };
+  } catch (error) {
+    console.error('Error in combined generation:', error);
+    return { description: 'A great product for your needs.', displayTitle: 'Gift Item' };
   }
 }
 

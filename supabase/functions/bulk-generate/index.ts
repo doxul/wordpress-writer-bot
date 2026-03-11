@@ -13,15 +13,15 @@ const corsHeaders = {
 // Maximum time to run before self-continuing (50 seconds to leave buffer before wall clock)
 const MAX_EXECUTION_TIME = 50000;
 // Maximum topics to process per invocation
-const MAX_TOPICS_PER_RUN = 12;
+const MAX_TOPICS_PER_RUN = 18;
 // Timeout for generate-post calls (5 minutes = 300000ms)
 const GENERATE_POST_TIMEOUT = 300000;
 // Maximum retries per topic
 const MAX_RETRIES = 1;
-// Number of topics to process per batch (sequential to avoid API rate limits)
-const PARALLEL_BATCH_SIZE = 2;
+// Number of topics to process per batch (parallel with stagger)
+const PARALLEL_BATCH_SIZE = 3;
 // Delay between parallel topics in a batch (ms) to stagger API calls
-const INTER_TOPIC_DELAY = 3000;
+const INTER_TOPIC_DELAY = 1500;
 
 interface BulkGenerateRequest {
   jobId: string;

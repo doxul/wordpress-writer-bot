@@ -697,6 +697,39 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       if (!wpUrl.endsWith('/')) wpUrl += '/';
       const wpCredentials = btoa(`${siteInfo.username}:${siteInfo.application_password}`);
 
+      // Helper: decode all common HTML entities
+      const decodeHtmlEntities = (str: string): string => {
+        return str
+          .replace(/&#(\d+);/g, (_m, code) => String.fromCharCode(parseInt(code)))
+          .replace(/&#x([0-9a-fA-F]+);/g, (_m, code) => String.fromCharCode(parseInt(code, 16)))
+          .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+          .replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&ndash;/g, '-')
+          .replace(/&mdash;/g, '—').replace(/&lsquo;/g, "'").replace(/&rsquo;/g, "'")
+          .replace(/&ldquo;/g, '"').replace(/&rdquo;/g, '"').replace(/&hellip;/g, '…')
+          .replace(/&nbsp;/g, ' ');
+      };
+
+      // Helper: strip HTML tags
+      const stripHtmlTags = (str: string): string => str.replace(/<[^>]*>/g, '');
+
+      // Helper: normalize string for comparison (lowercase, strip non-alphanumeric, collapse spaces)
+      const normalize = (str: string): string => {
+        return decodeHtmlEntities(stripHtmlTags(str))
+          .toLowerCase()
+          .replace(/[^a-z0-9\s]/g, '')
+          .replace(/\s+/g, ' ')
+          .trim();
+      };
+
+      // Helper: word-overlap matching - true if 80%+ of topic words appear in title
+      const isWordMatch = (topicNorm: string, titleNorm: string): boolean => {
+        const topicWords = topicNorm.split(' ').filter(w => w.length > 1);
+        if (topicWords.length === 0) return false;
+        const titleWords = new Set(titleNorm.split(' '));
+        const matchCount = topicWords.filter(w => titleWords.has(w)).length;
+        return matchCount / topicWords.length >= 0.8;
+      };
+
       // Run all duplicate checks in parallel
       const dupCheckResults = await Promise.all(
         batchTopics.map(async (topic) => {
@@ -709,12 +742,11 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
             if (wpResponse.ok) {
               const wpPosts = await wpResponse.json();
               if (Array.isArray(wpPosts)) {
-                const topicLower = topic.name.toLowerCase().trim();
+                const topicNorm = normalize(topic.name);
                 const found = wpPosts.find((post: any) => {
-                  const postTitle = (post.title?.rendered || '')
-                    .replace(/&#8217;/g, "'").replace(/&#8211;/g, "-").replace(/&amp;/g, "&");
-                  const titleLower = postTitle.toLowerCase().trim();
-                  return titleLower.includes(topicLower) || topicLower.includes(titleLower);
+                  const titleNorm = normalize(post.title?.rendered || '');
+                  // Substring match OR word-overlap match
+                  return titleNorm.includes(topicNorm) || topicNorm.includes(titleNorm) || isWordMatch(topicNorm, titleNorm);
                 });
 
                 if (found) {

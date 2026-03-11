@@ -801,58 +801,31 @@ ${fullContent}
     finalProducts = deduplicateProducts(finalProducts).slice(0, itemCount);
     console.log(`Selected ${finalProducts.length} final unique products`);
 
-    // Step 2: Generate intro paragraphs only (no tags/keywords to save API credits)
-    console.log('Step 2: Generating intro paragraphs...');
+    // OPTIMIZED: Run intro, product descriptions+titles, and Google Image ALL in parallel
+    console.log('Step 2: Generating intro + products + featured image in PARALLEL...');
     
-    // Support both {topic} and {{TOPIC}} placeholders for flexibility
     const filledIntroPrompt = introPrompt
       .replace(/\{\{TOPIC\}\}/g, topic)
       .replace(/\{topic\}/g, topic);
-    console.log('Filled intro prompt:', filledIntroPrompt);
     
-    const introContent = await generateWithAI(filledIntroPrompt);
-
-    // Step 3: Generate product descriptions + clean titles in SINGLE CALL per product (TOKEN OPTIMIZED)
-    // This saves ~200 tokens per product by combining 2 calls into 1
-    console.log('Step 3: Generating product descriptions + titles (combined calls)...');
-    
+    // Build product promises using combined description+title AI call
     const productPromises = finalProducts.map(async (product, i) => {
-      // Use user's product prompt with placeholders replaced
       const filledProductPrompt = productPrompt
         .replace(/\{\{PRODUCT_TITLE\}\}/g, product.title)
         .replace(/\{\{TOPIC\}\}/g, topic)
         .replace(/\{product_title\}/g, product.title)
         .replace(/\{topic\}/g, topic);
       
-      // OPTIMIZED: Only ask AI for product description (no title - use deterministic extraction)
-      const combinedPrompt = filledProductPrompt;
-      
       if (i === 0) {
-        console.log('Product prompt (sample):', combinedPrompt.substring(0, 200) + '...');
+        console.log('Product prompt (sample):', filledProductPrompt.substring(0, 200) + '...');
       }
       
-      const productDescription_raw = await generateWithAI(combinedPrompt, true);
-      
-      // Clean up description
-      let productDescription = productDescription_raw
-        .replace(/\|{2,}TITLE\|{2,}/gi, '')
-        .replace(/\|{3}[^|]+\|{3}/g, '')
-        .replace(/^DESCRIPTION:\s*/i, '')
-        .replace(/TITLE:\s*.+$/im, '')
-        .replace(/\*/g, '')
-        .replace(/\r\n/g, '\n')
-        .replace(/\n\s*\n/g, '\n\n')
-        .replace(/\n{3,}/g, '\n\n')
-        .replace(/[ \t]+/g, ' ')
-        .trim();
+      // OPTIMIZED: Single AI call for both description AND title rewrite
+      const { description: productDescription, displayTitle } = await generateProductContentCombined(product.title, topic, filledProductPrompt);
       
       const paragraphCount = productDescription.split('\n\n').filter(p => p.trim()).length;
-      console.log(`Product ${i + 1} paragraph count: ${paragraphCount}`);
+      console.log(`Product ${i + 1} paragraph count: ${paragraphCount}, title: ${displayTitle}`);
       
-      // Use AI to rewrite the Amazon product title into a short generic title
-      const displayTitle = await rewriteProductTitle(product.title, topic);
-      
-      // Build the simplified product block HTML
       const productBlock = `
 <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 25px 40px 25px 25px; margin: 30px 0;">
   <h3 class="amztitle" style="font-size: 1.3rem; font-weight: 700; color: #1a202c; margin: 0 0 20px 0;"><a href="${product.detailPageUrl}" target="_blank" rel="noopener noreferrer nofollow" style="color: #1a202c; text-decoration: none;" onmouseover="this.style.color='#FA5FAA'" onmouseout="this.style.color='#1a202c'">${i + 1}. ${displayTitle}</a></h3>
@@ -869,14 +842,18 @@ ${fullContent}
       return { index: i, block: productBlock, title: displayTitle };
     });
 
-    const productResults = await Promise.all(productPromises);
-    // Sort by index to maintain order
+    // Run intro, all products, and Google Image search in parallel
+    const [introContent, productResults, featuredImageUrl] = await Promise.all([
+      generateWithAI(filledIntroPrompt),
+      Promise.all(productPromises),
+      searchGoogleImage(topic),
+    ]);
+    
     const sortedResults = productResults.sort((a, b) => a.index - b.index);
     const productBlocks = sortedResults.map(r => r.block);
 
-    console.log('Step 5: Assembling final content...');
+    console.log('Assembling final content...');
 
-    // Assemble final content - simple intro + h2 heading + product blocks only
     const content = `
 <div style="font-size: 1.05rem; line-height: 1.8; color: #2d3748; margin-bottom: 30px;">
 ${introContent}
@@ -887,11 +864,6 @@ ${introContent}
 ${productBlocks.join('\n')}`;
 
     const excerpt = introContent.substring(0, 160).replace(/\n/g, ' ').trim() + '...';
-
-    console.log('Post generation complete!');
-
-    // Google Image search for featured image (listicle)
-    const featuredImageUrl = await searchGoogleImage(topic);
     console.log('Featured image URL:', featuredImageUrl || 'none found');
 
     return new Response(

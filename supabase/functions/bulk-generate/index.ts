@@ -482,17 +482,41 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           
           console.log(`Sending to WordPress API: ${wpApiUrl}`);
           
-          const wpResponse = await fetch(wpApiUrl, {
-            method: 'POST',
-            headers: {
-              'Authorization': `Basic ${credentials}`,
-              'Content-Type': 'application/json',
-            },
-            body: JSON.stringify(wpPostData),
-          });
+          // Retry logic for WordPress publishing (up to 2 retries with 3s delay)
+          const WP_MAX_RETRIES = 2;
+          let wpResponse: Response | null = null;
+          let wpResponseText = '';
+          let wpLastError: Error | null = null;
           
-          const wpResponseText = await wpResponse.text();
-          console.log(`WordPress response status: ${wpResponse.status}`);
+          for (let wpAttempt = 0; wpAttempt <= WP_MAX_RETRIES; wpAttempt++) {
+            try {
+              if (wpAttempt > 0) {
+                console.log(`WordPress publish retry ${wpAttempt}/${WP_MAX_RETRIES} for "${savedPost.title}"...`);
+                await new Promise(r => setTimeout(r, 3000));
+              }
+              
+              wpResponse = await fetch(wpApiUrl, {
+                method: 'POST',
+                headers: {
+                  'Authorization': `Basic ${credentials}`,
+                  'Content-Type': 'application/json',
+                },
+                body: JSON.stringify(wpPostData),
+              });
+              
+              wpResponseText = await wpResponse.text();
+              console.log(`WordPress response status: ${wpResponse.status}`);
+              wpLastError = null;
+              break;
+            } catch (wpFetchError) {
+              wpLastError = wpFetchError instanceof Error ? wpFetchError : new Error('WP fetch failed');
+              console.error(`WordPress publish attempt ${wpAttempt + 1} failed:`, wpLastError.message);
+            }
+          }
+          
+          if (wpLastError || !wpResponse) {
+            throw wpLastError || new Error('WordPress publish failed after retries');
+          }
           
           if (wpResponse.ok) {
             const wpResult = JSON.parse(wpResponseText);

@@ -771,6 +771,8 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         completedPosts.push({ topic: dup.topic.name, skipped: true, reason: `Already exists on WordPress (${dup.status})` });
       }
       batchTopics = batchTopics.filter(t => !duplicates.some(d => d.topic.name === t.name));
+    } else if (job.skip_duplicate_check) {
+      console.log('Duplicate check disabled — skipping WordPress check');
     }
     console.log(`After duplicate check - processing ${batchTopics.length} topic(s)`);
     

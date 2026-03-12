@@ -282,7 +282,7 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
                 <div>
                   <CardTitle>Intro Heading Prompt</CardTitle>
                   <CardDescription>
-                    AI prompt to generate a net worth figure. The result will be shown as an H2 heading before the article content.
+                    AI prompt to generate a net worth figure. The result will be shown as an H5 heading before the article content.
                   </CardDescription>
                 </div>
                 <Tooltip>

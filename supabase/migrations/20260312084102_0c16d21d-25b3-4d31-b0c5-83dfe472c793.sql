@@ -1,0 +1,1 @@
+ALTER TABLE public.bulk_generation_jobs ADD COLUMN skip_duplicate_check boolean NOT NULL DEFAULT false;

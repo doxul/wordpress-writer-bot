@@ -689,7 +689,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
     console.log(`\n=== Processing batch: topics ${batchStart + 1}-${batchEnd}/${topics.length} (${batchTopics.length} in parallel) ===`);
     
     // Check WordPress in real-time for existing posts - PARALLELIZED
-    if (job.site_id && siteInfo) {
+    if (job.site_id && siteInfo && !job.skip_duplicate_check) {
       let wpUrl = siteInfo.site_url.trim();
       if (!wpUrl.startsWith('http://') && !wpUrl.startsWith('https://')) {
         wpUrl = 'https://' + wpUrl;
@@ -771,6 +771,8 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         completedPosts.push({ topic: dup.topic.name, skipped: true, reason: `Already exists on WordPress (${dup.status})` });
       }
       batchTopics = batchTopics.filter(t => !duplicates.some(d => d.topic.name === t.name));
+    } else if (job.skip_duplicate_check) {
+      console.log('Duplicate check disabled — skipping WordPress check');
     }
     console.log(`After duplicate check - processing ${batchTopics.length} topic(s)`);
     

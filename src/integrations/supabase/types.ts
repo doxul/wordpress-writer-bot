@@ -70,6 +70,7 @@ export type Database = {
           schedule_first_immediate: boolean | null
           schedule_interval_hours: number | null
           site_id: string | null
+          skip_duplicate_check: boolean
           status: string
           template_id: string
           topics: Json
@@ -90,6 +91,7 @@ export type Database = {
           schedule_first_immediate?: boolean | null
           schedule_interval_hours?: number | null
           site_id?: string | null
+          skip_duplicate_check?: boolean
           status?: string
           template_id: string
           topics?: Json
@@ -110,6 +112,7 @@ export type Database = {
           schedule_first_immediate?: boolean | null
           schedule_interval_hours?: number | null
           site_id?: string | null
+          skip_duplicate_check?: boolean
           status?: string
           template_id?: string
           topics?: Json

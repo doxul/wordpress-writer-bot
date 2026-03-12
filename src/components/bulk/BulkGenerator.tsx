@@ -74,6 +74,7 @@ export function BulkGenerator() {
     aiSettings.defaultClaudeModel
   );
   const [autoPublish, setAutoPublish] = useState(true);
+  const [skipDuplicateCheck, setSkipDuplicateCheck] = useState(false);
   const [scheduleEnabled, setScheduleEnabled] = useState(false);
   const [scheduleIntervalHours, setScheduleIntervalHours] = useState(4);
   const [activeJobs, setActiveJobs] = useState<BulkJob[]>([]);
@@ -220,6 +221,7 @@ export function BulkGenerator() {
           schedule_first_immediate: true,
           ai_provider: provider,
           ai_model: model,
+          skip_duplicate_check: skipDuplicateCheck,
         })
         .select()
         .single();
@@ -600,6 +602,19 @@ export function BulkGenerator() {
             </div>
 
             <div className="space-y-4 pt-4 border-t border-border">
+              <div className="flex items-center justify-between">
+                <div>
+                  <Label>Skip Duplicate Check</Label>
+                  <p className="text-xs text-muted-foreground mt-1">
+                    Skip checking WordPress for existing posts
+                  </p>
+                </div>
+                <Switch
+                  checked={skipDuplicateCheck}
+                  onCheckedChange={setSkipDuplicateCheck}
+                />
+              </div>
+
               <div className="flex items-center justify-between">
                 <div>
                   <Label>Auto-Publish</Label>

@@ -604,6 +604,19 @@ export function BulkGenerator() {
             <div className="space-y-4 pt-4 border-t border-border">
               <div className="flex items-center justify-between">
                 <div>
+                  <Label>Skip Duplicate Check</Label>
+                  <p className="text-xs text-muted-foreground mt-1">
+                    Skip checking WordPress for existing posts
+                  </p>
+                </div>
+                <Switch
+                  checked={skipDuplicateCheck}
+                  onCheckedChange={setSkipDuplicateCheck}
+                />
+              </div>
+
+              <div className="flex items-center justify-between">
+                <div>
                   <Label>Auto-Publish</Label>
                   <p className="text-xs text-muted-foreground mt-1">
                     Publish to WordPress after generation

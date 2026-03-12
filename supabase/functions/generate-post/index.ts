@@ -389,15 +389,6 @@ Output format (strictly follow):
   }
 }
 
-// Extract person's name from topic by removing common suffixes
-function extractNameFromTopic(topic: string): string {
-  const cleaned = topic
-    .replace(/\b(net\s*worth|biography|bio|age|height|weight|wiki|salary|income|earnings|career|lifestyle)\b/gi, '')
-    .trim()
-    .replace(/\s+/g, ' ');
-  return cleaned || topic;
-}
-
 // Google Image search via HTML scraping — returns the first relevant image URL
 async function searchGoogleImage(query: string): Promise<string> {
   try {
@@ -702,7 +693,7 @@ serve(async (req) => {
       }
       
       // Google Image search for featured image
-      const googleImagePromise = searchGoogleImage(extractNameFromTopic(topic));
+      const googleImagePromise = searchGoogleImage(topic);
       
       console.log(`Running ${aiCalls.length} AI calls + YouTube search + Google Image search in parallel...`);
       const [aiResults, youtubeContent, featuredImageUrl] = await Promise.all([

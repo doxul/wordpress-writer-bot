@@ -221,6 +221,7 @@ export function BulkGenerator() {
           schedule_first_immediate: true,
           ai_provider: provider,
           ai_model: model,
+          skip_duplicate_check: skipDuplicateCheck,
         })
         .select()
         .single();

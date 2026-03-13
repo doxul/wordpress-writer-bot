@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
-import { FileStack, Play, Clock, Sparkles, Globe, LayoutTemplate, Check, X, Loader2, Pause, Trash2, Calendar } from 'lucide-react';
+import { FileStack, Play, Clock, Sparkles, Globe, LayoutTemplate, Check, X, Loader2, Pause, Trash2, Calendar, AlertTriangle, RotateCcw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Label } from '@/components/ui/label';
@@ -56,8 +56,17 @@ interface BulkJob {
   error: string | null;
   auto_publish: boolean;
   created_at: string;
+  updated_at: string;
   schedule_interval_hours?: number;
   schedule_first_immediate?: boolean;
+}
+
+const STUCK_THRESHOLD_MS = 15 * 60 * 1000; // 15 minutes
+
+function isJobStuck(job: BulkJob): boolean {
+  if (job.status !== 'running') return false;
+  const updatedAt = new Date(job.updated_at || job.created_at).getTime();
+  return Date.now() - updatedAt > STUCK_THRESHOLD_MS;
 }
 
 export function BulkGenerator() {
@@ -322,6 +331,32 @@ export function BulkGenerator() {
     }
   };
 
+  const handleRestartStuckJob = async (jobId: string) => {
+    try {
+      // Re-invoke the edge function without changing status (it's already 'running')
+      // The function will pick up from current_index
+      const { error: invokeError } = await supabase.functions.invoke('bulk-generate', {
+        body: { jobId },
+      });
+
+      if (invokeError) {
+        throw invokeError;
+      }
+
+      toast({
+        title: 'Job restarted',
+        description: 'The stalled job has been re-triggered and will continue from where it stopped.',
+      });
+    } catch (error) {
+      console.error('Error restarting stuck job:', error);
+      toast({
+        title: 'Failed to restart',
+        description: error instanceof Error ? error.message : 'Unknown error',
+        variant: 'destructive',
+      });
+    }
+  };
+
   const models = provider === 'mistral' ? mistralModels : provider === 'deepseek' ? deepseekModels : claudeModels;
   const selectedCount = topicStatuses.filter(t => t.selected).length;
 
@@ -349,10 +384,12 @@ export function BulkGenerator() {
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
-            {activeJobs.map((job) => (
+            {activeJobs.map((job) => {
+              const stuck = isJobStuck(job);
+              return (
               <div 
                 key={job.id} 
-                className="p-4 rounded-lg border border-border bg-secondary/30 space-y-3"
+                className={`p-4 rounded-lg border space-y-3 ${stuck ? 'border-destructive/50 bg-destructive/5' : 'border-border bg-secondary/30'}`}
               >
                 <div className="flex items-center justify-between">
                   <div>
@@ -362,10 +399,27 @@ export function BulkGenerator() {
                     </p>
                   </div>
                   <div className="flex items-center gap-2">
-                    <Badge variant={job.status === 'running' ? 'default' : job.status === 'paused' ? 'outline' : 'secondary'}>
-                      {job.status === 'running' ? 'Running' : job.status === 'paused' ? 'Paused' : 'Pending'}
-                    </Badge>
-                    {job.status === 'paused' ? (
+                    {stuck ? (
+                      <Badge variant="destructive" className="flex items-center gap-1">
+                        <AlertTriangle className="w-3 h-3" />
+                        Stalled
+                      </Badge>
+                    ) : (
+                      <Badge variant={job.status === 'running' ? 'default' : job.status === 'paused' ? 'outline' : 'secondary'}>
+                        {job.status === 'running' ? 'Running' : job.status === 'paused' ? 'Paused' : 'Pending'}
+                      </Badge>
+                    )}
+                    {stuck ? (
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        onClick={() => handleRestartStuckJob(job.id)}
+                        className="h-8 w-8 text-primary hover:bg-primary/20"
+                        title="Restart stalled job"
+                      >
+                        <RotateCcw className="w-4 h-4" />
+                      </Button>
+                    ) : job.status === 'paused' ? (
                       <Button
                         variant="ghost"
                         size="icon"
@@ -434,8 +488,15 @@ export function BulkGenerator() {
                     );
                   })()}
                 </div>
+              {stuck && (
+                <p className="text-xs text-destructive flex items-center gap-1">
+                  <AlertTriangle className="w-3 h-3" />
+                  Job hasn't updated in over 15 minutes. Click restart to continue processing.
+                </p>
+              )}
               </div>
-            ))}
+              );
+            })}
           </CardContent>
         </Card>
       )}

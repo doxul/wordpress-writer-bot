@@ -22,6 +22,8 @@ const MAX_RETRIES = 1;
 const PARALLEL_BATCH_SIZE = 3;
 // Delay between parallel topics in a batch (ms) to stagger API calls
 const INTER_TOPIC_DELAY = 1500;
+// Number of topics to check for duplicates in one burst (decoupled from generation batch size)
+const DUPLICATE_CHECK_BATCH_SIZE = 15;
 
 interface BulkGenerateRequest {
   jobId: string;

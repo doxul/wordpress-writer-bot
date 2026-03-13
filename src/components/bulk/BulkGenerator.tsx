@@ -18,9 +18,7 @@ import type { AIProvider } from '@/types';
 const mistralModels = [
   { value: 'mistral-large-2512', label: 'Mistral Large 3 v25.12' },
   { value: 'mistral-small-2506', label: 'Mistral Small 3.2 v25.06' },
-  { value: 'open-mistral-nemo-2407', label: 'Mistral Nemo 12B v24.07' },
-  { value: 'ministral-3b-2512', label: 'Ministral 3 3B (cheap)' },
-  { value: 'ministral-14b-2512', label: 'Ministral 3 14B' },
+  { value: 'ministral-14b-2512', label: 'Ministral 3 14B (preferred)' },
 ];
 
 const claudeModels = [

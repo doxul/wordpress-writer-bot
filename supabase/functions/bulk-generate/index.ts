@@ -151,7 +151,7 @@ async function processJob(jobId: string, supabaseUrl: string, serviceRoleKey: st
     return;
   }
   
-  // CRITICAL: Only process jobs that are in 'pending' status
+  // CRITICAL: Only process jobs that are in 'pending' or 'running' (for stuck restarts) status
   // 'paused' and 'cancelled' jobs should NOT be automatically resumed
   if (job.status === 'completed' || job.status === 'cancelled' || job.status === 'paused') {
     console.log(`Job ${jobId} is ${job.status}, not processing (paused/cancelled jobs require manual resume)`);
@@ -159,13 +159,13 @@ async function processJob(jobId: string, supabaseUrl: string, serviceRoleKey: st
   }
   
   // CRITICAL: Use atomic update to claim the job and prevent race conditions
-  // Only update to 'running' if the status is still 'pending' (NOT paused - that requires manual resume)
+  // Accept 'pending' (normal start/resume) or 'running' (stuck job restart)
   const { data: claimResult, error: claimError } = await supabase
     .from('bulk_generation_jobs')
     .update({ status: 'running', updated_at: new Date().toISOString() })
     .eq('id', jobId)
-    .eq('status', 'pending') // ONLY claim pending jobs - paused jobs need manual resume
-    .select('*') // Return full job data to get latest state
+    .in('status', ['pending', 'running'])
+    .select('*')
     .maybeSingle();
   
   if (claimError) {
@@ -174,8 +174,8 @@ async function processJob(jobId: string, supabaseUrl: string, serviceRoleKey: st
   }
   
   if (!claimResult) {
-    // Job is already running by another invocation, or status changed to paused/cancelled
-    console.log(`Job ${jobId} could not be claimed (current status: ${job.status}), skipping duplicate invocation`);
+    // Job status changed to paused/cancelled/completed
+    console.log(`Job ${jobId} could not be claimed (current status: ${job.status}), skipping`);
     return;
   }
   

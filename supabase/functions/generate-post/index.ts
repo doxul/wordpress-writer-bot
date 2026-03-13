@@ -774,7 +774,7 @@ serve(async (req) => {
       }
       
       // Google Image search for featured image
-      const googleImagePromise = searchGoogleImage(topic);
+      const googleImagePromise = searchFeaturedImage(topic);
       
       console.log(`Running ${aiCalls.length} AI calls + YouTube search + Google Image search in parallel...`);
       const [aiResults, youtubeContent, featuredImageUrl] = await Promise.all([

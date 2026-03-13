@@ -728,24 +728,59 @@ serve(async (req) => {
 
     // Check if this is an article template (no products, just content)
     if (templateType === 'article') {
-      console.log('Generating article content with all prompts in PARALLEL...');
+      console.log('Generating article content (two-phase for consistency)...');
       
       const articlePrompt = contentPrompt?.trim() || 
         `Write a comprehensive, informative blog article about {{TOPIC}}. Include an engaging introduction, well-organized body paragraphs with helpful information, and a thoughtful conclusion. Use clear headings to structure the content. Write in a ${tone} tone. Aim for 800-1200 words.`;
       
-      const filledArticlePrompt = articlePrompt
+      // Clean AI content: strip markdown bold/italic and remove Sources: blocks
+      function cleanAIContent(text: string): string {
+        return text
+          .replace(/\*\*/g, '')
+          .replace(/\*/g, '')
+          .replace(/\s*[—–-]+\s*$/gm, '')
+          .replace(/\s*[—–-]+\s*(?=\n)/g, '')
+          .replace(/Sources?:[\s\S]*$/gi, '')
+          .replace(/\n{3,}/g, '\n\n')
+          .trim();
+      }
+
+      // ========== PHASE 1: Get the heading figure first (e.g. net worth) ==========
+      const headingPrompt = request.headingPrompt?.trim();
+      let headingFigure = '';
+      
+      if (headingPrompt) {
+        const filledHeading = headingPrompt
+          .replace(/\{\{TOPIC\}\}/g, topic)
+          .replace(/\{topic\}/g, topic);
+        console.log('PHASE 1: Running heading prompt first to get authoritative figure...');
+        console.log('Heading prompt:', filledHeading.substring(0, 100) + '...');
+        const headingResult = await generateWithAI(filledHeading);
+        headingFigure = (headingResult || '').replace(/["'`\n]/g, '').trim();
+        console.log('Heading figure extracted:', headingFigure);
+      }
+
+      // ========== PHASE 2: Run remaining calls with injected figure ==========
+      // Inject the heading figure into content and section2 prompts for consistency
+      let filledArticlePrompt = articlePrompt
         .replace(/\{\{TOPIC\}\}/g, topic)
-        .replace(/\{topic\}/g, topic);
+        .replace(/\{topic\}/g, topic)
+        .replace(/\{\{NET_WORTH\}\}/g, headingFigure);
+      
+      // If we have a heading figure, append consistency instruction
+      if (headingFigure) {
+        filledArticlePrompt += `\n\nIMPORTANT: The net worth is exactly ${headingFigure}. Use this exact figure consistently throughout the entire article. Do NOT mention any other net worth figure or range.`;
+      }
       
       console.log('Article content prompt:', filledArticlePrompt.substring(0, 100) + '...');
       
-      // Build all AI calls to run in parallel
+      // Build parallel AI calls
       const aiCalls: Promise<string>[] = [];
       
-      // Call 0: Main article content (always)
+      // Call 0: Main article content
       aiCalls.push(generateWithAI(filledArticlePrompt));
       
-      // Section 1: YouTube video search (not AI generation)
+      // Section 1: YouTube video search
       const section1Raw = request.section1Prompt?.trim() || '';
       const section1WithTopic = section1Raw.replace(/\{\{TOPIC\}\}/gi, topic);
       const youtubeQuery = (section1WithTopic && section1WithTopic.length <= 80) 
@@ -757,55 +792,64 @@ serve(async (req) => {
       // Call 1: Section 2 (e.g. FAQs) if prompt provided
       const section2Prompt = request.section2Prompt?.trim();
       if (section2Prompt) {
-        const filledSection2 = section2Prompt
+        let filledSection2 = section2Prompt
           .replace(/\{\{TOPIC\}\}/g, topic)
-          .replace(/\{topic\}/g, topic);
+          .replace(/\{topic\}/g, topic)
+          .replace(/\{\{NET_WORTH\}\}/g, headingFigure);
+        
+        if (headingFigure) {
+          filledSection2 += `\n\nIMPORTANT: The net worth is exactly ${headingFigure}. Use this exact figure consistently in all answers. Do NOT mention any other net worth figure or range.`;
+        }
+        
         console.log('Section 2 prompt:', filledSection2.substring(0, 100) + '...');
         aiCalls.push(generateWithAI(filledSection2));
-      }
-      
-      // Call 2: Heading prompt (e.g. net worth figure) if provided
-      const headingPrompt = request.headingPrompt?.trim();
-      let headingCallIndex = -1;
-      if (headingPrompt) {
-        const filledHeading = headingPrompt
-          .replace(/\{\{TOPIC\}\}/g, topic)
-          .replace(/\{topic\}/g, topic);
-        console.log('Heading prompt:', filledHeading.substring(0, 100) + '...');
-        headingCallIndex = aiCalls.length;
-        aiCalls.push(generateWithAI(filledHeading));
       }
       
       // Google Image search for featured image
       const googleImagePromise = searchFeaturedImage(topic);
       
-      console.log(`Running ${aiCalls.length} AI calls + YouTube search + Google Image search in parallel...`);
+      console.log(`PHASE 2: Running ${aiCalls.length} AI calls + YouTube + Image search in parallel...`);
       const [aiResults, youtubeContent, featuredImageUrl] = await Promise.all([
         Promise.all(aiCalls),
         youtubePromise,
         googleImagePromise,
       ]);
-      
-      // Clean AI content: strip markdown bold/italic and remove Sources: blocks
-      function cleanAIContent(text: string): string {
-        return text
-          .replace(/\*\*/g, '')
-          .replace(/\*/g, '')
-          .replace(/\s*[—–-]+\s*$/gm, '')   // Remove trailing dashes at end of lines/paragraphs
-          .replace(/\s*[—–-]+\s*(?=\n)/g, '') // Remove dashes before newlines
-          .replace(/Sources?:[\s\S]*$/gi, '')  // Remove Sources/Source block and everything after it
-          .replace(/\n{3,}/g, '\n\n')
-          .trim();
-      }
 
-      const articleContent = cleanAIContent(aiResults[0]);
-      const section2Content = section2Prompt ? cleanAIContent(aiResults[1] || '') : '';
-      const headingFigure = headingCallIndex >= 0 ? (aiResults[headingCallIndex] || '').replace(/["'`\n]/g, '').trim() : '';
+      let articleContent = cleanAIContent(aiResults[0]);
+      let section2Content = section2Prompt ? cleanAIContent(aiResults[1] || '') : '';
       
-      // Assemble full article: heading + main content + YouTube video + section 2
+      // ========== POST-PROCESSING: Normalize stray net worth figures ==========
+      if (headingFigure) {
+        // Extract the dollar figure pattern from headingFigure (e.g. "$1.2 Million" -> we use it as-is)
+        const normalizeNetWorthMentions = (html: string, correctFigure: string): string => {
+          // Match patterns like "$X million", "$X-$Y million", "$X to $Y million" near "net worth"
+          // We look for dollar amounts and replace them only when near net worth context
+          const lines = html.split('\n');
+          return lines.map(line => {
+            const lineLC = line.toLowerCase();
+            // Only modify lines that mention "net worth" or "estimated" + "worth"
+            if (lineLC.includes('net worth') || (lineLC.includes('estimated') && lineLC.includes('worth'))) {
+              // Replace dollar ranges like "$4 million to $6 million", "$10–15 million", "$4-$6 million"
+              const rangePattern = /\$[\d,.]+\s*(?:–|-|to)\s*\$?[\d,.]+\s*(?:million|billion|thousand)/gi;
+              // Replace single dollar amounts like "$10 million", "$1.2 Million"
+              const singlePattern = /\$[\d,.]+\s*(?:million|billion|thousand)/gi;
+              
+              let modified = line.replace(rangePattern, correctFigure);
+              modified = modified.replace(singlePattern, correctFigure);
+              return modified;
+            }
+            return line;
+          }).join('\n');
+        };
+        
+        articleContent = normalizeNetWorthMentions(articleContent, headingFigure);
+        section2Content = normalizeNetWorthMentions(section2Content, headingFigure);
+        console.log('Post-processing: normalized net worth figures to', headingFigure);
+      }
+      
+      // Assemble full article
       let fullContent = '';
       
-      // Add AI-generated heading if we got a figure
       if (headingFigure) {
         fullContent += `<div style="background: linear-gradient(135deg, #f0f2ff, #e8ebff); border-left: 4px solid #4F62DE; border-radius: 12px; padding: 20px 24px; margin: 0 0 30px 0;">
   <h5 style="font-size: 1.1rem; font-weight: 700; color: #4F62DE; margin: 0 0 8px 0; text-transform: uppercase; letter-spacing: 1px;">Estimated Net Worth <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#4F62DE" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:middle;margin:0 4px;"><circle cx="12" cy="12" r="10"></circle><path d="M16 8h-6a2 2 0 1 0 0 4h4a2 2 0 0 1 0 4H8"></path><path d="M12 18V6"></path></svg></h5>
@@ -821,7 +865,6 @@ serve(async (req) => {
         fullContent += `\n\n<h2 style="font-size: 1.75rem; font-weight: 700; color: #1a202c; margin: 40px 0 20px 0;">Frequently Asked Questions About ${topic}</h2>\n\n` + section2Content;
       }
       
-      // Wrap content in styled div
       const content = `
 <div style="font-size: 1.05rem; line-height: 1.8; color: #2d3748;">
 ${fullContent}
@@ -829,8 +872,7 @@ ${fullContent}
 
       const excerpt = articleContent.substring(0, 160).replace(/\n/g, ' ').replace(/<[^>]*>/g, '').trim() + '...';
 
-      console.log('Article generation complete (content + section1 + section2)!');
-
+      console.log('Article generation complete!');
       console.log('Featured image URL:', featuredImageUrl || 'none found');
       
       return new Response(

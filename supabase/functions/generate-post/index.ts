@@ -496,21 +496,24 @@ async function searchGoogleImage(query: string): Promise<string> {
   }
 }
 
-// Combined image search: tries Bing first, falls back to Google
+// Combined image search: tries Google first, falls back to Bing
 async function searchFeaturedImage(topic: string): Promise<string> {
   const cleanQuery = stripTopicSuffixes(topic);
   console.log(`Searching featured image for: "${cleanQuery}" (original topic: "${topic}")`);
   
-  // Try Bing first (more reliable, no CAPTCHA)
-  const bingResult = await searchBingImage(cleanQuery);
-  if (bingResult) return bingResult;
-  
-  // Fallback to Google
+  // Try Google first
   const googleResult = await searchGoogleImage(cleanQuery);
   if (googleResult) return googleResult;
   
+  // Fallback to Bing
+  const bingResult = await searchBingImage(cleanQuery);
+  if (bingResult) return bingResult;
+  
   // Last resort: try with original topic
   if (cleanQuery !== topic) {
+    const googleRetry = await searchGoogleImage(topic);
+    if (googleRetry) return googleRetry;
+    
     const bingRetry = await searchBingImage(topic);
     if (bingRetry) return bingRetry;
   }

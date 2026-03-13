@@ -791,8 +791,8 @@ serve(async (req) => {
         return text
           .replace(/\*\*/g, '')
           .replace(/\*/g, '')
-          .replace(/—/g, '-')             // Replace em dashes with regular dashes
-          .replace(/–/g, '-')             // Replace en dashes with regular dashes
+          .replace(/\s*[—–-]+\s*$/gm, '')   // Remove trailing dashes at end of lines/paragraphs
+          .replace(/\s*[—–-]+\s*(?=\n)/g, '') // Remove dashes before newlines
           .replace(/Sources?:[\s\S]*$/gi, '')  // Remove Sources/Source block and everything after it
           .replace(/\n{3,}/g, '\n\n')
           .trim();

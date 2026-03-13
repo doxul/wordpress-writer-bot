@@ -884,14 +884,8 @@ serve(async (req) => {
   }
 
   try {
-    const { jobId }: BulkGenerateRequest = await req.json();
-    
-    if (!jobId) {
-      return new Response(
-        JSON.stringify({ success: false, error: 'Missing jobId' }),
-        { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-      );
-    }
+    const body = await req.json().catch(() => ({}));
+    const jobId = body?.jobId;
     
     const supabaseUrl = Deno.env.get('SUPABASE_URL');
     const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
@@ -901,23 +895,26 @@ serve(async (req) => {
       throw new Error('Missing Supabase configuration');
     }
     
-    console.log(`Received bulk generation request for job: ${jobId}`);
-    
     // Create a service client to check for stuck jobs
     const supabase = createClient(supabaseUrl, serviceRoleKey);
     
-    // Check for and recover any stuck jobs (runs in background, non-blocking)
+    // Always check for and recover any stuck jobs
     EdgeRuntime.waitUntil(recoverStuckJobs(supabase, supabaseUrl, anonKey));
     
-    // Start background processing for the requested job
-    EdgeRuntime.waitUntil(processJob(jobId, supabaseUrl, serviceRoleKey, anonKey));
+    if (jobId) {
+      console.log(`Received bulk generation request for job: ${jobId}`);
+      // Start background processing for the requested job
+      EdgeRuntime.waitUntil(processJob(jobId, supabaseUrl, serviceRoleKey, anonKey));
+    } else {
+      console.log('Health check / stuck job recovery invocation (no jobId)');
+    }
     
     return new Response(
-      JSON.stringify({ success: true, message: 'Bulk generation started in background' }),
+      JSON.stringify({ success: true, message: jobId ? 'Bulk generation started in background' : 'Stuck job recovery triggered' }),
       { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
   } catch (error) {
-    console.error('Error starting bulk generation:', error);
+    console.error('Error in bulk-generate:', error);
     return new Response(
       JSON.stringify({ success: false, error: error instanceof Error ? error.message : 'Unknown error' }),
       { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }

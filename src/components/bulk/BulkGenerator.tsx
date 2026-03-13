@@ -69,6 +69,7 @@ function isJobStuck(job: BulkJob): boolean {
   return Date.now() - updatedAt > STUCK_THRESHOLD_MS;
 }
 
+export function BulkGenerator() {
   const { aiSettings, wordpressConfig, templates, topics } = useAppStore();
   const { toast } = useToast();
   

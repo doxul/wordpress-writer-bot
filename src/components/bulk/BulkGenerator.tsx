@@ -382,10 +382,12 @@ function isJobStuck(job: BulkJob): boolean {
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
-            {activeJobs.map((job) => (
+            {activeJobs.map((job) => {
+              const stuck = isJobStuck(job);
+              return (
               <div 
                 key={job.id} 
-                className="p-4 rounded-lg border border-border bg-secondary/30 space-y-3"
+                className={`p-4 rounded-lg border space-y-3 ${stuck ? 'border-destructive/50 bg-destructive/5' : 'border-border bg-secondary/30'}`}
               >
                 <div className="flex items-center justify-between">
                   <div>
@@ -395,10 +397,27 @@ function isJobStuck(job: BulkJob): boolean {
                     </p>
                   </div>
                   <div className="flex items-center gap-2">
-                    <Badge variant={job.status === 'running' ? 'default' : job.status === 'paused' ? 'outline' : 'secondary'}>
-                      {job.status === 'running' ? 'Running' : job.status === 'paused' ? 'Paused' : 'Pending'}
-                    </Badge>
-                    {job.status === 'paused' ? (
+                    {stuck ? (
+                      <Badge variant="destructive" className="flex items-center gap-1">
+                        <AlertTriangle className="w-3 h-3" />
+                        Stalled
+                      </Badge>
+                    ) : (
+                      <Badge variant={job.status === 'running' ? 'default' : job.status === 'paused' ? 'outline' : 'secondary'}>
+                        {job.status === 'running' ? 'Running' : job.status === 'paused' ? 'Paused' : 'Pending'}
+                      </Badge>
+                    )}
+                    {stuck ? (
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        onClick={() => handleRestartStuckJob(job.id)}
+                        className="h-8 w-8 text-primary hover:bg-primary/20"
+                        title="Restart stalled job"
+                      >
+                        <RotateCcw className="w-4 h-4" />
+                      </Button>
+                    ) : job.status === 'paused' ? (
                       <Button
                         variant="ghost"
                         size="icon"

@@ -60,7 +60,14 @@ interface BulkJob {
   schedule_first_immediate?: boolean;
 }
 
-export function BulkGenerator() {
+const STUCK_THRESHOLD_MS = 15 * 60 * 1000; // 15 minutes
+
+function isJobStuck(job: BulkJob): boolean {
+  if (job.status !== 'running') return false;
+  const updatedAt = new Date((job as any).updated_at || job.created_at).getTime();
+  return Date.now() - updatedAt > STUCK_THRESHOLD_MS;
+}
+
   const { aiSettings, wordpressConfig, templates, topics } = useAppStore();
   const { toast } = useToast();
   

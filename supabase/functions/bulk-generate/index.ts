@@ -22,6 +22,8 @@ const MAX_RETRIES = 1;
 const PARALLEL_BATCH_SIZE = 3;
 // Delay between parallel topics in a batch (ms) to stagger API calls
 const INTER_TOPIC_DELAY = 1500;
+// Number of topics to check for duplicates in one burst (decoupled from generation batch size)
+const DUPLICATE_CHECK_BATCH_SIZE = 15;
 
 interface BulkGenerateRequest {
   jobId: string;
@@ -606,14 +608,57 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
     }
   }
   
-  // Process topics in parallel batches
-  for (let batchStart = currentIndex; batchStart < topics.length; batchStart += PARALLEL_BATCH_SIZE) {
-    // Check if we should self-continue (time or batch limit reached)
+  // Helper: duplicate check utilities (shared across iterations)
+  const getDupCheckHelpers = () => {
+    if (!siteInfo) return null;
+    let wpUrl = siteInfo.site_url.trim();
+    if (!wpUrl.startsWith('http://') && !wpUrl.startsWith('https://')) {
+      wpUrl = 'https://' + wpUrl;
+    }
+    if (!wpUrl.endsWith('/')) wpUrl += '/';
+    const wpCredentials = btoa(`${siteInfo.username}:${siteInfo.application_password}`);
+
+    const decodeHtmlEntities = (str: string): string => {
+      return str
+        .replace(/&#(\d+);/g, (_m, code) => String.fromCharCode(parseInt(code)))
+        .replace(/&#x([0-9a-fA-F]+);/g, (_m, code) => String.fromCharCode(parseInt(code, 16)))
+        .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+        .replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&ndash;/g, '-')
+        .replace(/&mdash;/g, '—').replace(/&lsquo;/g, "'").replace(/&rsquo;/g, "'")
+        .replace(/&ldquo;/g, '"').replace(/&rdquo;/g, '"').replace(/&hellip;/g, '…')
+        .replace(/&nbsp;/g, ' ');
+    };
+    const stripHtmlTags = (str: string): string => str.replace(/<[^>]*>/g, '');
+    const normalize = (str: string): string => {
+      return decodeHtmlEntities(stripHtmlTags(str))
+        .toLowerCase()
+        .replace(/[^a-z0-9\s]/g, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+    };
+    const isWordMatch = (topicNorm: string, titleNorm: string): boolean => {
+      const topicWords = topicNorm.split(' ').filter(w => w.length > 1);
+      if (topicWords.length === 0) return false;
+      const titleWords = new Set(titleNorm.split(' '));
+      const matchCount = topicWords.filter(w => titleWords.has(w)).length;
+      return matchCount / topicWords.length >= 0.8;
+    };
+
+    return { wpUrl, wpCredentials, normalize, isWordMatch };
+  };
+
+  const dupHelpers = getDupCheckHelpers();
+  const shouldCheckDuplicates = job.site_id && siteInfo && !job.skip_duplicate_check && dupHelpers;
+
+  // Two-phase processing loop
+  let scanIndex = currentIndex;
+
+  while (scanIndex < topics.length) {
+    // === TIME/BATCH LIMIT CHECK ===
     const elapsedTime = Date.now() - startTime;
     if (elapsedTime > MAX_EXECUTION_TIME || topicsProcessedThisRun >= MAX_TOPICS_PER_RUN) {
       console.log(`Time/batch limit reached (${elapsedTime}ms, ${topicsProcessedThisRun} topics). Checking status before self-continue...`);
       
-      // CRITICAL: Check current status before self-continuing - user may have paused/cancelled
       const { data: checkJob } = await supabase
         .from('bulk_generation_jobs')
         .select('status')
@@ -630,7 +675,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         await supabase
           .from('bulk_generation_jobs')
           .update({
-            current_index: batchStart,
+            current_index: scanIndex,
             completed_posts: completedPosts,
             failed_posts: failedPosts,
           })
@@ -638,26 +683,23 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         return;
       }
       
-      // Only set to pending and self-continue if job is still running
       await supabase
         .from('bulk_generation_jobs')
         .update({
-          status: 'pending', // Release the lock so next invocation can claim it
-          current_index: batchStart,
+          status: 'pending',
+          current_index: scanIndex,
           completed_posts: completedPosts,
           failed_posts: failedPosts,
         })
         .eq('id', jobId)
-        .eq('status', 'running'); // Only update if still running (prevents overwriting paused/cancelled)
+        .eq('status', 'running');
       
-      // Small delay to ensure DB update is committed before next invocation tries to claim
       await new Promise(resolve => setTimeout(resolve, 500));
-      
       await selfContinue(jobId, supabaseUrl, anonKey);
       return;
     }
-    
-    // Check if job was cancelled or paused
+
+    // === CHECK PAUSE/CANCEL ===
     const { data: currentJob } = await supabase
       .from('bulk_generation_jobs')
       .select('status')
@@ -670,83 +712,41 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
     }
     
     if (currentJob?.status === 'paused') {
-      console.log(`Job ${jobId} was paused at index ${batchStart}, saving progress and stopping`);
+      console.log(`Job ${jobId} was paused at index ${scanIndex}, saving progress and stopping`);
       await supabase
         .from('bulk_generation_jobs')
         .update({
-          current_index: batchStart,
+          current_index: scanIndex,
           completed_posts: completedPosts,
           failed_posts: failedPosts,
         })
         .eq('id', jobId);
       return;
     }
-    
-    // Get the batch of topics to process in parallel
-    const batchEnd = Math.min(batchStart + PARALLEL_BATCH_SIZE, topics.length);
-    let batchTopics = topics.slice(batchStart, batchEnd);
-    
-    console.log(`\n=== Processing batch: topics ${batchStart + 1}-${batchEnd}/${topics.length} (${batchTopics.length} in parallel) ===`);
-    
-    // Check WordPress in real-time for existing posts - PARALLELIZED
-    if (job.site_id && siteInfo && !job.skip_duplicate_check) {
-      let wpUrl = siteInfo.site_url.trim();
-      if (!wpUrl.startsWith('http://') && !wpUrl.startsWith('https://')) {
-        wpUrl = 'https://' + wpUrl;
-      }
-      if (!wpUrl.endsWith('/')) wpUrl += '/';
-      const wpCredentials = btoa(`${siteInfo.username}:${siteInfo.application_password}`);
 
-      // Helper: decode all common HTML entities
-      const decodeHtmlEntities = (str: string): string => {
-        return str
-          .replace(/&#(\d+);/g, (_m, code) => String.fromCharCode(parseInt(code)))
-          .replace(/&#x([0-9a-fA-F]+);/g, (_m, code) => String.fromCharCode(parseInt(code, 16)))
-          .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
-          .replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&ndash;/g, '-')
-          .replace(/&mdash;/g, '—').replace(/&lsquo;/g, "'").replace(/&rsquo;/g, "'")
-          .replace(/&ldquo;/g, '"').replace(/&rdquo;/g, '"').replace(/&hellip;/g, '…')
-          .replace(/&nbsp;/g, ' ');
-      };
+    // === PHASE 1: DUPLICATE SCAN (up to DUPLICATE_CHECK_BATCH_SIZE topics) ===
+    const scanEnd = Math.min(scanIndex + DUPLICATE_CHECK_BATCH_SIZE, topics.length);
+    const scanBatch = topics.slice(scanIndex, scanEnd);
+    let nonDuplicateTopics: TopicItem[] = scanBatch;
 
-      // Helper: strip HTML tags
-      const stripHtmlTags = (str: string): string => str.replace(/<[^>]*>/g, '');
-
-      // Helper: normalize string for comparison (lowercase, strip non-alphanumeric, collapse spaces)
-      const normalize = (str: string): string => {
-        return decodeHtmlEntities(stripHtmlTags(str))
-          .toLowerCase()
-          .replace(/[^a-z0-9\s]/g, '')
-          .replace(/\s+/g, ' ')
-          .trim();
-      };
-
-      // Helper: word-overlap matching - true if 80%+ of topic words appear in title
-      const isWordMatch = (topicNorm: string, titleNorm: string): boolean => {
-        const topicWords = topicNorm.split(' ').filter(w => w.length > 1);
-        if (topicWords.length === 0) return false;
-        const titleWords = new Set(titleNorm.split(' '));
-        const matchCount = topicWords.filter(w => titleWords.has(w)).length;
-        return matchCount / topicWords.length >= 0.8;
-      };
-
-      // Run all duplicate checks in parallel
+    if (shouldCheckDuplicates) {
+      console.log(`\n=== Duplicate scan: topics ${scanIndex + 1}-${scanEnd}/${topics.length} (${scanBatch.length} checks in parallel) ===`);
+      
       const dupCheckResults = await Promise.all(
-        batchTopics.map(async (topic) => {
+        scanBatch.map(async (topic) => {
           try {
-            const searchUrl = `${wpUrl}wp-json/wp/v2/posts?search=${encodeURIComponent(topic.name)}&per_page=100&status=publish,draft,pending,future,private`;
+            const searchUrl = `${dupHelpers.wpUrl}wp-json/wp/v2/posts?search=${encodeURIComponent(topic.name)}&per_page=100&status=publish,draft,pending,future,private`;
             const wpResponse = await fetch(searchUrl, {
-              headers: { 'Authorization': `Basic ${wpCredentials}` }
+              headers: { 'Authorization': `Basic ${dupHelpers.wpCredentials}` }
             });
 
             if (wpResponse.ok) {
               const wpPosts = await wpResponse.json();
               if (Array.isArray(wpPosts)) {
-                const topicNorm = normalize(topic.name);
+                const topicNorm = dupHelpers.normalize(topic.name);
                 const found = wpPosts.find((post: any) => {
-                  const titleNorm = normalize(post.title?.rendered || '');
-                  // Substring match OR word-overlap match
-                  return titleNorm.includes(topicNorm) || topicNorm.includes(titleNorm) || isWordMatch(topicNorm, titleNorm);
+                  const titleNorm = dupHelpers.normalize(post.title?.rendered || '');
+                  return titleNorm.includes(topicNorm) || topicNorm.includes(titleNorm) || dupHelpers.isWordMatch(topicNorm, titleNorm);
                 });
 
                 if (found) {
@@ -765,87 +765,122 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         })
       );
 
-      // Filter out duplicates
       const duplicates = dupCheckResults.filter(r => r.isDuplicate);
       for (const dup of duplicates) {
         completedPosts.push({ topic: dup.topic.name, skipped: true, reason: `Already exists on WordPress (${dup.status})` });
       }
-      batchTopics = batchTopics.filter(t => !duplicates.some(d => d.topic.name === t.name));
-    } else if (job.skip_duplicate_check) {
-      console.log('Duplicate check disabled — skipping WordPress check');
-    }
-    console.log(`After duplicate check - processing ${batchTopics.length} topic(s)`);
-    
-    // Skip if all topics in batch were duplicates
-    if (batchTopics.length === 0) {
-      console.log('All topics in batch already exist in WordPress, moving to next batch');
-      topicsProcessedThisRun += PARALLEL_BATCH_SIZE;
+      nonDuplicateTopics = scanBatch.filter(t => !duplicates.some(d => d.topic.name === t.name));
       
-      // CRITICAL: Update current_index for skipped batches to prevent reprocessing on self-continue
-      const batchEnd = Math.min(batchStart + PARALLEL_BATCH_SIZE, topics.length);
-      await supabase
-        .from('bulk_generation_jobs')
-        .update({
-          current_index: batchEnd,
-          completed_posts: completedPosts,
-          failed_posts: failedPosts,
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', jobId);
-      
-      continue;
-    }
-    
-    // Process topics in parallel (2 at a time) with staggered starts to reduce API rate limit pressure
-    const generatePromises = batchTopics.map((topic, idx) => {
-      const originalIdx = topics.findIndex(t => t.name === topic.name);
-      const delay = idx * INTER_TOPIC_DELAY; // Stagger: 0ms, 3000ms
-      return new Promise<{ success: boolean; result?: any; error?: string }>(resolve => {
-        setTimeout(async () => {
-          const result = await processSingleTopic(originalIdx >= 0 ? originalIdx : batchStart + idx, topic);
-          resolve(result);
-        }, delay);
-      });
-    });
-    const generateResults = await Promise.all(generatePromises);
-    
-    // Step 2: Save and publish successful generations (sequentially for WordPress to avoid race conditions)
-    for (let idx = 0; idx < batchTopics.length; idx++) {
-      const topic = batchTopics[idx];
-      const topicIndex = batchStart + idx;
-      const generateResult = generateResults[idx];
-      
-      if (generateResult.success && generateResult.result) {
-        const saveResult = await saveAndPublishPost(topicIndex, topic, generateResult.result);
+      console.log(`Duplicate scan complete: ${duplicates.length} duplicates, ${nonDuplicateTopics.length} to generate`);
+
+      // FAST-SKIP: If ALL topics in scan batch are duplicates, update index and loop immediately
+      // without checking time limits — allows burning through hundreds of duplicates quickly
+      if (nonDuplicateTopics.length === 0) {
+        console.log('All topics in scan batch are duplicates, fast-skipping to next batch');
+        scanIndex = scanEnd;
+        topicsProcessedThisRun += scanBatch.length;
         
-        if (saveResult.completedPost) {
-          completedPosts.push(saveResult.completedPost);
-        }
-        if (saveResult.failedPost) {
-          failedPosts.push(saveResult.failedPost);
-        }
-      } else {
-        failedPosts.push({
-          topic: topic.name,
-          error: generateResult.error || 'Generation failed',
-        });
+        await supabase
+          .from('bulk_generation_jobs')
+          .update({
+            current_index: scanEnd,
+            completed_posts: completedPosts,
+            failed_posts: failedPosts,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', jobId);
+        
+        continue; // Skip time check — go straight to next scan batch
       }
-      
-      topicsProcessedThisRun++;
+    } else {
+      if (job.skip_duplicate_check) {
+        console.log('Duplicate check disabled — skipping WordPress check');
+      }
+      console.log(`\n=== Processing ${nonDuplicateTopics.length} topic(s) starting at index ${scanIndex} ===`);
     }
+
+    // === PHASE 2: GENERATE non-duplicate topics in batches of PARALLEL_BATCH_SIZE ===
+    for (let genStart = 0; genStart < nonDuplicateTopics.length; genStart += PARALLEL_BATCH_SIZE) {
+      // Check time again before each generation batch
+      const genElapsed = Date.now() - startTime;
+      if (genElapsed > MAX_EXECUTION_TIME || topicsProcessedThisRun >= MAX_TOPICS_PER_RUN) {
+        // Save progress: scanIndex advances only up to what we've processed
+        const processedUpTo = scanIndex + genStart;
+        console.log(`Time/batch limit reached during generation (${genElapsed}ms). Saving at index ${processedUpTo}`);
+        
+        // Mark remaining non-processed topics from scan batch — they'll be re-scanned next run
+        await supabase
+          .from('bulk_generation_jobs')
+          .update({
+            status: 'pending',
+            current_index: processedUpTo,
+            completed_posts: completedPosts,
+            failed_posts: failedPosts,
+          })
+          .eq('id', jobId)
+          .eq('status', 'running');
+        
+        await new Promise(resolve => setTimeout(resolve, 500));
+        await selfContinue(jobId, supabaseUrl, anonKey);
+        return;
+      }
+
+      const genEnd = Math.min(genStart + PARALLEL_BATCH_SIZE, nonDuplicateTopics.length);
+      const genBatch = nonDuplicateTopics.slice(genStart, genEnd);
+      
+      console.log(`\n=== Generating batch: ${genBatch.length} topic(s) ===`);
+      
+      const generatePromises = genBatch.map((topic, idx) => {
+        const originalIdx = topics.findIndex(t => t.name === topic.name);
+        const delay = idx * INTER_TOPIC_DELAY;
+        return new Promise<{ success: boolean; result?: any; error?: string }>(resolve => {
+          setTimeout(async () => {
+            const result = await processSingleTopic(originalIdx >= 0 ? originalIdx : scanIndex + genStart + idx, topic);
+            resolve(result);
+          }, delay);
+        });
+      });
+      const generateResults = await Promise.all(generatePromises);
+      
+      for (let idx = 0; idx < genBatch.length; idx++) {
+        const topic = genBatch[idx];
+        const topicIndex = scanIndex + genStart + idx;
+        const generateResult = generateResults[idx];
+        
+        if (generateResult.success && generateResult.result) {
+          const saveResult = await saveAndPublishPost(topicIndex, topic, generateResult.result);
+          
+          if (saveResult.completedPost) {
+            completedPosts.push(saveResult.completedPost);
+          }
+          if (saveResult.failedPost) {
+            failedPosts.push(saveResult.failedPost);
+          }
+        } else {
+          failedPosts.push({
+            topic: topic.name,
+            error: generateResult.error || 'Generation failed',
+          });
+        }
+        
+        topicsProcessedThisRun++;
+      }
+    }
+
+    // Update progress after processing the full scan batch
+    scanIndex = scanEnd;
     
-    // Update job progress after each batch - include updated_at for stuck job detection
     await supabase
       .from('bulk_generation_jobs')
       .update({
-        current_index: batchEnd,
+        current_index: scanEnd,
         completed_posts: completedPosts,
         failed_posts: failedPosts,
         updated_at: new Date().toISOString(),
       })
       .eq('id', jobId);
     
-    console.log(`Batch complete. Processed ${batchEnd}/${topics.length} topics total.`);
+    console.log(`Scan batch complete. Processed up to ${scanEnd}/${topics.length} topics total.`);
   }
   
   // Mark job as completed - ATOMIC: only if still running (prevents overwriting if another instance already completed)

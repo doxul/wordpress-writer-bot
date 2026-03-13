@@ -329,6 +329,32 @@ function isJobStuck(job: BulkJob): boolean {
     }
   };
 
+  const handleRestartStuckJob = async (jobId: string) => {
+    try {
+      // Re-invoke the edge function without changing status (it's already 'running')
+      // The function will pick up from current_index
+      const { error: invokeError } = await supabase.functions.invoke('bulk-generate', {
+        body: { jobId },
+      });
+
+      if (invokeError) {
+        throw invokeError;
+      }
+
+      toast({
+        title: 'Job restarted',
+        description: 'The stalled job has been re-triggered and will continue from where it stopped.',
+      });
+    } catch (error) {
+      console.error('Error restarting stuck job:', error);
+      toast({
+        title: 'Failed to restart',
+        description: error instanceof Error ? error.message : 'Unknown error',
+        variant: 'destructive',
+      });
+    }
+  };
+
   const models = provider === 'mistral' ? mistralModels : provider === 'deepseek' ? deepseekModels : claudeModels;
   const selectedCount = topicStatuses.filter(t => t.selected).length;
 

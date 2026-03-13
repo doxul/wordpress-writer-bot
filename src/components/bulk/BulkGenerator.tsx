@@ -486,8 +486,15 @@ function isJobStuck(job: BulkJob): boolean {
                     );
                   })()}
                 </div>
+              {stuck && (
+                <p className="text-xs text-destructive flex items-center gap-1">
+                  <AlertTriangle className="w-3 h-3" />
+                  Job hasn't updated in over 15 minutes. Click restart to continue processing.
+                </p>
+              )}
               </div>
-            ))}
+              );
+            })}
           </CardContent>
         </Card>
       )}

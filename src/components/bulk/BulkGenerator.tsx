@@ -19,6 +19,7 @@ const mistralModels = [
   { value: 'mistral-large-2512', label: 'Mistral Large 3 v25.12' },
   { value: 'open-mistral-nemo-2407', label: 'Mistral Nemo 12B v24.07' },
   { value: 'ministral-3b-2512', label: 'Ministral 3 3B (cheap)' },
+  { value: 'mistral-small-2503', label: 'Ministral 3 14B' },
 ];
 
 const claudeModels = [

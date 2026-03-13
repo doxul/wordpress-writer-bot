@@ -791,6 +791,8 @@ serve(async (req) => {
         return text
           .replace(/\*\*/g, '')
           .replace(/\*/g, '')
+          .replace(/—/g, '-')             // Replace em dashes with regular dashes
+          .replace(/–/g, '-')             // Replace en dashes with regular dashes
           .replace(/Sources?:[\s\S]*$/gi, '')  // Remove Sources/Source block and everything after it
           .replace(/\n{3,}/g, '\n\n')
           .trim();

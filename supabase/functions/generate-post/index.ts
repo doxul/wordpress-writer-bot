@@ -389,7 +389,72 @@ Output format (strictly follow):
   }
 }
 
-// Google Image search via HTML scraping — returns the first relevant image URL
+// Strip common suffixes from topic to get a cleaner image search query
+function stripTopicSuffixes(topic: string): string {
+  const suffixes = ['net worth', 'biography', 'bio', 'salary', 'wiki', 'age', 'height', 'weight', 'income', 'career', 'lifestyle', 'family', 'house', 'cars', 'awards'];
+  let cleaned = topic;
+  for (const suffix of suffixes) {
+    const regex = new RegExp(`\\s+${suffix}\\s*$`, 'i');
+    cleaned = cleaned.replace(regex, '');
+  }
+  return cleaned.trim() || topic;
+}
+
+// Bing Image search via async endpoint — returns the first relevant image URL
+async function searchBingImage(query: string): Promise<string> {
+  try {
+    const searchUrl = `https://www.bing.com/images/async?q=${encodeURIComponent(query)}&first=1&mmasync=1`;
+    console.log(`Searching Bing Images for: "${query}"`);
+
+    const response = await fetch(searchUrl, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+        'Accept-Language': 'en-US,en;q=0.9',
+      },
+    });
+
+    if (!response.ok) {
+      console.error('Bing Images request failed:', response.status);
+      return '';
+    }
+
+    const html = await response.text();
+    
+    // Bing embeds image metadata as JSON in the "m" attribute of anchor tags
+    // The JSON contains "murl" (media URL) for the full-size image
+    const mAttrMatches = html.match(/m="({[^"]*murl[^"]*})"/gi);
+    if (mAttrMatches && mAttrMatches.length > 0) {
+      for (const match of mAttrMatches.slice(0, 5)) {
+        try {
+          const jsonStr = match.slice(3, -1).replace(/&quot;/g, '"').replace(/&amp;/g, '&');
+          const data = JSON.parse(jsonStr);
+          if (data.murl && /\.(jpg|jpeg|png|webp)/i.test(data.murl)) {
+            console.log(`Found Bing Image: ${data.murl.substring(0, 80)}...`);
+            return data.murl;
+          }
+        } catch {
+          continue;
+        }
+      }
+    }
+
+    // Fallback: try regex for murl directly in HTML
+    const murlMatch = html.match(/"murl"\s*:\s*"(https?:\/\/[^"]+\.(?:jpg|jpeg|png|webp)[^"]*)"/i);
+    if (murlMatch) {
+      const url = murlMatch[1].replace(/\\u002f/gi, '/').replace(/\\\//g, '/');
+      console.log(`Found Bing Image (fallback): ${url.substring(0, 80)}...`);
+      return url;
+    }
+
+    console.log('No Bing Image found for:', query);
+    return '';
+  } catch (error) {
+    console.error('Error searching Bing Images:', error);
+    return '';
+  }
+}
+
+// Google Image search via HTML scraping — fallback source
 async function searchGoogleImage(query: string): Promise<string> {
   try {
     const searchUrl = `https://www.google.com/search?q=${encodeURIComponent(query)}&tbm=isch`;
@@ -402,39 +467,55 @@ async function searchGoogleImage(query: string): Promise<string> {
       },
     });
 
-    if (!response.ok) {
-      console.error('Google Images scrape failed:', response.status);
-      return '';
-    }
-
+    if (!response.ok) return '';
     const html = await response.text();
-    // Google embeds image URLs in JSON data; look for full-size image URLs
-    // Pattern matches URLs in the format ["https://...jpg",width,height]
-    const imgMatches = html.match(/\["(https?:\/\/[^"]+\.(?:jpg|jpeg|png|webp))",\d+,\d+\]/gi);
     
-    if (imgMatches && imgMatches.length > 0) {
-      // Extract URL from the first match
-      const urlMatch = imgMatches[0].match(/\["(https?:\/\/[^"]+)"/);
-      if (urlMatch) {
-        const imageUrl = urlMatch[1];
-        console.log(`Found Google Image: ${imageUrl.substring(0, 80)}...`);
-        return imageUrl;
+    // Try multiple patterns as Google changes their HTML frequently
+    const patterns = [
+      /\["(https?:\/\/[^"]+\.(?:jpg|jpeg|png|webp))",\d+,\d+\]/gi,
+      /"ou":"(https?:\/\/[^"]+\.(?:jpg|jpeg|png|webp)[^"]*)"/i,
+      /\["(https?:\/\/encrypted-tbn[^"]+)"/gi,
+    ];
+    
+    for (const pattern of patterns) {
+      const matches = html.match(pattern);
+      if (matches && matches.length > 0) {
+        const urlMatch = matches[0].match(/(https?:\/\/[^"]+)/);
+        if (urlMatch && !urlMatch[1].includes('encrypted-tbn0')) {
+          console.log(`Found Google Image: ${urlMatch[1].substring(0, 80)}...`);
+          return urlMatch[1];
+        }
       }
     }
     
-    // Fallback: try another pattern Google uses for image data
-    const fallbackMatch = html.match(/"ou":"(https?:\/\/[^"]+\.(?:jpg|jpeg|png|webp)[^"]*)"/i);
-    if (fallbackMatch) {
-      console.log(`Found Google Image (fallback): ${fallbackMatch[1].substring(0, 80)}...`);
-      return fallbackMatch[1];
-    }
-    
-    console.log('No Google Image found via scrape for:', query);
+    console.log('No Google Image found for:', query);
     return '';
   } catch (error) {
     console.error('Error searching Google Images:', error);
     return '';
   }
+}
+
+// Combined image search: tries Bing first, falls back to Google
+async function searchFeaturedImage(topic: string): Promise<string> {
+  const cleanQuery = stripTopicSuffixes(topic);
+  console.log(`Searching featured image for: "${cleanQuery}" (original topic: "${topic}")`);
+  
+  // Try Bing first (more reliable, no CAPTCHA)
+  const bingResult = await searchBingImage(cleanQuery);
+  if (bingResult) return bingResult;
+  
+  // Fallback to Google
+  const googleResult = await searchGoogleImage(cleanQuery);
+  if (googleResult) return googleResult;
+  
+  // Last resort: try with original topic
+  if (cleanQuery !== topic) {
+    const bingRetry = await searchBingImage(topic);
+    if (bingRetry) return bingRetry;
+  }
+  
+  return '';
 }
 
 // YouTube search via HTML scraping — returns an iframe embed for the top result
@@ -693,7 +774,7 @@ serve(async (req) => {
       }
       
       // Google Image search for featured image
-      const googleImagePromise = searchGoogleImage(topic);
+      const googleImagePromise = searchFeaturedImage(topic);
       
       console.log(`Running ${aiCalls.length} AI calls + YouTube search + Google Image search in parallel...`);
       const [aiResults, youtubeContent, featuredImageUrl] = await Promise.all([

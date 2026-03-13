@@ -56,6 +56,7 @@ interface BulkJob {
   error: string | null;
   auto_publish: boolean;
   created_at: string;
+  updated_at: string;
   schedule_interval_hours?: number;
   schedule_first_immediate?: boolean;
 }
@@ -64,7 +65,7 @@ const STUCK_THRESHOLD_MS = 15 * 60 * 1000; // 15 minutes
 
 function isJobStuck(job: BulkJob): boolean {
   if (job.status !== 'running') return false;
-  const updatedAt = new Date((job as any).updated_at || job.created_at).getTime();
+  const updatedAt = new Date(job.updated_at || job.created_at).getTime();
   return Date.now() - updatedAt > STUCK_THRESHOLD_MS;
 }
 

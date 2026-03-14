@@ -797,19 +797,11 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         .replace(/\s+/g, ' ')
         .trim();
     };
-    const stopWords = new Set(['best', 'for', 'the', 'with', 'and', 'in', 'on', 'of', 'to', 'a', 'an', 'is', 'it', 'by', 'no', 'vs', 'or', 'at', 'its', 'your', 'my', 'top']);
     const slugify = (str: string): string => {
       return str.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
     };
-    const isWordMatch = (topicNorm: string, titleNorm: string): boolean => {
-      const topicWords = topicNorm.split(' ').filter(w => w.length > 1 && !stopWords.has(w));
-      if (topicWords.length < 2) return false;
-      const titleWords = new Set(titleNorm.split(' '));
-      const matchCount = topicWords.filter(w => titleWords.has(w)).length;
-      return matchCount / topicWords.length >= 0.95;
-    };
 
-    return { wpUrl, wpCredentials, normalize, isWordMatch, slugify };
+    return { wpUrl, wpCredentials, normalize, slugify };
   };
 
   const dupHelpers = getDupCheckHelpers();

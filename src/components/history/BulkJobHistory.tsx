@@ -68,12 +68,15 @@ export function BulkJobHistory() {
         }
 
         // Fetch template and site names
+        // Filter template IDs to only valid UUIDs (non-default templates)
+        const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
         const templateIds = [...new Set(jobsData.map(j => j.template_id).filter(Boolean))];
+        const validUuidTemplateIds = templateIds.filter(id => uuidRegex.test(id));
         const siteIds = [...new Set(jobsData.map(j => j.site_id).filter(Boolean))] as string[];
 
         const [templatesRes, sitesRes] = await Promise.all([
-          templateIds.length > 0
-            ? supabase.from('content_templates').select('id, name').in('id', templateIds)
+          validUuidTemplateIds.length > 0
+            ? supabase.from('content_templates').select('id, name').in('id', validUuidTemplateIds)
             : Promise.resolve({ data: [] }),
           siteIds.length > 0
             ? supabase.from('wordpress_sites').select('id, name').in('id', siteIds)
@@ -81,13 +84,19 @@ export function BulkJobHistory() {
         ]);
 
         const templateMap = new Map((templatesRes.data || []).map(t => [t.id, t.name]));
+        // For non-UUID template IDs (defaults), use a friendly name
+        templateIds.forEach(id => {
+          if (!uuidRegex.test(id)) {
+            templateMap.set(id, id.replace('default-', '').replace(/-/g, ' ').replace(/\b\w/g, c => c.toUpperCase()));
+          }
+        });
         const siteMap = new Map((sitesRes.data || []).map(s => [s.id, s.name]));
 
         const enriched: BulkJob[] = jobsData.map(j => ({
           ...j,
           completed_posts: Array.isArray(j.completed_posts) ? j.completed_posts : [],
           failed_posts: Array.isArray(j.failed_posts) ? j.failed_posts : [],
-          template_name: templateMap.get(j.template_id) || 'Unknown',
+          template_name: templateMap.get(j.template_id) || j.template_id || 'Unknown',
           site_name: j.site_id ? siteMap.get(j.site_id) || 'Unknown' : '—',
         }));
 

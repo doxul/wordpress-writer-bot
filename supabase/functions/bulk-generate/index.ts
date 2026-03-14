@@ -797,12 +797,13 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         .replace(/\s+/g, ' ')
         .trim();
     };
+    const stopWords = new Set(['best', 'for', 'the', 'with', 'and', 'in', 'on', 'of', 'to', 'a', 'an', 'is', 'it', 'by', 'no', 'vs', 'or', 'at', 'its', 'your', 'my', 'top']);
     const isWordMatch = (topicNorm: string, titleNorm: string): boolean => {
-      const topicWords = topicNorm.split(' ').filter(w => w.length > 1);
-      if (topicWords.length === 0) return false;
+      const topicWords = topicNorm.split(' ').filter(w => w.length > 1 && !stopWords.has(w));
+      if (topicWords.length < 2) return false; // Too few significant words — use substring only
       const titleWords = new Set(titleNorm.split(' '));
       const matchCount = topicWords.filter(w => titleWords.has(w)).length;
-      return matchCount / topicWords.length >= 0.8;
+      return matchCount / topicWords.length >= 0.9;
     };
 
     return { wpUrl, wpCredentials, normalize, isWordMatch };

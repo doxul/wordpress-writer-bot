@@ -33,6 +33,8 @@ export default function Index() {
         return <Topics />;
       case 'templates':
         return <Templates />;
+      case 'history':
+        return <BulkJobHistory />;
       case 'settings':
         return <SettingsPage />;
       default:

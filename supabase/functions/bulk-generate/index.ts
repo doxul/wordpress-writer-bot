@@ -248,6 +248,137 @@ async function processJob(jobId: string, supabaseUrl: string, serviceRoleKey: st
     }
   }
   
+  // === REPUBLISH PHASE: Retry publish-error posts before generating new content ===
+  if (job.auto_publish && siteInfo) {
+    const publishErrorPosts = completedPosts.filter(
+      (p: any) => !p.skipped && !p.published && !p.scheduled && p.error && p.postId
+    );
+    
+    if (publishErrorPosts.length > 0) {
+      console.log(`Found ${publishErrorPosts.length} posts with publish errors, attempting republish...`);
+      
+      let wpUrl = siteInfo.site_url.trim();
+      if (!wpUrl.startsWith('http://') && !wpUrl.startsWith('https://')) {
+        wpUrl = 'https://' + wpUrl;
+      }
+      if (!wpUrl.endsWith('/')) wpUrl += '/';
+      const wpApiUrl = `${wpUrl}wp-json/wp/v2/posts`;
+      const credentials = btoa(`${siteInfo.username}:${siteInfo.application_password}`);
+      
+      const postIds = publishErrorPosts.map((p: any) => p.postId);
+      const { data: postsToRepublish } = await supabase
+        .from('posts')
+        .select('*')
+        .in('id', postIds);
+      
+      if (postsToRepublish && postsToRepublish.length > 0) {
+        let republishedCount = 0;
+        
+        for (let i = 0; i < postsToRepublish.length; i++) {
+          // Time check
+          if (Date.now() - startTime > MAX_EXECUTION_TIME) {
+            console.log('Time limit reached during republish phase, will continue next run');
+            break;
+          }
+          
+          const post = postsToRepublish[i];
+          
+          let postContent = post.content || '';
+          if (post.featured_image_url) {
+            const imgTag = `<img src="${post.featured_image_url}" alt="${post.title}" style="width:70%;height:auto;margin-bottom:20px;" />`;
+            postContent = imgTag + '\n' + postContent;
+          }
+          
+          const wpPostData: any = {
+            title: post.title,
+            content: postContent,
+            excerpt: post.excerpt || '',
+            status: 'publish',
+          };
+          
+          if (editorIds.length > 0) {
+            wpPostData.author = editorIds[i % editorIds.length];
+          }
+          
+          // Retry logic
+          const WP_MAX_RETRIES = 2;
+          let wpResponse: Response | null = null;
+          let wpResponseText = '';
+          let wpLastError: Error | null = null;
+          
+          for (let attempt = 0; attempt <= WP_MAX_RETRIES; attempt++) {
+            try {
+              if (attempt > 0) {
+                await new Promise(r => setTimeout(r, 3000));
+              }
+              wpResponse = await fetch(wpApiUrl, {
+                method: 'POST',
+                headers: {
+                  'Authorization': `Basic ${credentials}`,
+                  'Content-Type': 'application/json',
+                },
+                body: JSON.stringify(wpPostData),
+              });
+              wpResponseText = await wpResponse.text();
+              wpLastError = null;
+              break;
+            } catch (fetchError) {
+              wpLastError = fetchError instanceof Error ? fetchError : new Error('WP fetch failed');
+            }
+          }
+          
+          if (wpLastError || !wpResponse) continue;
+          
+          if (wpResponse.ok && !wpResponseText.trimStart().startsWith('<')) {
+            try {
+              const wpResult = JSON.parse(wpResponseText);
+              console.log(`Republished "${post.title}" as WP post ${wpResult.id}`);
+              
+              await supabase
+                .from('posts')
+                .update({
+                  status: 'published',
+                  published_at: new Date().toISOString(),
+                  wordpress_post_id: wpResult.id,
+                  site_id: job.site_id,
+                  error: null,
+                })
+                .eq('id', post.id);
+              
+              // Update completed_posts entry
+              const entryIndex = completedPosts.findIndex((p: any) => p.postId === post.id);
+              if (entryIndex !== -1) {
+                completedPosts[entryIndex] = {
+                  ...completedPosts[entryIndex],
+                  published: true,
+                  wordpressPostId: wpResult.id,
+                  error: undefined,
+                };
+              }
+              republishedCount++;
+            } catch (parseErr) {
+              console.error(`Failed to parse WP response for "${post.title}":`, parseErr);
+            }
+          } else {
+            console.error(`Republish failed for "${post.title}": ${wpResponse?.ok ? 'HTML response' : `status ${wpResponse?.status}`}`);
+          }
+          
+          if (i < postsToRepublish.length - 1) {
+            await new Promise(r => setTimeout(r, 500));
+          }
+        }
+        
+        console.log(`Republish phase complete: ${republishedCount}/${publishErrorPosts.length} posts republished`);
+        
+        // Save updated completed_posts
+        await supabase
+          .from('bulk_generation_jobs')
+          .update({ completed_posts: completedPosts, updated_at: new Date().toISOString() })
+          .eq('id', jobId);
+      }
+    }
+  }
+  
   // Get template info with retry logic to handle transient DB connection issues
   let templates: any[] | null = null;
   for (let templateRetry = 0; templateRetry < 3; templateRetry++) {

@@ -7,6 +7,7 @@ import { PostPreview } from '@/components/generate/PostPreview';
 import { BulkGenerator } from '@/components/bulk/BulkGenerator';
 import { Topics } from '@/components/topics/Topics';
 import { Templates } from '@/components/templates/Templates';
+import { BulkJobHistory } from '@/components/history/BulkJobHistory';
 import { SettingsPage } from '@/components/settings/SettingsPage';
 import { useAppStore } from '@/stores/appStore';
 

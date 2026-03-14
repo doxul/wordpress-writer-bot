@@ -813,6 +813,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
 
   // Two-phase processing loop
   let scanIndex = currentIndex;
+  let consecutiveFailures = 0;
 
   while (scanIndex < topics.length) {
     // === TIME/BATCH LIMIT CHECK ===

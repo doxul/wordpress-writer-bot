@@ -922,7 +922,11 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
 
       const duplicates = dupCheckResults.filter(r => r.isDuplicate);
       for (const dup of duplicates) {
-        completedPosts.push({ topic: dup.topic.name, skipped: true, reason: `Already exists on WordPress (${dup.status})` });
+        // Avoid double-counting if this topic was already recorded (e.g. from a previous run's re-scan)
+        const alreadyRecorded = completedPosts.some((cp: any) => cp.topic === dup.topic.name && cp.skipped);
+        if (!alreadyRecorded) {
+          completedPosts.push({ topic: dup.topic.name, skipped: true, reason: `Already exists on WordPress (${dup.status})` });
+        }
       }
       nonDuplicateTopics = scanBatch.filter(t => !duplicates.some(d => d.topic.name === t.name));
       

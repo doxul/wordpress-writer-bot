@@ -813,6 +813,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
 
   // Two-phase processing loop
   let scanIndex = currentIndex;
+  let consecutiveFailures = 0;
 
   while (scanIndex < topics.length) {
     // === TIME/BATCH LIMIT CHECK ===
@@ -1013,18 +1014,45 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           
           if (saveResult.completedPost) {
             completedPosts.push(saveResult.completedPost);
+            // Track consecutive failures for auto-pause
+            const cp = saveResult.completedPost;
+            if (cp.published === true || cp.scheduled === true) {
+              consecutiveFailures = 0;
+            } else if (cp.error) {
+              consecutiveFailures++;
+            }
           }
           if (saveResult.failedPost) {
             failedPosts.push(saveResult.failedPost);
+            consecutiveFailures++;
           }
         } else {
           failedPosts.push({
             topic: topic.name,
             error: generateResult.error || 'Generation failed',
           });
+          consecutiveFailures++;
         }
         
         topicsProcessedThisRun++;
+
+        // Auto-pause if 5+ consecutive failures
+        if (consecutiveFailures >= 5) {
+          const pauseIndex = scanIndex + genStart + idx + 1;
+          console.log(`Auto-pausing job ${jobId}: ${consecutiveFailures} consecutive failures detected at index ${pauseIndex}`);
+          await supabase
+            .from('bulk_generation_jobs')
+            .update({
+              status: 'paused',
+              current_index: pauseIndex,
+              completed_posts: completedPosts,
+              failed_posts: failedPosts,
+              error: 'Paused due to posts failing via the API. Please check API credentials, rate limits, or WAF settings.',
+              updated_at: new Date().toISOString(),
+            })
+            .eq('id', jobId);
+          return;
+        }
       }
     }
 

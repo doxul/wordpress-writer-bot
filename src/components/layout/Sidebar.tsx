@@ -5,6 +5,7 @@ import {
   Copy,
   Tags,
   LayoutTemplate,
+  History,
   Settings,
   Zap
 } from 'lucide-react';

@@ -248,10 +248,22 @@ async function processJob(jobId: string, supabaseUrl: string, serviceRoleKey: st
     }
   }
   
-  // Get template info (no user_id filter - single-user mode with open RLS)
-  const { data: templates } = await supabase
-    .from('content_templates')
-    .select('*');
+  // Get template info with retry logic to handle transient DB connection issues
+  let templates: any[] | null = null;
+  for (let templateRetry = 0; templateRetry < 3; templateRetry++) {
+    if (templateRetry > 0) {
+      console.log(`Retrying template fetch (attempt ${templateRetry + 1}/3)...`);
+      await new Promise(resolve => setTimeout(resolve, 2000));
+    }
+    const { data, error: templateFetchError } = await supabase
+      .from('content_templates')
+      .select('*');
+    if (data && !templateFetchError) {
+      templates = data;
+      break;
+    }
+    console.error(`Template fetch attempt ${templateRetry + 1} failed:`, templateFetchError);
+  }
   
   // Find template - check cloud templates first, then use defaults
   let template = templates?.find(t => t.id === job.template_id);

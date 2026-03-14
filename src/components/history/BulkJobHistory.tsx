@@ -267,7 +267,7 @@ export function BulkJobHistory() {
                     <TableCell className="text-right text-yellow-400 font-medium">{metrics.skipped}</TableCell>
                     <TableCell className="text-right text-orange-400 font-medium">{metrics.publishErrors}</TableCell>
                     <TableCell className="text-right text-destructive font-medium">{metrics.failed}</TableCell>
-                    <TableCell>
+                    <TableCell className="sticky right-0 bg-background z-10">
                       <div className="flex items-center gap-1">
                         {isCancelled && (
                           <Button

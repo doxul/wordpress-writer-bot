@@ -193,7 +193,9 @@ export function BulkJobHistory() {
                       </div>
                     </TableCell>
                     <TableCell className="text-right text-emerald-400 font-medium">{metrics.published}</TableCell>
+                    <TableCell className="text-right text-muted-foreground font-medium">{metrics.drafted}</TableCell>
                     <TableCell className="text-right text-yellow-400 font-medium">{metrics.skipped}</TableCell>
+                    <TableCell className="text-right text-orange-400 font-medium">{metrics.publishErrors}</TableCell>
                     <TableCell className="text-right text-destructive font-medium">{metrics.failed}</TableCell>
                   </TableRow>
                 );

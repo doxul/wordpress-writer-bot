@@ -851,8 +851,8 @@ serve(async (req) => {
       let fullContent = '';
       
       if (headingFigure) {
-        fullContent += `<div style="background: linear-gradient(135deg, #f0f2ff, #e8ebff); border-left: 4px solid #4F62DE; border-radius: 12px; padding: 20px 24px; margin: 0 0 30px 0;">
-  <h5 style="font-size: 1.1rem; font-weight: 700; color: #4F62DE; margin: 0 0 8px 0; text-transform: uppercase; letter-spacing: 1px;">Estimated Net Worth <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#4F62DE" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:middle;margin:0 4px;"><circle cx="12" cy="12" r="10"></circle><path d="M16 8h-6a2 2 0 1 0 0 4h4a2 2 0 0 1 0 4H8"></path><path d="M12 18V6"></path></svg></h5>
+        fullContent += `<div style="background: linear-gradient(135deg, #e6f5f5, #d9f0f0); border-left: 4px solid #008181; border-radius: 12px; padding: 20px 24px; margin: 0 0 30px 0;">
+  <h5 style="font-size: 1.1rem; font-weight: 700; color: #008181; margin: 0 0 8px 0; text-transform: uppercase; letter-spacing: 1px;">Estimated Net Worth <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#008181" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:middle;margin:0 4px;"><circle cx="12" cy="12" r="10"></circle><path d="M16 8h-6a2 2 0 1 0 0 4h4a2 2 0 0 1 0 4H8"></path><path d="M12 18V6"></path></svg></h5>
   <p style="font-size: 2rem; font-weight: 800; color: #1a202c; margin: 0;">${headingFigure}</p>
 </div>\n\n`;
       }

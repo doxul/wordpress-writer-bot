@@ -222,7 +222,7 @@ export function BulkJobHistory() {
                 <TableHead className="text-right">Skipped</TableHead>
                 <TableHead className="text-right">Pub Errors</TableHead>
                 <TableHead className="text-right">Failed</TableHead>
-                <TableHead>Actions</TableHead>
+                <TableHead className="sticky right-0 bg-background z-10">Actions</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>

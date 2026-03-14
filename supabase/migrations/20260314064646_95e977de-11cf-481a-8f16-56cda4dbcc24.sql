@@ -1,0 +1,1 @@
+UPDATE bulk_generation_jobs SET status = 'pending', error = NULL, updated_at = now() WHERE id = 'abd490ed-e8d2-44ee-b064-4bf092faede4' AND status = 'failed';

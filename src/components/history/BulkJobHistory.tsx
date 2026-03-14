@@ -151,7 +151,9 @@ export function BulkJobHistory() {
                 <TableHead>Model</TableHead>
                 <TableHead>Progress</TableHead>
                 <TableHead className="text-right">Published</TableHead>
+                <TableHead className="text-right">Drafted</TableHead>
                 <TableHead className="text-right">Skipped</TableHead>
+                <TableHead className="text-right">Pub Errors</TableHead>
                 <TableHead className="text-right">Failed</TableHead>
               </TableRow>
             </TableHeader>

@@ -42,9 +42,11 @@ function getStatusConfig(status: string) {
 function parseJobMetrics(job: BulkJob) {
   const completed = Array.isArray(job.completed_posts) ? job.completed_posts : [];
   const failed = Array.isArray(job.failed_posts) ? job.failed_posts : [];
-  const published = completed.filter((p: any) => !p.skipped).length;
+  const published = completed.filter((p: any) => p.published === true || p.scheduled === true).length;
+  const publishErrors = completed.filter((p: any) => !p.skipped && !p.published && !p.scheduled && p.error).length;
   const skipped = completed.filter((p: any) => p.skipped).length;
-  return { published, skipped, failed: failed.length };
+  const drafted = completed.filter((p: any) => !p.skipped && !p.published && !p.scheduled && !p.error).length;
+  return { published, publishErrors, skipped, drafted, failed: failed.length };
 }
 
 export function BulkJobHistory() {

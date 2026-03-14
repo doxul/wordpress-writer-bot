@@ -100,34 +100,13 @@ Deno.serve(async (req) => {
           continue;
         }
 
-        // Helpers
-        const stopWords = new Set(['best', 'for', 'the', 'with', 'and', 'in', 'on', 'of', 'to', 'a', 'an', 'is', 'it', 'by', 'no', 'vs', 'or', 'at', 'its', 'your', 'my', 'top']);
         const slugify = (str: string): string => str.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
-        const normalize = (str: string): string => str.replace(/&#\d+;/g, ' ').replace(/<[^>]*>/g, '').toLowerCase().replace(/[^a-z0-9\s]/g, '').replace(/\s+/g, ' ').trim();
         const topicSlug = slugify(topicName);
-        const topicNorm = normalize(topicName);
 
         for (const post of posts) {
-          // 1. Exact slug match
           if (post.slug === topicSlug) {
             existingPosts.push({ topicName, postTitle: post.title?.rendered || '', postId: post.id });
             break;
-          }
-          // 2. Substring match
-          const titleNorm = normalize(post.title?.rendered || '');
-          if (titleNorm.includes(topicNorm) || topicNorm.includes(titleNorm)) {
-            existingPosts.push({ topicName, postTitle: post.title?.rendered || '', postId: post.id });
-            break;
-          }
-          // 3. 95% significant word match
-          const topicWords = topicNorm.split(' ').filter(w => w.length > 1 && !stopWords.has(w));
-          if (topicWords.length >= 2) {
-            const titleWords = new Set(titleNorm.split(' '));
-            const matchCount = topicWords.filter(w => titleWords.has(w)).length;
-            if (matchCount / topicWords.length >= 0.95) {
-              existingPosts.push({ topicName, postTitle: post.title?.rendered || '', postId: post.id });
-              break;
-            }
           }
         }
         

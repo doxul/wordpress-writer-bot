@@ -533,6 +533,24 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           }
           
           if (wpResponse.ok) {
+            // Detect HTML responses (WAF/security plugin/caching layer returning HTML instead of JSON)
+            if (wpResponseText.trimStart().startsWith('<')) {
+              console.error('WordPress returned HTML instead of JSON — likely a WAF, security plugin, or caching layer is intercepting REST API requests');
+              await supabase
+                .from('posts')
+                .update({ status: 'error', error: 'WordPress returned HTML instead of JSON — check security plugins or WAF settings' })
+                .eq('id', savedPost.id);
+              
+              return {
+                success: true,
+                completedPost: {
+                  topic: topic.name,
+                  postId: savedPost.id,
+                  published: false,
+                  error: 'WordPress returned HTML instead of JSON — check security plugins or WAF settings',
+                }
+              };
+            }
             const wpResult = JSON.parse(wpResponseText);
             console.log(`WordPress post created with ID: ${wpResult.id}, status: ${wpPostStatus}`);
             

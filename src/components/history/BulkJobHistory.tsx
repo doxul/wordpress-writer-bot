@@ -42,9 +42,11 @@ function getStatusConfig(status: string) {
 function parseJobMetrics(job: BulkJob) {
   const completed = Array.isArray(job.completed_posts) ? job.completed_posts : [];
   const failed = Array.isArray(job.failed_posts) ? job.failed_posts : [];
-  const published = completed.filter((p: any) => !p.skipped).length;
+  const published = completed.filter((p: any) => p.published === true || p.scheduled === true).length;
+  const publishErrors = completed.filter((p: any) => !p.skipped && !p.published && !p.scheduled && p.error).length;
   const skipped = completed.filter((p: any) => p.skipped).length;
-  return { published, skipped, failed: failed.length };
+  const drafted = completed.filter((p: any) => !p.skipped && !p.published && !p.scheduled && !p.error).length;
+  return { published, publishErrors, skipped, drafted, failed: failed.length };
 }
 
 export function BulkJobHistory() {
@@ -149,7 +151,9 @@ export function BulkJobHistory() {
                 <TableHead>Model</TableHead>
                 <TableHead>Progress</TableHead>
                 <TableHead className="text-right">Published</TableHead>
+                <TableHead className="text-right">Drafted</TableHead>
                 <TableHead className="text-right">Skipped</TableHead>
+                <TableHead className="text-right">Pub Errors</TableHead>
                 <TableHead className="text-right">Failed</TableHead>
               </TableRow>
             </TableHeader>
@@ -189,7 +193,9 @@ export function BulkJobHistory() {
                       </div>
                     </TableCell>
                     <TableCell className="text-right text-emerald-400 font-medium">{metrics.published}</TableCell>
+                    <TableCell className="text-right text-muted-foreground font-medium">{metrics.drafted}</TableCell>
                     <TableCell className="text-right text-yellow-400 font-medium">{metrics.skipped}</TableCell>
+                    <TableCell className="text-right text-orange-400 font-medium">{metrics.publishErrors}</TableCell>
                     <TableCell className="text-right text-destructive font-medium">{metrics.failed}</TableCell>
                   </TableRow>
                 );

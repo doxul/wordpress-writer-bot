@@ -28,8 +28,10 @@ interface BulkJob {
 const statusConfig: Record<string, { label: string; className: string; icon: React.ElementType }> = {
   completed: { label: 'Completed', className: 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30', icon: CheckCircle },
   failed: { label: 'Failed', className: 'bg-destructive/20 text-destructive border-destructive/30', icon: XCircle },
+  running: { label: 'Running', className: 'bg-yellow-500/20 text-yellow-400 border-yellow-500/30', icon: Loader2 },
   processing: { label: 'Processing', className: 'bg-yellow-500/20 text-yellow-400 border-yellow-500/30', icon: Loader2 },
   pending: { label: 'Pending', className: 'bg-muted text-muted-foreground border-border', icon: Clock },
+  paused: { label: 'Paused', className: 'bg-orange-500/20 text-orange-400 border-orange-500/30', icon: Clock },
   cancelled: { label: 'Cancelled', className: 'bg-orange-500/20 text-orange-400 border-orange-500/30', icon: Ban },
 };
 
@@ -66,12 +68,15 @@ export function BulkJobHistory() {
         }
 
         // Fetch template and site names
+        // Filter template IDs to only valid UUIDs (non-default templates)
+        const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
         const templateIds = [...new Set(jobsData.map(j => j.template_id).filter(Boolean))];
+        const validUuidTemplateIds = templateIds.filter(id => uuidRegex.test(id));
         const siteIds = [...new Set(jobsData.map(j => j.site_id).filter(Boolean))] as string[];
 
         const [templatesRes, sitesRes] = await Promise.all([
-          templateIds.length > 0
-            ? supabase.from('content_templates').select('id, name').in('id', templateIds)
+          validUuidTemplateIds.length > 0
+            ? supabase.from('content_templates').select('id, name').in('id', validUuidTemplateIds)
             : Promise.resolve({ data: [] }),
           siteIds.length > 0
             ? supabase.from('wordpress_sites').select('id, name').in('id', siteIds)
@@ -79,13 +84,19 @@ export function BulkJobHistory() {
         ]);
 
         const templateMap = new Map((templatesRes.data || []).map(t => [t.id, t.name]));
+        // For non-UUID template IDs (defaults), use a friendly name
+        templateIds.forEach(id => {
+          if (!uuidRegex.test(id)) {
+            templateMap.set(id, id.replace('default-', '').replace(/-/g, ' ').replace(/\b\w/g, c => c.toUpperCase()));
+          }
+        });
         const siteMap = new Map((sitesRes.data || []).map(s => [s.id, s.name]));
 
         const enriched: BulkJob[] = jobsData.map(j => ({
           ...j,
           completed_posts: Array.isArray(j.completed_posts) ? j.completed_posts : [],
           failed_posts: Array.isArray(j.failed_posts) ? j.failed_posts : [],
-          template_name: templateMap.get(j.template_id) || 'Unknown',
+          template_name: templateMap.get(j.template_id) || j.template_id || 'Unknown',
           site_name: j.site_id ? siteMap.get(j.site_id) || 'Unknown' : '—',
         }));
 

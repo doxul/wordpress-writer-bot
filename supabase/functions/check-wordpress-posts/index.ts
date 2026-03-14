@@ -100,27 +100,34 @@ Deno.serve(async (req) => {
           continue;
         }
 
-        // Check for exact or close title matches
+        // Helpers
+        const stopWords = new Set(['best', 'for', 'the', 'with', 'and', 'in', 'on', 'of', 'to', 'a', 'an', 'is', 'it', 'by', 'no', 'vs', 'or', 'at', 'its', 'your', 'my', 'top']);
+        const slugify = (str: string): string => str.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+        const normalize = (str: string): string => str.replace(/&#\d+;/g, ' ').replace(/<[^>]*>/g, '').toLowerCase().replace(/[^a-z0-9\s]/g, '').replace(/\s+/g, ' ').trim();
+        const topicSlug = slugify(topicName);
+        const topicNorm = normalize(topicName);
+
         for (const post of posts) {
-          const postTitle = post.title?.rendered || '';
-          // Decode HTML entities for comparison
-          const decodedTitle = postTitle.replace(/&#8217;/g, "'").replace(/&#8211;/g, "-").replace(/&amp;/g, "&");
-          
-          // Check if topic name is contained in post title (case-insensitive)
-          const topicLower = topicName.toLowerCase().trim();
-          const titleLower = decodedTitle.toLowerCase().trim();
-          
-          // Match if the topic is part of the title or vice versa
-          if (titleLower.includes(topicLower) || topicLower.includes(titleLower) || 
-              // Also check for "Best X" pattern which is common
-              titleLower.includes(`best ${topicLower}`) ||
-              titleLower.startsWith(topicLower.split(' ')[0])) {
-            existingPosts.push({
-              topicName,
-              postTitle: decodedTitle,
-              postId: post.id
-            });
-            break; // Found a match, no need to check more posts for this topic
+          // 1. Exact slug match
+          if (post.slug === topicSlug) {
+            existingPosts.push({ topicName, postTitle: post.title?.rendered || '', postId: post.id });
+            break;
+          }
+          // 2. Substring match
+          const titleNorm = normalize(post.title?.rendered || '');
+          if (titleNorm.includes(topicNorm) || topicNorm.includes(titleNorm)) {
+            existingPosts.push({ topicName, postTitle: post.title?.rendered || '', postId: post.id });
+            break;
+          }
+          // 3. 95% significant word match
+          const topicWords = topicNorm.split(' ').filter(w => w.length > 1 && !stopWords.has(w));
+          if (topicWords.length >= 2) {
+            const titleWords = new Set(titleNorm.split(' '));
+            const matchCount = topicWords.filter(w => titleWords.has(w)).length;
+            if (matchCount / topicWords.length >= 0.95) {
+              existingPosts.push({ topicName, postTitle: post.title?.rendered || '', postId: post.id });
+              break;
+            }
           }
         }
         

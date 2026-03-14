@@ -798,15 +798,18 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         .trim();
     };
     const stopWords = new Set(['best', 'for', 'the', 'with', 'and', 'in', 'on', 'of', 'to', 'a', 'an', 'is', 'it', 'by', 'no', 'vs', 'or', 'at', 'its', 'your', 'my', 'top']);
+    const slugify = (str: string): string => {
+      return str.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+    };
     const isWordMatch = (topicNorm: string, titleNorm: string): boolean => {
       const topicWords = topicNorm.split(' ').filter(w => w.length > 1 && !stopWords.has(w));
-      if (topicWords.length < 2) return false; // Too few significant words — use substring only
+      if (topicWords.length < 2) return false;
       const titleWords = new Set(titleNorm.split(' '));
       const matchCount = topicWords.filter(w => titleWords.has(w)).length;
-      return matchCount / topicWords.length >= 0.9;
+      return matchCount / topicWords.length >= 0.95;
     };
 
-    return { wpUrl, wpCredentials, normalize, isWordMatch };
+    return { wpUrl, wpCredentials, normalize, isWordMatch, slugify };
   };
 
   const dupHelpers = getDupCheckHelpers();
@@ -907,9 +910,15 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
               const wpPosts = await wpResponse.json();
               if (Array.isArray(wpPosts)) {
                 const topicNorm = dupHelpers.normalize(topic.name);
+                const topicSlug = dupHelpers.slugify(topic.name);
                 const found = wpPosts.find((post: any) => {
+                  // 1. Exact slug match
+                  if (post.slug === topicSlug) return true;
+                  // 2. Substring match
                   const titleNorm = dupHelpers.normalize(post.title?.rendered || '');
-                  return titleNorm.includes(topicNorm) || topicNorm.includes(titleNorm) || dupHelpers.isWordMatch(topicNorm, titleNorm);
+                  if (titleNorm.includes(topicNorm) || topicNorm.includes(titleNorm)) return true;
+                  // 3. 95% significant word match
+                  return dupHelpers.isWordMatch(topicNorm, titleNorm);
                 });
 
                 if (found) {

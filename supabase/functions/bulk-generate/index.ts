@@ -901,17 +901,8 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
             if (wpResponse.ok) {
               const wpPosts = await wpResponse.json();
               if (Array.isArray(wpPosts)) {
-                const topicNorm = dupHelpers.normalize(topic.name);
                 const topicSlug = dupHelpers.slugify(topic.name);
-                const found = wpPosts.find((post: any) => {
-                  // 1. Exact slug match
-                  if (post.slug === topicSlug) return true;
-                  // 2. Substring match
-                  const titleNorm = dupHelpers.normalize(post.title?.rendered || '');
-                  if (titleNorm.includes(topicNorm) || topicNorm.includes(titleNorm)) return true;
-                  // 3. 95% significant word match
-                  return dupHelpers.isWordMatch(topicNorm, titleNorm);
-                });
+                const found = wpPosts.find((post: any) => post.slug === topicSlug);
 
                 if (found) {
                   const status = found.status || 'unknown';

@@ -160,6 +160,7 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
       section2Prompt: (isArticleType || isRecipeType) ? section2Prompt.trim() : undefined,
       headingPrompt: isArticleType ? headingPrompt.trim() : undefined,
       recipePrompt: isRecipeType ? recipePrompt.trim() : undefined,
+      conclusionPrompt: isRecipeType ? conclusionPrompt.trim() : undefined,
     });
   };
 

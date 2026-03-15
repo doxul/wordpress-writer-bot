@@ -923,7 +923,7 @@ serve(async (req) => {
       // YouTube video
       if (youtubeContent) {
         const videoTitle = recipeData.title || topic;
-        fullContent += `<div id="wprm-recipe-video" class="wprm-recipe-video" style="margin: 32px 0;"><h2 style="font-size:1.2rem;font-weight:700;color:${colorTextDark};margin:0 0 16px 0;font-family:'Delius',cursive;"><span style="color:#FF0000;margin-right:8px;">▶️</span>Watch Video Of How ${videoTitle} Works</h2>${youtubeContent}</div>\n\n`;
+        fullContent += `<div id="wprm-recipe-video" class="wprm-recipe-video" style="margin: 32px 0;"><h2 style="font-size:1.2rem;font-weight:700;color:${colorTextDark};margin:0 0 16px 0;font-family:'Delius',cursive;"><span style="margin-right:8px;"><svg style="width:24px;height:24px;vertical-align:middle;display:inline-block;" viewBox="0 0 24 24"><path d="M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814z" fill="#FF0000"/><path d="M9.545 15.568V8.432L15.818 12z" fill="#fff"/></svg></span>Watch Video Of How ${videoTitle} Works</h2>${youtubeContent}</div>\n\n`;
       }
 
       // Conclusion Section
@@ -943,7 +943,7 @@ serve(async (req) => {
           .replace(/\b\d{4}\b/g, '')
           .replace(/\s+/g, ' ')
           .trim();
-        fullContent += `<h2 class="wprm-recipe-faq-title" style="font-size: 1.5rem; font-weight: 700; margin: 48px 0 20px 0; color: ${colorAccent}; font-family: 'Delius', cursive;">❓ Frequently Asked Questions About ${foodName}</h2>\n\n${section2Content}`;
+        fullContent += `<h2 class="wprm-recipe-faq-title" style="font-size: 1.5rem; font-weight: 700; margin: 48px 0 20px 0; font-family: 'Delius', cursive;">❓ Frequently Asked Questions About ${foodName}</h2>\n\n${section2Content}`;
       }
 
       const content = `<div class="wprm-recipe-post" style="font-size: 1.05rem; line-height: 1.8; width: 100%; text-align: left;">\n${fullContent}\n</div>`;

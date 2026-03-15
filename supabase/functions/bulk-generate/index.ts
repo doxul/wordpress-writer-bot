@@ -498,6 +498,8 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
                 headingPrompt: (template as any).heading_prompt || '',
                 recipePrompt: (template as any).recipe_prompt || '',
                 conclusionPrompt: (template as any).conclusion_prompt || '',
+                themeColor: (template as any).theme_color || '',
+                fontFamily: (template as any).font_family || '',
                 templateType: template.type || 'listicle',
                 tone: template.tone || 'friendly',
                 includeImages: template.include_images ?? true,

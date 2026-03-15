@@ -879,7 +879,7 @@ serve(async (req) => {
       `<div style="flex:0 0 30%;max-width:30%;min-width:150px;display:flex;align-items:center;justify-content:flex-start;">${featuredImageUrl ? `<img src="${featuredImageUrl}" alt="${recipeData.title || topic}" style="width:80%;height:auto;border-radius:8px;object-fit:cover;">` : ''}</div>` +
       // Right column — title, stars, rating text, tagline, buttons (70%)
       `<div style="flex:1;min-width:200px;display:flex;flex-direction:column;justify-content:center;">` +
-      `<h2 class="wprm-recipe-name" style="font-size:1.6rem;font-weight:700;margin:0 0 10px 0;color:${colorTextDark};line-height:1.3;font-family:'Delius',cursive;">${recipeData.title || topic}</h2>` +
+      `<h2 class="wprm-recipe-name" style="font-size:1.6rem;font-weight:700;margin:0 0 10px 0;color:${colorTextDark};line-height:1.3;font-family:${recipeFontCss};">${recipeData.title || topic}</h2>` +
       `<div style="margin-bottom:4px;">${starsHtml}</div>` +
       `<div style="font-size:0.85rem;color:${colorTextMuted};font-weight:600;margin-bottom:14px;font-family:'Delius',cursive;">${rating} from ${votes} votes</div>` +
       `<p style="margin:0 0 18px 0;font-size:0.95rem;line-height:1.6;color:${colorTextMuted};font-family:'Delius',cursive;width:70%;text-align:left;">${tagline}</p>` +

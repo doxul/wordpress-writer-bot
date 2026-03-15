@@ -784,6 +784,9 @@ serve(async (req) => {
       const colorAccent = (request as any).themeColor || '#6666AA';
       const colorAccentLight = colorAccent + '12';
       const colorAccentBorder = colorAccent + '30';
+      const recipeFontFamily = (request as any).fontFamily || 'Delius';
+      const recipeFontCss = `'${recipeFontFamily}',cursive`;
+      const recipeFontUrl = `https://fonts.googleapis.com/css2?family=${encodeURIComponent(recipeFontFamily)}&display=swap`;
       const colorTextDark = '#333333';
       const colorTextMuted = '#666666';
       const colorTextLight = '#999999';

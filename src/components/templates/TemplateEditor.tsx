@@ -212,7 +212,7 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
             </div>
 
             <div className="grid gap-4 md:grid-cols-3">
-              {!isArticleType && (
+              {!isNonProductType && (
                 <div className="space-y-2">
                   <div className="flex items-center gap-2">
                     <Label htmlFor="itemCount">Number of Products</Label>

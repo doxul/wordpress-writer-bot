@@ -106,6 +106,8 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
   const [headingPrompt, setHeadingPrompt] = useState('');
 
   const isArticleType = type === 'article';
+  const isRecipeType = type === 'recipe';
+  const isNonProductType = isArticleType || isRecipeType;
 
   useEffect(() => {
     if (template) {

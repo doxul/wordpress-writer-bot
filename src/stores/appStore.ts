@@ -309,6 +309,8 @@ export const useAppStore = create<AppState>()((set, get) => ({
         heading_prompt: template.headingPrompt,
         recipe_prompt: template.recipePrompt,
         conclusion_prompt: template.conclusionPrompt,
+        theme_color: template.themeColor || null,
+        font_family: template.fontFamily || null,
       } as any)
       .select()
       .single();
@@ -336,6 +338,8 @@ export const useAppStore = create<AppState>()((set, get) => ({
         headingPrompt: (data as any).heading_prompt ?? undefined,
         recipePrompt: (data as any).recipe_prompt ?? undefined,
         conclusionPrompt: (data as any).conclusion_prompt ?? undefined,
+        themeColor: (data as any).theme_color ?? undefined,
+        fontFamily: (data as any).font_family ?? undefined,
       };
       set((state) => ({ templates: [...state.templates, newTemplate] }));
     }
@@ -371,6 +375,8 @@ export const useAppStore = create<AppState>()((set, get) => ({
           heading_prompt: mergedTemplate.headingPrompt,
            recipe_prompt: mergedTemplate.recipePrompt,
           conclusion_prompt: mergedTemplate.conclusionPrompt,
+          theme_color: mergedTemplate.themeColor || null,
+          font_family: mergedTemplate.fontFamily || null,
         } as any)
         .select()
         .single();
@@ -398,6 +404,8 @@ export const useAppStore = create<AppState>()((set, get) => ({
           headingPrompt: (data as any).heading_prompt ?? undefined,
           recipePrompt: (data as any).recipe_prompt ?? undefined,
           conclusionPrompt: (data as any).conclusion_prompt ?? undefined,
+          themeColor: (data as any).theme_color ?? undefined,
+          fontFamily: (data as any).font_family ?? undefined,
         };
         // Replace the default template with the new database-backed one
         set((state) => ({
@@ -425,6 +433,8 @@ export const useAppStore = create<AppState>()((set, get) => ({
     if (updates.headingPrompt !== undefined) dbUpdates.heading_prompt = updates.headingPrompt;
     if (updates.recipePrompt !== undefined) dbUpdates.recipe_prompt = updates.recipePrompt;
     if (updates.conclusionPrompt !== undefined) dbUpdates.conclusion_prompt = updates.conclusionPrompt;
+    if (updates.themeColor !== undefined) dbUpdates.theme_color = updates.themeColor;
+    if (updates.fontFamily !== undefined) dbUpdates.font_family = updates.fontFamily;
 
     const { error } = await supabase
       .from('content_templates')

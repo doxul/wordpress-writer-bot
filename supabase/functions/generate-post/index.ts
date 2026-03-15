@@ -780,10 +780,13 @@ serve(async (req) => {
         recipeData = { title: topic, description: 'A delicious recipe.', prepTime: '15 mins', cookTime: '30 mins', totalTime: '45 mins', servings: '4', calories: 'N/A', ingredientGroups: [{ heading: 'Ingredients', items: ['See instructions'] }], equipment: [], instructions: [{ step: 1, text: 'Follow the recipe.' }], nutrition: {}, notes: '' };
       }
 
-      // Theme color — single accent
-      const colorAccent = '#6666AA';
-      const colorAccentLight = '#6666AA12';
-      const colorAccentBorder = '#6666AA30';
+      // Theme color — from request or default
+      const colorAccent = (request as any).themeColor || '#6666AA';
+      const colorAccentLight = colorAccent + '12';
+      const colorAccentBorder = colorAccent + '30';
+      const recipeFontFamily = (request as any).fontFamily || 'Delius';
+      const recipeFontCss = `'${recipeFontFamily}',cursive`;
+      const recipeFontUrl = `https://fonts.googleapis.com/css2?family=${encodeURIComponent(recipeFontFamily)}&display=swap`;
       const colorTextDark = '#333333';
       const colorTextMuted = '#666666';
       const colorTextLight = '#999999';
@@ -794,18 +797,18 @@ serve(async (req) => {
       // Build ingredient groups HTML
       const ingredientGroupsHtml = (recipeData.ingredientGroups || []).map((group: any) => `
         <div class="wprm-recipe-ingredient-group" style="margin-bottom: 16px;">
-          ${group.heading ? `<div class="wprm-recipe-group-name" style="font-size: 0.95rem; font-weight: 700; color: ${colorAccent}; margin: 0 0 8px 0; font-family:'Delius',cursive;">${group.heading}</div>` : ''}
+          ${group.heading ? `<div class="wprm-recipe-group-name" style="font-size: 0.95rem; font-weight: 700; color: ${colorAccent}; margin: 0 0 8px 0; font-family:${recipeFontCss};">${group.heading}</div>` : ''}
           <ul class="wprm-recipe-ingredients" style="list-style: none; padding: 0; margin: 0;">
-            ${(group.items || []).map((item: string) => `<li class="wprm-recipe-ingredient" style="list-style-type: none; border-bottom: 1px solid ${colorBorder}; padding: 8px 0; font-size: 0.95rem; color: ${colorTextDark}; display: flex; align-items: center; gap: 10px; font-family:'Delius',cursive;"><span style="display: inline-block; width: 10px; height: 10px; min-width: 10px; border-radius: 50%; background: ${colorAccent};"></span>${item}</li>`).join('\n            ')}
+            ${(group.items || []).map((item: string) => `<li class="wprm-recipe-ingredient" style="list-style-type: none; border-bottom: 1px solid ${colorBorder}; padding: 8px 0; font-size: 0.95rem; color: ${colorTextDark}; display: flex; align-items: center; gap: 10px; font-family:${recipeFontCss};"><span style="display: inline-block; width: 10px; height: 10px; min-width: 10px; border-radius: 50%; background: ${colorAccent};"></span>${item}</li>`).join('\n            ')}
           </ul>
         </div>`).join('\n');
 
       // Build equipment HTML
       const equipmentHtml = (recipeData.equipment || []).length > 0 ? `
       <div class="wprm-recipe-equipment-container" style="margin-bottom: 24px;">
-        <h2 class="wprm-recipe-header" style="font-size: 1.2rem; font-weight: 700; color: ${colorTextDark}; margin: 0 0 12px 0; font-family:'Delius',cursive;"><span style="color: #E67E22; margin-right: 8px;">🔧</span>Equipment</h2>
+        <h2 class="wprm-recipe-header" style="font-size: 1.2rem; font-weight: 700; color: ${colorTextDark}; margin: 0 0 12px 0; font-family:${recipeFontCss};"><span style="color: #E67E22; margin-right: 8px;">🔧</span>Equipment</h2>
         <ul class="wprm-recipe-equipment" style="list-style: none; padding: 0; margin: 0;">
-          ${(recipeData.equipment || []).map((item: string) => `<li class="wprm-recipe-equipment-item" style="display:flex;align-items:center;gap:8px;list-style-type:none;border-bottom:1px solid ${colorBorder};padding:6px 0;font-size:0.95rem;color:${colorTextDark};font-family:'Delius',cursive;"><span style="display:inline-block;width:0;height:0;border-top:5px solid transparent;border-bottom:5px solid transparent;border-left:8px solid ${colorAccent};flex-shrink:0;"></span>${item}</li>`).join('\n          ')}
+          ${(recipeData.equipment || []).map((item: string) => `<li class="wprm-recipe-equipment-item" style="display:flex;align-items:center;gap:8px;list-style-type:none;border-bottom:1px solid ${colorBorder};padding:6px 0;font-size:0.95rem;color:${colorTextDark};font-family:${recipeFontCss};"><span style="display:inline-block;width:0;height:0;border-top:5px solid transparent;border-bottom:5px solid transparent;border-left:8px solid ${colorAccent};flex-shrink:0;"></span>${item}</li>`).join('\n          ')}
         </ul>
       </div>` : '';
 
@@ -834,7 +837,7 @@ serve(async (req) => {
 
       const nutritionHtml = nutritionItems.length > 0 ? `
       <div class="wprm-recipe-nutrition-container" style="margin-top: 24px;">
-        <h2 class="wprm-recipe-header" style="font-size: 1.2rem; font-weight: 700; color: ${colorTextDark}; margin: 0 0 12px 0; font-family:'Delius',cursive;"><span style="color: #27AE60; margin-right: 8px;">📊</span>Nutrition Facts <span style="font-weight: 400; font-size: 0.8rem; color: ${colorTextMuted};">(per serving)</span></h2>
+        <h2 class="wprm-recipe-header" style="font-size: 1.2rem; font-weight: 700; color: ${colorTextDark}; margin: 0 0 12px 0; font-family:${recipeFontCss};"><span style="color: #27AE60; margin-right: 8px;">📊</span>Nutrition Facts <span style="font-weight: 400; font-size: 0.8rem; color: ${colorTextMuted};">(per serving)</span></h2>
         <div class="wprm-nutrition-label" style="display: flex; flex-wrap: wrap; gap: 12px 24px;">
           ${nutritionItems.map((n) => `<span class="wprm-nutrition-item" style="display: inline-flex; align-items: center; gap: 6px; padding: 6px 14px; font-size: 0.85rem; color: ${colorTextDark}; background: ${n.color}15; border-radius: 8px; border: 1px solid ${n.color}30;"><span style="font-size: 1.1rem;">${n.icon}</span><strong style="color: ${n.color};">${n.label}</strong>: ${n.value}${n.unit ? ' ' + n.unit : ''}</span>`).join('')}
         </div>
@@ -868,43 +871,43 @@ serve(async (req) => {
       const cookTime = (recipeData.cookTime && recipeData.cookTime !== '0 mins' && recipeData.cookTime !== '0 minutes') ? recipeData.cookTime : '15 mins';
       const restingTime = recipeData.restingTime && recipeData.restingTime !== 'N/A' ? recipeData.restingTime : '0 mins';
 
-      fullContent += `<div id="wprm-recipe-card" class="wprm-recipe wprm-recipe-template-meadow" style="background:${colorBgCard};border:1px solid ${colorBorder};border-radius:8px;padding:0;margin:40px 0;overflow:hidden;font-family:'Delius',cursive;">` +
-      `<link href="https://fonts.googleapis.com/css2?family=Delius&display=swap" rel="stylesheet">` +
+      fullContent += `<div id="wprm-recipe-card" class="wprm-recipe wprm-recipe-template-meadow" style="background:${colorBgCard};border:1px solid ${colorBorder};border-radius:8px;padding:0;margin:40px 0;overflow:hidden;font-family:${recipeFontCss};">` +
+      `<link href="${recipeFontUrl}" rel="stylesheet">` +
       `<div class="wprm-layout-container meadow-header" style="padding:32px;background:${colorBgCard};">` +
       `<div style="display:flex;gap:24px;flex-wrap:wrap;align-items:stretch;">` +
       // Left column — image (30%)
       `<div style="flex:0 0 30%;max-width:30%;min-width:150px;display:flex;align-items:center;justify-content:flex-start;">${featuredImageUrl ? `<img src="${featuredImageUrl}" alt="${recipeData.title || topic}" style="width:80%;height:auto;border-radius:8px;object-fit:cover;">` : ''}</div>` +
       // Right column — title, stars, rating text, tagline, buttons (70%)
       `<div style="flex:1;min-width:200px;display:flex;flex-direction:column;justify-content:center;">` +
-      `<h2 class="wprm-recipe-name" style="font-size:1.6rem;font-weight:700;margin:0 0 10px 0;color:${colorTextDark};line-height:1.3;font-family:'Delius',cursive;">${recipeData.title || topic}</h2>` +
+      `<h2 class="wprm-recipe-name" style="font-size:1.6rem;font-weight:700;margin:0 0 10px 0;color:${colorTextDark};line-height:1.3;font-family:${recipeFontCss};">${recipeData.title || topic}</h2>` +
       `<div style="margin-bottom:4px;">${starsHtml}</div>` +
-      `<div style="font-size:0.85rem;color:${colorTextMuted};font-weight:600;margin-bottom:14px;font-family:'Delius',cursive;">${rating} from ${votes} votes</div>` +
-      `<p style="margin:0 0 18px 0;font-size:0.95rem;line-height:1.6;color:${colorTextMuted};font-family:'Delius',cursive;width:70%;text-align:left;">${tagline}</p>` +
+      `<div style="font-size:0.85rem;color:${colorTextMuted};font-weight:600;margin-bottom:14px;font-family:${recipeFontCss};">${rating} from ${votes} votes</div>` +
+      `<p style="margin:0 0 18px 0;font-size:0.95rem;line-height:1.6;color:${colorTextMuted};font-family:${recipeFontCss};width:70%;text-align:left;">${tagline}</p>` +
       `<div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-start;">` +
-      `<a href="javascript:window.print()" style="display:inline-flex;align-items:center;gap:6px;padding:8px 16px;border-radius:50px;text-decoration:none;font-weight:600;font-size:0.8rem;color:${colorTextDark};background:transparent;border:1.5px solid ${colorTextDark};font-family:'Delius',cursive;">🖨️ Print Recipe</a>` +
-      `<a href="https://www.pinterest.com/pin/create/button/?url=' + encodeURIComponent(request.siteUrl || '') + '&media=' + encodeURIComponent(featuredImageUrl || '') + '&description=' + encodeURIComponent(recipeData.title || topic) + '" target="_blank" rel="noopener noreferrer" style="display:inline-flex;align-items:center;gap:6px;padding:8px 16px;border-radius:50px;text-decoration:none;font-weight:600;font-size:0.8rem;color:${colorTextDark};background:transparent;border:1.5px solid ${colorTextDark};font-family:\'Delius\',cursive;">📌 Pin Recipe</a>` +
-      `<a href="javascript:void(function(){if(window.sidebar&&window.sidebar.addPanel){window.sidebar.addPanel(document.title,window.location.href,\'\')}else if(window.external&&(\'AddFavorite\' in window.external)){window.external.AddFavorite(window.location.href,document.title)}else{alert(\'Press \'+(/Mac/i.test(navigator.platform)?\'Cmd\':\'Ctrl\')+\'+D to bookmark this page.\')}}())" style="display:inline-flex;align-items:center;gap:6px;padding:8px 16px;border-radius:50px;text-decoration:none;font-weight:600;font-size:0.8rem;color:${colorTextDark};background:transparent;border:1.5px solid ${colorTextDark};font-family:\'Delius\',cursive;">❤️ Add to Collection</a>` +
+      `<a href="javascript:window.print()" style="display:inline-flex;align-items:center;gap:6px;padding:8px 16px;border-radius:50px;text-decoration:none;font-weight:600;font-size:0.8rem;color:${colorTextDark};background:transparent;border:1.5px solid ${colorTextDark};font-family:${recipeFontCss};">🖨️ Print Recipe</a>` +
+      `<a href="https://www.pinterest.com/pin/create/button/?url=' + encodeURIComponent(request.siteUrl || '') + '&media=' + encodeURIComponent(featuredImageUrl || '') + '&description=' + encodeURIComponent(recipeData.title || topic) + '" target="_blank" rel="noopener noreferrer" style="display:inline-flex;align-items:center;gap:6px;padding:8px 16px;border-radius:50px;text-decoration:none;font-weight:600;font-size:0.8rem;color:${colorTextDark};background:transparent;border:1.5px solid ${colorTextDark};font-family:${recipeFontCss};">📌 Pin Recipe</a>` +
+      `<a href="javascript:void(function(){if(window.sidebar&&window.sidebar.addPanel){window.sidebar.addPanel(document.title,window.location.href,\'\')}else if(window.external&&(\'AddFavorite\' in window.external)){window.external.AddFavorite(window.location.href,document.title)}else{alert(\'Press \'+(/Mac/i.test(navigator.platform)?\'Cmd\':\'Ctrl\')+\'+D to bookmark this page.\')}}())" style="display:inline-flex;align-items:center;gap:6px;padding:8px 16px;border-radius:50px;text-decoration:none;font-weight:600;font-size:0.8rem;color:${colorTextDark};background:transparent;border:1.5px solid ${colorTextDark};font-family:${recipeFontCss};">❤️ Add to Collection</a>` +
       `</div></div></div>` +
       // Times row — full width
       `<div class="wprm-recipe-times-container" style="display:flex;flex-wrap:wrap;border-top:1px solid ${colorAccent};border-bottom:1px solid ${colorAccent};margin-top:24px;">` +
-      `<div style="flex:1;min-width:80px;padding:10px 16px;text-align:center;border-right:1px solid ${colorAccent};"><span style="display:block;font-size:0.75rem;color:${colorTextLight};font-weight:400;font-family:'Delius',cursive;">Prep Time</span><span style="display:block;font-size:0.9rem;font-weight:600;color:${colorTextDark};font-family:'Delius',cursive;">${recipeData.prepTime || 'N/A'}</span></div>` +
-      `<div style="flex:1;min-width:80px;padding:10px 16px;text-align:center;border-right:1px solid ${colorAccent};"><span style="display:block;font-size:0.75rem;color:${colorTextLight};font-weight:400;font-family:'Delius',cursive;">Cook Time</span><span style="display:block;font-size:0.9rem;font-weight:600;color:${colorTextDark};font-family:'Delius',cursive;">${cookTime}</span></div>` +
-      `<div style="flex:1;min-width:80px;padding:10px 16px;text-align:center;border-right:1px solid ${colorAccent};"><span style="display:block;font-size:0.75rem;color:${colorTextLight};font-weight:400;font-family:'Delius',cursive;">Resting Time</span><span style="display:block;font-size:0.9rem;font-weight:600;color:${colorTextDark};font-family:'Delius',cursive;">${restingTime}</span></div>` +
-      `<div style="flex:1;min-width:80px;padding:10px 16px;text-align:center;"><span style="display:block;font-size:0.75rem;color:${colorTextLight};font-weight:400;font-family:'Delius',cursive;">Total Time</span><span style="display:block;font-size:0.9rem;font-weight:600;color:${colorTextDark};font-family:'Delius',cursive;">${recipeData.totalTime || 'N/A'}</span></div>` +
+      `<div style="flex:1;min-width:80px;padding:10px 16px;text-align:center;border-right:1px solid ${colorAccent};"><span style="display:block;font-size:0.75rem;color:${colorTextLight};font-weight:400;font-family:${recipeFontCss};">Prep Time</span><span style="display:block;font-size:0.9rem;font-weight:600;color:${colorTextDark};font-family:${recipeFontCss};">${recipeData.prepTime || 'N/A'}</span></div>` +
+      `<div style="flex:1;min-width:80px;padding:10px 16px;text-align:center;border-right:1px solid ${colorAccent};"><span style="display:block;font-size:0.75rem;color:${colorTextLight};font-weight:400;font-family:${recipeFontCss};">Cook Time</span><span style="display:block;font-size:0.9rem;font-weight:600;color:${colorTextDark};font-family:${recipeFontCss};">${cookTime}</span></div>` +
+      `<div style="flex:1;min-width:80px;padding:10px 16px;text-align:center;border-right:1px solid ${colorAccent};"><span style="display:block;font-size:0.75rem;color:${colorTextLight};font-weight:400;font-family:${recipeFontCss};">Resting Time</span><span style="display:block;font-size:0.9rem;font-weight:600;color:${colorTextDark};font-family:${recipeFontCss};">${restingTime}</span></div>` +
+      `<div style="flex:1;min-width:80px;padding:10px 16px;text-align:center;"><span style="display:block;font-size:0.75rem;color:${colorTextLight};font-weight:400;font-family:${recipeFontCss};">Total Time</span><span style="display:block;font-size:0.9rem;font-weight:600;color:${colorTextDark};font-family:${recipeFontCss};">${recipeData.totalTime || 'N/A'}</span></div>` +
       `</div>` +
       // Pills row — centered, includes Cuisine
       `<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:16px;justify-content:center;">` +
-      `<span style="display:inline-block;padding:4px 14px;border-radius:50px;font-size:0.8rem;background:${colorAccent};color:#fff;font-family:'Delius',cursive;">Servings: ${recipeData.servings || 'N/A'}</span>` +
-      `${recipeData.course ? `<span style="display:inline-block;padding:4px 14px;border-radius:50px;font-size:0.8rem;background:${colorAccent};color:#fff;font-family:'Delius',cursive;">Course: ${recipeData.course}</span>` : ''}` +
-      `<span style="display:inline-block;padding:4px 14px;border-radius:50px;font-size:0.8rem;background:${colorAccent};color:#fff;font-family:'Delius',cursive;">Cuisine: ${recipeData.cuisine || 'International'}</span>` +
-      `${recipeData.calories ? `<span style="display:inline-block;padding:4px 14px;border-radius:50px;font-size:0.8rem;background:${colorAccent};color:#fff;font-family:'Delius',cursive;">Calories: ${recipeData.calories}</span>` : ''}` +
+      `<span style="display:inline-block;padding:4px 14px;border-radius:50px;font-size:0.8rem;background:${colorAccent};color:#fff;font-family:${recipeFontCss};">Servings: ${recipeData.servings || 'N/A'}</span>` +
+      `${recipeData.course ? `<span style="display:inline-block;padding:4px 14px;border-radius:50px;font-size:0.8rem;background:${colorAccent};color:#fff;font-family:${recipeFontCss};">Course: ${recipeData.course}</span>` : ''}` +
+      `<span style="display:inline-block;padding:4px 14px;border-radius:50px;font-size:0.8rem;background:${colorAccent};color:#fff;font-family:${recipeFontCss};">Cuisine: ${recipeData.cuisine || 'International'}</span>` +
+      `${recipeData.calories ? `<span style="display:inline-block;padding:4px 14px;border-radius:50px;font-size:0.8rem;background:${colorAccent};color:#fff;font-family:${recipeFontCss};">Calories: ${recipeData.calories}</span>` : ''}` +
       `</div></div>\n`;
 
       // Ingredients Section
-      fullContent += `<div class="wprm-recipe-ingredients-container" style="padding:32px;background:${colorBgLight};border-bottom:1px solid ${colorBorder};"><h2 class="wprm-recipe-header" style="font-size:1.2rem;font-weight:700;color:${colorTextDark};margin:0 0 12px 0;border-bottom:none;font-family:'Delius',cursive;"><span style="color:#E74C3C;margin-right:8px;">🥘</span>Ingredients</h2>${ingredientGroupsHtml}</div>\n`;
+      fullContent += `<div class="wprm-recipe-ingredients-container" style="padding:32px;background:${colorBgLight};border-bottom:1px solid ${colorBorder};"><h2 class="wprm-recipe-header" style="font-size:1.2rem;font-weight:700;color:${colorTextDark};margin:0 0 12px 0;border-bottom:none;font-family:${recipeFontCss};"><span style="color:#E74C3C;margin-right:8px;">🥘</span>Ingredients</h2>${ingredientGroupsHtml}</div>\n`;
 
       // Instructions Section
-      fullContent += `<div class="wprm-recipe-instructions-container" style="padding:32px;background:${colorBgLight};border-bottom:1px solid ${colorBorder};"><h2 class="wprm-recipe-header" style="font-size:1.2rem;font-weight:700;color:${colorTextDark};margin:0 0 12px 0;font-family:'Delius',cursive;"><span style="color:#3498DB;margin-right:8px;">👨‍🍳</span>Directions</h2><ol class="wprm-recipe-instructions" style="list-style:none;padding:0;margin:0;">${instructionsHtml}</ol></div>\n`;
+      fullContent += `<div class="wprm-recipe-instructions-container" style="padding:32px;background:${colorBgLight};border-bottom:1px solid ${colorBorder};"><h2 class="wprm-recipe-header" style="font-size:1.2rem;font-weight:700;color:${colorTextDark};margin:0 0 12px 0;font-family:${recipeFontCss};"><span style="color:#3498DB;margin-right:8px;">👨‍🍳</span>Directions</h2><ol class="wprm-recipe-instructions" style="list-style:none;padding:0;margin:0;">${instructionsHtml}</ol></div>\n`;
 
       // Equipment Section (conditional)
       if (equipmentHtml) {
@@ -918,7 +921,7 @@ serve(async (req) => {
 
       // Notes Section (conditional)
       if (recipeData.notes) {
-        fullContent += `<div class="wprm-recipe-notes-container" style="padding:32px;background:${colorBgLight};"><h2 class="wprm-recipe-header" style="font-size:1.2rem;font-weight:700;color:${colorTextDark};margin:0 0 12px 0;font-family:'Delius',cursive;"><span style="color:#9B59B6;margin-right:8px;">📝</span>Notes</h2><div class="wprm-recipe-notes" style="background:${colorAccentLight};border-left:4px solid ${colorAccent};padding:14px 18px;border-radius:0 6px 6px 0;font-size:0.95rem;line-height:1.7;color:${colorTextDark};font-family:'Delius',cursive;">${recipeData.notes}</div></div>\n`;
+        fullContent += `<div class="wprm-recipe-notes-container" style="padding:32px;background:${colorBgLight};"><h2 class="wprm-recipe-header" style="font-size:1.2rem;font-weight:700;color:${colorTextDark};margin:0 0 12px 0;font-family:${recipeFontCss};"><span style="color:#9B59B6;margin-right:8px;">📝</span>Notes</h2><div class="wprm-recipe-notes" style="background:${colorAccentLight};border-left:4px solid ${colorAccent};padding:14px 18px;border-radius:0 6px 6px 0;font-size:0.95rem;line-height:1.7;color:${colorTextDark};font-family:${recipeFontCss};">${recipeData.notes}</div></div>\n`;
       }
 
       fullContent += `</div>\n\n`;
@@ -926,7 +929,7 @@ serve(async (req) => {
       // YouTube video
       if (youtubeContent) {
         const videoTitle = recipeData.title || topic;
-        fullContent += `<div id="wprm-recipe-video" class="wprm-recipe-video" style="margin: 32px 0;"><h2 style="font-size:1.2rem;font-weight:700;color:${colorTextDark};margin:0 0 16px 0;font-family:'Delius',cursive;"><span style="margin-right:8px;"><svg style="width:24px;height:24px;vertical-align:middle;display:inline-block;" viewBox="0 0 24 24"><path d="M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814z" fill="#FF0000"/><path d="M9.545 15.568V8.432L15.818 12z" fill="#fff"/></svg></span>Watch Video Of How ${videoTitle} Works</h2>${youtubeContent}</div>\n\n`;
+        fullContent += `<div id="wprm-recipe-video" class="wprm-recipe-video" style="margin: 32px 0;"><h2 style="font-size:1.2rem;font-weight:700;color:${colorTextDark};margin:0 0 16px 0;font-family:${recipeFontCss};"><span style="margin-right:8px;"><svg style="width:24px;height:24px;vertical-align:middle;display:inline-block;" viewBox="0 0 24 24"><path d="M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814z" fill="#FF0000"/><path d="M9.545 15.568V8.432L15.818 12z" fill="#fff"/></svg></span>Watch Video Of How ${videoTitle} Works</h2>${youtubeContent}</div>\n\n`;
       }
 
       // Conclusion Section
@@ -935,7 +938,7 @@ serve(async (req) => {
         const filledConclusionPrompt = conclusionPrompt.replace(/\{\{TOPIC\}\}/gi, topic).replace(/\{topic\}/gi, topic);
         const conclusionContent = await generateWithAI(filledConclusionPrompt);
         const cleanConclusion = conclusionContent.replace(/\*\*/g, '').replace(/\*/g, '').trim();
-        fullContent += `<div class="wprm-recipe-conclusion" style="margin:32px 0;font-size:1.05rem;line-height:1.85;color:${colorTextDark};font-family:'Delius',cursive;">${cleanConclusion}</div>\n\n`;
+        fullContent += `<div class="wprm-recipe-conclusion" style="margin:32px 0;font-size:1.05rem;line-height:1.85;color:${colorTextDark};font-family:${recipeFontCss};">${cleanConclusion}</div>\n\n`;
       }
 
       // FAQ section
@@ -946,7 +949,7 @@ serve(async (req) => {
           .replace(/\b\d{4}\b/g, '')
           .replace(/\s+/g, ' ')
           .trim();
-        fullContent += `<h2 class="wprm-recipe-faq-title" style="font-size: 1.5rem; font-weight: 700; margin: 48px 0 20px 0; font-family: 'Delius', cursive;">❓ Frequently Asked Questions About ${foodName}</h2>\n\n${section2Content}`;
+        fullContent += `<h2 class="wprm-recipe-faq-title" style="font-size: 1.5rem; font-weight: 700; margin: 48px 0 20px 0; font-family: ${recipeFontCss};">❓ Frequently Asked Questions About ${foodName}</h2>\n\n${section2Content}`;
       }
 
       const content = `<div class="wprm-recipe-post" style="font-size: 1.05rem; line-height: 1.8; width: 100%; text-align: left;">\n${fullContent}\n</div>`;

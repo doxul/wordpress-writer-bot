@@ -102,6 +102,8 @@ export function GenerateForm() {
           includeImages: selectedTemplate.includeImages ?? true,
           includeAffiliateLinks: selectedTemplate.includeAffiliateLinks ?? true,
           amazonAffiliateTag: selectedSite?.amazonAffiliateTag || '',
+          themeColor: selectedTemplate.themeColor || '',
+          fontFamily: selectedTemplate.fontFamily || '',
           aiProvider: aiSettings.defaultProvider,
           aiModel: aiSettings.defaultProvider === 'mistral' ? aiSettings.defaultMistralModel :
                    aiSettings.defaultProvider === 'deepseek' ? aiSettings.defaultDeepSeekModel :

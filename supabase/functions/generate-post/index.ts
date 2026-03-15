@@ -862,7 +862,13 @@ serve(async (req) => {
         fullContent += '\n\n' + youtubeContent;
       }
       if (section2Content) {
-        fullContent += `\n\n<h2 style="font-size: 1.75rem; font-weight: 700; color: #1a202c; margin: 40px 0 20px 0;">Frequently Asked Questions About ${topic}</h2>\n\n` + section2Content;
+        // Extract celebrity/person name from topic by removing common suffixes
+        const celebrityName = topic
+          .replace(/\b(net\s*worth|biography|bio|age|height|weight|wiki|salary|income|career|lifestyle)\b/gi, '')
+          .replace(/\s+/g, ' ')
+          .trim();
+        const faqName = celebrityName || topic;
+        fullContent += `\n\n<h2 style="font-size: 1.75rem; font-weight: 700; color: #1a202c; margin: 40px 0 20px 0;">Frequently Asked Questions About ${faqName}</h2>\n\n` + section2Content;
       }
       
       const content = `

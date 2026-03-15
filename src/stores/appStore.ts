@@ -393,6 +393,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
           section1Prompt: (data as any).section_1_prompt ?? undefined,
           section2Prompt: (data as any).section_2_prompt ?? undefined,
           headingPrompt: (data as any).heading_prompt ?? undefined,
+          recipePrompt: (data as any).recipe_prompt ?? undefined,
         };
         // Replace the default template with the new database-backed one
         set((state) => ({

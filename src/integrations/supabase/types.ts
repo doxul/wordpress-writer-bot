@@ -136,6 +136,7 @@ export type Database = {
           content_prompt: string | null
           created_at: string
           description: string | null
+          font_family: string | null
           heading_prompt: string | null
           id: string
           include_affiliate_links: boolean | null
@@ -148,6 +149,7 @@ export type Database = {
           recipe_prompt: string | null
           section_1_prompt: string | null
           section_2_prompt: string | null
+          theme_color: string | null
           tone: string | null
           type: string
           updated_at: string
@@ -158,6 +160,7 @@ export type Database = {
           content_prompt?: string | null
           created_at?: string
           description?: string | null
+          font_family?: string | null
           heading_prompt?: string | null
           id?: string
           include_affiliate_links?: boolean | null
@@ -170,6 +173,7 @@ export type Database = {
           recipe_prompt?: string | null
           section_1_prompt?: string | null
           section_2_prompt?: string | null
+          theme_color?: string | null
           tone?: string | null
           type: string
           updated_at?: string
@@ -180,6 +184,7 @@ export type Database = {
           content_prompt?: string | null
           created_at?: string
           description?: string | null
+          font_family?: string | null
           heading_prompt?: string | null
           id?: string
           include_affiliate_links?: boolean | null
@@ -192,6 +197,7 @@ export type Database = {
           recipe_prompt?: string | null
           section_1_prompt?: string | null
           section_2_prompt?: string | null
+          theme_color?: string | null
           tone?: string | null
           type?: string
           updated_at?: string

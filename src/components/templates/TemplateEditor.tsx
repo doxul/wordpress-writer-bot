@@ -283,7 +283,27 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
             </CardTitle>
           </CardHeader>
           <CardContent>
-            {isArticleType ? (
+            {isRecipeType ? (
+              <ol className="text-sm text-muted-foreground space-y-2 list-decimal list-inside">
+                <li><strong>Title</strong> — Picked from your saved Topics</li>
+                <li><strong>Featured Image</strong> — Google Image search</li>
+                <li><strong>Jump Buttons</strong> — "Jump to Recipe", "Jump to Video", "Print Recipe"</li>
+                <li><strong>Blog Content</strong> — AI-generated using your content prompt</li>
+                <li><strong>Recipe Card</strong> — AI-generated structured recipe:
+                  <ul className="ml-6 mt-1 space-y-1 list-disc">
+                    <li>Title + Description</li>
+                    <li>Prep/Cook/Total Time, Servings, Calories</li>
+                    <li>Ingredients (grouped)</li>
+                    <li>Equipment</li>
+                    <li>Instructions (numbered steps)</li>
+                    <li>Nutrition info grid</li>
+                    <li>Notes</li>
+                  </ul>
+                </li>
+                <li><strong>YouTube Video</strong> — Embedded via search</li>
+                <li><strong>FAQ Section</strong> — Optional, from Section 2 prompt</li>
+              </ol>
+            ) : isArticleType ? (
               <ol className="text-sm text-muted-foreground space-y-2 list-decimal list-inside">
                 <li><strong>Title</strong> — Picked from your saved Topics</li>
                 <li><strong>Intro Heading</strong> — AI-generated net worth figure (if prompt provided)</li>

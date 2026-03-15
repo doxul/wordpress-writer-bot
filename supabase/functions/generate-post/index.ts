@@ -871,8 +871,8 @@ serve(async (req) => {
       const cookTime = (recipeData.cookTime && recipeData.cookTime !== '0 mins' && recipeData.cookTime !== '0 minutes') ? recipeData.cookTime : '15 mins';
       const restingTime = recipeData.restingTime && recipeData.restingTime !== 'N/A' ? recipeData.restingTime : '0 mins';
 
-      fullContent += `<div id="wprm-recipe-card" class="wprm-recipe wprm-recipe-template-meadow" style="background:${colorBgCard};border:1px solid ${colorBorder};border-radius:8px;padding:0;margin:40px 0;overflow:hidden;font-family:'Delius',cursive;">` +
-      `<link href="https://fonts.googleapis.com/css2?family=Delius&display=swap" rel="stylesheet">` +
+      fullContent += `<div id="wprm-recipe-card" class="wprm-recipe wprm-recipe-template-meadow" style="background:${colorBgCard};border:1px solid ${colorBorder};border-radius:8px;padding:0;margin:40px 0;overflow:hidden;font-family:${recipeFontCss};">` +
+      `<link href="${recipeFontUrl}" rel="stylesheet">` +
       `<div class="wprm-layout-container meadow-header" style="padding:32px;background:${colorBgCard};">` +
       `<div style="display:flex;gap:24px;flex-wrap:wrap;align-items:stretch;">` +
       // Left column — image (30%)

@@ -794,9 +794,9 @@ serve(async (req) => {
       // Build ingredient groups HTML
       const ingredientGroupsHtml = (recipeData.ingredientGroups || []).map((group: any) => `
         <div class="wprm-recipe-ingredient-group" style="margin-bottom: 16px;">
-          ${group.heading ? `<div class="wprm-recipe-group-name" style="font-size: 0.95rem; font-weight: 700; color: ${colorAccent}; margin: 0 0 8px 0;">${group.heading}</div>` : ''}
+          ${group.heading ? `<div class="wprm-recipe-group-name" style="font-size: 0.95rem; font-weight: 700; color: ${colorAccent}; margin: 0 0 8px 0; font-family:'Delius',cursive;">${group.heading}</div>` : ''}
           <ul class="wprm-recipe-ingredients" style="list-style: none; padding: 0; margin: 0;">
-            ${(group.items || []).map((item: string) => `<li class="wprm-recipe-ingredient" style="list-style-type: none; border-bottom: 1px solid ${colorBorder}; padding: 6px 0; font-size: 0.95rem; color: ${colorTextDark};">${item}</li>`).join('\n            ')}
+            ${(group.items || []).map((item: string) => `<li class="wprm-recipe-ingredient" style="list-style-type: none; border-bottom: 1px solid ${colorBorder}; padding: 8px 0; font-size: 0.95rem; color: ${colorTextDark}; display: flex; align-items: center; gap: 10px; font-family:'Delius',cursive;"><span style="display: inline-block; width: 10px; height: 10px; min-width: 10px; border-radius: 50%; background: ${colorAccent};"></span>${item}</li>`).join('\n            ')}
           </ul>
         </div>`).join('\n');
 

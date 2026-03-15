@@ -251,7 +251,7 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
               </div>
             </div>
 
-            {!isArticleType && (
+            {!isNonProductType && (
               <div className="flex gap-6">
                 <div className="flex items-center gap-2">
                   <Switch

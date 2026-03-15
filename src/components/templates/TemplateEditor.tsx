@@ -502,6 +502,38 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
           </Card>
         )}
 
+        {/* Conclusion Prompt (for recipe type only) */}
+        {isRecipeType && (
+          <Card className="animate-fade-in" style={{ animationDelay: '225ms' }}>
+            <CardHeader>
+              <div className="flex items-center justify-between">
+                <div>
+                  <CardTitle>Conclusion Prompt</CardTitle>
+                  <CardDescription>
+                    AI prompt for generating a conclusion section below the YouTube video
+                  </CardDescription>
+                </div>
+                <Tooltip>
+                  <TooltipTrigger>
+                    <Info className="w-4 h-4 text-muted-foreground" />
+                  </TooltipTrigger>
+                  <TooltipContent className="max-w-xs">
+                    <p>Use <code className="bg-muted px-1 rounded">{'{{TOPIC}}'}</code> as a placeholder for the topic title</p>
+                  </TooltipContent>
+                </Tooltip>
+              </div>
+            </CardHeader>
+            <CardContent>
+              <Textarea
+                value={conclusionPrompt}
+                onChange={(e) => setConclusionPrompt(e.target.value)}
+                placeholder="Enter a prompt for generating a conclusion paragraph about this recipe..."
+                className="min-h-[180px] font-mono text-sm"
+              />
+            </CardContent>
+          </Card>
+        )}
+
         {/* Intro Prompt (for listicle types only) */}
         {!isNonProductType && (
           <Card className="animate-fade-in" style={{ animationDelay: '100ms' }}>

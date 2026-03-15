@@ -88,6 +88,7 @@ export interface ContentTemplate {
   section2Prompt?: string;
   headingPrompt?: string;
   recipePrompt?: string;
+  conclusionPrompt?: string;
 }
 
 export interface Topic {

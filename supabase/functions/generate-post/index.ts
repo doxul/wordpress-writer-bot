@@ -850,40 +850,45 @@ serve(async (req) => {
       fullContent += `<div class="wprm-recipe-blog-content" style="margin-bottom: 48px; font-size: 1.05rem; line-height: 1.85; color: ${colorTextDark};">\n${blogContent}\n</div>\n\n`;
 
       // ========== RECIPE CARD — WPRM Meadow Style ==========
-      fullContent += `<div id="wprm-recipe-card" class="wprm-recipe wprm-recipe-template-meadow" style="background: ${colorBgCard}; border: 1px solid ${colorBorder}; border-radius: 8px; padding: 0; margin: 40px 0; overflow: hidden; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;">
+      // Generate random rating and votes
+      const rating = (4.5 + Math.random() * 0.45).toFixed(1);
+      const votes = Math.floor(500 + Math.random() * 1500);
+      // Tagline from description (first sentence)
+      const tagline = (recipeData.description || 'A delicious recipe worth trying!').split(/[.!?]/)[0].trim() + '.';
 
-  <!-- Meadow Header -->
-  <div class="wprm-layout-container meadow-header" style="padding: 32px; background: ${colorBgCard};">
-    <h2 class="wprm-recipe-name" style="font-size: 1.6rem; font-weight: 700; margin: 0 0 8px 0; color: ${colorTextDark}; line-height: 1.3;">${recipeData.title || topic}</h2>
-    <p class="wprm-recipe-summary" style="margin: 0 0 20px 0; line-height: 1.6; font-size: 0.95rem; color: ${colorTextMuted};">${recipeData.description || ''}</p>
+      const starSvg = `<svg style="width:18px;height:18px;fill:#F4A100;vertical-align:middle;" viewBox="0 0 24 24"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87L18.18 22 12 18.56 5.82 22 7 14.14 2 9.27l6.91-1.01L12 2z"/></svg>`;
+      const halfStarSvg = `<svg style="width:18px;height:18px;vertical-align:middle;" viewBox="0 0 24 24"><defs><linearGradient id="hg"><stop offset="50%" stop-color="#F4A100"/><stop offset="50%" stop-color="#D1D5DB"/></linearGradient></defs><path fill="url(#hg)" d="M12 2l3.09 6.26L22 9.27l-5 4.87L18.18 22 12 18.56 5.82 22 7 14.14 2 9.27l6.91-1.01L12 2z"/></svg>`;
+      const starsHtml = `${starSvg}${starSvg}${starSvg}${starSvg}${halfStarSvg}`;
 
-    <!-- Print / Pin buttons row -->
-    <div style="display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 20px;">
-      <a href="javascript:window.print()" style="display: inline-flex; align-items: center; gap: 6px; padding: 6px 16px; border-radius: 50px; text-decoration: none; font-weight: 600; font-size: 0.8rem; color: ${colorTextDark}; background: #ffffff; border: 1px solid ${colorTextDark};">Print Recipe</a>
-    </div>
-
-    <!-- Times table -->
-    <div class="wprm-recipe-times-container" style="display: flex; flex-wrap: wrap; border-top: 1px solid ${colorAccent}; border-bottom: 1px solid ${colorAccent};">
-      <div style="flex: 1; min-width: 100px; padding: 10px 16px; text-align: center; border-right: 1px solid ${colorAccent};">
-        <span style="display: block; font-size: 0.75rem; color: ${colorTextLight}; font-weight: 400;">Prep Time</span>
-        <span style="display: block; font-size: 0.9rem; font-weight: 600; color: ${colorTextDark};">${recipeData.prepTime || 'N/A'}</span>
-      </div>
-      <div style="flex: 1; min-width: 100px; padding: 10px 16px; text-align: center; border-right: 1px solid ${colorAccent};">
-        <span style="display: block; font-size: 0.75rem; color: ${colorTextLight}; font-weight: 400;">Cook Time</span>
-        <span style="display: block; font-size: 0.9rem; font-weight: 600; color: ${colorTextDark};">${recipeData.cookTime || 'N/A'}</span>
-      </div>
-      <div style="flex: 1; min-width: 100px; padding: 10px 16px; text-align: center;">
-        <span style="display: block; font-size: 0.75rem; color: ${colorTextLight}; font-weight: 400;">Total Time</span>
-        <span style="display: block; font-size: 0.9rem; font-weight: 600; color: ${colorTextDark};">${recipeData.totalTime || 'N/A'}</span>
-      </div>
-    </div>
-
-    <!-- Pills: Servings, Calories -->
-    <div style="display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px;">
-      <span style="display: inline-block; padding: 4px 14px; border-radius: 50px; font-size: 0.8rem; background: ${colorAccent}; color: #fff;">Servings: ${recipeData.servings || 'N/A'}</span>
-      ${recipeData.calories ? `<span style="display: inline-block; padding: 4px 14px; border-radius: 50px; font-size: 0.8rem; background: ${colorAccent}; color: #fff;">Calories: ${recipeData.calories}</span>` : ''}
-    </div>
-  </div>
+      fullContent += `<div id="wprm-recipe-card" class="wprm-recipe wprm-recipe-template-meadow" style="background:${colorBgCard};border:1px solid ${colorBorder};border-radius:8px;padding:0;margin:40px 0;overflow:hidden;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">` +
+      `<div class="wprm-layout-container meadow-header" style="padding:32px;background:${colorBgCard};">` +
+      `<div style="display:flex;gap:24px;flex-wrap:wrap;align-items:flex-start;">` +
+      // Left column — image
+      `<div style="flex:0 0 38%;max-width:38%;min-width:200px;">${featuredImageUrl ? `<img src="${featuredImageUrl}" alt="${recipeData.title || topic}" style="width:100%;height:auto;border-radius:8px;object-fit:cover;">` : ''}</div>` +
+      // Right column — title, stars, tagline, buttons
+      `<div style="flex:1;min-width:200px;">` +
+      `<h2 class="wprm-recipe-name" style="font-size:1.6rem;font-weight:700;margin:0 0 10px 0;color:${colorTextDark};line-height:1.3;">${recipeData.title || topic}</h2>` +
+      `<div style="display:flex;align-items:center;gap:6px;margin-bottom:12px;">${starsHtml}<span style="font-size:0.9rem;color:${colorTextMuted};font-weight:600;margin-left:4px;">${rating} from ${votes} votes</span></div>` +
+      `<p style="margin:0 0 18px 0;font-size:0.95rem;line-height:1.6;color:${colorTextMuted};">${tagline}</p>` +
+      `<div style="display:flex;gap:8px;flex-wrap:wrap;">` +
+      `<a href="javascript:window.print()" style="display:inline-flex;align-items:center;gap:6px;padding:8px 16px;border-radius:50px;text-decoration:none;font-weight:600;font-size:0.8rem;color:${colorTextDark};background:#fff;border:1.5px solid ${colorTextDark};">🖨️ Print Recipe</a>` +
+      `<a href="javascript:void(0)" style="display:inline-flex;align-items:center;gap:6px;padding:8px 16px;border-radius:50px;text-decoration:none;font-weight:600;font-size:0.8rem;color:${colorTextDark};background:#fff;border:1.5px solid ${colorTextDark};">📌 Pin Recipe</a>` +
+      `<a href="javascript:void(0)" style="display:inline-flex;align-items:center;gap:6px;padding:8px 16px;border-radius:50px;text-decoration:none;font-weight:600;font-size:0.8rem;color:${colorTextDark};background:#fff;border:1.5px solid ${colorTextDark};">❤️ Add to Collection</a>` +
+      `</div></div></div>` +
+      // Times row — full width
+      `<div class="wprm-recipe-times-container" style="display:flex;flex-wrap:wrap;border-top:1px solid ${colorAccent};border-bottom:1px solid ${colorAccent};margin-top:24px;">` +
+      `<div style="flex:1;min-width:80px;padding:10px 16px;text-align:center;border-right:1px solid ${colorAccent};"><span style="display:block;font-size:0.75rem;color:${colorTextLight};font-weight:400;">Prep Time</span><span style="display:block;font-size:0.9rem;font-weight:600;color:${colorTextDark};">${recipeData.prepTime || 'N/A'}</span></div>` +
+      `<div style="flex:1;min-width:80px;padding:10px 16px;text-align:center;border-right:1px solid ${colorAccent};"><span style="display:block;font-size:0.75rem;color:${colorTextLight};font-weight:400;">Cook Time</span><span style="display:block;font-size:0.9rem;font-weight:600;color:${colorTextDark};">${recipeData.cookTime || 'N/A'}</span></div>` +
+      `<div style="flex:1;min-width:80px;padding:10px 16px;text-align:center;border-right:1px solid ${colorAccent};"><span style="display:block;font-size:0.75rem;color:${colorTextLight};font-weight:400;">Resting Time</span><span style="display:block;font-size:0.9rem;font-weight:600;color:${colorTextDark};">${recipeData.restingTime || 'N/A'}</span></div>` +
+      `<div style="flex:1;min-width:80px;padding:10px 16px;text-align:center;"><span style="display:block;font-size:0.75rem;color:${colorTextLight};font-weight:400;">Total Time</span><span style="display:block;font-size:0.9rem;font-weight:600;color:${colorTextDark};">${recipeData.totalTime || 'N/A'}</span></div>` +
+      `</div>` +
+      // Pills row
+      `<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:16px;">` +
+      `<span style="display:inline-block;padding:4px 14px;border-radius:50px;font-size:0.8rem;background:${colorAccent};color:#fff;">Servings: ${recipeData.servings || 'N/A'}</span>` +
+      `${recipeData.course ? `<span style="display:inline-block;padding:4px 14px;border-radius:50px;font-size:0.8rem;background:${colorAccent};color:#fff;">Course: ${recipeData.course}</span>` : ''}` +
+      `${recipeData.cuisine ? `<span style="display:inline-block;padding:4px 14px;border-radius:50px;font-size:0.8rem;background:${colorAccent};color:#fff;">Cuisine: ${recipeData.cuisine}</span>` : ''}` +
+      `${recipeData.calories ? `<span style="display:inline-block;padding:4px 14px;border-radius:50px;font-size:0.8rem;background:${colorAccent};color:#fff;">Calories: ${recipeData.calories}</span>` : ''}` +
+      `</div></div>\n`;
 
   <!-- Main body — two column layout like meadow -->
   <div class="wprm-layout-container meadow-main" style="padding: 32px; background: ${colorBgLight};">

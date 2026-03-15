@@ -932,7 +932,7 @@ serve(async (req) => {
         const filledConclusionPrompt = conclusionPrompt.replace(/\{\{TOPIC\}\}/gi, topic).replace(/\{topic\}/gi, topic);
         const conclusionContent = await generateWithAI(filledConclusionPrompt);
         const cleanConclusion = conclusionContent.replace(/\*\*/g, '').replace(/\*/g, '').trim();
-        fullContent += `<div class="wprm-recipe-conclusion" style="margin:32px 0;"><h2 style="font-size:1.2rem;font-weight:700;color:${colorTextDark};margin:0 0 16px 0;font-family:'Delius',cursive;"><span style="color:#2ECC71;margin-right:8px;">✅</span>Conclusion</h2><div style="font-size:1.05rem;line-height:1.85;color:${colorTextDark};font-family:'Delius',cursive;">${cleanConclusion}</div></div>\n\n`;
+        fullContent += `<div class="wprm-recipe-conclusion" style="margin:32px 0;font-size:1.05rem;line-height:1.85;color:${colorTextDark};font-family:'Delius',cursive;">${cleanConclusion}</div>\n\n`;
       }
 
       // FAQ section

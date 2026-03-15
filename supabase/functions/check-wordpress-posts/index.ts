@@ -79,7 +79,7 @@ Deno.serve(async (req) => {
     for (const topicName of topicNames) {
       try {
         // Search WordPress posts by title
-        const searchUrl = `${wpUrl}wp-json/wp/v2/posts?search=${encodeURIComponent(topicName)}&per_page=100&status=publish,draft,pending,private`;
+        const searchUrl = `${wpUrl}wp-json/wp/v2/posts?search=${encodeURIComponent(topicName)}&per_page=100&status=publish`;
         console.log(`Searching WordPress: ${searchUrl}`);
         
         const response = await fetch(searchUrl, {

@@ -913,7 +913,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       const dupCheckResults = await Promise.all(
         scanBatch.map(async (topic) => {
           try {
-            const searchUrl = `${dupHelpers.wpUrl}wp-json/wp/v2/posts?search=${encodeURIComponent(topic.name)}&per_page=100&status=publish,draft,pending,future,private`;
+            const searchUrl = `${dupHelpers.wpUrl}wp-json/wp/v2/posts?search=${encodeURIComponent(topic.name)}&per_page=100&status=publish`;
             const wpResponse = await fetch(searchUrl, {
               headers: { 'Authorization': `Basic ${dupHelpers.wpCredentials}` }
             });

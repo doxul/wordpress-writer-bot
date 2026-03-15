@@ -780,10 +780,10 @@ serve(async (req) => {
         recipeData = { title: topic, description: 'A delicious recipe.', prepTime: '15 mins', cookTime: '30 mins', totalTime: '45 mins', servings: '4', calories: 'N/A', ingredientGroups: [{ heading: 'Ingredients', items: ['See instructions'] }], equipment: [], instructions: [{ step: 1, text: 'Follow the recipe.' }], nutrition: {}, notes: '' };
       }
 
-      // Theme color — single accent
-      const colorAccent = '#6666AA';
-      const colorAccentLight = '#6666AA12';
-      const colorAccentBorder = '#6666AA30';
+      // Theme color — from request or default
+      const colorAccent = (request as any).themeColor || '#6666AA';
+      const colorAccentLight = colorAccent + '12';
+      const colorAccentBorder = colorAccent + '30';
       const colorTextDark = '#333333';
       const colorTextMuted = '#666666';
       const colorTextLight = '#999999';

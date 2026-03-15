@@ -282,6 +282,63 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
                 </div>
               </div>
             )}
+
+            {/* Recipe Styling Options */}
+            {isRecipeType && (
+              <div className="space-y-4 p-4 rounded-lg border border-border/50 bg-muted/30">
+                <h4 className="text-sm font-semibold">Recipe Styling</h4>
+                <div className="flex flex-col gap-4 md:flex-row md:items-end">
+                  {/* Theme Color Toggle */}
+                  <div className="space-y-2">
+                    <div className="flex items-center gap-2">
+                      <Switch
+                        id="useCustomThemeColor"
+                        checked={useCustomThemeColor}
+                        onCheckedChange={setUseCustomThemeColor}
+                      />
+                      <Label htmlFor="useCustomThemeColor">Custom Theme Color</Label>
+                    </div>
+                    {useCustomThemeColor && (
+                      <div className="flex items-center gap-2 mt-2">
+                        <div
+                          className="w-8 h-8 rounded border border-border"
+                          style={{ backgroundColor: themeColor }}
+                        />
+                        <Input
+                          value={themeColor}
+                          onChange={(e) => setThemeColor(e.target.value)}
+                          placeholder="#6666AA"
+                          className="w-32 font-mono text-sm"
+                          maxLength={7}
+                        />
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Font Family Dropdown */}
+                  <div className="space-y-2">
+                    <Label htmlFor="fontFamily">Recipe Font</Label>
+                    <Select value={fontFamily} onValueChange={setFontFamily}>
+                      <SelectTrigger className="w-48">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="Delius">Delius</SelectItem>
+                        <SelectItem value="Lora">Lora</SelectItem>
+                        <SelectItem value="Merriweather">Merriweather</SelectItem>
+                        <SelectItem value="Playfair Display">Playfair Display</SelectItem>
+                        <SelectItem value="Poppins">Poppins</SelectItem>
+                        <SelectItem value="Roboto">Roboto</SelectItem>
+                        <SelectItem value="Open Sans">Open Sans</SelectItem>
+                        <SelectItem value="Nunito">Nunito</SelectItem>
+                        <SelectItem value="Cabin">Cabin</SelectItem>
+                        <SelectItem value="Satisfy">Satisfy</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
+              </div>
+            )}
           </CardContent>
         </Card>
 

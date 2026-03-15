@@ -845,7 +845,7 @@ serve(async (req) => {
 
       // Jump buttons — black bg, white icons, rounded pill, exactly like WPRM demo
       fullContent += `<style>
-.recipe-buttons{display:flex;gap:12px;margin:24px 0;flex-wrap:wrap;justify-content:center;}
+.recipe-buttons{display:flex;gap:12px;margin:24px 0;flex-wrap:wrap;}
 .recipe-btn{display:inline-flex;align-items:center;gap:8px;background:#000;color:#fff;text-decoration:none;padding:10px 14px;border-radius:4px;font-weight:600;font-size:14px;transition:all .2s ease;border:none;}
 .recipe-btn:hover{background:#333;}
 .icon{display:flex;align-items:center;}
@@ -899,7 +899,7 @@ serve(async (req) => {
     </div>
 
     <!-- Pills: Servings, Calories -->
-    <div style="display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; justify-content: center;">
+    <div style="display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px;">
       <span style="display: inline-block; padding: 4px 14px; border-radius: 50px; font-size: 0.8rem; background: ${colorAccent}; color: #fff;">Servings: ${recipeData.servings || 'N/A'}</span>
       ${recipeData.calories ? `<span style="display: inline-block; padding: 4px 14px; border-radius: 50px; font-size: 0.8rem; background: ${colorAccent}; color: #fff;">Calories: ${recipeData.calories}</span>` : ''}
     </div>

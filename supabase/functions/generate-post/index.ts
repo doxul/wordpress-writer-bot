@@ -868,20 +868,19 @@ serve(async (req) => {
       fullContent += `<div id="wprm-recipe-card" class="wprm-recipe wprm-recipe-template-meadow" style="background:${colorBgCard};border:1px solid ${colorBorder};border-radius:8px;padding:0;margin:40px 0;overflow:hidden;font-family:'Delius',cursive;">` +
       `<link href="https://fonts.googleapis.com/css2?family=Delius&display=swap" rel="stylesheet">` +
       `<div class="wprm-layout-container meadow-header" style="padding:32px;background:${colorBgCard};">` +
-      `<div style="display:flex;gap:24px;flex-wrap:wrap;align-items:flex-start;">` +
-      // Left column — image (30%)
-      `<div style="flex:0 0 30%;max-width:30%;min-width:180px;">${featuredImageUrl ? `<img src="${featuredImageUrl}" alt="${recipeData.title || topic}" style="width:100%;height:auto;border-radius:8px;object-fit:cover;">` : ''}</div>` +
-      // Right column — title, stars, rating text, tagline, buttons (70%)
-      `<div style="flex:1;min-width:200px;">` +
+      `<div style="display:flex;gap:24px;flex-wrap:wrap;align-items:stretch;">` +
+      // Left column — image (70%)
+      `<div style="flex:0 0 70%;max-width:70%;min-width:220px;display:flex;align-items:center;justify-content:center;">${featuredImageUrl ? `<img src="${featuredImageUrl}" alt="${recipeData.title || topic}" style="width:100%;height:100%;border-radius:8px;object-fit:cover;">` : ''}</div>` +
+      // Right column — title, stars, rating text, tagline, buttons (30%)
+      `<div style="flex:1;min-width:180px;display:flex;flex-direction:column;justify-content:center;">` +
       `<h2 class="wprm-recipe-name" style="font-size:1.6rem;font-weight:700;margin:0 0 10px 0;color:${colorTextDark};line-height:1.3;font-family:'Delius',cursive;">${recipeData.title || topic}</h2>` +
       `<div style="margin-bottom:4px;">${starsHtml}</div>` +
       `<div style="font-size:0.85rem;color:${colorTextMuted};font-weight:600;margin-bottom:14px;font-family:'Delius',cursive;">${rating} from ${votes} votes</div>` +
-      `<p style="margin:0 0 18px 0;font-size:0.95rem;line-height:1.6;color:${colorTextMuted};font-family:'Delius',cursive;">${tagline}</p>` +
+      `<p style="margin:0 0 18px 0;font-size:0.95rem;line-height:1.6;color:${colorTextMuted};font-family:'Delius',cursive;width:70%;text-align:left;">${tagline}</p>` +
       `<div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center;">` +
       `<a href="javascript:window.print()" style="display:inline-flex;align-items:center;gap:6px;padding:8px 16px;border-radius:50px;text-decoration:none;font-weight:600;font-size:0.8rem;color:${colorTextDark};background:transparent;border:1.5px solid ${colorTextDark};font-family:'Delius',cursive;">🖨️ Print Recipe</a>` +
       `<a href="javascript:void(0)" style="display:inline-flex;align-items:center;gap:6px;padding:8px 16px;border-radius:50px;text-decoration:none;font-weight:600;font-size:0.8rem;color:${colorTextDark};background:transparent;border:1.5px solid ${colorTextDark};font-family:'Delius',cursive;">📌 Pin Recipe</a>` +
       `<a href="javascript:void(0)" style="display:inline-flex;align-items:center;gap:6px;padding:8px 16px;border-radius:50px;text-decoration:none;font-weight:600;font-size:0.8rem;color:${colorTextDark};background:transparent;border:1.5px solid ${colorTextDark};font-family:'Delius',cursive;">❤️ Add to Collection</a>` +
-      `<a href="javascript:void(0)" style="display:inline-flex;align-items:center;gap:6px;padding:8px 16px;border-radius:50px;text-decoration:none;font-weight:600;font-size:0.8rem;color:${colorTextDark};background:transparent;border:1.5px solid ${colorTextDark};font-family:'Delius',cursive;">🍽️ ${recipeData.cuisine || 'International'}</a>` +
       `</div></div></div>` +
       // Times row — full width
       `<div class="wprm-recipe-times-container" style="display:flex;flex-wrap:wrap;border-top:1px solid ${colorAccent};border-bottom:1px solid ${colorAccent};margin-top:24px;">` +
@@ -890,11 +889,11 @@ serve(async (req) => {
       `<div style="flex:1;min-width:80px;padding:10px 16px;text-align:center;border-right:1px solid ${colorAccent};"><span style="display:block;font-size:0.75rem;color:${colorTextLight};font-weight:400;font-family:'Delius',cursive;">Resting Time</span><span style="display:block;font-size:0.9rem;font-weight:600;color:${colorTextDark};font-family:'Delius',cursive;">${restingTime}</span></div>` +
       `<div style="flex:1;min-width:80px;padding:10px 16px;text-align:center;"><span style="display:block;font-size:0.75rem;color:${colorTextLight};font-weight:400;font-family:'Delius',cursive;">Total Time</span><span style="display:block;font-size:0.9rem;font-weight:600;color:${colorTextDark};font-family:'Delius',cursive;">${recipeData.totalTime || 'N/A'}</span></div>` +
       `</div>` +
-      // Pills row
-      `<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:16px;">` +
+      // Pills row — centered, includes Cuisine
+      `<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:16px;justify-content:center;">` +
       `<span style="display:inline-block;padding:4px 14px;border-radius:50px;font-size:0.8rem;background:${colorAccent};color:#fff;font-family:'Delius',cursive;">Servings: ${recipeData.servings || 'N/A'}</span>` +
       `${recipeData.course ? `<span style="display:inline-block;padding:4px 14px;border-radius:50px;font-size:0.8rem;background:${colorAccent};color:#fff;font-family:'Delius',cursive;">Course: ${recipeData.course}</span>` : ''}` +
-      `${recipeData.cuisine ? `<span style="display:inline-block;padding:4px 14px;border-radius:50px;font-size:0.8rem;background:${colorAccent};color:#fff;font-family:'Delius',cursive;">Cuisine: ${recipeData.cuisine}</span>` : ''}` +
+      `<span style="display:inline-block;padding:4px 14px;border-radius:50px;font-size:0.8rem;background:${colorAccent};color:#fff;font-family:'Delius',cursive;">Cuisine: ${recipeData.cuisine || 'International'}</span>` +
       `${recipeData.calories ? `<span style="display:inline-block;padding:4px 14px;border-radius:50px;font-size:0.8rem;background:${colorAccent};color:#fff;font-family:'Delius',cursive;">Calories: ${recipeData.calories}</span>` : ''}` +
       `</div></div>\n`;
 

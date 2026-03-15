@@ -53,34 +53,52 @@ async function recoverStuckJobs(supabase: any, supabaseUrl: string, anonKey: str
       return;
     }
     
-    if (!stuckJobs || stuckJobs.length === 0) {
+    if (stuckJobs && stuckJobs.length > 0) {
+      console.log(`Found ${stuckJobs.length} stuck running job(s), recovering...`);
+      
+      for (const stuckJob of stuckJobs) {
+        console.log(`Recovering stuck running job ${stuckJob.id} (last updated: ${stuckJob.updated_at}, progress: ${stuckJob.current_index}/${stuckJob.total_count})`);
+        
+        // Reset job status to 'pending' so it can be claimed again
+        const { error: updateError } = await supabase
+          .from('bulk_generation_jobs')
+          .update({ 
+            status: 'pending', 
+            updated_at: new Date().toISOString() 
+          })
+          .eq('id', stuckJob.id)
+          .eq('status', 'running');
+        
+        if (updateError) {
+          console.error(`Failed to recover stuck job ${stuckJob.id}:`, updateError);
+          continue;
+        }
+        
+        console.log(`Successfully recovered stuck job ${stuckJob.id}, triggering continuation...`);
+        selfContinue(stuckJob.id, supabaseUrl, anonKey);
+      }
+    }
+    
+    // Also find jobs stuck in 'pending' status (selfContinue failed after timeout)
+    const { data: stuckPendingJobs, error: pendingError } = await supabase
+      .from('bulk_generation_jobs')
+      .select('id, updated_at, current_index, total_count')
+      .eq('status', 'pending')
+      .lt('updated_at', stuckThreshold)
+      .gt('current_index', 0); // Only recover jobs that have started processing
+    
+    if (pendingError) {
+      console.error('Error checking for stuck pending jobs:', pendingError);
       return;
     }
     
-    console.log(`Found ${stuckJobs.length} stuck job(s), recovering...`);
-    
-    for (const stuckJob of stuckJobs) {
-      console.log(`Recovering stuck job ${stuckJob.id} (last updated: ${stuckJob.updated_at}, progress: ${stuckJob.current_index}/${stuckJob.total_count})`);
+    if (stuckPendingJobs && stuckPendingJobs.length > 0) {
+      console.log(`Found ${stuckPendingJobs.length} stuck pending job(s), restarting...`);
       
-      // Reset job status to 'pending' so it can be claimed again
-      const { error: updateError } = await supabase
-        .from('bulk_generation_jobs')
-        .update({ 
-          status: 'pending', 
-          updated_at: new Date().toISOString() 
-        })
-        .eq('id', stuckJob.id)
-        .eq('status', 'running'); // Only update if still running (prevent race)
-      
-      if (updateError) {
-        console.error(`Failed to recover stuck job ${stuckJob.id}:`, updateError);
-        continue;
+      for (const pendingJob of stuckPendingJobs) {
+        console.log(`Restarting stuck pending job ${pendingJob.id} (last updated: ${pendingJob.updated_at}, progress: ${pendingJob.current_index}/${pendingJob.total_count})`);
+        selfContinue(pendingJob.id, supabaseUrl, anonKey);
       }
-      
-      console.log(`Successfully recovered stuck job ${stuckJob.id}, triggering continuation...`);
-      
-      // Trigger the job to continue processing
-      selfContinue(stuckJob.id, supabaseUrl, anonKey);
     }
   } catch (err) {
     console.error('Error in recoverStuckJobs:', err);

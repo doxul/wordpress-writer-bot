@@ -1029,6 +1029,12 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           
           if (saveResult.completedPost) {
             completedPosts.push(saveResult.completedPost);
+            // Remove from failedPosts if previously failed but now succeeded
+            const failIdx = failedPosts.findIndex((fp: any) => fp.topic === topic.name);
+            if (failIdx !== -1) {
+              console.log(`Removing "${topic.name}" from failedPosts (succeeded on retry)`);
+              failedPosts.splice(failIdx, 1);
+            }
             // Track consecutive failures for auto-pause
             const cp = saveResult.completedPost;
             if (cp.published === true || cp.scheduled === true) {

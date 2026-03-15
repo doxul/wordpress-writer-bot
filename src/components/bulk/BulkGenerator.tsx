@@ -494,7 +494,10 @@ export function BulkGenerator() {
                 {(() => {
                   const completedPosts = job.completed_posts || [];
                   const skippedPosts = completedPosts.filter((p: any) => p.skipped);
-                  const failedPosts = (job.failed_posts || []) as any[];
+                  // Filter out failed posts that were later retried successfully
+                  const failedPosts = ((job.failed_posts || []) as any[]).filter(
+                    (fp: any) => !completedPosts.some((cp: any) => cp.topic === fp.topic)
+                  );
                   const hasIssues = skippedPosts.length > 0 || failedPosts.length > 0;
                   
                   if (!hasIssues) return null;

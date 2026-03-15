@@ -307,7 +307,8 @@ export const useAppStore = create<AppState>()((set, get) => ({
         section_1_prompt: template.section1Prompt,
         section_2_prompt: template.section2Prompt,
         heading_prompt: template.headingPrompt,
-      })
+        recipe_prompt: template.recipePrompt,
+      } as any)
       .select()
       .single();
 

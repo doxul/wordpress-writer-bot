@@ -15,6 +15,7 @@ const typeColors: Record<string, string> = {
   review: 'bg-warning/20 text-warning',
   comparison: 'bg-accent/20 text-accent',
   article: 'bg-secondary text-secondary-foreground',
+  recipe: 'bg-orange-500/20 text-orange-600',
 };
 
 export function Templates() {

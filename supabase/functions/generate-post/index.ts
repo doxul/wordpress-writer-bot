@@ -834,7 +834,7 @@ serve(async (req) => {
 
       const nutritionHtml = nutritionItems.length > 0 ? `
       <div class="wprm-recipe-nutrition-container" style="margin-top: 24px;">
-        <h3 class="wprm-recipe-header" style="font-size: 1.1rem; font-weight: 700; color: ${colorTextDark}; margin: 0 0 12px 0;">Nutrition</h3>
+        <h2 class="wprm-recipe-header" style="font-size: 1.2rem; font-weight: 700; color: ${colorTextDark}; margin: 0 0 12px 0; font-family:'Delius',cursive;"><span style="color: #27AE60; margin-right: 8px;">📊</span>Nutrition</h2>
         <div class="wprm-nutrition-label" style="display: flex; flex-wrap: wrap; gap: 12px 24px;">
           ${nutritionItems.map((n) => `<span class="wprm-nutrition-item" style="display: inline-flex; align-items: center; gap: 6px; padding: 6px 14px; font-size: 0.85rem; color: ${colorTextDark}; background: ${n.color}15; border-radius: 8px; border: 1px solid ${n.color}30;"><span style="font-size: 1.1rem;">${n.icon}</span><strong style="color: ${n.color};">${n.label}</strong>: ${n.value}${n.unit ? ' ' + n.unit : ''}</span>`).join('')}
         </div>

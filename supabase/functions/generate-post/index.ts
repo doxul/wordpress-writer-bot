@@ -897,14 +897,28 @@ serve(async (req) => {
       `${recipeData.calories ? `<span style="display:inline-block;padding:4px 14px;border-radius:50px;font-size:0.8rem;background:${colorAccent};color:#fff;font-family:'Delius',cursive;">Calories: ${recipeData.calories}</span>` : ''}` +
       `</div></div>\n`;
 
-      fullContent += `<div class="wprm-layout-container meadow-main" style="padding:32px;background:${colorBgLight};">` +
-      `<div style="display:flex;flex-wrap:wrap;gap:40px;">` +
-      `<div style="flex:1;min-width:250px;"><div class="wprm-recipe-ingredients-container" style="margin-bottom:24px;"><h3 class="wprm-recipe-header" style="font-size:1.1rem;font-weight:700;color:${colorTextDark};margin:0 0 12px 0;border-bottom:none;">Ingredients</h3>${ingredientGroupsHtml}</div>${equipmentHtml}</div>` +
-      `<div style="flex:1;min-width:250px;"><div class="wprm-recipe-instructions-container"><h3 class="wprm-recipe-header" style="font-size:1.1rem;font-weight:700;color:${colorTextDark};margin:0 0 12px 0;">Instructions</h3><ol class="wprm-recipe-instructions" style="list-style:none;padding:0;margin:0;">${instructionsHtml}</ol></div></div>` +
-      `</div>` +
-      `${nutritionHtml}` +
-      `${recipeData.notes ? `<div class="wprm-recipe-notes-container" style="margin-top:24px;"><h3 class="wprm-recipe-header" style="font-size:1.1rem;font-weight:700;color:${colorTextDark};margin:0 0 12px 0;">Notes</h3><div class="wprm-recipe-notes" style="background:${colorAccentLight};border-left:4px solid ${colorAccent};padding:14px 18px;border-radius:0 6px 6px 0;font-size:0.95rem;line-height:1.7;color:${colorTextDark};">${recipeData.notes}</div></div>` : ''}` +
-      `</div></div>\n\n`;
+      // Ingredients Section
+      fullContent += `<div class="wprm-recipe-ingredients-container" style="padding:32px;background:${colorBgLight};border-bottom:1px solid ${colorBorder};"><h3 class="wprm-recipe-header" style="font-size:1.1rem;font-weight:700;color:${colorTextDark};margin:0 0 12px 0;border-bottom:none;font-family:'Delius',cursive;">Ingredients</h3>${ingredientGroupsHtml}</div>\n`;
+
+      // Instructions Section
+      fullContent += `<div class="wprm-recipe-instructions-container" style="padding:32px;background:${colorBgLight};border-bottom:1px solid ${colorBorder};"><h3 class="wprm-recipe-header" style="font-size:1.1rem;font-weight:700;color:${colorTextDark};margin:0 0 12px 0;font-family:'Delius',cursive;">Instructions</h3><ol class="wprm-recipe-instructions" style="list-style:none;padding:0;margin:0;">${instructionsHtml}</ol></div>\n`;
+
+      // Equipment Section (conditional)
+      if (equipmentHtml) {
+        fullContent += `<div class="wprm-recipe-equipment-container" style="padding:32px;background:${colorBgLight};border-bottom:1px solid ${colorBorder};">${equipmentHtml}</div>\n`;
+      }
+
+      // Nutrition Section (conditional)
+      if (nutritionHtml) {
+        fullContent += `<div class="wprm-recipe-nutrition-section" style="padding:32px;background:${colorBgLight};border-bottom:1px solid ${colorBorder};">${nutritionHtml}</div>\n`;
+      }
+
+      // Notes Section (conditional)
+      if (recipeData.notes) {
+        fullContent += `<div class="wprm-recipe-notes-container" style="padding:32px;background:${colorBgLight};"><h3 class="wprm-recipe-header" style="font-size:1.1rem;font-weight:700;color:${colorTextDark};margin:0 0 12px 0;font-family:'Delius',cursive;">Notes</h3><div class="wprm-recipe-notes" style="background:${colorAccentLight};border-left:4px solid ${colorAccent};padding:14px 18px;border-radius:0 6px 6px 0;font-size:0.95rem;line-height:1.7;color:${colorTextDark};font-family:'Delius',cursive;">${recipeData.notes}</div></div>\n`;
+      }
+
+      fullContent += `</div>\n\n`;
 
       // YouTube video
       if (youtubeContent) {

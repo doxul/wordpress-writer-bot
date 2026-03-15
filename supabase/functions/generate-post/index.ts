@@ -926,6 +926,15 @@ serve(async (req) => {
         fullContent += `<div id="wprm-recipe-video" class="wprm-recipe-video" style="margin: 32px 0;"><h2 style="font-size:1.2rem;font-weight:700;color:${colorTextDark};margin:0 0 16px 0;font-family:'Delius',cursive;"><span style="color:#FF0000;margin-right:8px;">▶️</span>Watch Video Of How ${videoTitle} Works</h2>${youtubeContent}</div>\n\n`;
       }
 
+      // Conclusion Section
+      const conclusionPrompt = request.conclusionPrompt?.trim();
+      if (conclusionPrompt) {
+        const filledConclusionPrompt = conclusionPrompt.replace(/\{\{TOPIC\}\}/gi, topic).replace(/\{topic\}/gi, topic);
+        const conclusionContent = await generateWithAI(filledConclusionPrompt);
+        const cleanConclusion = conclusionContent.replace(/\*\*/g, '').replace(/\*/g, '').trim();
+        fullContent += `<div class="wprm-recipe-conclusion" style="margin:32px 0;"><h2 style="font-size:1.2rem;font-weight:700;color:${colorTextDark};margin:0 0 16px 0;font-family:'Delius',cursive;"><span style="color:#2ECC71;margin-right:8px;">✅</span>Conclusion</h2><div style="font-size:1.05rem;line-height:1.85;color:${colorTextDark};font-family:'Delius',cursive;">${cleanConclusion}</div></div>\n\n`;
+      }
+
       // FAQ section
       if (section2Content) {
         fullContent += `<h2 class="wprm-recipe-faq-title" style="font-size: 1.5rem; font-weight: 700; margin: 48px 0 20px 0; color: ${colorAccent};">Frequently Asked Questions</h2>\n\n${section2Content}`;

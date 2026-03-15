@@ -56,6 +56,38 @@ Requirements:
 - Include practical tips and actionable advice
 - Use short paragraphs for easy reading`;
 
+const defaultRecipePrompt = `Generate a complete recipe for {{TOPIC}} and return ONLY a valid JSON object (no markdown, no code fences) with this exact structure:
+{
+  "title": "Recipe display title",
+  "description": "2-3 sentence description of the dish",
+  "prepTime": "15 mins",
+  "cookTime": "30 mins",
+  "totalTime": "45 mins",
+  "servings": "4",
+  "calories": "350 kcal",
+  "ingredientGroups": [
+    { "heading": "For the Dough", "items": ["2 cups flour", "1 tsp salt"] },
+    { "heading": "For the Sauce", "items": ["1 cup tomato sauce", "2 cloves garlic"] }
+  ],
+  "equipment": ["Mixing bowl", "Baking sheet", "Oven"],
+  "instructions": [
+    { "step": 1, "text": "Preheat oven to 425°F." },
+    { "step": 2, "text": "Mix flour and salt in a bowl." }
+  ],
+  "nutrition": {
+    "calories": "350",
+    "totalFat": "12g",
+    "saturatedFat": "5g",
+    "cholesterol": "30mg",
+    "sodium": "600mg",
+    "totalCarbs": "45g",
+    "dietaryFiber": "3g",
+    "sugars": "5g",
+    "protein": "15g"
+  },
+  "notes": "Tips: You can substitute whole wheat flour for a healthier option."
+}`;
+
 export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorProps) {
   const { toast } = useToast();
   const [name, setName] = useState('');

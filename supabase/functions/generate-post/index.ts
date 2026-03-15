@@ -881,8 +881,8 @@ serve(async (req) => {
       `<div style="flex:1;min-width:200px;display:flex;flex-direction:column;justify-content:center;">` +
       `<h2 class="wprm-recipe-name" style="font-size:1.6rem;font-weight:700;margin:0 0 10px 0;color:${colorTextDark};line-height:1.3;font-family:${recipeFontCss};">${recipeData.title || topic}</h2>` +
       `<div style="margin-bottom:4px;">${starsHtml}</div>` +
-      `<div style="font-size:0.85rem;color:${colorTextMuted};font-weight:600;margin-bottom:14px;font-family:'Delius',cursive;">${rating} from ${votes} votes</div>` +
-      `<p style="margin:0 0 18px 0;font-size:0.95rem;line-height:1.6;color:${colorTextMuted};font-family:'Delius',cursive;width:70%;text-align:left;">${tagline}</p>` +
+      `<div style="font-size:0.85rem;color:${colorTextMuted};font-weight:600;margin-bottom:14px;font-family:${recipeFontCss};">${rating} from ${votes} votes</div>` +
+      `<p style="margin:0 0 18px 0;font-size:0.95rem;line-height:1.6;color:${colorTextMuted};font-family:${recipeFontCss};width:70%;text-align:left;">${tagline}</p>` +
       `<div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-start;">` +
       `<a href="javascript:window.print()" style="display:inline-flex;align-items:center;gap:6px;padding:8px 16px;border-radius:50px;text-decoration:none;font-weight:600;font-size:0.8rem;color:${colorTextDark};background:transparent;border:1.5px solid ${colorTextDark};font-family:'Delius',cursive;">🖨️ Print Recipe</a>` +
       `<a href="https://www.pinterest.com/pin/create/button/?url=' + encodeURIComponent(request.siteUrl || '') + '&media=' + encodeURIComponent(featuredImageUrl || '') + '&description=' + encodeURIComponent(recipeData.title || topic) + '" target="_blank" rel="noopener noreferrer" style="display:inline-flex;align-items:center;gap:6px;padding:8px 16px;border-radius:50px;text-decoration:none;font-weight:600;font-size:0.8rem;color:${colorTextDark};background:transparent;border:1.5px solid ${colorTextDark};font-family:\'Delius\',cursive;">📌 Pin Recipe</a>` +

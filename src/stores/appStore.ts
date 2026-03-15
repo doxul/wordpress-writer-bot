@@ -419,6 +419,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
     if (updates.section1Prompt !== undefined) dbUpdates.section_1_prompt = updates.section1Prompt;
     if (updates.section2Prompt !== undefined) dbUpdates.section_2_prompt = updates.section2Prompt;
     if (updates.headingPrompt !== undefined) dbUpdates.heading_prompt = updates.headingPrompt;
+    if (updates.recipePrompt !== undefined) dbUpdates.recipe_prompt = updates.recipePrompt;
 
     const { error } = await supabase
       .from('content_templates')

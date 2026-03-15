@@ -144,6 +144,7 @@ export type Database = {
           item_count: number | null
           name: string
           product_prompt: string | null
+          recipe_prompt: string | null
           section_1_prompt: string | null
           section_2_prompt: string | null
           tone: string | null
@@ -164,6 +165,7 @@ export type Database = {
           item_count?: number | null
           name: string
           product_prompt?: string | null
+          recipe_prompt?: string | null
           section_1_prompt?: string | null
           section_2_prompt?: string | null
           tone?: string | null
@@ -184,6 +186,7 @@ export type Database = {
           item_count?: number | null
           name?: string
           product_prompt?: string | null
+          recipe_prompt?: string | null
           section_1_prompt?: string | null
           section_2_prompt?: string | null
           tone?: string | null

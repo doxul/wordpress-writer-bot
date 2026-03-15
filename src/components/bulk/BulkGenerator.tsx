@@ -506,15 +506,15 @@ export function BulkGenerator() {
                           <p className="text-xs font-medium text-amber-500 mb-1 flex items-center gap-1">
                             <span>⏭</span> Skipped ({skippedPosts.length})
                           </p>
-                          <ScrollArea className="max-h-24">
+                          <div className="max-h-40 overflow-y-auto rounded border border-border/50 p-1.5">
                             <div className="space-y-0.5">
                               {skippedPosts.map((p: any, i: number) => (
-                                <p key={i} className="text-xs text-muted-foreground pl-4 truncate">
+                                <p key={i} className="text-xs text-muted-foreground pl-2 truncate">
                                   • {p.topic || p.title || 'Unknown'}
                                 </p>
                               ))}
                             </div>
-                          </ScrollArea>
+                          </div>
                         </div>
                       )}
                       {failedPosts.length > 0 && (

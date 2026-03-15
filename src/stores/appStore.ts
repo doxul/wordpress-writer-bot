@@ -308,6 +308,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
         section_2_prompt: template.section2Prompt,
         heading_prompt: template.headingPrompt,
         recipe_prompt: template.recipePrompt,
+        conclusion_prompt: template.conclusionPrompt,
       } as any)
       .select()
       .single();
@@ -334,6 +335,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
         section2Prompt: (data as any).section_2_prompt ?? undefined,
         headingPrompt: (data as any).heading_prompt ?? undefined,
         recipePrompt: (data as any).recipe_prompt ?? undefined,
+        conclusionPrompt: (data as any).conclusion_prompt ?? undefined,
       };
       set((state) => ({ templates: [...state.templates, newTemplate] }));
     }
@@ -367,7 +369,8 @@ export const useAppStore = create<AppState>()((set, get) => ({
            section_1_prompt: mergedTemplate.section1Prompt,
           section_2_prompt: mergedTemplate.section2Prompt,
           heading_prompt: mergedTemplate.headingPrompt,
-          recipe_prompt: mergedTemplate.recipePrompt,
+           recipe_prompt: mergedTemplate.recipePrompt,
+          conclusion_prompt: mergedTemplate.conclusionPrompt,
         } as any)
         .select()
         .single();
@@ -394,6 +397,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
           section2Prompt: (data as any).section_2_prompt ?? undefined,
           headingPrompt: (data as any).heading_prompt ?? undefined,
           recipePrompt: (data as any).recipe_prompt ?? undefined,
+          conclusionPrompt: (data as any).conclusion_prompt ?? undefined,
         };
         // Replace the default template with the new database-backed one
         set((state) => ({
@@ -420,6 +424,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
     if (updates.section2Prompt !== undefined) dbUpdates.section_2_prompt = updates.section2Prompt;
     if (updates.headingPrompt !== undefined) dbUpdates.heading_prompt = updates.headingPrompt;
     if (updates.recipePrompt !== undefined) dbUpdates.recipe_prompt = updates.recipePrompt;
+    if (updates.conclusionPrompt !== undefined) dbUpdates.conclusion_prompt = updates.conclusionPrompt;
 
     const { error } = await supabase
       .from('content_templates')

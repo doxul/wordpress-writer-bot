@@ -104,6 +104,7 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
   const [section1Prompt, setSection1Prompt] = useState('');
   const [section2Prompt, setSection2Prompt] = useState('');
   const [headingPrompt, setHeadingPrompt] = useState('');
+  const [conclusionPrompt, setConclusionPrompt] = useState('');
 
   const isArticleType = type === 'article';
   const isRecipeType = type === 'recipe';
@@ -125,6 +126,7 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
       setSection1Prompt(template.section1Prompt || '');
       setSection2Prompt(template.section2Prompt || '');
       setHeadingPrompt(template.headingPrompt || '');
+      setConclusionPrompt(template.conclusionPrompt || '');
     }
   }, [template]);
 
@@ -158,6 +160,7 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
       section2Prompt: (isArticleType || isRecipeType) ? section2Prompt.trim() : undefined,
       headingPrompt: isArticleType ? headingPrompt.trim() : undefined,
       recipePrompt: isRecipeType ? recipePrompt.trim() : undefined,
+      conclusionPrompt: isRecipeType ? conclusionPrompt.trim() : undefined,
     });
   };
 
@@ -493,6 +496,38 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
                 placeholder={isRecipeType 
                   ? "Enter a prompt for generating FAQs about this recipe..."
                   : "Enter a prompt for section 2 of the article..."}
+                className="min-h-[180px] font-mono text-sm"
+              />
+            </CardContent>
+          </Card>
+        )}
+
+        {/* Conclusion Prompt (for recipe type only) */}
+        {isRecipeType && (
+          <Card className="animate-fade-in" style={{ animationDelay: '225ms' }}>
+            <CardHeader>
+              <div className="flex items-center justify-between">
+                <div>
+                  <CardTitle>Conclusion Prompt</CardTitle>
+                  <CardDescription>
+                    AI prompt for generating a conclusion section below the YouTube video
+                  </CardDescription>
+                </div>
+                <Tooltip>
+                  <TooltipTrigger>
+                    <Info className="w-4 h-4 text-muted-foreground" />
+                  </TooltipTrigger>
+                  <TooltipContent className="max-w-xs">
+                    <p>Use <code className="bg-muted px-1 rounded">{'{{TOPIC}}'}</code> as a placeholder for the topic title</p>
+                  </TooltipContent>
+                </Tooltip>
+              </div>
+            </CardHeader>
+            <CardContent>
+              <Textarea
+                value={conclusionPrompt}
+                onChange={(e) => setConclusionPrompt(e.target.value)}
+                placeholder="Enter a prompt for generating a conclusion paragraph about this recipe..."
                 className="min-h-[180px] font-mono text-sm"
               />
             </CardContent>

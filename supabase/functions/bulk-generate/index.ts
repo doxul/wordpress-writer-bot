@@ -497,6 +497,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
                 section2Prompt: template.section_2_prompt || '',
                 headingPrompt: (template as any).heading_prompt || '',
                 recipePrompt: (template as any).recipe_prompt || '',
+                conclusionPrompt: (template as any).conclusion_prompt || '',
                 templateType: template.type || 'listicle',
                 tone: template.tone || 'friendly',
                 includeImages: template.include_images ?? true,

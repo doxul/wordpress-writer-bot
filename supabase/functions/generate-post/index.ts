@@ -943,7 +943,7 @@ serve(async (req) => {
           .replace(/\b\d{4}\b/g, '')
           .replace(/\s+/g, ' ')
           .trim();
-        fullContent += `<h2 class="wprm-recipe-faq-title" style="font-size: 1.5rem; font-weight: 700; margin: 48px 0 20px 0; color: ${colorAccent}; font-family: 'Delius', cursive;">❓ Frequently Asked Questions About ${foodName}</h2>\n\n${section2Content}`;
+        fullContent += `<h2 class="wprm-recipe-faq-title" style="font-size: 1.5rem; font-weight: 700; margin: 48px 0 20px 0; font-family: 'Delius', cursive;">❓ Frequently Asked Questions About ${foodName}</h2>\n\n${section2Content}`;
       }
 
       const content = `<div class="wprm-recipe-post" style="font-size: 1.05rem; line-height: 1.8; width: 100%; text-align: left;">\n${fullContent}\n</div>`;

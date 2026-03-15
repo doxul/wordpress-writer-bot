@@ -126,6 +126,7 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
       setSection1Prompt(template.section1Prompt || '');
       setSection2Prompt(template.section2Prompt || '');
       setHeadingPrompt(template.headingPrompt || '');
+      setConclusionPrompt(template.conclusionPrompt || '');
     }
   }, [template]);
 

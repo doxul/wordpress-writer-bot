@@ -472,6 +472,10 @@ export function BulkGenerator() {
                     const completedPosts = job.completed_posts || [];
                     const skippedCount = completedPosts.filter((p: any) => p.skipped).length;
                     const generatedCount = completedPosts.length - skippedCount;
+                    // Filter out failed posts that were later retried successfully
+                    const failedCount = ((job.failed_posts || []) as any[]).filter(
+                      (fp: any) => !completedPosts.some((cp: any) => cp.topic === fp.topic)
+                    ).length;
                     return (
                       <>
                         <span className="flex items-center gap-1">
@@ -484,7 +488,7 @@ export function BulkGenerator() {
                         </span>
                         <span className="flex items-center gap-1">
                           <X className="w-3 h-3 text-destructive" />
-                          {job.failed_posts?.length || 0} failed
+                          {failedCount} failed
                         </span>
                       </>
                     );
@@ -494,7 +498,10 @@ export function BulkGenerator() {
                 {(() => {
                   const completedPosts = job.completed_posts || [];
                   const skippedPosts = completedPosts.filter((p: any) => p.skipped);
-                  const failedPosts = (job.failed_posts || []) as any[];
+                  // Filter out failed posts that were later retried successfully
+                  const failedPosts = ((job.failed_posts || []) as any[]).filter(
+                    (fp: any) => !completedPosts.some((cp: any) => cp.topic === fp.topic)
+                  );
                   const hasIssues = skippedPosts.length > 0 || failedPosts.length > 0;
                   
                   if (!hasIssues) return null;

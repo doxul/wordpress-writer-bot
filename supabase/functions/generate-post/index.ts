@@ -915,7 +915,7 @@ serve(async (req) => {
 
       // Notes Section (conditional)
       if (recipeData.notes) {
-        fullContent += `<div class="wprm-recipe-notes-container" style="padding:32px;background:${colorBgLight};"><h3 class="wprm-recipe-header" style="font-size:1.1rem;font-weight:700;color:${colorTextDark};margin:0 0 12px 0;font-family:'Delius',cursive;">Notes</h3><div class="wprm-recipe-notes" style="background:${colorAccentLight};border-left:4px solid ${colorAccent};padding:14px 18px;border-radius:0 6px 6px 0;font-size:0.95rem;line-height:1.7;color:${colorTextDark};font-family:'Delius',cursive;">${recipeData.notes}</div></div>\n`;
+        fullContent += `<div class="wprm-recipe-notes-container" style="padding:32px;background:${colorBgLight};"><h2 class="wprm-recipe-header" style="font-size:1.2rem;font-weight:700;color:${colorTextDark};margin:0 0 12px 0;font-family:'Delius',cursive;"><span style="color:#9B59B6;margin-right:8px;">📝</span>Notes</h2><div class="wprm-recipe-notes" style="background:${colorAccentLight};border-left:4px solid ${colorAccent};padding:14px 18px;border-radius:0 6px 6px 0;font-size:0.95rem;line-height:1.7;color:${colorTextDark};font-family:'Delius',cursive;">${recipeData.notes}</div></div>\n`;
       }
 
       fullContent += `</div>\n\n`;

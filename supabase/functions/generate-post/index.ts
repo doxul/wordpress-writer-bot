@@ -897,10 +897,10 @@ serve(async (req) => {
       `</div>` +
       // Pills row — centered, includes Cuisine
       `<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:16px;justify-content:center;">` +
-      `<span style="display:inline-block;padding:4px 14px;border-radius:50px;font-size:0.8rem;background:${colorAccent};color:#fff;font-family:'Delius',cursive;">Servings: ${recipeData.servings || 'N/A'}</span>` +
-      `${recipeData.course ? `<span style="display:inline-block;padding:4px 14px;border-radius:50px;font-size:0.8rem;background:${colorAccent};color:#fff;font-family:'Delius',cursive;">Course: ${recipeData.course}</span>` : ''}` +
-      `<span style="display:inline-block;padding:4px 14px;border-radius:50px;font-size:0.8rem;background:${colorAccent};color:#fff;font-family:'Delius',cursive;">Cuisine: ${recipeData.cuisine || 'International'}</span>` +
-      `${recipeData.calories ? `<span style="display:inline-block;padding:4px 14px;border-radius:50px;font-size:0.8rem;background:${colorAccent};color:#fff;font-family:'Delius',cursive;">Calories: ${recipeData.calories}</span>` : ''}` +
+      `<span style="display:inline-block;padding:4px 14px;border-radius:50px;font-size:0.8rem;background:${colorAccent};color:#fff;font-family:${recipeFontCss};">Servings: ${recipeData.servings || 'N/A'}</span>` +
+      `${recipeData.course ? `<span style="display:inline-block;padding:4px 14px;border-radius:50px;font-size:0.8rem;background:${colorAccent};color:#fff;font-family:${recipeFontCss};">Course: ${recipeData.course}</span>` : ''}` +
+      `<span style="display:inline-block;padding:4px 14px;border-radius:50px;font-size:0.8rem;background:${colorAccent};color:#fff;font-family:${recipeFontCss};">Cuisine: ${recipeData.cuisine || 'International'}</span>` +
+      `${recipeData.calories ? `<span style="display:inline-block;padding:4px 14px;border-radius:50px;font-size:0.8rem;background:${colorAccent};color:#fff;font-family:${recipeFontCss};">Calories: ${recipeData.calories}</span>` : ''}` +
       `</div></div>\n`;
 
       // Ingredients Section

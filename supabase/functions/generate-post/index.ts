@@ -735,7 +735,7 @@ serve(async (req) => {
         `Write an engaging blog introduction about {{TOPIC}}. Include why this recipe is special and what makes it worth trying. Write in a ${tone} tone. 300-500 words.`;
       
       const recipeDataPrompt = request.recipePrompt?.trim() ||
-        `Generate a complete recipe for {{TOPIC}} and return ONLY a valid JSON object with: title, description, prepTime, cookTime, restingTime, totalTime, servings, calories, course (e.g. "Main Course", "Appetizer", "Dessert"), cuisine (e.g. "Italian", "Mexican", "American"), ingredientGroups (array of {heading, items}), equipment (array), instructions (array of {step, text}), nutrition ({calories, totalFat, saturatedFat, cholesterol, sodium, totalCarbs, dietaryFiber, sugars, protein}), notes.`;
+        `Generate a complete recipe for {{TOPIC}} and return ONLY a valid JSON object with: title, description (write 2-3 short sentences about how delicious and easy this recipe is), prepTime, cookTime (MUST be a realistic time like "15 mins" or "30 mins", NEVER "0 mins"), restingTime (use a realistic time if the recipe needs resting, otherwise use "0 mins"), totalTime, servings, calories, course (e.g. "Main Course", "Appetizer", "Dessert"), cuisine (e.g. "Italian", "Mexican", "American", "Asian", "Indian" etc - ALWAYS provide a cuisine), ingredientGroups (array of {heading, items}), equipment (array), instructions (array of {step, text}), nutrition ({calories, totalFat, saturatedFat, cholesterol, sodium, totalCarbs, dietaryFiber, sugars, protein}), notes.`;
 
       const filledBlogPrompt = blogPrompt.replace(/\{\{TOPIC\}\}/g, topic).replace(/\{topic\}/g, topic);
       const filledRecipePrompt = recipeDataPrompt.replace(/\{\{TOPIC\}\}/g, topic).replace(/\{topic\}/g, topic);

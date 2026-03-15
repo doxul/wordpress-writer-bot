@@ -121,6 +121,7 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
       setIntroPrompt(template.introPrompt || defaultIntroPrompt);
       setProductPrompt(template.productPrompt || defaultProductPrompt);
       setContentPrompt(template.contentPrompt || defaultContentPrompt);
+      setRecipePrompt(template.recipePrompt || defaultRecipePrompt);
       setSection1Prompt(template.section1Prompt || '');
       setSection2Prompt(template.section2Prompt || '');
       setHeadingPrompt(template.headingPrompt || '');

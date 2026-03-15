@@ -21,11 +21,12 @@ interface GenerateRequest {
   itemCount: number;
   introPrompt: string;
   productPrompt: string;
-  contentPrompt?: string; // For article type templates
-  section1Prompt?: string; // For article type - e.g. YouTube links
-  section2Prompt?: string; // For article type - e.g. FAQs
+  contentPrompt?: string; // For article/recipe type templates
+  section1Prompt?: string; // For article/recipe type - e.g. YouTube links
+  section2Prompt?: string; // For article/recipe type - e.g. FAQs
   headingPrompt?: string; // For article type - AI-generated heading (e.g. net worth figure)
-  templateType?: string; // 'listicle' | 'howto' | 'review' | 'comparison' | 'article'
+  recipePrompt?: string; // For recipe type - structured recipe JSON generation
+  templateType?: string; // 'listicle' | 'howto' | 'review' | 'comparison' | 'article' | 'recipe'
   tone: string;
   includeImages: boolean;
   includeAffiliateLinks: boolean;

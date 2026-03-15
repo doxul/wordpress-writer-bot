@@ -963,16 +963,16 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       // Check time again before each generation batch
       const genElapsed = Date.now() - startTime;
       if (genElapsed > MAX_EXECUTION_TIME || topicsProcessedThisRun >= MAX_TOPICS_PER_RUN) {
-        // Save progress at scanEnd since the entire scan batch was already duplicate-checked.
-        // Ungenerated non-duplicate topics will be re-scanned on restart (harmless — they pass through),
-        // but duplicates won't be double-counted since the index advances past them.
-        console.log(`Time/batch limit reached during generation (${genElapsed}ms). Saving at index ${scanEnd} (scan batch fully checked)`);
+        // Save progress at the actual generation point so ungenerated topics are retried on restart.
+        // The already-scanned duplicates before genStart will be re-scanned (harmless — dedup guard prevents double-counting).
+        const saveIndex = scanIndex + genStart;
+        console.log(`Time/batch limit reached during generation (${genElapsed}ms). Saving at index ${saveIndex} (actual generation progress)`);
         
         await supabase
           .from('bulk_generation_jobs')
           .update({
             status: 'pending',
-            current_index: scanEnd,
+            current_index: saveIndex,
             completed_posts: completedPosts,
             failed_posts: failedPosts,
           })

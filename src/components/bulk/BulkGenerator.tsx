@@ -122,6 +122,10 @@ export function BulkGenerator() {
 
     fetchJobs();
 
+    // Polling fallback: re-fetch active jobs every 10 seconds to handle
+    // realtime payload size limits that cause silent drops on large JSONB columns
+    const pollInterval = setInterval(fetchJobs, 10000);
+
     // Subscribe to real-time updates
     const channel = supabase
       .channel('bulk-jobs')
@@ -150,6 +154,7 @@ export function BulkGenerator() {
       .subscribe();
 
     return () => {
+      clearInterval(pollInterval);
       supabase.removeChannel(channel);
     };
   }, []);

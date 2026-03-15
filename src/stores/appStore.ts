@@ -338,6 +338,8 @@ export const useAppStore = create<AppState>()((set, get) => ({
         headingPrompt: (data as any).heading_prompt ?? undefined,
         recipePrompt: (data as any).recipe_prompt ?? undefined,
         conclusionPrompt: (data as any).conclusion_prompt ?? undefined,
+        themeColor: (data as any).theme_color ?? undefined,
+        fontFamily: (data as any).font_family ?? undefined,
       };
       set((state) => ({ templates: [...state.templates, newTemplate] }));
     }

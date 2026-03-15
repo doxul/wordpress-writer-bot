@@ -937,7 +937,13 @@ serve(async (req) => {
 
       // FAQ section
       if (section2Content) {
-        fullContent += `<h2 class="wprm-recipe-faq-title" style="font-size: 1.5rem; font-weight: 700; margin: 48px 0 20px 0; color: ${colorAccent};">Frequently Asked Questions</h2>\n\n${section2Content}`;
+        // Extract food name from title - remove "Recipe", "Best", year numbers, etc.
+        const foodName = (recipeData.title || topic)
+          .replace(/\b(recipe|best|easy|simple|homemade|authentic|traditional|classic|perfect|ultimate|delicious)\b/gi, '')
+          .replace(/\b\d{4}\b/g, '')
+          .replace(/\s+/g, ' ')
+          .trim();
+        fullContent += `<h2 class="wprm-recipe-faq-title" style="font-size: 1.5rem; font-weight: 700; margin: 48px 0 20px 0; color: ${colorAccent}; font-family: 'Delius', cursive;">❓ Frequently Asked Questions About ${foodName}</h2>\n\n${section2Content}`;
       }
 
       const content = `<div class="wprm-recipe-post" style="font-size: 1.05rem; line-height: 1.8; width: 100%; text-align: left;">\n${fullContent}\n</div>`;

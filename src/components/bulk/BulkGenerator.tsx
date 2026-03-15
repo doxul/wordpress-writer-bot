@@ -522,15 +522,15 @@ export function BulkGenerator() {
                           <p className="text-xs font-medium text-destructive mb-1 flex items-center gap-1">
                             <X className="w-3 h-3" /> Failed ({failedPosts.length})
                           </p>
-                          <ScrollArea className="max-h-24">
+                          <div className="max-h-40 overflow-y-auto rounded border border-border/50 p-1.5">
                             <div className="space-y-0.5">
                               {failedPosts.map((p: any, i: number) => (
-                                <p key={i} className="text-xs text-muted-foreground pl-4 truncate" title={p.error || ''}>
+                                <p key={i} className="text-xs text-muted-foreground pl-2" title={p.error || ''}>
                                   • {p.topic || p.title || 'Unknown'}{p.error ? ` — ${p.error}` : ''}
                                 </p>
                               ))}
                             </div>
-                          </ScrollArea>
+                          </div>
                         </div>
                       )}
                     </div>

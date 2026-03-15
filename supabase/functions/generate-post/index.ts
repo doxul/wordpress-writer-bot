@@ -853,8 +853,9 @@ serve(async (req) => {
       // Generate random rating and votes
       const rating = (4.5 + Math.random() * 0.45).toFixed(1);
       const votes = Math.floor(500 + Math.random() * 1500);
-      // Tagline from description (first sentence)
-      const tagline = (recipeData.description || 'A delicious recipe worth trying!').split(/[.!?]/)[0].trim() + '.';
+      // Tagline from description (at least 2 sentences)
+      const descSentences = (recipeData.description || 'A delicious recipe worth trying! Your family will love this one.').match(/[^.!?]+[.!?]+/g) || ['A delicious recipe worth trying!', 'Your family will love this one.'];
+      const tagline = descSentences.length >= 2 ? descSentences.slice(0, 2).join(' ').trim() : (descSentences[0].trim() + ' This recipe is a must-try for any occasion.');
 
       const starSvg = `<svg style="width:18px;height:18px;fill:#F4A100;vertical-align:middle;" viewBox="0 0 24 24"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87L18.18 22 12 18.56 5.82 22 7 14.14 2 9.27l6.91-1.01L12 2z"/></svg>`;
       const halfStarSvg = `<svg style="width:18px;height:18px;vertical-align:middle;" viewBox="0 0 24 24"><defs><linearGradient id="hg"><stop offset="50%" stop-color="#F4A100"/><stop offset="50%" stop-color="#D1D5DB"/></linearGradient></defs><path fill="url(#hg)" d="M12 2l3.09 6.26L22 9.27l-5 4.87L18.18 22 12 18.56 5.82 22 7 14.14 2 9.27l6.91-1.01L12 2z"/></svg>`;

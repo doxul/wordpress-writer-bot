@@ -364,15 +364,17 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
           </Card>
         )}
 
-        {/* Article Content Prompt (for article type only) */}
-        {isArticleType && (
+        {/* Content Prompt (for article and recipe types) */}
+        {(isArticleType || isRecipeType) && (
           <Card className="animate-fade-in" style={{ animationDelay: '100ms' }}>
             <CardHeader>
               <div className="flex items-center justify-between">
                 <div>
-                  <CardTitle>Content Generation Prompt</CardTitle>
+                  <CardTitle>{isRecipeType ? 'Blog Content Prompt' : 'Content Generation Prompt'}</CardTitle>
                   <CardDescription>
-                    Instructions for generating the full article content
+                    {isRecipeType 
+                      ? 'Instructions for generating the blog intro text that appears before the recipe card'
+                      : 'Instructions for generating the full article content'}
                   </CardDescription>
                 </div>
                 <Tooltip>
@@ -389,22 +391,56 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
               <Textarea
                 value={contentPrompt}
                 onChange={(e) => setContentPrompt(e.target.value)}
-                placeholder="Enter the prompt for generating the full article..."
+                placeholder={isRecipeType 
+                  ? "Enter the prompt for generating the blog intro content before the recipe card..."
+                  : "Enter the prompt for generating the full article..."}
                 className="min-h-[250px] font-mono text-sm"
               />
             </CardContent>
           </Card>
         )}
 
-        {/* YouTube Search Keyword (for article type only) */}
-        {isArticleType && (
+        {/* Recipe Prompt (for recipe type only) */}
+        {isRecipeType && (
+          <Card className="animate-fade-in" style={{ animationDelay: '125ms' }}>
+            <CardHeader>
+              <div className="flex items-center justify-between">
+                <div>
+                  <CardTitle>Recipe Card Prompt</CardTitle>
+                  <CardDescription>
+                    AI prompt to generate the structured recipe data (JSON). The AI will return ingredients, instructions, nutrition, etc.
+                  </CardDescription>
+                </div>
+                <Tooltip>
+                  <TooltipTrigger>
+                    <Info className="w-4 h-4 text-muted-foreground" />
+                  </TooltipTrigger>
+                  <TooltipContent className="max-w-xs">
+                    <p>Use <code className="bg-muted px-1 rounded">{'{{TOPIC}}'}</code> as a placeholder. AI must return valid JSON with recipe fields.</p>
+                  </TooltipContent>
+                </Tooltip>
+              </div>
+            </CardHeader>
+            <CardContent>
+              <Textarea
+                value={recipePrompt}
+                onChange={(e) => setRecipePrompt(e.target.value)}
+                placeholder="Enter the prompt for generating structured recipe data..."
+                className="min-h-[300px] font-mono text-sm"
+              />
+            </CardContent>
+          </Card>
+        )}
+
+        {/* YouTube Search Keyword (for article and recipe types) */}
+        {(isArticleType || isRecipeType) && (
           <Card className="animate-fade-in" style={{ animationDelay: '150ms' }}>
             <CardHeader>
               <div className="flex items-center justify-between">
                 <div>
                   <CardTitle>YouTube Video Search</CardTitle>
                   <CardDescription>
-                    Enter a keyword to search YouTube and embed a relevant video in the article
+                    Enter a keyword to search YouTube and embed a relevant video
                   </CardDescription>
                 </div>
                 <Tooltip>
@@ -421,21 +457,23 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
               <Input
                 value={section1Prompt}
                 onChange={(e) => setSection1Prompt(e.target.value)}
-                placeholder="e.g., best gifts for mom 2026 (defaults to topic name)"
+                placeholder="e.g., easy vegetable pizza recipe (defaults to topic name)"
               />
             </CardContent>
           </Card>
         )}
 
-        {/* Section 2 Prompt (for article type only) */}
-        {isArticleType && (
+        {/* Section 2 Prompt (for article and recipe types) */}
+        {(isArticleType || isRecipeType) && (
           <Card className="animate-fade-in" style={{ animationDelay: '200ms' }}>
             <CardHeader>
               <div className="flex items-center justify-between">
                 <div>
-                  <CardTitle>Section 2 Prompt</CardTitle>
+                  <CardTitle>{isRecipeType ? 'FAQ / Additional Section Prompt' : 'Section 2 Prompt'}</CardTitle>
                   <CardDescription>
-                    Additional prompt for generating another section of the article
+                    {isRecipeType 
+                      ? 'Optional prompt for generating a FAQ section below the recipe'
+                      : 'Additional prompt for generating another section of the article'}
                   </CardDescription>
                 </div>
                 <Tooltip>
@@ -452,7 +490,9 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
               <Textarea
                 value={section2Prompt}
                 onChange={(e) => setSection2Prompt(e.target.value)}
-                placeholder="Enter a prompt for section 2 of the article..."
+                placeholder={isRecipeType 
+                  ? "Enter a prompt for generating FAQs about this recipe..."
+                  : "Enter a prompt for section 2 of the article..."}
                 className="min-h-[180px] font-mono text-sm"
               />
             </CardContent>

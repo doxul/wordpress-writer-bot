@@ -104,6 +104,7 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
   const [section1Prompt, setSection1Prompt] = useState('');
   const [section2Prompt, setSection2Prompt] = useState('');
   const [headingPrompt, setHeadingPrompt] = useState('');
+  const [conclusionPrompt, setConclusionPrompt] = useState('');
 
   const isArticleType = type === 'article';
   const isRecipeType = type === 'recipe';

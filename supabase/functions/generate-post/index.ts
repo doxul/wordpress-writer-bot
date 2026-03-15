@@ -780,32 +780,44 @@ serve(async (req) => {
         recipeData = { title: topic, description: 'A delicious recipe.', prepTime: '15 mins', cookTime: '30 mins', totalTime: '45 mins', servings: '4', calories: 'N/A', ingredientGroups: [{ heading: 'Ingredients', items: ['See instructions'] }], equipment: [], instructions: [{ step: 1, text: 'Follow the recipe.' }], nutrition: {}, notes: '' };
       }
 
+      // Brand colors
+      const colorPrimary = '#6666AA'; // Purple
+      const colorSecondary = '#9FBA44'; // Green
+      const colorPrimaryLight = '#6666AA15'; // Purple with opacity
+      const colorSecondaryLight = '#9FBA4420'; // Green with opacity
+      const colorPrimaryBorder = '#6666AA30';
+      const colorTextDark = '#2D2D3F';
+      const colorTextMuted = '#6B6B80';
+      const colorBgLight = '#F9F8FC';
+      const colorBgCard = '#FFFFFF';
+      const colorBorder = '#E8E6F0';
+
       // Build ingredient groups HTML
       const ingredientGroupsHtml = (recipeData.ingredientGroups || []).map((group: any) => `
-        <div class="wprm-recipe-ingredient-group">
-          ${group.heading ? `<h4 class="wprm-recipe-group-name">${group.heading}</h4>` : ''}
-          <ul class="wprm-recipe-ingredients-list">
-            ${(group.items || []).map((item: string) => `<li class="wprm-recipe-ingredient"><span class="wprm-recipe-ingredient-text">${item}</span></li>`).join('\n            ')}
+        <div class="wprm-recipe-ingredient-group" style="margin-bottom: 16px;">
+          ${group.heading ? `<h4 class="wprm-recipe-group-name" style="font-size: 0.95rem; font-weight: 700; color: ${colorPrimary}; text-transform: uppercase; letter-spacing: 0.05em; margin: 0 0 10px 0;">${group.heading}</h4>` : ''}
+          <ul class="wprm-recipe-ingredients-list" style="list-style: none; padding: 0; margin: 0;">
+            ${(group.items || []).map((item: string) => `<li class="wprm-recipe-ingredient" style="padding: 8px 0; border-bottom: 1px solid ${colorBorder}; display: flex; align-items: baseline; gap: 10px; font-size: 0.95rem; color: ${colorTextDark};"><span class="wprm-recipe-ingredient-bullet" style="color: ${colorSecondary}; font-size: 1.2rem; line-height: 1;">●</span><span class="wprm-recipe-ingredient-text">${item}</span></li>`).join('\n            ')}
           </ul>
         </div>`).join('\n');
 
       // Build equipment HTML
       const equipmentHtml = (recipeData.equipment || []).length > 0 ? `
-      <div class="wprm-recipe-equipment-container">
-        <h3 class="wprm-recipe-section-title">Equipment</h3>
-        <ul class="wprm-recipe-equipment-list">
-          ${(recipeData.equipment || []).map((item: string) => `<li class="wprm-recipe-equipment-item">
-            <span class="wprm-recipe-equipment-icon">🔧</span>
+      <div class="wprm-recipe-equipment-container" style="margin-bottom: 32px;">
+        <h3 class="wprm-recipe-section-title" style="font-size: 1.15rem; font-weight: 700; color: ${colorPrimary}; margin: 0 0 16px 0; padding-bottom: 10px; border-bottom: 2px solid ${colorSecondary}; text-transform: uppercase; letter-spacing: 0.03em;">Equipment</h3>
+        <div class="wprm-recipe-equipment-list" style="display: flex; flex-wrap: wrap; gap: 10px;">
+          ${(recipeData.equipment || []).map((item: string) => `<div class="wprm-recipe-equipment-item" style="display: inline-flex; align-items: center; gap: 8px; padding: 8px 16px; background: ${colorPrimaryLight}; border: 1px solid ${colorPrimaryBorder}; border-radius: 50px; font-size: 0.9rem; color: ${colorTextDark};">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="${colorPrimary}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"></path></svg>
             <span class="wprm-recipe-equipment-name">${item}</span>
-          </li>`).join('\n          ')}
-        </ul>
+          </div>`).join('\n          ')}
+        </div>
       </div>` : '';
 
       // Build instructions HTML
       const instructionsHtml = (recipeData.instructions || []).map((inst: any) => `
-        <li class="wprm-recipe-instruction" style="margin-bottom: 16px;">
-          <span class="wprm-recipe-instruction-step">${inst.step}</span>
-          <span class="wprm-recipe-instruction-text">${inst.text}</span>
+        <li class="wprm-recipe-instruction" style="margin-bottom: 20px; display: flex; gap: 16px; align-items: flex-start;">
+          <span class="wprm-recipe-instruction-step" style="display: flex; align-items: center; justify-content: center; min-width: 32px; height: 32px; background: ${colorPrimary}; color: #fff; border-radius: 50%; font-weight: 700; font-size: 0.85rem; flex-shrink: 0;">${inst.step}</span>
+          <span class="wprm-recipe-instruction-text" style="font-size: 0.95rem; line-height: 1.7; color: ${colorTextDark}; padding-top: 4px;">${inst.text}</span>
         </li>`).join('\n');
 
       // Build nutrition HTML
@@ -823,12 +835,12 @@ serve(async (req) => {
       ].filter(n => n.value);
 
       const nutritionHtml = nutritionItems.length > 0 ? `
-      <div class="wprm-recipe-nutrition-container">
-        <h3 class="wprm-recipe-section-title">Nutrition</h3>
-        <div class="wprm-recipe-nutrition-grid" style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px;">
-          ${nutritionItems.map(n => `<div class="wprm-recipe-nutrition-item">
-            <span class="wprm-recipe-nutrition-label">${n.label}</span>
-            <span class="wprm-recipe-nutrition-value">${n.value}${n.unit ? ' ' + n.unit : ''}</span>
+      <div class="wprm-recipe-nutrition-container" style="margin-bottom: 32px;">
+        <h3 class="wprm-recipe-section-title" style="font-size: 1.15rem; font-weight: 700; color: ${colorPrimary}; margin: 0 0 16px 0; padding-bottom: 10px; border-bottom: 2px solid ${colorSecondary}; text-transform: uppercase; letter-spacing: 0.03em;">Nutrition Facts</h3>
+        <div class="wprm-recipe-nutrition-grid" style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 0;">
+          ${nutritionItems.map((n, i) => `<div class="wprm-recipe-nutrition-item" style="padding: 12px 16px; border-bottom: 1px solid ${colorBorder}; ${i % 3 !== 2 ? `border-right: 1px solid ${colorBorder};` : ''}">
+            <span class="wprm-recipe-nutrition-label" style="display: block; font-size: 0.75rem; color: ${colorTextMuted}; text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 2px;">${n.label}</span>
+            <span class="wprm-recipe-nutrition-value" style="display: block; font-size: 1rem; font-weight: 600; color: ${colorTextDark};">${n.value}${n.unit ? ' ' + n.unit : ''}</span>
           </div>`).join('\n          ')}
         </div>
       </div>` : '';
@@ -837,81 +849,102 @@ serve(async (req) => {
       let fullContent = '';
 
       // Jump buttons
-      fullContent += `<div class="wprm-recipe-jump-buttons" style="display: flex; gap: 10px; margin: 20px 0; flex-wrap: wrap;">
-  <a href="#wprm-recipe-card" class="wprm-jump-to-recipe" style="display: inline-flex; align-items: center; gap: 6px; padding: 10px 20px; border-radius: 5px; text-decoration: none; font-weight: 600; font-size: 0.95rem;">⬇ Jump to Recipe</a>
-  <a href="#wprm-recipe-video" class="wprm-jump-to-video" style="display: inline-flex; align-items: center; gap: 6px; padding: 10px 20px; border-radius: 5px; text-decoration: none; font-weight: 600; font-size: 0.95rem;">▶ Jump to Video</a>
-  <a href="javascript:window.print()" class="wprm-print-recipe" style="display: inline-flex; align-items: center; gap: 6px; padding: 10px 20px; border-radius: 5px; text-decoration: none; font-weight: 600; font-size: 0.95rem;">🖨 Print Recipe</a>
+      fullContent += `<div class="wprm-recipe-jump-buttons" style="display: flex; gap: 10px; margin: 24px 0; flex-wrap: wrap; justify-content: center;">
+  <a href="#wprm-recipe-card" class="wprm-jump-to-recipe" style="display: inline-flex; align-items: center; gap: 8px; padding: 10px 24px; border-radius: 50px; text-decoration: none; font-weight: 600; font-size: 0.9rem; background: ${colorPrimary}; color: #ffffff; transition: opacity 0.2s;">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12l7 7 7-7"/></svg>
+    Jump to Recipe
+  </a>
+  <a href="#wprm-recipe-video" class="wprm-jump-to-video" style="display: inline-flex; align-items: center; gap: 8px; padding: 10px 24px; border-radius: 50px; text-decoration: none; font-weight: 600; font-size: 0.9rem; background: ${colorSecondary}; color: #ffffff; transition: opacity 0.2s;">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
+    Jump to Video
+  </a>
+  <a href="javascript:window.print()" class="wprm-print-recipe" style="display: inline-flex; align-items: center; gap: 8px; padding: 10px 24px; border-radius: 50px; text-decoration: none; font-weight: 600; font-size: 0.9rem; background: transparent; color: ${colorPrimary}; border: 2px solid ${colorPrimary}; transition: all 0.2s;">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 6 2 18 2 18 9"></polyline><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path><rect x="6" y="14" width="12" height="8"></rect></svg>
+    Print Recipe
+  </a>
 </div>\n\n`;
 
       // Blog content
-      fullContent += `<div class="wprm-recipe-blog-content" style="margin-bottom: 40px;">\n${blogContent}\n</div>\n\n`;
+      fullContent += `<div class="wprm-recipe-blog-content" style="margin-bottom: 48px; font-size: 1.05rem; line-height: 1.85; color: ${colorTextDark};">\n${blogContent}\n</div>\n\n`;
 
       // Recipe card
-      fullContent += `<div id="wprm-recipe-card" class="wprm-recipe-card" style="border-radius: 8px; padding: 30px; margin: 30px 0;">
-  <h2 class="wprm-recipe-title" style="font-size: 1.75rem; font-weight: 700; margin: 0 0 12px 0;">${recipeData.title || topic}</h2>
-  <p class="wprm-recipe-summary" style="margin: 0 0 24px 0; line-height: 1.6;">${recipeData.description || ''}</p>
+      fullContent += `<div id="wprm-recipe-card" class="wprm-recipe-card" style="background: ${colorBgCard}; border: 1px solid ${colorBorder}; border-radius: 16px; padding: 0; margin: 40px 0; overflow: hidden; box-shadow: 0 4px 24px rgba(102, 102, 170, 0.08);">
 
-  <div class="wprm-recipe-meta" style="display: flex; flex-wrap: wrap; gap: 20px; padding: 16px 0; margin-bottom: 24px;">
-    <div class="wprm-recipe-meta-item wprm-recipe-prep-time">
-      <span class="wprm-recipe-meta-icon">⏱</span>
-      <span class="wprm-recipe-meta-label">Prep Time</span>
-      <span class="wprm-recipe-meta-value">${recipeData.prepTime || 'N/A'}</span>
+  <!-- Card Header -->
+  <div class="wprm-recipe-card-header" style="background: linear-gradient(135deg, ${colorPrimary}, ${colorPrimary}dd); padding: 32px 36px; color: #fff;">
+    <h2 class="wprm-recipe-title" style="font-size: 1.75rem; font-weight: 800; margin: 0 0 8px 0; color: #fff; line-height: 1.3;">${recipeData.title || topic}</h2>
+    <p class="wprm-recipe-summary" style="margin: 0; line-height: 1.6; font-size: 1rem; color: rgba(255,255,255,0.9);">${recipeData.description || ''}</p>
+  </div>
+
+  <!-- Metadata Row -->
+  <div class="wprm-recipe-meta" style="display: flex; flex-wrap: wrap; background: ${colorBgLight}; border-bottom: 1px solid ${colorBorder};">
+    <div class="wprm-recipe-meta-item wprm-recipe-prep-time" style="flex: 1; min-width: 120px; padding: 18px 16px; text-align: center; border-right: 1px solid ${colorBorder};">
+      <svg class="wprm-recipe-meta-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="${colorPrimary}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display: block; margin: 0 auto 6px;"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
+      <span class="wprm-recipe-meta-label" style="display: block; font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.08em; color: ${colorTextMuted}; margin-bottom: 2px;">Prep Time</span>
+      <span class="wprm-recipe-meta-value" style="display: block; font-size: 0.95rem; font-weight: 700; color: ${colorTextDark};">${recipeData.prepTime || 'N/A'}</span>
     </div>
-    <div class="wprm-recipe-meta-item wprm-recipe-cook-time">
-      <span class="wprm-recipe-meta-icon">🍳</span>
-      <span class="wprm-recipe-meta-label">Cook Time</span>
-      <span class="wprm-recipe-meta-value">${recipeData.cookTime || 'N/A'}</span>
+    <div class="wprm-recipe-meta-item wprm-recipe-cook-time" style="flex: 1; min-width: 120px; padding: 18px 16px; text-align: center; border-right: 1px solid ${colorBorder};">
+      <svg class="wprm-recipe-meta-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="${colorPrimary}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display: block; margin: 0 auto 6px;"><path d="M12 2v4M6.34 6.34l-2.83 2.83M2 12h4M20 12h-4M17.66 6.34l2.83 2.83"/><circle cx="12" cy="17" r="5"></circle></svg>
+      <span class="wprm-recipe-meta-label" style="display: block; font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.08em; color: ${colorTextMuted}; margin-bottom: 2px;">Cook Time</span>
+      <span class="wprm-recipe-meta-value" style="display: block; font-size: 0.95rem; font-weight: 700; color: ${colorTextDark};">${recipeData.cookTime || 'N/A'}</span>
     </div>
-    <div class="wprm-recipe-meta-item wprm-recipe-total-time">
-      <span class="wprm-recipe-meta-icon">⏰</span>
-      <span class="wprm-recipe-meta-label">Total Time</span>
-      <span class="wprm-recipe-meta-value">${recipeData.totalTime || 'N/A'}</span>
+    <div class="wprm-recipe-meta-item wprm-recipe-total-time" style="flex: 1; min-width: 120px; padding: 18px 16px; text-align: center; border-right: 1px solid ${colorBorder};">
+      <svg class="wprm-recipe-meta-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="${colorSecondary}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display: block; margin: 0 auto 6px;"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
+      <span class="wprm-recipe-meta-label" style="display: block; font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.08em; color: ${colorTextMuted}; margin-bottom: 2px;">Total Time</span>
+      <span class="wprm-recipe-meta-value" style="display: block; font-size: 0.95rem; font-weight: 700; color: ${colorTextDark};">${recipeData.totalTime || 'N/A'}</span>
     </div>
-    <div class="wprm-recipe-meta-item wprm-recipe-servings">
-      <span class="wprm-recipe-meta-icon">🍽</span>
-      <span class="wprm-recipe-meta-label">Servings</span>
-      <span class="wprm-recipe-meta-value">${recipeData.servings || 'N/A'}</span>
+    <div class="wprm-recipe-meta-item wprm-recipe-servings" style="flex: 1; min-width: 120px; padding: 18px 16px; text-align: center; border-right: 1px solid ${colorBorder};">
+      <svg class="wprm-recipe-meta-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="${colorPrimary}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display: block; margin: 0 auto 6px;"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle></svg>
+      <span class="wprm-recipe-meta-label" style="display: block; font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.08em; color: ${colorTextMuted}; margin-bottom: 2px;">Servings</span>
+      <span class="wprm-recipe-meta-value" style="display: block; font-size: 0.95rem; font-weight: 700; color: ${colorTextDark};">${recipeData.servings || 'N/A'}</span>
     </div>
-    <div class="wprm-recipe-meta-item wprm-recipe-calories">
-      <span class="wprm-recipe-meta-icon">🔥</span>
-      <span class="wprm-recipe-meta-label">Calories</span>
-      <span class="wprm-recipe-meta-value">${recipeData.calories || 'N/A'}</span>
+    <div class="wprm-recipe-meta-item wprm-recipe-calories" style="flex: 1; min-width: 120px; padding: 18px 16px; text-align: center;">
+      <svg class="wprm-recipe-meta-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="${colorSecondary}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display: block; margin: 0 auto 6px;"><path d="M12 12c-2-2.67-6-2.67-6 2 0 4 6 8 6 8s6-4 6-8c0-4.67-4-4.67-6-2z"/></svg>
+      <span class="wprm-recipe-meta-label" style="display: block; font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.08em; color: ${colorTextMuted}; margin-bottom: 2px;">Calories</span>
+      <span class="wprm-recipe-meta-value" style="display: block; font-size: 0.95rem; font-weight: 700; color: ${colorTextDark};">${recipeData.calories || 'N/A'}</span>
     </div>
   </div>
 
-  <div class="wprm-recipe-ingredients-container">
-    <h3 class="wprm-recipe-section-title">Ingredients</h3>
-    ${ingredientGroupsHtml}
+  <!-- Card Body -->
+  <div class="wprm-recipe-card-body" style="padding: 36px;">
+
+    <!-- Ingredients -->
+    <div class="wprm-recipe-ingredients-container" style="margin-bottom: 32px;">
+      <h3 class="wprm-recipe-section-title" style="font-size: 1.15rem; font-weight: 700; color: ${colorPrimary}; margin: 0 0 16px 0; padding-bottom: 10px; border-bottom: 2px solid ${colorSecondary}; text-transform: uppercase; letter-spacing: 0.03em;">Ingredients</h3>
+      ${ingredientGroupsHtml}
+    </div>
+
+    ${equipmentHtml}
+
+    <!-- Instructions -->
+    <div class="wprm-recipe-instructions-container" style="margin-bottom: 32px;">
+      <h3 class="wprm-recipe-section-title" style="font-size: 1.15rem; font-weight: 700; color: ${colorPrimary}; margin: 0 0 16px 0; padding-bottom: 10px; border-bottom: 2px solid ${colorSecondary}; text-transform: uppercase; letter-spacing: 0.03em;">Instructions</h3>
+      <ol class="wprm-recipe-instructions-list" style="list-style: none; padding: 0; margin: 0;">
+        ${instructionsHtml}
+      </ol>
+    </div>
+
+    ${nutritionHtml}
+
+    ${recipeData.notes ? `<div class="wprm-recipe-notes-container" style="margin-bottom: 16px;">
+      <h3 class="wprm-recipe-section-title" style="font-size: 1.15rem; font-weight: 700; color: ${colorPrimary}; margin: 0 0 16px 0; padding-bottom: 10px; border-bottom: 2px solid ${colorSecondary}; text-transform: uppercase; letter-spacing: 0.03em;">Notes</h3>
+      <div class="wprm-recipe-notes" style="background: ${colorSecondaryLight}; border-left: 4px solid ${colorSecondary}; padding: 16px 20px; border-radius: 0 8px 8px 0; font-size: 0.95rem; line-height: 1.7; color: ${colorTextDark};">${recipeData.notes}</div>
+    </div>` : ''}
+
   </div>
-
-  ${equipmentHtml}
-
-  <div class="wprm-recipe-instructions-container">
-    <h3 class="wprm-recipe-section-title">Instructions</h3>
-    <ol class="wprm-recipe-instructions-list">
-      ${instructionsHtml}
-    </ol>
-  </div>
-
-  ${nutritionHtml}
-
-  ${recipeData.notes ? `<div class="wprm-recipe-notes-container">
-    <h3 class="wprm-recipe-section-title">Notes</h3>
-    <div class="wprm-recipe-notes">${recipeData.notes}</div>
-  </div>` : ''}
 </div>\n\n`;
 
       // YouTube video
       if (youtubeContent) {
-        fullContent += `<div id="wprm-recipe-video" class="wprm-recipe-video">${youtubeContent}</div>\n\n`;
+        fullContent += `<div id="wprm-recipe-video" class="wprm-recipe-video" style="margin: 32px 0;">${youtubeContent}</div>\n\n`;
       }
 
       // FAQ section
       if (section2Content) {
-        fullContent += `<h2 class="wprm-recipe-faq-title" style="font-size: 1.75rem; font-weight: 700; margin: 40px 0 20px 0;">Frequently Asked Questions</h2>\n\n${section2Content}`;
+        fullContent += `<h2 class="wprm-recipe-faq-title" style="font-size: 1.5rem; font-weight: 700; margin: 48px 0 20px 0; color: ${colorPrimary};">Frequently Asked Questions</h2>\n\n${section2Content}`;
       }
 
-      const content = `<div class="wprm-recipe-post" style="font-size: 1.05rem; line-height: 1.8;">\n${fullContent}\n</div>`;
+      const content = `<div class="wprm-recipe-post" style="font-size: 1.05rem; line-height: 1.8; max-width: 780px; margin: 0 auto;">\n${fullContent}\n</div>`;
       const excerpt = (recipeData.description || blogContent.substring(0, 160)).replace(/\n/g, ' ').replace(/<[^>]*>/g, '').trim().substring(0, 160) + '...';
 
       return new Response(

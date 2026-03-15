@@ -922,7 +922,8 @@ serve(async (req) => {
 
       // YouTube video
       if (youtubeContent) {
-        fullContent += `<div id="wprm-recipe-video" class="wprm-recipe-video" style="margin: 32px 0;">${youtubeContent}</div>\n\n`;
+        const videoTitle = recipeData.title || topic;
+        fullContent += `<div id="wprm-recipe-video" class="wprm-recipe-video" style="margin: 32px 0;"><h2 style="font-size:1.2rem;font-weight:700;color:${colorTextDark};margin:0 0 16px 0;font-family:'Delius',cursive;"><span style="color:#FF0000;margin-right:8px;">▶️</span>Watch Video Of How ${videoTitle} Works</h2>${youtubeContent}</div>\n\n`;
       }
 
       // FAQ section

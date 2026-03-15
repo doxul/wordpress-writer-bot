@@ -490,6 +490,52 @@ export function BulkGenerator() {
                     );
                   })()}
                 </div>
+                {/* Real-time skipped & failed post names */}
+                {(() => {
+                  const completedPosts = job.completed_posts || [];
+                  const skippedPosts = completedPosts.filter((p: any) => p.skipped);
+                  const failedPosts = (job.failed_posts || []) as any[];
+                  const hasIssues = skippedPosts.length > 0 || failedPosts.length > 0;
+                  
+                  if (!hasIssues) return null;
+                  
+                  return (
+                    <div className="space-y-2 pt-1">
+                      {skippedPosts.length > 0 && (
+                        <div>
+                          <p className="text-xs font-medium text-amber-500 mb-1 flex items-center gap-1">
+                            <span>⏭</span> Skipped ({skippedPosts.length})
+                          </p>
+                          <ScrollArea className="max-h-24">
+                            <div className="space-y-0.5">
+                              {skippedPosts.map((p: any, i: number) => (
+                                <p key={i} className="text-xs text-muted-foreground pl-4 truncate">
+                                  • {p.topic || p.title || 'Unknown'}
+                                </p>
+                              ))}
+                            </div>
+                          </ScrollArea>
+                        </div>
+                      )}
+                      {failedPosts.length > 0 && (
+                        <div>
+                          <p className="text-xs font-medium text-destructive mb-1 flex items-center gap-1">
+                            <X className="w-3 h-3" /> Failed ({failedPosts.length})
+                          </p>
+                          <ScrollArea className="max-h-24">
+                            <div className="space-y-0.5">
+                              {failedPosts.map((p: any, i: number) => (
+                                <p key={i} className="text-xs text-muted-foreground pl-4 truncate" title={p.error || ''}>
+                                  • {p.topic || p.title || 'Unknown'}{p.error ? ` — ${p.error}` : ''}
+                                </p>
+                              ))}
+                            </div>
+                          </ScrollArea>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
               {stuck && (
                 <p className="text-xs text-destructive flex items-center gap-1">
                   <AlertTriangle className="w-3 h-3" />

@@ -56,6 +56,38 @@ Requirements:
 - Include practical tips and actionable advice
 - Use short paragraphs for easy reading`;
 
+const defaultRecipePrompt = `Generate a complete recipe for {{TOPIC}} and return ONLY a valid JSON object (no markdown, no code fences) with this exact structure:
+{
+  "title": "Recipe display title",
+  "description": "2-3 sentence description of the dish",
+  "prepTime": "15 mins",
+  "cookTime": "30 mins",
+  "totalTime": "45 mins",
+  "servings": "4",
+  "calories": "350 kcal",
+  "ingredientGroups": [
+    { "heading": "For the Dough", "items": ["2 cups flour", "1 tsp salt"] },
+    { "heading": "For the Sauce", "items": ["1 cup tomato sauce", "2 cloves garlic"] }
+  ],
+  "equipment": ["Mixing bowl", "Baking sheet", "Oven"],
+  "instructions": [
+    { "step": 1, "text": "Preheat oven to 425°F." },
+    { "step": 2, "text": "Mix flour and salt in a bowl." }
+  ],
+  "nutrition": {
+    "calories": "350",
+    "totalFat": "12g",
+    "saturatedFat": "5g",
+    "cholesterol": "30mg",
+    "sodium": "600mg",
+    "totalCarbs": "45g",
+    "dietaryFiber": "3g",
+    "sugars": "5g",
+    "protein": "15g"
+  },
+  "notes": "Tips: You can substitute whole wheat flour for a healthier option."
+}`;
+
 export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorProps) {
   const { toast } = useToast();
   const [name, setName] = useState('');
@@ -68,11 +100,14 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
   const [introPrompt, setIntroPrompt] = useState(defaultIntroPrompt);
   const [productPrompt, setProductPrompt] = useState(defaultProductPrompt);
   const [contentPrompt, setContentPrompt] = useState(defaultContentPrompt);
+  const [recipePrompt, setRecipePrompt] = useState(defaultRecipePrompt);
   const [section1Prompt, setSection1Prompt] = useState('');
   const [section2Prompt, setSection2Prompt] = useState('');
   const [headingPrompt, setHeadingPrompt] = useState('');
 
   const isArticleType = type === 'article';
+  const isRecipeType = type === 'recipe';
+  const isNonProductType = isArticleType || isRecipeType;
 
   useEffect(() => {
     if (template) {
@@ -86,20 +121,21 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
       setIntroPrompt(template.introPrompt || defaultIntroPrompt);
       setProductPrompt(template.productPrompt || defaultProductPrompt);
       setContentPrompt(template.contentPrompt || defaultContentPrompt);
+      setRecipePrompt(template.recipePrompt || defaultRecipePrompt);
       setSection1Prompt(template.section1Prompt || '');
       setSection2Prompt(template.section2Prompt || '');
       setHeadingPrompt(template.headingPrompt || '');
     }
   }, [template]);
 
-  // Reset settings when switching to article type
+  // Reset settings when switching to non-product type
   useEffect(() => {
-    if (isArticleType) {
+    if (isNonProductType) {
       setItemCount(0);
       setIncludeImages(false);
       setIncludeAffiliateLinks(false);
     }
-  }, [isArticleType]);
+  }, [isNonProductType]);
 
   const handleSave = () => {
     if (!name.trim()) {
@@ -111,16 +147,17 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
       name: name.trim(),
       type,
       description: description.trim(),
-      itemCount: isArticleType ? 0 : itemCount,
-      includeImages: isArticleType ? false : includeImages,
-      includeAffiliateLinks: isArticleType ? false : includeAffiliateLinks,
+      itemCount: isNonProductType ? 0 : itemCount,
+      includeImages: isNonProductType ? false : includeImages,
+      includeAffiliateLinks: isNonProductType ? false : includeAffiliateLinks,
       tone,
-      introPrompt: isArticleType ? undefined : introPrompt.trim(),
-      productPrompt: isArticleType ? undefined : productPrompt.trim(),
-      contentPrompt: isArticleType ? contentPrompt.trim() : undefined,
-      section1Prompt: isArticleType ? section1Prompt.trim() : undefined,
-      section2Prompt: isArticleType ? section2Prompt.trim() : undefined,
+      introPrompt: isNonProductType ? undefined : introPrompt.trim(),
+      productPrompt: isNonProductType ? undefined : productPrompt.trim(),
+      contentPrompt: (isArticleType || isRecipeType) ? contentPrompt.trim() : undefined,
+      section1Prompt: (isArticleType || isRecipeType) ? section1Prompt.trim() : undefined,
+      section2Prompt: (isArticleType || isRecipeType) ? section2Prompt.trim() : undefined,
       headingPrompt: isArticleType ? headingPrompt.trim() : undefined,
+      recipePrompt: isRecipeType ? recipePrompt.trim() : undefined,
     });
   };
 
@@ -158,6 +195,7 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
                     <SelectItem value="review">Product Review</SelectItem>
                     <SelectItem value="comparison">Comparison</SelectItem>
                     <SelectItem value="article">Simple Info Article</SelectItem>
+                    <SelectItem value="recipe">Recipe</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
@@ -174,7 +212,7 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
             </div>
 
             <div className="grid gap-4 md:grid-cols-3">
-              {!isArticleType && (
+              {!isNonProductType && (
                 <div className="space-y-2">
                   <div className="flex items-center gap-2">
                     <Label htmlFor="itemCount">Number of Products</Label>
@@ -213,7 +251,7 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
               </div>
             </div>
 
-            {!isArticleType && (
+            {!isNonProductType && (
               <div className="flex gap-6">
                 <div className="flex items-center gap-2">
                   <Switch
@@ -245,7 +283,27 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
             </CardTitle>
           </CardHeader>
           <CardContent>
-            {isArticleType ? (
+            {isRecipeType ? (
+              <ol className="text-sm text-muted-foreground space-y-2 list-decimal list-inside">
+                <li><strong>Title</strong> — Picked from your saved Topics</li>
+                <li><strong>Featured Image</strong> — Google Image search</li>
+                <li><strong>Jump Buttons</strong> — "Jump to Recipe", "Jump to Video", "Print Recipe"</li>
+                <li><strong>Blog Content</strong> — AI-generated using your content prompt</li>
+                <li><strong>Recipe Card</strong> — AI-generated structured recipe:
+                  <ul className="ml-6 mt-1 space-y-1 list-disc">
+                    <li>Title + Description</li>
+                    <li>Prep/Cook/Total Time, Servings, Calories</li>
+                    <li>Ingredients (grouped)</li>
+                    <li>Equipment</li>
+                    <li>Instructions (numbered steps)</li>
+                    <li>Nutrition info grid</li>
+                    <li>Notes</li>
+                  </ul>
+                </li>
+                <li><strong>YouTube Video</strong> — Embedded via search</li>
+                <li><strong>FAQ Section</strong> — Optional, from Section 2 prompt</li>
+              </ol>
+            ) : isArticleType ? (
               <ol className="text-sm text-muted-foreground space-y-2 list-decimal list-inside">
                 <li><strong>Title</strong> — Picked from your saved Topics</li>
                 <li><strong>Intro Heading</strong> — AI-generated net worth figure (if prompt provided)</li>
@@ -306,15 +364,17 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
           </Card>
         )}
 
-        {/* Article Content Prompt (for article type only) */}
-        {isArticleType && (
+        {/* Content Prompt (for article and recipe types) */}
+        {(isArticleType || isRecipeType) && (
           <Card className="animate-fade-in" style={{ animationDelay: '100ms' }}>
             <CardHeader>
               <div className="flex items-center justify-between">
                 <div>
-                  <CardTitle>Content Generation Prompt</CardTitle>
+                  <CardTitle>{isRecipeType ? 'Blog Content Prompt' : 'Content Generation Prompt'}</CardTitle>
                   <CardDescription>
-                    Instructions for generating the full article content
+                    {isRecipeType 
+                      ? 'Instructions for generating the blog intro text that appears before the recipe card'
+                      : 'Instructions for generating the full article content'}
                   </CardDescription>
                 </div>
                 <Tooltip>
@@ -331,22 +391,56 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
               <Textarea
                 value={contentPrompt}
                 onChange={(e) => setContentPrompt(e.target.value)}
-                placeholder="Enter the prompt for generating the full article..."
+                placeholder={isRecipeType 
+                  ? "Enter the prompt for generating the blog intro content before the recipe card..."
+                  : "Enter the prompt for generating the full article..."}
                 className="min-h-[250px] font-mono text-sm"
               />
             </CardContent>
           </Card>
         )}
 
-        {/* YouTube Search Keyword (for article type only) */}
-        {isArticleType && (
+        {/* Recipe Prompt (for recipe type only) */}
+        {isRecipeType && (
+          <Card className="animate-fade-in" style={{ animationDelay: '125ms' }}>
+            <CardHeader>
+              <div className="flex items-center justify-between">
+                <div>
+                  <CardTitle>Recipe Card Prompt</CardTitle>
+                  <CardDescription>
+                    AI prompt to generate the structured recipe data (JSON). The AI will return ingredients, instructions, nutrition, etc.
+                  </CardDescription>
+                </div>
+                <Tooltip>
+                  <TooltipTrigger>
+                    <Info className="w-4 h-4 text-muted-foreground" />
+                  </TooltipTrigger>
+                  <TooltipContent className="max-w-xs">
+                    <p>Use <code className="bg-muted px-1 rounded">{'{{TOPIC}}'}</code> as a placeholder. AI must return valid JSON with recipe fields.</p>
+                  </TooltipContent>
+                </Tooltip>
+              </div>
+            </CardHeader>
+            <CardContent>
+              <Textarea
+                value={recipePrompt}
+                onChange={(e) => setRecipePrompt(e.target.value)}
+                placeholder="Enter the prompt for generating structured recipe data..."
+                className="min-h-[300px] font-mono text-sm"
+              />
+            </CardContent>
+          </Card>
+        )}
+
+        {/* YouTube Search Keyword (for article and recipe types) */}
+        {(isArticleType || isRecipeType) && (
           <Card className="animate-fade-in" style={{ animationDelay: '150ms' }}>
             <CardHeader>
               <div className="flex items-center justify-between">
                 <div>
                   <CardTitle>YouTube Video Search</CardTitle>
                   <CardDescription>
-                    Enter a keyword to search YouTube and embed a relevant video in the article
+                    Enter a keyword to search YouTube and embed a relevant video
                   </CardDescription>
                 </div>
                 <Tooltip>
@@ -363,21 +457,23 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
               <Input
                 value={section1Prompt}
                 onChange={(e) => setSection1Prompt(e.target.value)}
-                placeholder="e.g., best gifts for mom 2026 (defaults to topic name)"
+                placeholder="e.g., easy vegetable pizza recipe (defaults to topic name)"
               />
             </CardContent>
           </Card>
         )}
 
-        {/* Section 2 Prompt (for article type only) */}
-        {isArticleType && (
+        {/* Section 2 Prompt (for article and recipe types) */}
+        {(isArticleType || isRecipeType) && (
           <Card className="animate-fade-in" style={{ animationDelay: '200ms' }}>
             <CardHeader>
               <div className="flex items-center justify-between">
                 <div>
-                  <CardTitle>Section 2 Prompt</CardTitle>
+                  <CardTitle>{isRecipeType ? 'FAQ / Additional Section Prompt' : 'Section 2 Prompt'}</CardTitle>
                   <CardDescription>
-                    Additional prompt for generating another section of the article
+                    {isRecipeType 
+                      ? 'Optional prompt for generating a FAQ section below the recipe'
+                      : 'Additional prompt for generating another section of the article'}
                   </CardDescription>
                 </div>
                 <Tooltip>
@@ -394,15 +490,17 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
               <Textarea
                 value={section2Prompt}
                 onChange={(e) => setSection2Prompt(e.target.value)}
-                placeholder="Enter a prompt for section 2 of the article..."
+                placeholder={isRecipeType 
+                  ? "Enter a prompt for generating FAQs about this recipe..."
+                  : "Enter a prompt for section 2 of the article..."}
                 className="min-h-[180px] font-mono text-sm"
               />
             </CardContent>
           </Card>
         )}
 
-        {/* Intro Prompt (for non-article types) */}
-        {!isArticleType && (
+        {/* Intro Prompt (for listicle types only) */}
+        {!isNonProductType && (
           <Card className="animate-fade-in" style={{ animationDelay: '100ms' }}>
             <CardHeader>
               <div className="flex items-center justify-between">
@@ -433,8 +531,8 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
           </Card>
         )}
 
-        {/* Product Description Prompt (for non-article types) */}
-        {!isArticleType && (
+        {/* Product Description Prompt (for listicle types only) */}
+        {!isNonProductType && (
           <Card className="animate-fade-in" style={{ animationDelay: '200ms' }}>
             <CardHeader>
               <div className="flex items-center justify-between">

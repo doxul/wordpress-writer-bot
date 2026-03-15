@@ -1,0 +1,1 @@
+ALTER TABLE public.content_templates ADD COLUMN IF NOT EXISTS recipe_prompt text;

@@ -21,11 +21,12 @@ interface GenerateRequest {
   itemCount: number;
   introPrompt: string;
   productPrompt: string;
-  contentPrompt?: string; // For article type templates
-  section1Prompt?: string; // For article type - e.g. YouTube links
-  section2Prompt?: string; // For article type - e.g. FAQs
+  contentPrompt?: string; // For article/recipe type templates
+  section1Prompt?: string; // For article/recipe type - e.g. YouTube links
+  section2Prompt?: string; // For article/recipe type - e.g. FAQs
   headingPrompt?: string; // For article type - AI-generated heading (e.g. net worth figure)
-  templateType?: string; // 'listicle' | 'howto' | 'review' | 'comparison' | 'article'
+  recipePrompt?: string; // For recipe type - structured recipe JSON generation
+  templateType?: string; // 'listicle' | 'howto' | 'review' | 'comparison' | 'article' | 'recipe'
   tone: string;
   includeImages: boolean;
   includeAffiliateLinks: boolean;
@@ -725,6 +726,208 @@ serve(async (req) => {
     // Use topic directly as the title (no AI generation needed)
     const title = topic;
     console.log('Using topic as title:', title);
+
+    // Check if this is a recipe template
+    if (templateType === 'recipe') {
+      console.log('Generating recipe post...');
+      
+      const blogPrompt = contentPrompt?.trim() || 
+        `Write an engaging blog introduction about {{TOPIC}}. Include why this recipe is special and what makes it worth trying. Write in a ${tone} tone. 300-500 words.`;
+      
+      const recipeDataPrompt = request.recipePrompt?.trim() ||
+        `Generate a complete recipe for {{TOPIC}} and return ONLY a valid JSON object with: title, description, prepTime, cookTime, totalTime, servings, calories, ingredientGroups (array of {heading, items}), equipment (array), instructions (array of {step, text}), nutrition ({calories, totalFat, saturatedFat, cholesterol, sodium, totalCarbs, dietaryFiber, sugars, protein}), notes.`;
+
+      const filledBlogPrompt = blogPrompt.replace(/\{\{TOPIC\}\}/g, topic).replace(/\{topic\}/g, topic);
+      const filledRecipePrompt = recipeDataPrompt.replace(/\{\{TOPIC\}\}/g, topic).replace(/\{topic\}/g, topic);
+
+      // Section 1: YouTube video search
+      const section1Raw = request.section1Prompt?.trim() || '';
+      const section1WithTopic = section1Raw.replace(/\{\{TOPIC\}\}/gi, topic);
+      const youtubeQuery = (section1WithTopic && section1WithTopic.length <= 80) ? section1WithTopic : topic;
+
+      // Section 2 (FAQ)
+      const section2Prompt = request.section2Prompt?.trim();
+      
+      // Build parallel calls
+      const aiCalls: Promise<string>[] = [
+        generateWithAI(filledBlogPrompt),
+        generateWithAI(filledRecipePrompt, true),
+      ];
+      if (section2Prompt) {
+        aiCalls.push(generateWithAI(section2Prompt.replace(/\{\{TOPIC\}\}/g, topic).replace(/\{topic\}/g, topic)));
+      }
+
+      const [aiResults, youtubeContent, featuredImageUrl] = await Promise.all([
+        Promise.all(aiCalls),
+        searchYouTube(youtubeQuery),
+        searchFeaturedImage(topic),
+      ]);
+
+      const blogContent = aiResults[0].replace(/\*\*/g, '').replace(/\*/g, '').trim();
+      const recipeRaw = aiResults[1];
+      const section2Content = section2Prompt ? (aiResults[2] || '').replace(/\*\*/g, '').replace(/\*/g, '').trim() : '';
+
+      // Parse recipe JSON
+      let recipeData: any = {};
+      try {
+        const cleaned = recipeRaw.replace(/```json|```/gi, '').trim();
+        const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
+        if (jsonMatch) {
+          recipeData = JSON.parse(jsonMatch[0]);
+        }
+      } catch (e) {
+        console.error('Failed to parse recipe JSON:', e);
+        recipeData = { title: topic, description: 'A delicious recipe.', prepTime: '15 mins', cookTime: '30 mins', totalTime: '45 mins', servings: '4', calories: 'N/A', ingredientGroups: [{ heading: 'Ingredients', items: ['See instructions'] }], equipment: [], instructions: [{ step: 1, text: 'Follow the recipe.' }], nutrition: {}, notes: '' };
+      }
+
+      // Build ingredient groups HTML
+      const ingredientGroupsHtml = (recipeData.ingredientGroups || []).map((group: any) => `
+        <div class="wprm-recipe-ingredient-group">
+          ${group.heading ? `<h4 class="wprm-recipe-group-name">${group.heading}</h4>` : ''}
+          <ul class="wprm-recipe-ingredients-list">
+            ${(group.items || []).map((item: string) => `<li class="wprm-recipe-ingredient"><span class="wprm-recipe-ingredient-text">${item}</span></li>`).join('\n            ')}
+          </ul>
+        </div>`).join('\n');
+
+      // Build equipment HTML
+      const equipmentHtml = (recipeData.equipment || []).length > 0 ? `
+      <div class="wprm-recipe-equipment-container">
+        <h3 class="wprm-recipe-section-title">Equipment</h3>
+        <ul class="wprm-recipe-equipment-list">
+          ${(recipeData.equipment || []).map((item: string) => `<li class="wprm-recipe-equipment-item">
+            <span class="wprm-recipe-equipment-icon">🔧</span>
+            <span class="wprm-recipe-equipment-name">${item}</span>
+          </li>`).join('\n          ')}
+        </ul>
+      </div>` : '';
+
+      // Build instructions HTML
+      const instructionsHtml = (recipeData.instructions || []).map((inst: any) => `
+        <li class="wprm-recipe-instruction" style="margin-bottom: 16px;">
+          <span class="wprm-recipe-instruction-step">${inst.step}</span>
+          <span class="wprm-recipe-instruction-text">${inst.text}</span>
+        </li>`).join('\n');
+
+      // Build nutrition HTML
+      const nutrition = recipeData.nutrition || {};
+      const nutritionItems = [
+        { label: 'Calories', value: nutrition.calories, unit: 'kcal' },
+        { label: 'Total Fat', value: nutrition.totalFat, unit: '' },
+        { label: 'Saturated Fat', value: nutrition.saturatedFat, unit: '' },
+        { label: 'Cholesterol', value: nutrition.cholesterol, unit: '' },
+        { label: 'Sodium', value: nutrition.sodium, unit: '' },
+        { label: 'Total Carbs', value: nutrition.totalCarbs, unit: '' },
+        { label: 'Dietary Fiber', value: nutrition.dietaryFiber, unit: '' },
+        { label: 'Sugars', value: nutrition.sugars, unit: '' },
+        { label: 'Protein', value: nutrition.protein, unit: '' },
+      ].filter(n => n.value);
+
+      const nutritionHtml = nutritionItems.length > 0 ? `
+      <div class="wprm-recipe-nutrition-container">
+        <h3 class="wprm-recipe-section-title">Nutrition</h3>
+        <div class="wprm-recipe-nutrition-grid" style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px;">
+          ${nutritionItems.map(n => `<div class="wprm-recipe-nutrition-item">
+            <span class="wprm-recipe-nutrition-label">${n.label}</span>
+            <span class="wprm-recipe-nutrition-value">${n.value}${n.unit ? ' ' + n.unit : ''}</span>
+          </div>`).join('\n          ')}
+        </div>
+      </div>` : '';
+
+      // Assemble full HTML
+      let fullContent = '';
+
+      // Jump buttons
+      fullContent += `<div class="wprm-recipe-jump-buttons" style="display: flex; gap: 10px; margin: 20px 0; flex-wrap: wrap;">
+  <a href="#wprm-recipe-card" class="wprm-jump-to-recipe" style="display: inline-flex; align-items: center; gap: 6px; padding: 10px 20px; border-radius: 5px; text-decoration: none; font-weight: 600; font-size: 0.95rem;">⬇ Jump to Recipe</a>
+  <a href="#wprm-recipe-video" class="wprm-jump-to-video" style="display: inline-flex; align-items: center; gap: 6px; padding: 10px 20px; border-radius: 5px; text-decoration: none; font-weight: 600; font-size: 0.95rem;">▶ Jump to Video</a>
+  <a href="javascript:window.print()" class="wprm-print-recipe" style="display: inline-flex; align-items: center; gap: 6px; padding: 10px 20px; border-radius: 5px; text-decoration: none; font-weight: 600; font-size: 0.95rem;">🖨 Print Recipe</a>
+</div>\n\n`;
+
+      // Blog content
+      fullContent += `<div class="wprm-recipe-blog-content" style="margin-bottom: 40px;">\n${blogContent}\n</div>\n\n`;
+
+      // Recipe card
+      fullContent += `<div id="wprm-recipe-card" class="wprm-recipe-card" style="border-radius: 8px; padding: 30px; margin: 30px 0;">
+  <h2 class="wprm-recipe-title" style="font-size: 1.75rem; font-weight: 700; margin: 0 0 12px 0;">${recipeData.title || topic}</h2>
+  <p class="wprm-recipe-summary" style="margin: 0 0 24px 0; line-height: 1.6;">${recipeData.description || ''}</p>
+
+  <div class="wprm-recipe-meta" style="display: flex; flex-wrap: wrap; gap: 20px; padding: 16px 0; margin-bottom: 24px;">
+    <div class="wprm-recipe-meta-item wprm-recipe-prep-time">
+      <span class="wprm-recipe-meta-icon">⏱</span>
+      <span class="wprm-recipe-meta-label">Prep Time</span>
+      <span class="wprm-recipe-meta-value">${recipeData.prepTime || 'N/A'}</span>
+    </div>
+    <div class="wprm-recipe-meta-item wprm-recipe-cook-time">
+      <span class="wprm-recipe-meta-icon">🍳</span>
+      <span class="wprm-recipe-meta-label">Cook Time</span>
+      <span class="wprm-recipe-meta-value">${recipeData.cookTime || 'N/A'}</span>
+    </div>
+    <div class="wprm-recipe-meta-item wprm-recipe-total-time">
+      <span class="wprm-recipe-meta-icon">⏰</span>
+      <span class="wprm-recipe-meta-label">Total Time</span>
+      <span class="wprm-recipe-meta-value">${recipeData.totalTime || 'N/A'}</span>
+    </div>
+    <div class="wprm-recipe-meta-item wprm-recipe-servings">
+      <span class="wprm-recipe-meta-icon">🍽</span>
+      <span class="wprm-recipe-meta-label">Servings</span>
+      <span class="wprm-recipe-meta-value">${recipeData.servings || 'N/A'}</span>
+    </div>
+    <div class="wprm-recipe-meta-item wprm-recipe-calories">
+      <span class="wprm-recipe-meta-icon">🔥</span>
+      <span class="wprm-recipe-meta-label">Calories</span>
+      <span class="wprm-recipe-meta-value">${recipeData.calories || 'N/A'}</span>
+    </div>
+  </div>
+
+  <div class="wprm-recipe-ingredients-container">
+    <h3 class="wprm-recipe-section-title">Ingredients</h3>
+    ${ingredientGroupsHtml}
+  </div>
+
+  ${equipmentHtml}
+
+  <div class="wprm-recipe-instructions-container">
+    <h3 class="wprm-recipe-section-title">Instructions</h3>
+    <ol class="wprm-recipe-instructions-list">
+      ${instructionsHtml}
+    </ol>
+  </div>
+
+  ${nutritionHtml}
+
+  ${recipeData.notes ? `<div class="wprm-recipe-notes-container">
+    <h3 class="wprm-recipe-section-title">Notes</h3>
+    <div class="wprm-recipe-notes">${recipeData.notes}</div>
+  </div>` : ''}
+</div>\n\n`;
+
+      // YouTube video
+      if (youtubeContent) {
+        fullContent += `<div id="wprm-recipe-video" class="wprm-recipe-video">${youtubeContent}</div>\n\n`;
+      }
+
+      // FAQ section
+      if (section2Content) {
+        fullContent += `<h2 class="wprm-recipe-faq-title" style="font-size: 1.75rem; font-weight: 700; margin: 40px 0 20px 0;">Frequently Asked Questions</h2>\n\n${section2Content}`;
+      }
+
+      const content = `<div class="wprm-recipe-post" style="font-size: 1.05rem; line-height: 1.8;">\n${fullContent}\n</div>`;
+      const excerpt = (recipeData.description || blogContent.substring(0, 160)).replace(/\n/g, ' ').replace(/<[^>]*>/g, '').trim().substring(0, 160) + '...';
+
+      return new Response(
+        JSON.stringify({
+          success: true,
+          title,
+          content,
+          excerpt,
+          featuredImageUrl: featuredImageUrl || null,
+          products: [],
+          tags: [],
+          keywords: keywords || [],
+        }),
+        { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
 
     // Check if this is an article template (no products, just content)
     if (templateType === 'article') {

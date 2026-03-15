@@ -1,0 +1,2 @@
+ALTER TABLE public.content_templates DROP CONSTRAINT content_templates_type_check;
+ALTER TABLE public.content_templates ADD CONSTRAINT content_templates_type_check CHECK (type = ANY (ARRAY['listicle'::text, 'howto'::text, 'review'::text, 'comparison'::text, 'article'::text, 'recipe'::text]));

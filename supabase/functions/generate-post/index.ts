@@ -870,7 +870,7 @@ serve(async (req) => {
       `<div class="wprm-layout-container meadow-header" style="padding:32px;background:${colorBgCard};">` +
       `<div style="display:flex;gap:24px;flex-wrap:wrap;align-items:stretch;">` +
       // Left column — image (30%)
-      `<div style="flex:0 0 30%;max-width:30%;min-width:150px;display:flex;align-items:center;justify-content:center;">${featuredImageUrl ? `<img src="${featuredImageUrl}" alt="${recipeData.title || topic}" style="width:100%;height:100%;border-radius:8px;object-fit:cover;">` : ''}</div>` +
+      `<div style="flex:0 0 30%;max-width:30%;min-width:150px;display:flex;align-items:center;justify-content:flex-start;">${featuredImageUrl ? `<img src="${featuredImageUrl}" alt="${recipeData.title || topic}" style="width:80%;height:auto;border-radius:8px;object-fit:cover;">` : ''}</div>` +
       // Right column — title, stars, rating text, tagline, buttons (70%)
       `<div style="flex:1;min-width:200px;display:flex;flex-direction:column;justify-content:center;">` +
       `<h2 class="wprm-recipe-name" style="font-size:1.6rem;font-weight:700;margin:0 0 10px 0;color:${colorTextDark};line-height:1.3;font-family:'Delius',cursive;">${recipeData.title || topic}</h2>` +

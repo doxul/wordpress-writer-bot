@@ -195,6 +195,7 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
                     <SelectItem value="review">Product Review</SelectItem>
                     <SelectItem value="comparison">Comparison</SelectItem>
                     <SelectItem value="article">Simple Info Article</SelectItem>
+                    <SelectItem value="recipe">Recipe</SelectItem>
                   </SelectContent>
                 </Select>
               </div>

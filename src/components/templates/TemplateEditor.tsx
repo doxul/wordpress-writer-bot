@@ -531,8 +531,8 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
           </Card>
         )}
 
-        {/* Product Description Prompt (for non-article types) */}
-        {!isArticleType && (
+        {/* Product Description Prompt (for listicle types only) */}
+        {!isNonProductType && (
           <Card className="animate-fade-in" style={{ animationDelay: '200ms' }}>
             <CardHeader>
               <div className="flex items-center justify-between">

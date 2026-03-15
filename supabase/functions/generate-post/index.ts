@@ -821,22 +821,22 @@ serve(async (req) => {
       // Build nutrition HTML
       const nutrition = recipeData.nutrition || {};
       const nutritionItems = [
-        { label: 'Calories', value: nutrition.calories, unit: 'kcal' },
-        { label: 'Total Fat', value: nutrition.totalFat, unit: '' },
-        { label: 'Saturated Fat', value: nutrition.saturatedFat, unit: '' },
-        { label: 'Cholesterol', value: nutrition.cholesterol, unit: '' },
-        { label: 'Sodium', value: nutrition.sodium, unit: '' },
-        { label: 'Total Carbs', value: nutrition.totalCarbs, unit: '' },
-        { label: 'Dietary Fiber', value: nutrition.dietaryFiber, unit: '' },
-        { label: 'Sugars', value: nutrition.sugars, unit: '' },
-        { label: 'Protein', value: nutrition.protein, unit: '' },
+        { label: 'Calories', value: nutrition.calories, unit: 'kcal', icon: '🔥', color: '#E74C3C' },
+        { label: 'Total Fat', value: nutrition.totalFat, unit: '', icon: '🧈', color: '#F39C12' },
+        { label: 'Saturated Fat', value: nutrition.saturatedFat, unit: '', icon: '💛', color: '#E67E22' },
+        { label: 'Cholesterol', value: nutrition.cholesterol, unit: '', icon: '❤️', color: '#C0392B' },
+        { label: 'Sodium', value: nutrition.sodium, unit: '', icon: '🧂', color: '#3498DB' },
+        { label: 'Total Carbs', value: nutrition.totalCarbs, unit: '', icon: '🌾', color: '#27AE60' },
+        { label: 'Dietary Fiber', value: nutrition.dietaryFiber, unit: '', icon: '🥦', color: '#2ECC71' },
+        { label: 'Sugars', value: nutrition.sugars, unit: '', icon: '🍬', color: '#E91E63' },
+        { label: 'Protein', value: nutrition.protein, unit: '', icon: '🥩', color: '#8E44AD' },
       ].filter(n => n.value);
 
       const nutritionHtml = nutritionItems.length > 0 ? `
       <div class="wprm-recipe-nutrition-container" style="margin-top: 24px;">
         <h3 class="wprm-recipe-header" style="font-size: 1.1rem; font-weight: 700; color: ${colorTextDark}; margin: 0 0 12px 0;">Nutrition</h3>
-        <div class="wprm-nutrition-label" style="display: flex; flex-wrap: wrap; gap: 0;">
-          ${nutritionItems.map((n) => `<span class="wprm-nutrition-item" style="display: inline-block; padding: 4px 12px; font-size: 0.85rem; color: ${colorTextDark};"><strong>${n.label}</strong>: ${n.value}${n.unit ? ' ' + n.unit : ''}</span>`).join(' | ')}
+        <div class="wprm-nutrition-label" style="display: flex; flex-wrap: wrap; gap: 12px 24px;">
+          ${nutritionItems.map((n) => `<span class="wprm-nutrition-item" style="display: inline-flex; align-items: center; gap: 6px; padding: 6px 14px; font-size: 0.85rem; color: ${colorTextDark}; background: ${n.color}15; border-radius: 8px; border: 1px solid ${n.color}30;"><span style="font-size: 1.1rem;">${n.icon}</span><strong style="color: ${n.color};">${n.label}</strong>: ${n.value}${n.unit ? ' ' + n.unit : ''}</span>`).join('')}
         </div>
       </div>` : '';
 

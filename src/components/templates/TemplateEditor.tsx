@@ -128,14 +128,14 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
     }
   }, [template]);
 
-  // Reset settings when switching to article type
+  // Reset settings when switching to non-product type
   useEffect(() => {
-    if (isArticleType) {
+    if (isNonProductType) {
       setItemCount(0);
       setIncludeImages(false);
       setIncludeAffiliateLinks(false);
     }
-  }, [isArticleType]);
+  }, [isNonProductType]);
 
   const handleSave = () => {
     if (!name.trim()) {

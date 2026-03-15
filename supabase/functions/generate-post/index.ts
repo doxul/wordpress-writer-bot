@@ -899,7 +899,7 @@ serve(async (req) => {
     </div>
 
     <!-- Pills: Servings, Calories -->
-    <div style="display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; justify-content: center;">
+    <div style="display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px;">
       <span style="display: inline-block; padding: 4px 14px; border-radius: 50px; font-size: 0.8rem; background: ${colorAccent}; color: #fff;">Servings: ${recipeData.servings || 'N/A'}</span>
       ${recipeData.calories ? `<span style="display: inline-block; padding: 4px 14px; border-radius: 50px; font-size: 0.8rem; background: ${colorAccent}; color: #fff;">Calories: ${recipeData.calories}</span>` : ''}
     </div>

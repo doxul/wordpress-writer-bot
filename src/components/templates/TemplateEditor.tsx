@@ -130,6 +130,9 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
       setSection2Prompt(template.section2Prompt || '');
       setHeadingPrompt(template.headingPrompt || '');
       setConclusionPrompt(template.conclusionPrompt || '');
+      setThemeColor(template.themeColor || '#6666AA');
+      setUseCustomThemeColor(!!template.themeColor);
+      setFontFamily(template.fontFamily || 'Delius');
     }
   }, [template]);
 

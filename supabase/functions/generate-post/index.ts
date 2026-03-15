@@ -846,7 +846,7 @@ serve(async (req) => {
       // Jump buttons — black bg, white icons, rounded pill, exactly like WPRM demo
       fullContent += `<div class="wprm-recipe-jump-buttons" style="display: flex; gap: 10px; margin: 24px 0; flex-wrap: wrap; justify-content: center;">
   <a href="#wprm-recipe-card" class="wprm-jump-to-recipe" style="display: inline-flex; align-items: center; gap: 10px; padding: 14px 28px; border-radius: 8px; text-decoration: none; font-weight: 600; font-size: 0.95rem; background: #000000; color: #ffffff; border: none;">
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="#ffffff"><path d="M5 20h14v-2H5v2zm7-18v10l4-4 1.4 1.4L12 16.8 6.6 9.4 8 8l4 4V2z"/></svg>
     Jump to Recipe
   </a>
   <a href="#wprm-recipe-video" class="wprm-jump-to-video" style="display: inline-flex; align-items: center; gap: 10px; padding: 14px 28px; border-radius: 8px; text-decoration: none; font-weight: 600; font-size: 0.95rem; background: #000000; color: #ffffff; border: none;">

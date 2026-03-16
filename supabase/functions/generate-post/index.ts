@@ -996,6 +996,7 @@ You MUST return ONLY a valid JSON object (no markdown, no code fences) with this
   "items": [
     {
       "name": "Item Name",
+      "websiteUrl": "https://example.com - the official website URL for this item",
       "description": "2-3 detailed paragraphs about this item. What it is, why it's notable, who it's best for.",
       "features": [
         {"label": "Key Feature 1", "value": "Description of this feature"},

@@ -624,7 +624,7 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
         )}
 
         {/* Intro Prompt (for listicle types only) */}
-        {!isNonProductType && (
+        {(!isNonProductType || isInfolistType) && (
           <Card className="animate-fade-in" style={{ animationDelay: '100ms' }}>
             <CardHeader>
               <div className="flex items-center justify-between">

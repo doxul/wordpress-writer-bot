@@ -75,7 +75,7 @@ export interface AISettings {
 export interface ContentTemplate {
   id: string;
   name: string;
-  type: 'listicle' | 'howto' | 'review' | 'comparison' | 'article' | 'recipe';
+  type: 'listicle' | 'howto' | 'review' | 'comparison' | 'article' | 'recipe' | 'infolist';
   itemCount: number;
   includeImages: boolean;
   includeAffiliateLinks: boolean;

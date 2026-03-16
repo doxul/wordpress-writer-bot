@@ -1013,8 +1013,10 @@ You MUST return ONLY a valid JSON object (no markdown, no code fences) with this
 
 Requirements:
 - Include exactly ${listItemCount} items in the list
+- Each item MUST include a "websiteUrl" field with the official website URL
 - Each item should have 3-5 features
 - Each description should be 100-200 words, detailed and informative
+- Do NOT use any markdown formatting like ** or * in any text
 - FAQs should have 5-7 questions
 - Write in a ${tone} tone
 - Make it more comprehensive and detailed than competing articles

@@ -556,7 +556,7 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
         )}
 
         {/* Section 2 Prompt (for article and recipe types) */}
-        {(isArticleType || isRecipeType) && (
+        {(isArticleType || isRecipeType || isInfolistType) && (
           <Card className="animate-fade-in" style={{ animationDelay: '200ms' }}>
             <CardHeader>
               <div className="flex items-center justify-between">

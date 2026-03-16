@@ -1081,9 +1081,11 @@ Requirements:
         }
       }
 
-      // Clean intro content
+      // Clean intro content - remove markdown and any headings
       const cleanIntro = introContent
         .replace(/\*\*/g, '').replace(/\*/g, '')
+        .replace(/#{1,6}\s+[^\n]*/g, '') // Remove markdown headings
+        .replace(/<h[1-6][^>]*>.*?<\/h[1-6]>/gi, '') // Remove HTML headings
         .split('\n\n').filter((p: string) => p.trim())
         .map((p: string) => `<p style="margin: 0 0 18px 0;">${p.trim()}</p>`)
         .join('\n');

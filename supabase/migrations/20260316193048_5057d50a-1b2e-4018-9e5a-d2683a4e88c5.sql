@@ -1,0 +1,1 @@
+DELETE FROM content_templates WHERE id = 'd011866c-1552-4b1c-acb0-cfd0e7507dae';

@@ -111,7 +111,8 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
 
   const isArticleType = type === 'article';
   const isRecipeType = type === 'recipe';
-  const isNonProductType = isArticleType || isRecipeType;
+  const isInfolistType = type === 'infolist';
+  const isNonProductType = isArticleType || isRecipeType || isInfolistType;
 
   useEffect(() => {
     if (template) {
@@ -138,12 +139,16 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
 
   // Reset settings when switching to non-product type
   useEffect(() => {
-    if (isNonProductType) {
+    if (isNonProductType && !isInfolistType) {
       setItemCount(0);
       setIncludeImages(false);
       setIncludeAffiliateLinks(false);
+    } else if (isInfolistType) {
+      setItemCount(template?.itemCount || 10);
+      setIncludeImages(false);
+      setIncludeAffiliateLinks(false);
     }
-  }, [isNonProductType]);
+  }, [isNonProductType, isInfolistType]);
 
   const handleSave = () => {
     if (!name.trim()) {
@@ -155,18 +160,18 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
       name: name.trim(),
       type,
       description: description.trim(),
-      itemCount: isNonProductType ? 0 : itemCount,
+      itemCount: isNonProductType ? (isInfolistType ? itemCount : 0) : itemCount,
       includeImages: isNonProductType ? false : includeImages,
       includeAffiliateLinks: isNonProductType ? false : includeAffiliateLinks,
       tone,
-      introPrompt: isNonProductType ? undefined : introPrompt.trim(),
+      introPrompt: (isNonProductType && !isInfolistType) ? undefined : introPrompt.trim(),
       productPrompt: isNonProductType ? undefined : productPrompt.trim(),
-      contentPrompt: (isArticleType || isRecipeType) ? contentPrompt.trim() : undefined,
+      contentPrompt: (isArticleType || isRecipeType || isInfolistType) ? contentPrompt.trim() : undefined,
       section1Prompt: (isArticleType || isRecipeType) ? section1Prompt.trim() : undefined,
-      section2Prompt: (isArticleType || isRecipeType) ? section2Prompt.trim() : undefined,
+      section2Prompt: (isArticleType || isRecipeType || isInfolistType) ? section2Prompt.trim() : undefined,
       headingPrompt: isArticleType ? headingPrompt.trim() : undefined,
       recipePrompt: isRecipeType ? recipePrompt.trim() : undefined,
-      conclusionPrompt: isRecipeType ? conclusionPrompt.trim() : undefined,
+      conclusionPrompt: (isRecipeType || isInfolistType) ? conclusionPrompt.trim() : undefined,
       themeColor: isRecipeType && useCustomThemeColor ? themeColor : undefined,
       fontFamily: isRecipeType ? fontFamily : undefined,
     });
@@ -207,6 +212,7 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
                     <SelectItem value="comparison">Comparison</SelectItem>
                     <SelectItem value="article">Simple Info Article</SelectItem>
                     <SelectItem value="recipe">Recipe</SelectItem>
+                    <SelectItem value="infolist">Info List Article</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
@@ -223,16 +229,16 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
             </div>
 
             <div className="grid gap-4 md:grid-cols-3">
-              {!isNonProductType && (
+              {(!isNonProductType || isInfolistType) && (
                 <div className="space-y-2">
                   <div className="flex items-center gap-2">
-                    <Label htmlFor="itemCount">Number of Products</Label>
+                    <Label htmlFor="itemCount">{isInfolistType ? 'Number of List Items' : 'Number of Products'}</Label>
                     <Tooltip>
                       <TooltipTrigger>
                         <Info className="w-4 h-4 text-muted-foreground" />
                       </TooltipTrigger>
                       <TooltipContent>
-                        <p>How many Amazon products to include (max 10)</p>
+                        <p>{isInfolistType ? 'How many items to include in the list (max 20)' : 'How many Amazon products to include (max 10)'}</p>
                       </TooltipContent>
                     </Tooltip>
                   </div>
@@ -240,9 +246,9 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
                     id="itemCount"
                     type="number"
                     min={1}
-                    max={10}
+                    max={isInfolistType ? 20 : 10}
                     value={itemCount}
-                    onChange={(e) => setItemCount(Math.min(10, parseInt(e.target.value) || 10))}
+                    onChange={(e) => setItemCount(Math.min(isInfolistType ? 20 : 10, parseInt(e.target.value) || 10))}
                   />
                 </div>
               )}
@@ -383,6 +389,24 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
                   </ul>
                 </li>
               </ol>
+            ) : isInfolistType ? (
+              <ol className="text-sm text-muted-foreground space-y-2 list-decimal list-inside">
+                <li><strong>Title</strong> — Picked from your saved Topics</li>
+                <li><strong>Featured Image</strong> — Google/Bing Image search</li>
+                <li><strong>Intro</strong> — AI-generated intro paragraphs</li>
+                <li><strong>Table of Contents</strong> — Auto-generated from list items</li>
+                <li><strong>List Items (×{itemCount})</strong> — AI-researched content:
+                  <ul className="ml-6 mt-1 space-y-1 list-disc">
+                    <li>Numbered H3 heading</li>
+                    <li>Screenshot/image from web</li>
+                    <li>Description paragraphs</li>
+                    <li>Features bullet list</li>
+                    <li>Pricing info</li>
+                  </ul>
+                </li>
+                <li><strong>FAQ Section</strong> — Optional, from Section 2 prompt</li>
+                <li><strong>Conclusion</strong> — AI-generated closing paragraph</li>
+              </ol>
             ) : (
               <ol className="text-sm text-muted-foreground space-y-2 list-decimal list-inside">
                 <li><strong>Title</strong> — Picked from your saved Topics</li>
@@ -433,7 +457,7 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
         )}
 
         {/* Content Prompt (for article and recipe types) */}
-        {(isArticleType || isRecipeType) && (
+        {(isArticleType || isRecipeType || isInfolistType) && (
           <Card className="animate-fade-in" style={{ animationDelay: '100ms' }}>
             <CardHeader>
               <div className="flex items-center justify-between">
@@ -532,7 +556,7 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
         )}
 
         {/* Section 2 Prompt (for article and recipe types) */}
-        {(isArticleType || isRecipeType) && (
+        {(isArticleType || isRecipeType || isInfolistType) && (
           <Card className="animate-fade-in" style={{ animationDelay: '200ms' }}>
             <CardHeader>
               <div className="flex items-center justify-between">
@@ -568,7 +592,7 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
         )}
 
         {/* Conclusion Prompt (for recipe type only) */}
-        {isRecipeType && (
+        {(isRecipeType || isInfolistType) && (
           <Card className="animate-fade-in" style={{ animationDelay: '225ms' }}>
             <CardHeader>
               <div className="flex items-center justify-between">
@@ -600,7 +624,7 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
         )}
 
         {/* Intro Prompt (for listicle types only) */}
-        {!isNonProductType && (
+        {(!isNonProductType || isInfolistType) && (
           <Card className="animate-fade-in" style={{ animationDelay: '100ms' }}>
             <CardHeader>
               <div className="flex items-center justify-between">

@@ -26,7 +26,7 @@ interface GenerateRequest {
   section2Prompt?: string; // For article/recipe type - e.g. FAQs
   headingPrompt?: string; // For article type - AI-generated heading (e.g. net worth figure)
   recipePrompt?: string; // For recipe type - structured recipe JSON generation
-  templateType?: string; // 'listicle' | 'howto' | 'review' | 'comparison' | 'article' | 'recipe'
+  templateType?: string; // 'listicle' | 'howto' | 'review' | 'comparison' | 'article' | 'recipe' | 'infolist'
   tone: string;
   includeImages: boolean;
   includeAffiliateLinks: boolean;
@@ -954,6 +954,247 @@ serve(async (req) => {
 
       const content = `<div class="wprm-recipe-post" style="font-size: 1.05rem; line-height: 1.8; width: 100%; text-align: left;">\n${fullContent}\n</div>`;
       const excerpt = (recipeData.description || blogContent.substring(0, 160)).replace(/\n/g, ' ').replace(/<[^>]*>/g, '').trim().substring(0, 160) + '...';
+
+      return new Response(
+        JSON.stringify({
+          success: true,
+          title,
+          content,
+          excerpt,
+          featuredImageUrl: featuredImageUrl || null,
+          products: [],
+          tags: [],
+          keywords: keywords || [],
+        }),
+        { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
+    // Check if this is an infolist template
+    if (templateType === 'infolist') {
+      console.log('Generating info list article...');
+      
+      const LOVABLE_API_KEY = Deno.env.get("LOVABLE_API_KEY");
+      if (!LOVABLE_API_KEY) throw new Error("LOVABLE_API_KEY is not configured for info list generation");
+
+      const listItemCount = Math.min(itemCount || 10, 20);
+      
+      // Build the content generation prompt
+      const infoContentPrompt = contentPrompt?.trim() || 
+        `You are an expert content writer. Research and write a comprehensive, authoritative article about {{TOPIC}}.`;
+      
+      const introPromptFilled = (request.introPrompt?.trim() || 
+        `Write an engaging 2-3 paragraph introduction for an article about {{TOPIC}}. Hook the reader, explain why this topic matters, and preview what they'll learn.`)
+        .replace(/\{\{TOPIC\}\}/g, topic).replace(/\{topic\}/g, topic);
+
+      const mainPrompt = `You are an expert content writer and researcher. Write a comprehensive, well-researched article about "${topic}".
+
+${infoContentPrompt.replace(/\{\{TOPIC\}\}/g, topic).replace(/\{topic\}/g, topic)}
+
+You MUST return ONLY a valid JSON object (no markdown, no code fences) with this exact structure:
+{
+  "items": [
+    {
+      "name": "Item Name",
+      "description": "2-3 detailed paragraphs about this item. What it is, why it's notable, who it's best for.",
+      "features": [
+        {"label": "Key Feature 1", "value": "Description of this feature"},
+        {"label": "Key Feature 2", "value": "Description of this feature"}
+      ],
+      "pricing": "Free / $X/month / One-time $X / etc.",
+      "imageSearchQuery": "specific search query to find a screenshot or logo of this item"
+    }
+  ],
+  "faqs": [
+    {"question": "Common question about the topic?", "answer": "Detailed answer."}
+  ]
+}
+
+Requirements:
+- Include exactly ${listItemCount} items in the list
+- Each item should have 3-5 features
+- Each description should be 100-200 words, detailed and informative
+- FAQs should have 5-7 questions
+- Write in a ${tone} tone
+- Make it more comprehensive and detailed than competing articles
+- Include real, accurate information based on your knowledge`;
+
+      // Run AI content generation + intro + featured image in parallel
+      const [mainResult, introContent, featuredImageUrl] = await Promise.all([
+        (async () => {
+          const response = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${LOVABLE_API_KEY}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              model: "google/gemini-2.5-flash",
+              messages: [{ role: "user", content: mainPrompt }],
+              temperature: 0.4,
+            }),
+          });
+          if (!response.ok) {
+            const errText = await response.text();
+            if (response.status === 429) throw new Error("Rate limits exceeded, please try again later.");
+            if (response.status === 402) throw new Error("Payment required, please add credits to your workspace.");
+            throw new Error(`AI generation failed: ${errText}`);
+          }
+          const data = await response.json();
+          return data.choices?.[0]?.message?.content || "";
+        })(),
+        generateWithAI(introPromptFilled),
+        searchFeaturedImage(topic),
+      ]);
+
+      // Parse the JSON response
+      let parsed: any = {};
+      try {
+        const cleaned = mainResult.replace(/```json|```/gi, '').trim();
+        const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
+        if (jsonMatch) {
+          parsed = JSON.parse(jsonMatch[0]);
+        }
+      } catch (e) {
+        console.error('Failed to parse infolist JSON:', e);
+        throw new Error('Failed to parse AI-generated content. Please try again.');
+      }
+
+      const items = parsed.items || [];
+      const faqs = parsed.faqs || [];
+      console.log(`Parsed ${items.length} list items and ${faqs.length} FAQs`);
+
+      // Search images for each item (in parallel, max 5 concurrent)
+      const imageResults: string[] = [];
+      const batchSize = 5;
+      for (let i = 0; i < items.length; i += batchSize) {
+        const batch = items.slice(i, i + batchSize);
+        const batchImages = await Promise.all(
+          batch.map((item: any) => searchFeaturedImage(item.imageSearchQuery || item.name))
+        );
+        imageResults.push(...batchImages);
+        if (i + batchSize < items.length) {
+          await new Promise(resolve => setTimeout(resolve, 500));
+        }
+      }
+
+      // Clean intro content
+      const cleanIntro = introContent
+        .replace(/\*\*/g, '').replace(/\*/g, '')
+        .split('\n\n').filter((p: string) => p.trim())
+        .map((p: string) => `<p style="margin: 0 0 18px 0;">${p.trim()}</p>`)
+        .join('\n');
+
+      // Build Table of Contents
+      const tocItems = items.map((item: any, i: number) => {
+        const anchorId = `item-${i + 1}`;
+        return `<li style="margin: 6px 0;"><a href="#${anchorId}" style="color: #2563eb; text-decoration: none; font-size: 1rem;" onmouseover="this.style.textDecoration='underline'" onmouseout="this.style.textDecoration='none'">${i + 1}. ${item.name}</a></li>`;
+      }).join('\n');
+
+      const tocHtml = `
+<div style="background: #f0f7ff; border-left: 4px solid #2563eb; border-radius: 8px; padding: 24px 28px; margin: 30px 0;">
+  <h3 style="font-size: 1.1rem; font-weight: 700; color: #1e40af; margin: 0 0 14px 0; text-transform: uppercase; letter-spacing: 0.5px;">📋 Table of Contents</h3>
+  <ol style="margin: 0; padding: 0; list-style: none;">
+    ${tocItems}
+  </ol>
+</div>`;
+
+      // Build item blocks
+      const itemBlocks = items.map((item: any, i: number) => {
+        const anchorId = `item-${i + 1}`;
+        const imageUrl = imageResults[i] || '';
+        
+        const featuresHtml = (item.features || []).map((f: any) => 
+          `<li style="margin: 8px 0; line-height: 1.6;"><strong style="color: #1a202c;">${f.label}:</strong> ${f.value}</li>`
+        ).join('\n');
+
+        const imageBlock = imageUrl ? `
+  <div style="margin: 20px 0;">
+    <img src="${imageUrl}" alt="${item.name}" style="max-width: 100%; height: auto; border-radius: 6px; border: 1px solid #e2e8f0;" />
+  </div>` : '';
+
+        const pricingBlock = item.pricing ? `
+  <div style="display: inline-block; background: #f1f5f9; border-radius: 20px; padding: 6px 16px; margin: 16px 0 0 0; font-size: 0.9rem; color: #475569;">
+    💰 <strong>Pricing:</strong> ${item.pricing}
+  </div>` : '';
+
+        const descParagraphs = (item.description || '')
+          .split('\n\n').filter((p: string) => p.trim())
+          .map((p: string) => `<p style="margin: 0 0 14px 0; color: #4a5568; line-height: 1.8;">${p.trim()}</p>`)
+          .join('\n');
+
+        return `
+<div id="${anchorId}" style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 28px 32px; margin: 24px 0;">
+  <h3 style="font-size: 1.4rem; font-weight: 700; color: #1a202c; margin: 0 0 16px 0;">${i + 1}. ${item.name}</h3>
+  ${imageBlock}
+  <div style="margin: 16px 0;">
+    ${descParagraphs}
+  </div>
+  ${featuresHtml ? `<ul style="margin: 16px 0; padding-left: 20px; list-style: disc;">\n${featuresHtml}\n</ul>` : ''}
+  ${pricingBlock}
+</div>`;
+      }).join('\n');
+
+      // Build FAQ section
+      let faqHtml = '';
+      const section2Prompt = request.section2Prompt?.trim();
+      if (section2Prompt) {
+        // Use custom FAQ prompt
+        const filledFaq = section2Prompt.replace(/\{\{TOPIC\}\}/g, topic).replace(/\{topic\}/g, topic);
+        const faqContent = await generateWithAI(filledFaq);
+        faqHtml = `
+<div style="margin: 40px 0;">
+  <h2 style="font-size: 1.75rem; font-weight: 700; color: #1a202c; margin: 0 0 24px 0;">Frequently Asked Questions</h2>
+  <div style="color: #4a5568; line-height: 1.8;">${faqContent.replace(/\*\*/g, '').replace(/\*/g, '')}</div>
+</div>`;
+      } else if (faqs.length > 0) {
+        const faqItems = faqs.map((faq: any) => `
+  <div style="border-bottom: 1px solid #e2e8f0; padding: 18px 0;">
+    <h4 style="font-size: 1.1rem; font-weight: 600; color: #1a202c; margin: 0 0 10px 0;">${faq.question}</h4>
+    <p style="margin: 0; color: #4a5568; line-height: 1.7;">${faq.answer}</p>
+  </div>`).join('\n');
+        
+        faqHtml = `
+<div style="margin: 40px 0;">
+  <h2 style="font-size: 1.75rem; font-weight: 700; color: #1a202c; margin: 0 0 8px 0;">Frequently Asked Questions</h2>
+  ${faqItems}
+</div>`;
+      }
+
+      // Build conclusion
+      let conclusionHtml = '';
+      const conclusionPromptVal = request.conclusionPrompt?.trim();
+      if (conclusionPromptVal) {
+        const filledConclusion = conclusionPromptVal.replace(/\{\{TOPIC\}\}/g, topic).replace(/\{topic\}/g, topic);
+        const conclusionContent = await generateWithAI(filledConclusion);
+        conclusionHtml = `
+<div style="margin: 40px 0 0 0;">
+  <h2 style="font-size: 1.75rem; font-weight: 700; color: #1a202c; margin: 0 0 16px 0;">Conclusion</h2>
+  <div style="color: #4a5568; line-height: 1.8;">${conclusionContent.replace(/\*\*/g, '').replace(/\*/g, '')}</div>
+</div>`;
+      }
+
+      // Mobile styles
+      const mobileStyles = `<style>
+@media (max-width: 768px) {
+  .infolist-item { padding: 20px 16px !important; }
+}
+</style>`;
+
+      // Assemble final content
+      const content = `${mobileStyles}
+<div style="font-size: 1.05rem; line-height: 1.8; color: #2d3748;">
+  ${cleanIntro}
+  ${tocHtml}
+  ${itemBlocks}
+  ${faqHtml}
+  ${conclusionHtml}
+</div>`;
+
+      const excerpt = introContent.substring(0, 160).replace(/\n/g, ' ').replace(/<[^>]*>/g, '').trim() + '...';
+
+      console.log('Info list article generation complete!');
+      console.log('Featured image URL:', featuredImageUrl || 'none found');
 
       return new Response(
         JSON.stringify({

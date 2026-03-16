@@ -389,6 +389,24 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
                   </ul>
                 </li>
               </ol>
+            ) : isInfolistType ? (
+              <ol className="text-sm text-muted-foreground space-y-2 list-decimal list-inside">
+                <li><strong>Title</strong> — Picked from your saved Topics</li>
+                <li><strong>Featured Image</strong> — Google/Bing Image search</li>
+                <li><strong>Intro</strong> — AI-generated intro paragraphs</li>
+                <li><strong>Table of Contents</strong> — Auto-generated from list items</li>
+                <li><strong>List Items (×{itemCount})</strong> — AI-researched content:
+                  <ul className="ml-6 mt-1 space-y-1 list-disc">
+                    <li>Numbered H3 heading</li>
+                    <li>Screenshot/image from web</li>
+                    <li>Description paragraphs</li>
+                    <li>Features bullet list</li>
+                    <li>Pricing info</li>
+                  </ul>
+                </li>
+                <li><strong>FAQ Section</strong> — Optional, from Section 2 prompt</li>
+                <li><strong>Conclusion</strong> — AI-generated closing paragraph</li>
+              </ol>
             ) : (
               <ol className="text-sm text-muted-foreground space-y-2 list-decimal list-inside">
                 <li><strong>Title</strong> — Picked from your saved Topics</li>

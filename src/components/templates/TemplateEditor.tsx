@@ -624,7 +624,7 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
         )}
 
         {/* Intro Prompt (for listicle types only) */}
-        {(!isNonProductType || isInfolistType) && (
+        {!isNonProductType && (
           <Card className="animate-fade-in" style={{ animationDelay: '100ms' }}>
             <CardHeader>
               <div className="flex items-center justify-between">
@@ -651,6 +651,27 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
                 placeholder="Enter the prompt for generating intro content..."
                 className="min-h-[180px] font-mono text-sm"
               />
+            </CardContent>
+          </Card>
+        )}
+
+        {/* Intro Prompt (for infolist - no heading, just a text box) */}
+        {isInfolistType && (
+          <Card className="animate-fade-in" style={{ animationDelay: '100ms' }}>
+            <CardContent className="pt-6">
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <Label className="text-sm text-muted-foreground">
+                    Custom intro prompt — use <code className="bg-muted px-1 rounded text-xs">{'{{TOPIC}}'}</code> as placeholder. No headings will be added to this section.
+                  </Label>
+                </div>
+                <Textarea
+                  value={introPrompt}
+                  onChange={(e) => setIntroPrompt(e.target.value)}
+                  placeholder="e.g., Write a 2-3 paragraph introduction about {{TOPIC}}. Explain why this matters and what readers will learn..."
+                  className="min-h-[180px] font-mono text-sm"
+                />
+              </div>
             </CardContent>
           </Card>
         )}

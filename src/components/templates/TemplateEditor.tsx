@@ -111,7 +111,8 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
 
   const isArticleType = type === 'article';
   const isRecipeType = type === 'recipe';
-  const isNonProductType = isArticleType || isRecipeType;
+  const isInfolistType = type === 'infolist';
+  const isNonProductType = isArticleType || isRecipeType || isInfolistType;
 
   useEffect(() => {
     if (template) {

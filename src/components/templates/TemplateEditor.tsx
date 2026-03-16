@@ -139,12 +139,16 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
 
   // Reset settings when switching to non-product type
   useEffect(() => {
-    if (isNonProductType) {
+    if (isNonProductType && !isInfolistType) {
       setItemCount(0);
       setIncludeImages(false);
       setIncludeAffiliateLinks(false);
+    } else if (isInfolistType) {
+      setItemCount(template?.itemCount || 10);
+      setIncludeImages(false);
+      setIncludeAffiliateLinks(false);
     }
-  }, [isNonProductType]);
+  }, [isNonProductType, isInfolistType]);
 
   const handleSave = () => {
     if (!name.trim()) {

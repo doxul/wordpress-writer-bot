@@ -89,7 +89,7 @@ export function GenerateForm() {
         body: {
           topic: topic.trim(),
           keywords: keywords.split(',').map(k => k.trim()).filter(Boolean),
-          itemCount: Math.min(parseInt(itemCount) || 10, 10),
+          itemCount: Math.min(parseInt(itemCount) || 10, selectedTemplate.type === 'infolist' ? 20 : 10),
           templateType: selectedTemplate.type,
           introPrompt: selectedTemplate.introPrompt || '',
           productPrompt: selectedTemplate.productPrompt || '',

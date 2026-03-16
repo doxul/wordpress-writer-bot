@@ -312,12 +312,14 @@ export function GenerateForm() {
             <div className="space-y-4 text-sm">
               <div className="p-3 rounded-md bg-muted/50 border border-border/50">
                 <h4 className="font-semibold mb-1">1. Title</h4>
-                <p className="text-muted-foreground">AI-generated SEO title for "{topic || 'your topic'}"</p>
+                <p className="text-muted-foreground">SEO title for "{topic || 'your topic'}"</p>
               </div>
               
               <div className="p-3 rounded-md bg-muted/50 border border-border/50">
                 <h4 className="font-semibold mb-1">2. Feature Image</h4>
-                <p className="text-muted-foreground">Placeholder (upload your own)</p>
+                <p className="text-muted-foreground">
+                  {selectedTemplate.type === 'infolist' ? 'Google/Bing image search' : 'Placeholder (upload your own)'}
+                </p>
               </div>
               
               <div className="p-3 rounded-md bg-muted/50 border border-border/50">
@@ -325,22 +327,50 @@ export function GenerateForm() {
                 <p className="text-muted-foreground">2 paragraphs using your intro prompt</p>
                 <p className="text-xs text-primary mt-1">Tone: {selectedTemplate.tone}</p>
               </div>
-              
-              <div className="p-3 rounded-md bg-muted/50 border border-border/50">
-                <h4 className="font-semibold mb-1">4. Product Blocks (×{Math.min(parseInt(itemCount) || 10, 10)})</h4>
-                <ul className="text-muted-foreground space-y-1 ml-4 list-disc">
-                  <li>Product title from Amazon</li>
-                  {selectedTemplate.includeImages && <li>Product image (left)</li>}
-                  <li>AI description using your product prompt (right)</li>
-                  <li>Price from Amazon</li>
-                  {selectedTemplate.includeAffiliateLinks && <li>Affiliate link</li>}
-                </ul>
-              </div>
-              
-              <div className="p-3 rounded-md bg-muted/50 border border-border/50">
-                <h4 className="font-semibold mb-1">5. Conclusion</h4>
-                <p className="text-muted-foreground">AI-generated summary</p>
-              </div>
+
+              {selectedTemplate.type === 'infolist' ? (
+                <>
+                  <div className="p-3 rounded-md bg-muted/50 border border-border/50">
+                    <h4 className="font-semibold mb-1">4. Table of Contents</h4>
+                    <p className="text-muted-foreground">Auto-generated from list items</p>
+                  </div>
+                  <div className="p-3 rounded-md bg-muted/50 border border-border/50">
+                    <h4 className="font-semibold mb-1">5. List Items (×{Math.min(parseInt(itemCount) || 10, 20)})</h4>
+                    <ul className="text-muted-foreground space-y-1 ml-4 list-disc">
+                      <li>Numbered heading + item name</li>
+                      <li>Screenshot/image from web</li>
+                      <li>Detailed description paragraphs</li>
+                      <li>Features bullet list</li>
+                      <li>Pricing information</li>
+                    </ul>
+                  </div>
+                  <div className="p-3 rounded-md bg-muted/50 border border-border/50">
+                    <h4 className="font-semibold mb-1">6. FAQ Section</h4>
+                    <p className="text-muted-foreground">AI-generated frequently asked questions</p>
+                  </div>
+                  <div className="p-3 rounded-md bg-muted/50 border border-border/50">
+                    <h4 className="font-semibold mb-1">7. Conclusion</h4>
+                    <p className="text-muted-foreground">AI-generated closing paragraph</p>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="p-3 rounded-md bg-muted/50 border border-border/50">
+                    <h4 className="font-semibold mb-1">4. Product Blocks (×{Math.min(parseInt(itemCount) || 10, 10)})</h4>
+                    <ul className="text-muted-foreground space-y-1 ml-4 list-disc">
+                      <li>Product title from Amazon</li>
+                      {selectedTemplate.includeImages && <li>Product image (left)</li>}
+                      <li>AI description using your product prompt (right)</li>
+                      <li>Price from Amazon</li>
+                      {selectedTemplate.includeAffiliateLinks && <li>Affiliate link</li>}
+                    </ul>
+                  </div>
+                  <div className="p-3 rounded-md bg-muted/50 border border-border/50">
+                    <h4 className="font-semibold mb-1">5. Conclusion</h4>
+                    <p className="text-muted-foreground">AI-generated summary</p>
+                  </div>
+                </>
+              )}
             </div>
           ) : (
             <p className="text-muted-foreground">Select a template to see the post structure</p>

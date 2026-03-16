@@ -996,6 +996,7 @@ You MUST return ONLY a valid JSON object (no markdown, no code fences) with this
   "items": [
     {
       "name": "Item Name",
+      "websiteUrl": "https://example.com - the official website URL for this item",
       "description": "2-3 detailed paragraphs about this item. What it is, why it's notable, who it's best for.",
       "features": [
         {"label": "Key Feature 1", "value": "Description of this feature"},
@@ -1012,8 +1013,10 @@ You MUST return ONLY a valid JSON object (no markdown, no code fences) with this
 
 Requirements:
 - Include exactly ${listItemCount} items in the list
+- Each item MUST include a "websiteUrl" field with the official website URL
 - Each item should have 3-5 features
 - Each description should be 100-200 words, detailed and informative
+- Do NOT use any markdown formatting like ** or * in any text
 - FAQs should have 5-7 questions
 - Write in a ${tone} tone
 - Make it more comprehensive and detailed than competing articles
@@ -1103,29 +1106,37 @@ Requirements:
       const itemBlocks = items.map((item: any, i: number) => {
         const anchorId = `item-${i + 1}`;
         const imageUrl = imageResults[i] || '';
+        const websiteUrl = item.websiteUrl || '';
         
         const featuresHtml = (item.features || []).map((f: any) => 
-          `<li style="margin: 8px 0; line-height: 1.6;"><strong style="color: #1a202c;">${f.label}:</strong> ${f.value}</li>`
+          `<li style="margin: 8px 0; line-height: 1.6;"><strong style="color: #1a202c;">${String(f.label).replace(/\*\*/g, '').replace(/\*/g, '')}:</strong> ${String(f.value).replace(/\*\*/g, '').replace(/\*/g, '')}</li>`
         ).join('\n');
 
+        const imgTag = `<img src="${imageUrl}" alt="${item.name}" style="max-width: 100%; height: auto; border-radius: 6px; border: 1px solid #e2e8f0;" />`;
         const imageBlock = imageUrl ? `
   <div style="margin: 20px 0;">
-    <img src="${imageUrl}" alt="${item.name}" style="max-width: 100%; height: auto; border-radius: 6px; border: 1px solid #e2e8f0;" />
+    ${websiteUrl ? `<a href="${websiteUrl}" target="_blank" rel="noopener noreferrer">${imgTag}</a>` : imgTag}
   </div>` : '';
 
         const pricingBlock = item.pricing ? `
   <div style="display: inline-block; background: #f1f5f9; border-radius: 20px; padding: 6px 16px; margin: 16px 0 0 0; font-size: 0.9rem; color: #475569;">
-    💰 <strong>Pricing:</strong> ${item.pricing}
+    💰 <strong>Pricing:</strong> ${String(item.pricing).replace(/\*\*/g, '').replace(/\*/g, '')}
   </div>` : '';
 
         const descParagraphs = (item.description || '')
+          .replace(/\*\*/g, '').replace(/\*/g, '')
           .split('\n\n').filter((p: string) => p.trim())
           .map((p: string) => `<p style="margin: 0 0 14px 0; color: #4a5568; line-height: 1.8;">${p.trim()}</p>`)
           .join('\n');
 
+        const titleText = `${i + 1}. ${item.name}`;
+        const titleContent = websiteUrl 
+          ? `<a href="${websiteUrl}" target="_blank" rel="noopener noreferrer" style="color: #1a202c; text-decoration: none;" onmouseover="this.style.textDecoration='underline'" onmouseout="this.style.textDecoration='none'">${titleText}</a>`
+          : titleText;
+
         return `
 <div id="${anchorId}" style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 28px 32px; margin: 24px 0;">
-  <h3 style="font-size: 1.4rem; font-weight: 700; color: #1a202c; margin: 0 0 16px 0;">${i + 1}. ${item.name}</h3>
+  <h3 style="font-size: 1.4rem; font-weight: 700; color: #1a202c; margin: 0 0 16px 0;">${titleContent}</h3>
   ${imageBlock}
   <div style="margin: 16px 0;">
     ${descParagraphs}
@@ -1150,8 +1161,8 @@ Requirements:
       } else if (faqs.length > 0) {
         const faqItems = faqs.map((faq: any) => `
   <div style="border-bottom: 1px solid #e2e8f0; padding: 18px 0;">
-    <h4 style="font-size: 1.1rem; font-weight: 600; color: #1a202c; margin: 0 0 10px 0;">${faq.question}</h4>
-    <p style="margin: 0; color: #4a5568; line-height: 1.7;">${faq.answer}</p>
+    <h4 style="font-size: 1.1rem; font-weight: 600; color: #1a202c; margin: 0 0 10px 0;">${String(faq.question).replace(/\*\*/g, '').replace(/\*/g, '')}</h4>
+    <p style="margin: 0; color: #4a5568; line-height: 1.7;">${String(faq.answer).replace(/\*\*/g, '').replace(/\*/g, '')}</p>
   </div>`).join('\n');
         
         faqHtml = `

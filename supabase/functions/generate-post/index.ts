@@ -1212,6 +1212,7 @@ Requirements:
     }
 
     // Check if this is an article template (no products, just content)
+    if (templateType === 'article') {
       console.log('Generating article content (two-phase for consistency)...');
       
       const articlePrompt = contentPrompt?.trim() || 

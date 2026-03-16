@@ -26,7 +26,7 @@ interface GenerateRequest {
   section2Prompt?: string; // For article/recipe type - e.g. FAQs
   headingPrompt?: string; // For article type - AI-generated heading (e.g. net worth figure)
   recipePrompt?: string; // For recipe type - structured recipe JSON generation
-  templateType?: string; // 'listicle' | 'howto' | 'review' | 'comparison' | 'article' | 'recipe'
+  templateType?: string; // 'listicle' | 'howto' | 'review' | 'comparison' | 'article' | 'recipe' | 'infolist'
   tone: string;
   includeImages: boolean;
   includeAffiliateLinks: boolean;

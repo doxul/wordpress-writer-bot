@@ -1112,7 +1112,7 @@ Requirements:
           `<li style="margin: 8px 0; line-height: 1.6;"><strong style="color: #1a202c;">${String(f.label).replace(/\*\*/g, '').replace(/\*/g, '')}:</strong> ${String(f.value).replace(/\*\*/g, '').replace(/\*/g, '')}</li>`
         ).join('\n');
 
-        const imgTag = `<img src="${imageUrl}" alt="${item.name}" style="max-width: 100%; height: auto; border-radius: 6px; border: 1px solid #e2e8f0;" />`;
+        const imgTag = `<img src="${imageUrl}" alt="${item.name}" style="max-width: 60%; height: auto; border-radius: 6px; border: 1px solid #e2e8f0;" />`;
         const imageBlock = imageUrl ? `
   <div style="margin: 20px 0;">
     ${websiteUrl ? `<a href="${websiteUrl}" target="_blank" rel="noopener noreferrer">${imgTag}</a>` : imgTag}

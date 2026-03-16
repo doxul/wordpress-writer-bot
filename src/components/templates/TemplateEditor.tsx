@@ -592,7 +592,7 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
         )}
 
         {/* Conclusion Prompt (for recipe type only) */}
-        {isRecipeType && (
+        {(isRecipeType || isInfolistType) && (
           <Card className="animate-fade-in" style={{ animationDelay: '225ms' }}>
             <CardHeader>
               <div className="flex items-center justify-between">

@@ -1232,7 +1232,26 @@ ${fullContent}
 
     console.log('Assembling final content...');
 
-    const content = `
+    const mobileStyles = `<style>
+@media (max-width: 768px) {
+  .product-block-flex { flex-direction: column !important; }
+  .product-block-flex .product-img-col {
+    flex: 0 0 100% !important;
+    max-width: 60%;
+    margin: 0 auto 15px auto !important;
+  }
+  .product-block-flex .product-desc-col { flex: 0 0 100% !important; }
+  .amzbutton {
+    display: block !important;
+    width: 100% !important;
+    box-sizing: border-box !important;
+    text-align: center !important;
+  }
+}
+</style>`;
+
+    const content = `${mobileStyles}
+
 <div style="font-size: 1.05rem; line-height: 1.8; color: #2d3748; margin-bottom: 30px;">
 ${introContent}
 </div>

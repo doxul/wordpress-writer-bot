@@ -185,6 +185,52 @@ export function BulkJobHistory() {
     }
   };
 
+  const handleRetryFailed = async (job: BulkJob) => {
+    const failedTopics = getFailedTopics(job);
+    if (failedTopics.length === 0) {
+      toast({ title: 'No failed topics', description: 'No failed topics found to retry.' });
+      return;
+    }
+
+    setActionLoading(`retry-failed-${job.id}`);
+    try {
+      const { data: { user } } = await supabase.auth.getUser();
+      if (!user) throw new Error('Not authenticated');
+
+      const { data: newJob, error: insertError } = await supabase
+        .from('bulk_generation_jobs')
+        .insert({
+          user_id: user.id,
+          template_id: job.template_id,
+          ai_provider: job.ai_provider,
+          ai_model: job.ai_model,
+          site_id: job.site_id,
+          auto_publish: job.auto_publish,
+          topics: failedTopics,
+          total_count: failedTopics.length,
+          status: 'pending',
+        })
+        .select('id')
+        .single();
+
+      if (insertError) throw insertError;
+
+      const { error: invokeError } = await supabase.functions.invoke('bulk-generate', {
+        body: { jobId: newJob.id },
+      });
+
+      if (invokeError) throw invokeError;
+
+      toast({ title: 'Retry job created', description: `Retrying ${failedTopics.length} failed topics in a new job.` });
+      await fetchJobs();
+    } catch (err) {
+      console.error('Failed to retry failed posts:', err);
+      toast({ title: 'Retry failed', description: err instanceof Error ? err.message : 'Unknown error', variant: 'destructive' });
+    } finally {
+      setActionLoading(null);
+    }
+  };
+
   if (loading) {
     return (
       <div className="flex items-center justify-center py-20">

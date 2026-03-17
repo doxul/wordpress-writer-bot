@@ -1118,7 +1118,15 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       
       for (const saveResult of saveResults) {
         if (saveResult.completedPost) {
-          completedPosts.push(saveResult.completedPost);
+          // Dedup guard: prevent duplicate entries on job restart
+          const alreadyCompleted = completedPosts.some(
+            (cp: any) => cp.topic === saveResult.topic.name && !cp.skipped
+          );
+          if (!alreadyCompleted) {
+            completedPosts.push(saveResult.completedPost);
+          } else {
+            console.log(`Skipping duplicate completedPost for "${saveResult.topic.name}"`);
+          }
           const failIdx = failedPosts.findIndex((fp: any) => fp.topic === saveResult.topic.name);
           if (failIdx !== -1) {
             console.log(`Removing "${saveResult.topic.name}" from failedPosts (succeeded on retry)`);

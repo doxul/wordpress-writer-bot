@@ -93,11 +93,32 @@ serve(async (req) => {
       const post = posts[i];
       console.log(`Republishing [${i + 1}/${posts.length}]: "${post.title}"`);
 
-      // Prepend featured image
-      let postContent = post.content || '';
+      // Upload featured image to WordPress media library
+      let wpMediaId: number | null = null;
       if (post.featured_image_url) {
-        const imgTag = `<img src="${post.featured_image_url}" alt="${post.title}" style="width:70%;height:auto;margin-bottom:20px;" />`;
-        postContent = imgTag + '\n' + postContent;
+        try {
+          const imgResp = await fetch(post.featured_image_url);
+          if (imgResp.ok) {
+            const imgBlob = await imgResp.blob();
+            const slug = post.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+            const mediaResp = await fetch(`${wpUrl}wp-json/wp/v2/media`, {
+              method: 'POST',
+              headers: {
+                'Authorization': `Basic ${credentials}`,
+                'Content-Disposition': `attachment; filename="${slug}.png"`,
+                'Content-Type': imgBlob.type || 'image/png',
+              },
+              body: imgBlob,
+            });
+            if (mediaResp.ok) {
+              const media = await mediaResp.json();
+              wpMediaId = media.id;
+              console.log(`Uploaded featured image as WP media ID: ${wpMediaId}`);
+            }
+          }
+        } catch (imgErr) {
+          console.error('Error uploading featured image:', imgErr);
+        }
       }
 
       const wpPostData: any = {

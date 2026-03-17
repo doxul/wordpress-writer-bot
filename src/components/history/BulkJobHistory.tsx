@@ -61,7 +61,22 @@ function getPublishErrorPostIds(job: BulkJob): string[] {
 
 function getFailedTopics(job: BulkJob): string[] {
   const failed = Array.isArray(job.failed_posts) ? job.failed_posts : [];
-  return failed.map((p: any) => p.topic).filter(Boolean);
+  const namedTopics = failed.map((p: any) => p.topic).filter(Boolean);
+  if (namedTopics.length > 0) return namedTopics;
+
+  // Legacy fallback: failed entries without topic names — derive from topics array
+  // by excluding completed topic names
+  if (failed.length > 0 && job.topics.length > 0) {
+    const completedNames = new Set(
+      (Array.isArray(job.completed_posts) ? job.completed_posts : [])
+        .map((p: any) => p.topic)
+        .filter(Boolean)
+    );
+    const allTopicNames = job.topics.map((t: any) => typeof t === 'string' ? t : t.name).filter(Boolean);
+    return allTopicNames.filter((name: string) => !completedNames.has(name)).slice(0, failed.length);
+  }
+
+  return [];
 }
 
 export function BulkJobHistory() {

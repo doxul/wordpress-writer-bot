@@ -1436,7 +1436,7 @@ Requirements:
         fullContent += `\n\n<h2 style="font-size: 1.75rem; font-weight: 700; color: #1a202c; margin: 40px 0 20px 0;">Frequently Asked Questions About ${faqName}</h2>\n\n` + section2Content;
       }
       
-      const articleImgTag = articleImageUrl ? `<img src="${articleImageUrl}" alt="${topic}" style="width: 100%; max-width: 720px; height: auto; border-radius: 8px; margin: 0 auto 24px auto; display: block;" />` : '';
+      const articleImgTag = articleImageUrl ? `<img src="${articleImageUrl}" alt="${topic}" style="width: 100%; max-width: 720px; height: auto; border-radius: 8px; margin: 0 0 24px 0; display: block;" />` : '';
       const content = `
 ${articleImgTag}
 <div style="font-size: 1.05rem; line-height: 1.8; color: #2d3748;">

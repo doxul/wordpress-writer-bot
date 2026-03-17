@@ -1043,8 +1043,7 @@ serve(async (req) => {
     if (templateType === 'infolist') {
       console.log('Generating info list article...');
       
-      const LOVABLE_API_KEY = Deno.env.get("LOVABLE_API_KEY");
-      if (!LOVABLE_API_KEY) throw new Error("LOVABLE_API_KEY is not configured for info list generation");
+      // Use the user's configured AI provider via generateWithAI
 
       const listItemCount = Math.min(itemCount || 10, 20);
       
@@ -1093,28 +1092,7 @@ Requirements:
 
       // Run AI content generation + intro + featured image in parallel
       const [mainResult, introContent, featuredImageUrl] = await Promise.all([
-        (async () => {
-          const response = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
-            method: "POST",
-            headers: {
-              Authorization: `Bearer ${LOVABLE_API_KEY}`,
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify({
-              model: "google/gemini-2.5-flash",
-              messages: [{ role: "user", content: mainPrompt }],
-              temperature: 0.4,
-            }),
-          });
-          if (!response.ok) {
-            const errText = await response.text();
-            if (response.status === 429) throw new Error("Rate limits exceeded, please try again later.");
-            if (response.status === 402) throw new Error("Payment required, please add credits to your workspace.");
-            throw new Error(`AI generation failed: ${errText}`);
-          }
-          const data = await response.json();
-          return data.choices?.[0]?.message?.content || "";
-        })(),
+        generateWithAI(mainPrompt, true),
         generateWithAI(introPromptFilled),
         generateFeaturedImage(topic),
       ]);

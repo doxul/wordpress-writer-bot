@@ -353,6 +353,22 @@ export function BulkJobHistory() {
                             Retry Publish
                           </Button>
                         )}
+                        {hasFailedPosts && (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => handleRetryFailed(job)}
+                            disabled={actionLoading !== null}
+                            className="text-xs"
+                          >
+                            {actionLoading === `retry-failed-${job.id}` ? (
+                              <Loader2 className="w-3 h-3 animate-spin" />
+                            ) : (
+                              <RotateCcw className="w-3 h-3" />
+                            )}
+                            Retry Failed
+                          </Button>
+                        )}
                       </div>
                     </TableCell>
                   </TableRow>

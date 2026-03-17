@@ -1043,8 +1043,7 @@ serve(async (req) => {
     if (templateType === 'infolist') {
       console.log('Generating info list article...');
       
-      const LOVABLE_API_KEY = Deno.env.get("LOVABLE_API_KEY");
-      if (!LOVABLE_API_KEY) throw new Error("LOVABLE_API_KEY is not configured for info list generation");
+      // Use the user's configured AI provider via generateWithAI
 
       const listItemCount = Math.min(itemCount || 10, 20);
       

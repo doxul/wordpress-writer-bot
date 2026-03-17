@@ -1452,6 +1452,34 @@ If you don't know a field, use "N/A". Return ONLY the JSON object.`;
           `</div>\n\n`;
       }
       
+      // ========== "At a Glance" biographical section ==========
+      const celebrityNameForGlance = topic
+        .replace(/\b(net\s*worth|biography|bio|age|height|weight|wiki|salary|income|career|lifestyle)\b/gi, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+      const glanceName = celebrityNameForGlance || topic;
+      
+      const glanceRows: { label: string; value: string }[] = [
+        { label: 'Net Worth', value: headingFigure || 'N/A' },
+        { label: 'Full Name', value: bioData.fullName || glanceName },
+        { label: 'Date of Birth', value: bioData.birthDate || 'N/A' },
+        { label: 'Birth Place', value: bioData.birthPlace || 'N/A' },
+        { label: 'Nationality', value: bioData.nationality || 'N/A' },
+        { label: 'Height', value: bioData.height || 'N/A' },
+        { label: 'Profession', value: bioData.profession || 'N/A' },
+        { label: 'Gender', value: bioData.gender || 'N/A' },
+      ];
+      
+      const glanceRowsHtml = glanceRows.map((row, i) => {
+        const bgColor = i % 2 === 0 ? `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.05)` : 'transparent';
+        return `<tr style="background: ${bgColor};"><td style="padding: 10px 14px; font-weight: 600; color: #4a5568; white-space: nowrap; width: 140px; border-bottom: 1px solid rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.1);">${row.label}</td><td style="padding: 10px 14px; color: #1a202c; border-bottom: 1px solid rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.1);">${row.value}</td></tr>`;
+      }).join('');
+      
+      fullContent += `<div style="border: 1px solid rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.25); border-radius: 12px; overflow: hidden; margin: 0 0 30px 0;">` +
+        `<h5 style="background: ${articleThemeColor}; color: #fff; margin: 0; padding: 12px 16px; font-size: 1.1rem; font-weight: 700;">${glanceName} at a Glance</h5>` +
+        `<table style="width: 100%; border-collapse: collapse;">${glanceRowsHtml}</table>` +
+        `</div>\n\n`;
+      
       fullContent += articleContent;
       if (youtubeContent) {
         fullContent += '\n\n' + youtubeContent;

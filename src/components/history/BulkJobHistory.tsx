@@ -283,8 +283,9 @@ export function BulkJobHistory() {
                 const metrics = parseJobMetrics(job);
                 const isCancelled = job.status === 'cancelled';
                 const hasPublishErrors = metrics.publishErrors > 0;
+                        const hasFailedPosts = metrics.failed > 0;
 
-                return (
+                        return (
                   <TableRow key={job.id}>
                     <TableCell>
                       <Badge className={config.className}>

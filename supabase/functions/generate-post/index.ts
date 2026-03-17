@@ -497,64 +497,69 @@ async function searchGoogleImage(query: string): Promise<string> {
   }
 }
 
-// Generate featured image by editing the static template banner with Lovable AI
+// Generate featured image by overlaying post title on the static template banner
 async function generateFeaturedImage(topic: string): Promise<string> {
-  const LOVABLE_API_KEY = Deno.env.get('LOVABLE_API_KEY');
-  if (!LOVABLE_API_KEY) {
-    console.log('LOVABLE_API_KEY not set, skipping featured image generation');
-    return '';
-  }
-
   try {
+    const { Image, TextLayout } = await import("https://deno.land/x/imagescript@1.3.0/mod.ts");
+
     const titleCased = topic.split(' ').map(w => 
       w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()
     ).join(' ');
 
-    const templateUrl = `${Deno.env.get('SUPABASE_URL')}/storage/v1/object/public/featured-templates/banner-template.png`;
+    const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
+    const templateUrl = `${supabaseUrl}/storage/v1/object/public/featured-templates/banner-template.png`;
+    const fontUrl = `${supabaseUrl}/storage/v1/object/public/featured-templates/OpenSans.ttf`;
 
-    console.log(`Generating featured image for: "${titleCased}" using template banner`);
+    console.log(`Generating featured image for: "${titleCased}" using programmatic text overlay`);
 
-    const response = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${LOVABLE_API_KEY}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        model: "google/gemini-3.1-flash-image-preview",
-        messages: [{
-          role: "user",
-          content: [
-            { 
-              type: "text", 
-              text: `Edit this banner image. Replace ONLY the subtitle text (the second line of text below "ManceWP.com") with "${titleCased}". Keep everything else EXACTLY the same — same gradient background, same "ManceWP.com" text at the top, same font style, same colors, same dimensions (1200x300). Only change the subtitle text.` 
-            },
-            { 
-              type: "image_url", 
-              image_url: { url: templateUrl } 
-            }
-          ]
-        }],
-        modalities: ["image", "text"]
-      }),
-    });
+    // Fetch template image and font in parallel
+    const [templateResp, fontResp] = await Promise.all([
+      fetch(templateUrl),
+      fetch(fontUrl),
+    ]);
 
-    if (!response.ok) {
-      const errText = await response.text();
-      console.error(`Lovable AI image generation error ${response.status}: ${errText}`);
+    if (!templateResp.ok || !fontResp.ok) {
+      console.error('Failed to fetch template or font');
       return '';
     }
 
-    const data = await response.json();
-    const imageUrl = data.choices?.[0]?.message?.images?.[0]?.image_url?.url || '';
-    
-    if (imageUrl) {
-      console.log('Featured image generated successfully via Lovable AI');
-    } else {
-      console.log('No image returned from Lovable AI response');
-    }
-    
-    return imageUrl;
+    const [templateData, fontData] = await Promise.all([
+      templateResp.arrayBuffer(),
+      fontResp.arrayBuffer(),
+    ]);
+
+    const image = await Image.decode(new Uint8Array(templateData));
+    const font = new Uint8Array(fontData);
+
+    // Render the title text as a separate image
+    const textLayout = new TextLayout({
+      maxWidth: image.width - 80,
+      wrapStyle: 'word',
+      verticalAlign: 'center',
+      horizontalAlign: 'middle',
+    });
+
+    const textImage = await Image.renderText(
+      font,
+      38, // font scale
+      titleCased,
+      0xFFFFFFFF, // white color (RGBA)
+      textLayout,
+    );
+
+    // Center the text on the lower portion of the banner (below the ManceWP.com text)
+    const x = Math.floor((image.width - textImage.width) / 2);
+    const y = Math.floor(image.height * 0.55); // position in bottom half
+
+    image.composite(textImage, x, y);
+
+    // Encode to PNG and return as data URL
+    const encoded = await image.encode();
+    const base64 = btoa(String.fromCharCode(...new Uint8Array(encoded)));
+    const dataUrl = `data:image/png;base64,${base64}`;
+
+    console.log('Featured image generated successfully via programmatic text overlay');
+    return dataUrl;
   } catch (error) {
     console.error('Error generating featured image:', error);
     return '';

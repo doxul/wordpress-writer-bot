@@ -1374,7 +1374,21 @@ If you don't know a field, use "N/A". Return ONLY the JSON object.`;
       ]);
 
       let articleContent = cleanAIContent(aiResults[0]);
+      const bioCallIndex = section2Prompt ? 2 : 1;
       let section2Content = section2Prompt ? cleanAIContent(aiResults[1] || '') : '';
+      
+      // Parse biographical "At a Glance" data
+      let bioData: { fullName?: string; birthDate?: string; birthPlace?: string; nationality?: string; height?: string; profession?: string; gender?: string } = {};
+      try {
+        const bioRaw = aiResults[bioCallIndex] || '';
+        const jsonMatch = bioRaw.match(/\{[\s\S]*\}/);
+        if (jsonMatch) {
+          bioData = JSON.parse(jsonMatch[0]);
+          console.log('Bio data parsed:', JSON.stringify(bioData));
+        }
+      } catch (e) {
+        console.error('Failed to parse bio data:', e);
+      }
       
       // ========== POST-PROCESSING: Normalize stray net worth figures ==========
       if (headingFigure) {

@@ -1367,14 +1367,11 @@ Requirements:
         aiCalls.push(generateWithAI(filledSection2));
       }
       
-      // Google Image search for featured image
-      const googleImagePromise = searchFeaturedImage(topic);
-      
-      console.log(`PHASE 2: Running ${aiCalls.length} AI calls + YouTube + Image search in parallel...`);
+      console.log(`PHASE 2: Running ${aiCalls.length} AI calls + YouTube + Image generation in parallel...`);
       const [aiResults, youtubeContent, featuredImageUrl] = await Promise.all([
         Promise.all(aiCalls),
         youtubePromise,
-        googleImagePromise,
+        generateFeaturedImage(topic),
       ]);
 
       let articleContent = cleanAIContent(aiResults[0]);

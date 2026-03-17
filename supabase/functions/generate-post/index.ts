@@ -1350,6 +1350,22 @@ Requirements:
         aiCalls.push(generateWithAI(filledSection2));
       }
       
+      // Call 2: "At a Glance" biographical data
+      const bioPrompt = `You are a celebrity biography data extractor. For the person in this topic: "${topic}", return ONLY a valid JSON object with these fields. No markdown, no explanation, just the JSON object.
+
+{
+  "fullName": "Full legal/birth name",
+  "birthDate": "Month Day, Year (e.g. July 3, 1962)",
+  "birthPlace": "City, State/Country",
+  "nationality": "e.g. American, British",
+  "height": "e.g. 5 ft 7 in (1.70 m)",
+  "profession": "e.g. Actor, Producer",
+  "gender": "Male or Female"
+}
+
+If you don't know a field, use "N/A". Return ONLY the JSON object.`;
+      aiCalls.push(generateWithAI(bioPrompt));
+      
       console.log(`PHASE 2: Running ${aiCalls.length} AI calls + YouTube + Image generation in parallel...`);
       const [aiResults, youtubeContent, articleImageUrl] = await Promise.all([
         Promise.all(aiCalls),

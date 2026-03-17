@@ -518,12 +518,12 @@ async function generateMistralFeaturedImage(topic: string, siteName: string): Pr
       body: JSON.stringify({
         model: 'mistral-medium-latest',
         tools: [{ type: 'image_generation' }],
-        inputs: `Create a professional blog featured image banner (1200x628 pixels).
-Background: a rich purple-to-dark-pink gradient from #57257D to #8B1A6B, smooth and elegant.
+        inputs: `Create a professional blog featured image banner (1200x400 pixels).
+Background: exact gradient starting from deep dark purple #2D1B4E on the left, transitioning smoothly through rich purple #57257D in the center, to a warm mauve-brown #8B5E6B on the right. Smooth, elegant, seamless gradient.
 Top center: the text "${siteName}" in large bold white sans-serif font.
 Center: the text "${topic}" in large bold white sans-serif font below the site name.
 Bottom area: show a small WordPress logo icon and relevant topic-related icons/graphics that represent "${topic}".
-Style: clean, modern, professional blog banner. No mockups, no browser frames. Just a beautiful gradient banner with text and icons.`,
+Style: clean, modern, professional blog banner. No mockups, no browser frames. Just a beautiful gradient banner with text and icons. Aspect ratio must be 3:1 wide banner format.`,
       }),
     });
 

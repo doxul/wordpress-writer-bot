@@ -824,7 +824,7 @@ serve(async (req) => {
       const [aiResults, youtubeContent, featuredImageUrl] = await Promise.all([
         Promise.all(aiCalls),
         searchYouTube(youtubeQuery),
-        searchFeaturedImage(topic),
+        generateFeaturedImage(topic),
       ]);
 
       const blogContent = aiResults[0].replace(/\*\*/g, '').replace(/\*/g, '').trim();

@@ -1076,47 +1076,48 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       });
       const generateResults = await Promise.all(generatePromises);
       
-      for (let idx = 0; idx < genBatch.length; idx++) {
-        const topic = genBatch[idx];
+      // Parallelize save+publish for all generated topics in this batch
+      const savePromises = genBatch.map(async (topic, idx) => {
         const topicIndex = scanIndex + genStart + idx;
         const generateResult = generateResults[idx];
         
         if (generateResult.success && generateResult.result) {
-          const saveResult = await saveAndPublishPost(topicIndex, topic, generateResult.result);
-          
-          if (saveResult.completedPost) {
-            completedPosts.push(saveResult.completedPost);
-            // Remove from failedPosts if previously failed but now succeeded
-            const failIdx = failedPosts.findIndex((fp: any) => fp.topic === topic.name);
-            if (failIdx !== -1) {
-              console.log(`Removing "${topic.name}" from failedPosts (succeeded on retry)`);
-              failedPosts.splice(failIdx, 1);
-            }
-            // Track consecutive failures for auto-pause
-            const cp = saveResult.completedPost;
-            if (cp.published === true || cp.scheduled === true) {
-              consecutiveFailures = 0;
-            } else if (cp.error) {
-              consecutiveFailures++;
-            }
+          return { topic, topicIndex, ...(await saveAndPublishPost(topicIndex, topic, generateResult.result)) };
+        } else {
+          return {
+            topic, topicIndex,
+            success: false,
+            failedPost: { topic: topic.name, error: generateResult.error || 'Generation failed' },
+          };
+        }
+      });
+      
+      const saveResults = await Promise.all(savePromises);
+      
+      for (const saveResult of saveResults) {
+        if (saveResult.completedPost) {
+          completedPosts.push(saveResult.completedPost);
+          const failIdx = failedPosts.findIndex((fp: any) => fp.topic === saveResult.topic.name);
+          if (failIdx !== -1) {
+            console.log(`Removing "${saveResult.topic.name}" from failedPosts (succeeded on retry)`);
+            failedPosts.splice(failIdx, 1);
           }
-          if (saveResult.failedPost) {
-            failedPosts.push(saveResult.failedPost);
+          const cp = saveResult.completedPost;
+          if (cp.published === true || cp.scheduled === true) {
+            consecutiveFailures = 0;
+          } else if (cp.error) {
             consecutiveFailures++;
           }
-        } else {
-          failedPosts.push({
-            topic: topic.name,
-            error: generateResult.error || 'Generation failed',
-          });
+        }
+        if (saveResult.failedPost) {
+          failedPosts.push(saveResult.failedPost);
           consecutiveFailures++;
         }
         
         topicsProcessedThisRun++;
 
-        // Auto-pause if 5+ consecutive failures
         if (consecutiveFailures >= 5) {
-          const pauseIndex = scanIndex + genStart + idx + 1;
+          const pauseIndex = saveResult.topicIndex + 1;
           console.log(`Auto-pausing job ${jobId}: ${consecutiveFailures} consecutive failures detected at index ${pauseIndex}`);
           await supabase
             .from('bulk_generation_jobs')

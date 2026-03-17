@@ -945,7 +945,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         .eq('id', jobId)
         .eq('status', 'running');
       
-      await new Promise(resolve => setTimeout(resolve, 500));
+      await new Promise(resolve => setTimeout(resolve, 100));
       await selfContinue(jobId, supabaseUrl, anonKey);
       return;
     }

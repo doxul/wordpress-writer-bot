@@ -1025,6 +1025,17 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       
       console.log(`Duplicate scan complete: ${duplicates.length} duplicates, ${nonDuplicateTopics.length} to generate`);
 
+      // Persist duplicates to DB immediately so they aren't lost if the function is killed during generation
+      if (duplicates.length > 0) {
+        await supabase
+          .from('bulk_generation_jobs')
+          .update({
+            completed_posts: completedPosts,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', jobId);
+      }
+
       // FAST-SKIP: If ALL topics in scan batch are duplicates, update index and loop immediately
       // without checking time limits — allows burning through hundreds of duplicates quickly
       if (nonDuplicateTopics.length === 0) {

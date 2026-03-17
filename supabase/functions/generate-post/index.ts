@@ -1586,7 +1586,7 @@ ${introContent}
 ${productBlocks.join('\n')}`;
 
     const excerpt = introContent.substring(0, 160).replace(/\n/g, ' ').trim() + '...';
-    console.log('Featured image URL:', featuredImageUrl || 'none found');
+    console.log('Listicle image URL:', listicleImageUrl || 'none found');
 
     return new Response(
       JSON.stringify({

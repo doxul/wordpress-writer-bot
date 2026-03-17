@@ -497,88 +497,66 @@ async function searchGoogleImage(query: string): Promise<string> {
   }
 }
 
-// Generate featured image using Mistral AI Conversations API (image_generation tool)
-async function generateMistralFeaturedImage(topic: string, siteName: string): Promise<string> {
-  const MISTRAL_API_KEY = Deno.env.get('MISTRAL_API_KEY');
-  if (!MISTRAL_API_KEY) {
-    console.log('MISTRAL_API_KEY not set, skipping Mistral image generation');
+// Generate featured image by editing the static template banner with Lovable AI
+async function generateFeaturedImage(topic: string): Promise<string> {
+  const LOVABLE_API_KEY = Deno.env.get('LOVABLE_API_KEY');
+  if (!LOVABLE_API_KEY) {
+    console.log('LOVABLE_API_KEY not set, skipping featured image generation');
     return '';
   }
 
   try {
-    console.log(`Generating Mistral featured image for topic: "${topic}", site: "${siteName}"`);
+    const titleCased = topic.split(' ').map(w => 
+      w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()
+    ).join(' ');
 
-    // Step 1: Create conversation with image_generation tool
-    const convResponse = await fetch('https://api.mistral.ai/v1/conversations', {
-      method: 'POST',
+    const templateUrl = `${Deno.env.get('SUPABASE_URL')}/storage/v1/object/public/featured-templates/banner-template.png`;
+
+    console.log(`Generating featured image for: "${titleCased}" using template banner`);
+
+    const response = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
+      method: "POST",
       headers: {
-        'Authorization': `Bearer ${MISTRAL_API_KEY}`,
-        'Content-Type': 'application/json',
+        Authorization: `Bearer ${LOVABLE_API_KEY}`,
+        "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        model: 'mistral-medium-latest',
-        tools: [{ type: 'image_generation' }],
-        inputs: `Create a professional blog featured image banner (1200x400 pixels).
-Background: exact gradient starting from deep dark purple #2D1B4E on the left, transitioning smoothly through rich purple #57257D in the center, to a warm mauve-brown #8B5E6B on the right. Smooth, elegant, seamless gradient.
-Top center: the text "${siteName}" in large bold white sans-serif font.
-Center: the text "${topic}" in large bold white sans-serif font below the site name.
-Bottom area: show a small WordPress logo icon and relevant topic-related icons/graphics that represent "${topic}".
-Style: clean, modern, professional blog banner. No mockups, no browser frames. Just a beautiful gradient banner with text and icons. Aspect ratio must be 3:1 wide banner format.`,
+        model: "google/gemini-3.1-flash-image-preview",
+        messages: [{
+          role: "user",
+          content: [
+            { 
+              type: "text", 
+              text: `Edit this banner image. Replace ONLY the subtitle text (the second line of text below "ManceWP.com") with "${titleCased}". Keep everything else EXACTLY the same — same gradient background, same "ManceWP.com" text at the top, same font style, same colors, same dimensions (1200x300). Only change the subtitle text.` 
+            },
+            { 
+              type: "image_url", 
+              image_url: { url: templateUrl } 
+            }
+          ]
+        }],
+        modalities: ["image", "text"]
       }),
     });
 
-    if (!convResponse.ok) {
-      const errText = await convResponse.text();
-      console.error(`Mistral conversation API error ${convResponse.status}: ${errText}`);
+    if (!response.ok) {
+      const errText = await response.text();
+      console.error(`Lovable AI image generation error ${response.status}: ${errText}`);
       return '';
     }
 
-    const convData = await convResponse.json();
-    console.log('Mistral conversation response keys:', Object.keys(convData));
-
-    // Step 2: Extract file_id from tool_file chunk in outputs
-    const outputs = convData.outputs || [];
-    let fileId: string | null = null;
-    for (const output of outputs) {
-      const content = output.content;
-      if (Array.isArray(content)) {
-        for (const chunk of content) {
-          if (chunk.type === 'tool_file' && chunk.file_id) {
-            fileId = chunk.file_id;
-            break;
-          }
-        }
-      }
-      if (fileId) break;
+    const data = await response.json();
+    const imageUrl = data.choices?.[0]?.message?.images?.[0]?.image_url?.url || '';
+    
+    if (imageUrl) {
+      console.log('Featured image generated successfully via Lovable AI');
+    } else {
+      console.log('No image returned from Lovable AI response');
     }
-
-    if (!fileId) {
-      console.error('No file_id found in Mistral conversation response');
-      return '';
-    }
-
-    console.log(`Mistral image file_id: ${fileId}`);
-
-    // Step 3: Get signed URL (valid for 24 hours)
-    const urlResponse = await fetch(
-      `https://api.mistral.ai/v1/files/${fileId}/url?expiry=24`,
-      {
-        headers: { 'Authorization': `Bearer ${MISTRAL_API_KEY}` },
-      }
-    );
-
-    if (!urlResponse.ok) {
-      const errText = await urlResponse.text();
-      console.error(`Mistral file URL API error ${urlResponse.status}: ${errText}`);
-      return '';
-    }
-
-    const urlData = await urlResponse.json();
-    const imageUrl = urlData.url || '';
-    console.log(`Mistral featured image URL obtained: ${imageUrl ? 'yes' : 'no'}`);
+    
     return imageUrl;
   } catch (error) {
-    console.error('Error generating Mistral featured image:', error);
+    console.error('Error generating featured image:', error);
     return '';
   }
 }

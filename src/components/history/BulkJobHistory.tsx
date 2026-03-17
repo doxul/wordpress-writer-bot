@@ -22,6 +22,7 @@ interface BulkJob {
   site_id: string | null;
   completed_posts: any[];
   failed_posts: any[];
+  topics: any[];
   auto_publish: boolean;
   template_name?: string;
   site_name?: string;
@@ -60,7 +61,22 @@ function getPublishErrorPostIds(job: BulkJob): string[] {
 
 function getFailedTopics(job: BulkJob): string[] {
   const failed = Array.isArray(job.failed_posts) ? job.failed_posts : [];
-  return failed.map((p: any) => p.topic).filter(Boolean);
+  const namedTopics = failed.map((p: any) => p.topic).filter(Boolean);
+  if (namedTopics.length > 0) return namedTopics;
+
+  // Legacy fallback: failed entries without topic names — derive from topics array
+  // by excluding completed topic names
+  if (failed.length > 0 && job.topics.length > 0) {
+    const completedNames = new Set(
+      (Array.isArray(job.completed_posts) ? job.completed_posts : [])
+        .map((p: any) => p.topic)
+        .filter(Boolean)
+    );
+    const allTopicNames = job.topics.map((t: any) => typeof t === 'string' ? t : t.name).filter(Boolean);
+    return allTopicNames.filter((name: string) => !completedNames.has(name)).slice(0, failed.length);
+  }
+
+  return [];
 }
 
 export function BulkJobHistory() {
@@ -108,6 +124,7 @@ export function BulkJobHistory() {
         ...j,
         completed_posts: Array.isArray(j.completed_posts) ? j.completed_posts : [],
         failed_posts: Array.isArray(j.failed_posts) ? j.failed_posts : [],
+        topics: Array.isArray(j.topics) ? j.topics : [],
         template_name: templateMap.get(j.template_id) || j.template_id || 'Unknown',
         site_name: j.site_id ? siteMap.get(j.site_id) || 'Unknown' : '—',
       }));

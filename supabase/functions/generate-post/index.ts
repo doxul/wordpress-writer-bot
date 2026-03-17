@@ -1435,6 +1435,7 @@ If you don't know a field, use "N/A". Return ONLY the JSON object.`;
         };
         
         articleContent = normalizeNetWorthMentions(articleContent, headingFigure);
+        introSectionContent = normalizeNetWorthMentions(introSectionContent, headingFigure);
         section2Content = normalizeNetWorthMentions(section2Content, headingFigure);
         console.log('Post-processing: normalized net worth figures to', headingFigure);
       }

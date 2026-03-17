@@ -1092,28 +1092,7 @@ Requirements:
 
       // Run AI content generation + intro + featured image in parallel
       const [mainResult, introContent, featuredImageUrl] = await Promise.all([
-        (async () => {
-          const response = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
-            method: "POST",
-            headers: {
-              Authorization: `Bearer ${LOVABLE_API_KEY}`,
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify({
-              model: "google/gemini-2.5-flash",
-              messages: [{ role: "user", content: mainPrompt }],
-              temperature: 0.4,
-            }),
-          });
-          if (!response.ok) {
-            const errText = await response.text();
-            if (response.status === 429) throw new Error("Rate limits exceeded, please try again later.");
-            if (response.status === 402) throw new Error("Payment required, please add credits to your workspace.");
-            throw new Error(`AI generation failed: ${errText}`);
-          }
-          const data = await response.json();
-          return data.choices?.[0]?.message?.content || "";
-        })(),
+        generateWithAI(mainPrompt, true),
         generateWithAI(introPromptFilled),
         generateFeaturedImage(topic),
       ]);

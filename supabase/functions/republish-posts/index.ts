@@ -123,10 +123,14 @@ serve(async (req) => {
 
       const wpPostData: any = {
         title: post.title,
-        content: postContent,
+        content: post.content || '',
         excerpt: post.excerpt || '',
         status: 'publish',
       };
+      
+      if (wpMediaId) {
+        wpPostData.featured_media = wpMediaId;
+      }
 
       if (editorIds.length > 0) {
         wpPostData.author = editorIds[i % editorIds.length];

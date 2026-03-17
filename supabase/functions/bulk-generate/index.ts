@@ -680,10 +680,15 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
 
           const wpPostData: any = {
             title: savedPost.title,
-            content: postContent,
+            content: savedPost.content || '',
             excerpt: savedPost.excerpt || '',
             status: wpPostStatus,
           };
+          
+          if (wpMediaId) {
+            wpPostData.featured_media = wpMediaId;
+            console.log('Setting featured_media:', wpMediaId);
+          }
           
           if (editorIds.length > 0) {
             const editorIndex = topicIndex % editorIds.length;

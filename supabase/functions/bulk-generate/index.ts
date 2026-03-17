@@ -305,24 +305,42 @@ async function processJob(jobId: string, supabaseUrl: string, serviceRoleKey: st
           let republishMediaId: number | null = null;
           if (post.featured_image_url) {
             try {
-              const imgResp = await fetch(post.featured_image_url);
-              if (imgResp.ok) {
-                const imgBlob = await imgResp.blob();
-                const slug = post.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
-                const mediaResp = await fetch(`${wpUrl}wp-json/wp/v2/media`, {
-                  method: 'POST',
-                  headers: {
-                    'Authorization': `Basic ${credentials}`,
-                    'Content-Disposition': `attachment; filename="${slug}.png"`,
-                    'Content-Type': imgBlob.type || 'image/png',
-                  },
-                  body: imgBlob,
-                });
-                if (mediaResp.ok) {
-                  const media = await mediaResp.json();
-                  republishMediaId = media.id;
-                  console.log(`Uploaded featured image as WP media ID: ${republishMediaId}`);
+              let imgBlob: Blob;
+              
+              if (post.featured_image_url.startsWith('data:')) {
+                const matches = post.featured_image_url.match(/^data:([^;]+);base64,(.+)$/);
+                if (matches) {
+                  const mimeType = matches[1];
+                  const base64Data = matches[2];
+                  const binaryString = atob(base64Data);
+                  const bytes = new Uint8Array(binaryString.length);
+                  for (let i = 0; i < binaryString.length; i++) {
+                    bytes[i] = binaryString.charCodeAt(i);
+                  }
+                  imgBlob = new Blob([bytes], { type: mimeType });
+                } else {
+                  throw new Error('Invalid data URL format');
                 }
+              } else {
+                const imgResp = await fetch(post.featured_image_url);
+                if (!imgResp.ok) throw new Error(`Failed to fetch image: ${imgResp.status}`);
+                imgBlob = await imgResp.blob();
+              }
+              
+              const slug = post.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+              const mediaResp = await fetch(`${wpUrl}wp-json/wp/v2/media`, {
+                method: 'POST',
+                headers: {
+                  'Authorization': `Basic ${credentials}`,
+                  'Content-Disposition': `attachment; filename="${slug}.png"`,
+                  'Content-Type': imgBlob.type || 'image/png',
+                },
+                body: imgBlob,
+              });
+              if (mediaResp.ok) {
+                const media = await mediaResp.json();
+                republishMediaId = media.id;
+                console.log(`Uploaded featured image as WP media ID: ${republishMediaId}`);
               }
             } catch (imgErr) {
               console.error('Error uploading featured image for republish:', imgErr);

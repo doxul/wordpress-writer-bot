@@ -22,6 +22,7 @@ interface BulkJob {
   site_id: string | null;
   completed_posts: any[];
   failed_posts: any[];
+  topics: any[];
   auto_publish: boolean;
   template_name?: string;
   site_name?: string;

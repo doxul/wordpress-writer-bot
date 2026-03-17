@@ -164,7 +164,7 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
       includeImages: isNonProductType ? false : includeImages,
       includeAffiliateLinks: isNonProductType ? false : includeAffiliateLinks,
       tone,
-      introPrompt: (isNonProductType && !isInfolistType) ? undefined : introPrompt.trim(),
+      introPrompt: (isArticleType || isInfolistType || !isNonProductType) ? introPrompt.trim() : undefined,
       productPrompt: isNonProductType ? undefined : productPrompt.trim(),
       contentPrompt: (isArticleType || isRecipeType || isInfolistType) ? contentPrompt.trim() : undefined,
       section1Prompt: (isArticleType || isRecipeType) ? section1Prompt.trim() : undefined,

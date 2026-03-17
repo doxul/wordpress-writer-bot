@@ -19,9 +19,9 @@ const GENERATE_POST_TIMEOUT = 300000;
 // Maximum retries per topic
 const MAX_RETRIES = 1;
 // Number of topics to process per batch (parallel with stagger)
-const PARALLEL_BATCH_SIZE = 2;
+const PARALLEL_BATCH_SIZE = 3;
 // Delay between parallel topics in a batch (ms) to stagger API calls
-const INTER_TOPIC_DELAY = 1500;
+const INTER_TOPIC_DELAY = 500;
 // Number of topics to check for duplicates in one burst (decoupled from generation batch size)
 const DUPLICATE_CHECK_BATCH_SIZE = 15;
 

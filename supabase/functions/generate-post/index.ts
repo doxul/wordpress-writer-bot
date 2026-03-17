@@ -1573,8 +1573,10 @@ ${fullContent}
 }
 </style>`;
 
+    const listicleImgTag = listicleImageUrl ? `<img src="${listicleImageUrl}" alt="${topic}" style="width: 100%; max-width: 720px; height: auto; border-radius: 8px; margin: 0 auto 24px auto; display: block;" />` : '';
     const content = `${mobileStyles}
 
+${listicleImgTag}
 <div style="font-size: 1.05rem; line-height: 1.8; color: #2d3748; margin-bottom: 30px;">
 ${introContent}
 </div>

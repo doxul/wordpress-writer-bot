@@ -19,9 +19,9 @@ const GENERATE_POST_TIMEOUT = 300000;
 // Maximum retries per topic
 const MAX_RETRIES = 1;
 // Number of topics to process per batch (parallel with stagger)
-const PARALLEL_BATCH_SIZE = 2;
+const PARALLEL_BATCH_SIZE = 3;
 // Delay between parallel topics in a batch (ms) to stagger API calls
-const INTER_TOPIC_DELAY = 1500;
+const INTER_TOPIC_DELAY = 500;
 // Number of topics to check for duplicates in one burst (decoupled from generation batch size)
 const DUPLICATE_CHECK_BATCH_SIZE = 15;
 
@@ -945,7 +945,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         .eq('id', jobId)
         .eq('status', 'running');
       
-      await new Promise(resolve => setTimeout(resolve, 500));
+      await new Promise(resolve => setTimeout(resolve, 100));
       await selfContinue(jobId, supabaseUrl, anonKey);
       return;
     }
@@ -1072,7 +1072,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           .eq('id', jobId)
           .eq('status', 'running');
         
-        await new Promise(resolve => setTimeout(resolve, 500));
+        await new Promise(resolve => setTimeout(resolve, 100));
         await selfContinue(jobId, supabaseUrl, anonKey);
         return;
       }
@@ -1082,35 +1082,28 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       
       console.log(`\n=== Generating batch: ${genBatch.length} topic(s) ===`);
       
-      const generatePromises = genBatch.map((topic, idx) => {
+      // Pipeline: generate + save/publish in one parallel pass per topic
+      const pipelinePromises = genBatch.map((topic, idx) => {
         const originalIdx = topics.findIndex(t => t.name === topic.name);
+        const topicIndex = scanIndex + genStart + idx;
         const delay = idx * INTER_TOPIC_DELAY;
-        return new Promise<{ success: boolean; result?: any; error?: string }>(resolve => {
+        return new Promise<{ topic: TopicItem; topicIndex: number; success: boolean; completedPost?: any; failedPost?: any }>(resolve => {
           setTimeout(async () => {
-            const result = await processSingleTopic(originalIdx >= 0 ? originalIdx : scanIndex + genStart + idx, topic);
-            resolve(result);
+            const genResult = await processSingleTopic(originalIdx >= 0 ? originalIdx : topicIndex, topic);
+            if (genResult.success && genResult.result) {
+              const saveResult = await saveAndPublishPost(topicIndex, topic, genResult.result);
+              resolve({ topic, topicIndex, ...saveResult });
+            } else {
+              resolve({
+                topic, topicIndex,
+                success: false,
+                failedPost: { topic: topic.name, error: genResult.error || 'Generation failed' },
+              });
+            }
           }, delay);
         });
       });
-      const generateResults = await Promise.all(generatePromises);
-      
-      // Parallelize save+publish for all generated topics in this batch
-      const savePromises = genBatch.map(async (topic, idx) => {
-        const topicIndex = scanIndex + genStart + idx;
-        const generateResult = generateResults[idx];
-        
-        if (generateResult.success && generateResult.result) {
-          return { topic, topicIndex, ...(await saveAndPublishPost(topicIndex, topic, generateResult.result)) };
-        } else {
-          return {
-            topic, topicIndex,
-            success: false,
-            failedPost: { topic: topic.name, error: generateResult.error || 'Generation failed' },
-          };
-        }
-      });
-      
-      const saveResults = await Promise.all(savePromises);
+      const saveResults = await Promise.all(pipelinePromises);
       
       for (const saveResult of saveResults) {
         if (saveResult.completedPost) {

@@ -648,12 +648,34 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           
           // Tags removed to save time and API credits - posts will be published without tags
           
-          // Prepend featured image as <img> tag at top of post content
-          let postContent = savedPost.content || '';
+          // Upload featured image to WordPress media library
+          let wpMediaId: number | null = null;
           if (generateResult.featuredImageUrl) {
-            const imgTag = `<img src="${generateResult.featuredImageUrl}" alt="${savedPost.title}" style="width:70%;height:auto;margin-bottom:20px;" />`;
-            postContent = imgTag + '\n' + postContent;
-            console.log('Prepended featured image to post content');
+            try {
+              const imgResp = await fetch(generateResult.featuredImageUrl);
+              if (imgResp.ok) {
+                const imgBlob = await imgResp.blob();
+                const slug = savedPost.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+                const mediaResp = await fetch(`${wpUrl}wp-json/wp/v2/media`, {
+                  method: 'POST',
+                  headers: {
+                    'Authorization': `Basic ${credentials}`,
+                    'Content-Disposition': `attachment; filename="${slug}.png"`,
+                    'Content-Type': imgBlob.type || 'image/png',
+                  },
+                  body: imgBlob,
+                });
+                if (mediaResp.ok) {
+                  const media = await mediaResp.json();
+                  wpMediaId = media.id;
+                  console.log(`Uploaded featured image as WP media ID: ${wpMediaId}`);
+                } else {
+                  console.error('Failed to upload media:', mediaResp.status);
+                }
+              }
+            } catch (imgErr) {
+              console.error('Error uploading featured image:', imgErr);
+            }
           }
 
           const wpPostData: any = {

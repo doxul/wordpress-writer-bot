@@ -1111,7 +1111,7 @@ Requirements:
           return data.choices?.[0]?.message?.content || "";
         })(),
         generateWithAI(introPromptFilled),
-        generateMistralFeaturedImage(topic, 'ManceWP.com').then(url => url || searchFeaturedImage(topic)),
+        generateFeaturedImage(topic),
       ]);
 
       // Parse the JSON response

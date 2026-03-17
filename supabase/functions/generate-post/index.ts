@@ -826,10 +826,10 @@ serve(async (req) => {
         aiCalls.push(generateWithAI(section2Prompt.replace(/\{\{TOPIC\}\}/g, topic).replace(/\{topic\}/g, topic)));
       }
 
-      const [aiResults, youtubeContent, featuredImageUrl] = await Promise.all([
+      const [aiResults, youtubeContent, recipeImageUrl] = await Promise.all([
         Promise.all(aiCalls),
         searchYouTube(youtubeQuery),
-        generateFeaturedImage(topic),
+        searchFeaturedImage(topic),
       ]);
 
       const blogContent = aiResults[0].replace(/\*\*/g, '').replace(/\*/g, '').trim();

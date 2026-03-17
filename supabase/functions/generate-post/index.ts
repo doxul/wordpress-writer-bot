@@ -497,6 +497,92 @@ async function searchGoogleImage(query: string): Promise<string> {
   }
 }
 
+// Generate featured image using Mistral AI Conversations API (image_generation tool)
+async function generateMistralFeaturedImage(topic: string, siteName: string): Promise<string> {
+  const MISTRAL_API_KEY = Deno.env.get('MISTRAL_API_KEY');
+  if (!MISTRAL_API_KEY) {
+    console.log('MISTRAL_API_KEY not set, skipping Mistral image generation');
+    return '';
+  }
+
+  try {
+    console.log(`Generating Mistral featured image for topic: "${topic}", site: "${siteName}"`);
+
+    // Step 1: Create conversation with image_generation tool
+    const convResponse = await fetch('https://api.mistral.ai/v1/conversations', {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${MISTRAL_API_KEY}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model: 'mistral-medium-latest',
+        tools: [{ type: 'image_generation' }],
+        inputs: `Create a professional blog featured image banner (1200x628 pixels).
+Background: a rich purple-to-dark-pink gradient from #57257D to #8B1A6B, smooth and elegant.
+Top center: the text "${siteName}" in large bold white sans-serif font.
+Center: the text "${topic}" in large bold white sans-serif font below the site name.
+Bottom area: show a small WordPress logo icon and relevant topic-related icons/graphics that represent "${topic}".
+Style: clean, modern, professional blog banner. No mockups, no browser frames. Just a beautiful gradient banner with text and icons.`,
+      }),
+    });
+
+    if (!convResponse.ok) {
+      const errText = await convResponse.text();
+      console.error(`Mistral conversation API error ${convResponse.status}: ${errText}`);
+      return '';
+    }
+
+    const convData = await convResponse.json();
+    console.log('Mistral conversation response keys:', Object.keys(convData));
+
+    // Step 2: Extract file_id from tool_file chunk in outputs
+    const outputs = convData.outputs || [];
+    let fileId: string | null = null;
+    for (const output of outputs) {
+      const content = output.content;
+      if (Array.isArray(content)) {
+        for (const chunk of content) {
+          if (chunk.type === 'tool_file' && chunk.file_id) {
+            fileId = chunk.file_id;
+            break;
+          }
+        }
+      }
+      if (fileId) break;
+    }
+
+    if (!fileId) {
+      console.error('No file_id found in Mistral conversation response');
+      return '';
+    }
+
+    console.log(`Mistral image file_id: ${fileId}`);
+
+    // Step 3: Get signed URL (valid for 24 hours)
+    const urlResponse = await fetch(
+      `https://api.mistral.ai/v1/files/${fileId}/url?expiry=24`,
+      {
+        headers: { 'Authorization': `Bearer ${MISTRAL_API_KEY}` },
+      }
+    );
+
+    if (!urlResponse.ok) {
+      const errText = await urlResponse.text();
+      console.error(`Mistral file URL API error ${urlResponse.status}: ${errText}`);
+      return '';
+    }
+
+    const urlData = await urlResponse.json();
+    const imageUrl = urlData.url || '';
+    console.log(`Mistral featured image URL obtained: ${imageUrl ? 'yes' : 'no'}`);
+    return imageUrl;
+  } catch (error) {
+    console.error('Error generating Mistral featured image:', error);
+    return '';
+  }
+}
+
 // Combined image search: tries Google first, falls back to Bing
 async function searchFeaturedImage(topic: string): Promise<string> {
   const cleanQuery = stripTopicSuffixes(topic);
@@ -1047,7 +1133,7 @@ Requirements:
           return data.choices?.[0]?.message?.content || "";
         })(),
         generateWithAI(introPromptFilled),
-        searchFeaturedImage(topic),
+        generateMistralFeaturedImage(topic, 'ManceWP.com').then(url => url || searchFeaturedImage(topic)),
       ]);
 
       // Parse the JSON response

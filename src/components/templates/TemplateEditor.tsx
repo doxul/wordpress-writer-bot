@@ -172,8 +172,8 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
       headingPrompt: isArticleType ? headingPrompt.trim() : undefined,
       recipePrompt: isRecipeType ? recipePrompt.trim() : undefined,
       conclusionPrompt: (isRecipeType || isInfolistType) ? conclusionPrompt.trim() : undefined,
-      themeColor: isRecipeType && useCustomThemeColor ? themeColor : undefined,
-      fontFamily: isRecipeType ? fontFamily : undefined,
+      themeColor: (isRecipeType || isArticleType) && useCustomThemeColor ? themeColor : undefined,
+      fontFamily: (isRecipeType || isArticleType) ? fontFamily : undefined,
     });
   };
 
@@ -290,9 +290,9 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
             )}
 
             {/* Recipe Styling Options */}
-            {isRecipeType && (
+            {(isRecipeType || isArticleType) && (
               <div className="space-y-4 p-4 rounded-lg border border-border/50 bg-muted/30">
-                <h4 className="text-sm font-semibold">Recipe Styling</h4>
+                <h4 className="text-sm font-semibold">Template Styling</h4>
                 <div className="flex flex-col gap-4 md:flex-row md:items-end">
                   {/* Theme Color Toggle */}
                   <div className="space-y-2">
@@ -323,7 +323,7 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
 
                   {/* Font Family Dropdown */}
                   <div className="space-y-2">
-                    <Label htmlFor="fontFamily">Recipe Font</Label>
+                    <Label htmlFor="fontFamily">Font</Label>
                     <Select value={fontFamily} onValueChange={setFontFamily}>
                       <SelectTrigger className="w-48">
                         <SelectValue />

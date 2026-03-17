@@ -109,6 +109,7 @@ export function BulkJobHistory() {
         ...j,
         completed_posts: Array.isArray(j.completed_posts) ? j.completed_posts : [],
         failed_posts: Array.isArray(j.failed_posts) ? j.failed_posts : [],
+        topics: Array.isArray(j.topics) ? j.topics : [],
         template_name: templateMap.get(j.template_id) || j.template_id || 'Unknown',
         site_name: j.site_id ? siteMap.get(j.site_id) || 'Unknown' : '—',
       }));

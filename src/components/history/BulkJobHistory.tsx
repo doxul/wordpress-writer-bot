@@ -58,6 +58,11 @@ function getPublishErrorPostIds(job: BulkJob): string[] {
     .map((p: any) => p.postId);
 }
 
+function getFailedTopics(job: BulkJob): string[] {
+  const failed = Array.isArray(job.failed_posts) ? job.failed_posts : [];
+  return failed.map((p: any) => p.topic).filter(Boolean);
+}
+
 export function BulkJobHistory() {
   const [jobs, setJobs] = useState<BulkJob[]>([]);
   const [loading, setLoading] = useState(true);

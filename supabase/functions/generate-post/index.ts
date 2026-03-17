@@ -1351,10 +1351,10 @@ Requirements:
       }
       
       console.log(`PHASE 2: Running ${aiCalls.length} AI calls + YouTube + Image generation in parallel...`);
-      const [aiResults, youtubeContent, featuredImageUrl] = await Promise.all([
+      const [aiResults, youtubeContent, articleImageUrl] = await Promise.all([
         Promise.all(aiCalls),
         youtubePromise,
-        generateFeaturedImage(topic),
+        searchFeaturedImage(topic),
       ]);
 
       let articleContent = cleanAIContent(aiResults[0]);

@@ -144,32 +144,51 @@ serve(async (req) => {
       }
     }
 
-    // Prepend featured image as <img> tag at top of post content
-    let postContent = post.content || '';
+    // Upload featured image to WordPress media library
+    let featuredMediaId: number | null = null;
     if (post.featured_image_url) {
-      const imgTag = `<img src="${post.featured_image_url}" alt="${post.title}" style="width:70%;height:auto;margin-bottom:20px;" />`;
-      postContent = imgTag + '\n' + postContent;
-      console.log('Prepended featured image to post content:', post.featured_image_url);
+      try {
+        console.log('Uploading featured image to WordPress media library:', post.featured_image_url);
+        const imgResponse = await fetch(post.featured_image_url);
+        if (imgResponse.ok) {
+          const imgBlob = await imgResponse.blob();
+          const slug = post.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+          const mediaResponse = await fetch(`${wpUrl}wp-json/wp/v2/media`, {
+            method: 'POST',
+            headers: {
+              'Authorization': `Basic ${credentials}`,
+              'Content-Disposition': `attachment; filename="${slug}.png"`,
+              'Content-Type': imgBlob.type || 'image/png',
+            },
+            body: imgBlob,
+          });
+          if (mediaResponse.ok) {
+            const media = await mediaResponse.json();
+            featuredMediaId = media.id;
+            console.log(`Uploaded featured image as WP media ID: ${featuredMediaId}`);
+          } else {
+            console.error('Failed to upload media:', mediaResponse.status, await mediaResponse.text());
+          }
+        } else {
+          console.error('Failed to fetch featured image:', imgResponse.status);
+        }
+      } catch (imgError) {
+        console.error('Error uploading featured image to WordPress:', imgError);
+      }
     }
 
     // Prepare the post data for WordPress
     const wpPostData: any = {
       title: post.title,
-      content: postContent,
+      content: post.content || '',
       excerpt: post.excerpt || '',
       status: 'publish',
     };
-    
-    // Assign post to editor if available
-    if (editorId) {
-      wpPostData.author = editorId;
-      console.log('Assigning post to editor ID:', editorId);
-    }
-    
-    // Add tags if we have any
-    if (tagIds.length > 0) {
-      wpPostData.tags = tagIds;
-      console.log('Adding tag IDs to post:', tagIds);
+
+    // Set featured image if uploaded
+    if (featuredMediaId) {
+      wpPostData.featured_media = featuredMediaId;
+      console.log('Setting featured_media:', featuredMediaId);
     }
     
     // Assign post to editor if available

@@ -331,10 +331,14 @@ async function processJob(jobId: string, supabaseUrl: string, serviceRoleKey: st
           
           const wpPostData: any = {
             title: post.title,
-            content: postContent,
+            content: post.content || '',
             excerpt: post.excerpt || '',
             status: 'publish',
           };
+          
+          if (republishMediaId) {
+            wpPostData.featured_media = republishMediaId;
+          }
           
           if (editorIds.length > 0) {
             wpPostData.author = editorIds[i % editorIds.length];

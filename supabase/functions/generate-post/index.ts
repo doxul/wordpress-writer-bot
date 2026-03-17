@@ -1394,8 +1394,8 @@ If you don't know a field, use "N/A". Return ONLY the JSON object.`;
       ]);
 
       let articleContent = cleanAIContent(aiResults[0]);
-      const bioCallIndex = section2Prompt ? 2 : 1;
-      let section2Content = section2Prompt ? cleanAIContent(aiResults[1] || '') : '';
+      let introSectionContent = introCallIndex >= 0 ? cleanAIContent(aiResults[introCallIndex] || '') : '';
+      let section2Content = section2CallIndex >= 0 ? cleanAIContent(aiResults[section2CallIndex] || '') : '';
       
       // Parse biographical "At a Glance" data
       let bioData: { fullName?: string; birthDate?: string; birthPlace?: string; nationality?: string; height?: string; profession?: string; gender?: string } = {};

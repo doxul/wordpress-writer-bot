@@ -1436,9 +1436,8 @@ Requirements:
         fullContent += `\n\n<h2 style="font-size: 1.75rem; font-weight: 700; color: #1a202c; margin: 40px 0 20px 0;">Frequently Asked Questions About ${faqName}</h2>\n\n` + section2Content;
       }
       
-      const fontWrapStyle = articleFontCss ? ` font-family: ${articleFontCss};` : '';
       const content = `
-<div style="font-size: 1.05rem; line-height: 1.8; color: #2d3748;${fontWrapStyle}">
+<div style="font-size: 1.05rem; line-height: 1.8; color: #2d3748;">
 ${fullContent}
 </div>`;
 

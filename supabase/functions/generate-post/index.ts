@@ -1093,7 +1093,7 @@ Requirements:
       // Build Table of Contents
       const tocItems = items.map((item: any, i: number) => {
         const anchorId = `item-${i + 1}`;
-        return `<li style="margin: 6px 0;"><a href="#${anchorId}" style="color: #2563eb; text-decoration: none; font-size: 1rem;" onmouseover="this.style.textDecoration='underline'" onmouseout="this.style.textDecoration='none'">${i + 1}. ${item.name}</a></li>`;
+        return `<li style="margin: 6px 0;"><a href="#${anchorId}" style="color: #57257D; text-decoration: none; font-size: 1rem;" onmouseover="this.style.textDecoration='underline'" onmouseout="this.style.textDecoration='none'">${i + 1}. ${item.name}</a></li>`;
       }).join('\n');
 
       const tocHtml = `

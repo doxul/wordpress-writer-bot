@@ -1321,6 +1321,9 @@ Requirements:
       
       // Build parallel AI calls
       const aiCalls: Promise<string>[] = [];
+      let introCallIndex = -1;
+      let section2CallIndex = -1;
+      let bioCallIndex = -1;
       
       // Call 0: Main article content
       aiCalls.push(generateWithAI(filledArticlePrompt));
@@ -1334,7 +1337,22 @@ Requirements:
       console.log('Section 1: Searching YouTube for:', youtubeQuery);
       const youtubePromise = searchYouTube(youtubeQuery);
       
-      // Call 1: Section 2 (e.g. FAQs) if prompt provided
+      // Intro section prompt (appears after net worth box, before at-a-glance)
+      const introSectionPrompt = request.introPrompt?.trim();
+      if (introSectionPrompt) {
+        let filledIntro = introSectionPrompt
+          .replace(/\{\{TOPIC\}\}/g, topic)
+          .replace(/\{topic\}/g, topic)
+          .replace(/\{\{NET_WORTH\}\}/g, headingFigure);
+        if (headingFigure) {
+          filledIntro += `\n\nIMPORTANT: The net worth is exactly ${headingFigure}. Use this exact figure consistently. Do NOT mention any other net worth figure.`;
+        }
+        console.log('Intro section prompt:', filledIntro.substring(0, 100) + '...');
+        introCallIndex = aiCalls.length;
+        aiCalls.push(generateWithAI(filledIntro));
+      }
+      
+      // Section 2 (e.g. FAQs) if prompt provided
       const section2Prompt = request.section2Prompt?.trim();
       if (section2Prompt) {
         let filledSection2 = section2Prompt
@@ -1347,10 +1365,11 @@ Requirements:
         }
         
         console.log('Section 2 prompt:', filledSection2.substring(0, 100) + '...');
+        section2CallIndex = aiCalls.length;
         aiCalls.push(generateWithAI(filledSection2));
       }
       
-      // Call 2: "At a Glance" biographical data
+      // "At a Glance" biographical data
       const bioPrompt = `You are a celebrity biography data extractor. For the person in this topic: "${topic}", return ONLY a valid JSON object with these fields. No markdown, no explanation, just the JSON object.
 
 {
@@ -1364,6 +1383,7 @@ Requirements:
 }
 
 If you don't know a field, use "N/A". Return ONLY the JSON object.`;
+      bioCallIndex = aiCalls.length;
       aiCalls.push(generateWithAI(bioPrompt));
       
       console.log(`PHASE 2: Running ${aiCalls.length} AI calls + YouTube + Image generation in parallel...`);

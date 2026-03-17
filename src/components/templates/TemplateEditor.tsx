@@ -164,7 +164,7 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
       includeImages: isNonProductType ? false : includeImages,
       includeAffiliateLinks: isNonProductType ? false : includeAffiliateLinks,
       tone,
-      introPrompt: (isNonProductType && !isInfolistType) ? undefined : introPrompt.trim(),
+      introPrompt: (isArticleType || isInfolistType || !isNonProductType) ? introPrompt.trim() : undefined,
       productPrompt: isNonProductType ? undefined : productPrompt.trim(),
       contentPrompt: (isArticleType || isRecipeType || isInfolistType) ? contentPrompt.trim() : undefined,
       section1Prompt: (isArticleType || isRecipeType) ? section1Prompt.trim() : undefined,
@@ -456,7 +456,38 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
           </Card>
         )}
 
-        {/* Content Prompt (for article and recipe types) */}
+        {/* Intro Section Prompt (for article type - generates content after net worth box) */}
+        {isArticleType && (
+          <Card className="animate-fade-in" style={{ animationDelay: '75ms' }}>
+            <CardHeader>
+              <div className="flex items-center justify-between">
+                <div>
+                  <CardTitle>Intro Section Prompt</CardTitle>
+                  <CardDescription>
+                    Custom prompt to generate intro content that appears after the net worth box and before the "At a Glance" section
+                  </CardDescription>
+                </div>
+                <Tooltip>
+                  <TooltipTrigger>
+                    <Info className="w-4 h-4 text-muted-foreground" />
+                  </TooltipTrigger>
+                  <TooltipContent className="max-w-xs">
+                    <p>Use <code className="bg-muted px-1 rounded">{'{{TOPIC}}'}</code> and <code className="bg-muted px-1 rounded">{'{{NET_WORTH}}'}</code> as placeholders. Content is rendered as plain paragraphs with no heading.</p>
+                  </TooltipContent>
+                </Tooltip>
+              </div>
+            </CardHeader>
+            <CardContent>
+              <Textarea
+                value={introPrompt}
+                onChange={(e) => setIntroPrompt(e.target.value)}
+                placeholder="e.g., Write 2-3 engaging intro paragraphs about {{TOPIC}} whose net worth is {{NET_WORTH}}..."
+                className="min-h-[150px] font-mono text-sm"
+              />
+            </CardContent>
+          </Card>
+        )}
+
         {(isArticleType || isRecipeType || isInfolistType) && (
           <Card className="animate-fade-in" style={{ animationDelay: '100ms' }}>
             <CardHeader>

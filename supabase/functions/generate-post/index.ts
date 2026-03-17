@@ -1446,7 +1446,7 @@ ${fullContent}
       const excerpt = articleContent.substring(0, 160).replace(/\n/g, ' ').replace(/<[^>]*>/g, '').trim() + '...';
 
       console.log('Article generation complete!');
-      console.log('Featured image URL:', featuredImageUrl || 'none found');
+      console.log('Article image URL:', articleImageUrl || 'none found');
       
       return new Response(
         JSON.stringify({

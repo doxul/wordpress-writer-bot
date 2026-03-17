@@ -1544,10 +1544,10 @@ ${fullContent}
     });
 
     // Run intro, all products, and Google Image search in parallel
-    const [introContent, productResults, featuredImageUrl] = await Promise.all([
+    const [introContent, productResults, listicleImageUrl] = await Promise.all([
       generateWithAI(filledIntroPrompt),
       Promise.all(productPromises),
-      generateFeaturedImage(topic),
+      searchFeaturedImage(topic),
     ]);
     
     const sortedResults = productResults.sort((a, b) => a.index - b.index);

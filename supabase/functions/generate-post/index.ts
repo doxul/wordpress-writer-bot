@@ -1350,6 +1350,22 @@ Requirements:
         aiCalls.push(generateWithAI(filledSection2));
       }
       
+      // Call 2: "At a Glance" biographical data
+      const bioPrompt = `You are a celebrity biography data extractor. For the person in this topic: "${topic}", return ONLY a valid JSON object with these fields. No markdown, no explanation, just the JSON object.
+
+{
+  "fullName": "Full legal/birth name",
+  "birthDate": "Month Day, Year (e.g. July 3, 1962)",
+  "birthPlace": "City, State/Country",
+  "nationality": "e.g. American, British",
+  "height": "e.g. 5 ft 7 in (1.70 m)",
+  "profession": "e.g. Actor, Producer",
+  "gender": "Male or Female"
+}
+
+If you don't know a field, use "N/A". Return ONLY the JSON object.`;
+      aiCalls.push(generateWithAI(bioPrompt));
+      
       console.log(`PHASE 2: Running ${aiCalls.length} AI calls + YouTube + Image generation in parallel...`);
       const [aiResults, youtubeContent, articleImageUrl] = await Promise.all([
         Promise.all(aiCalls),
@@ -1358,7 +1374,21 @@ Requirements:
       ]);
 
       let articleContent = cleanAIContent(aiResults[0]);
+      const bioCallIndex = section2Prompt ? 2 : 1;
       let section2Content = section2Prompt ? cleanAIContent(aiResults[1] || '') : '';
+      
+      // Parse biographical "At a Glance" data
+      let bioData: { fullName?: string; birthDate?: string; birthPlace?: string; nationality?: string; height?: string; profession?: string; gender?: string } = {};
+      try {
+        const bioRaw = aiResults[bioCallIndex] || '';
+        const jsonMatch = bioRaw.match(/\{[\s\S]*\}/);
+        if (jsonMatch) {
+          bioData = JSON.parse(jsonMatch[0]);
+          console.log('Bio data parsed:', JSON.stringify(bioData));
+        }
+      } catch (e) {
+        console.error('Failed to parse bio data:', e);
+      }
       
       // ========== POST-PROCESSING: Normalize stray net worth figures ==========
       if (headingFigure) {
@@ -1421,6 +1451,34 @@ Requirements:
           `<p style="font-size: 2rem; font-weight: 800; color: #1a202c; margin: 0;${fontStyle}">${headingFigure}</p>` +
           `</div>\n\n`;
       }
+      
+      // ========== "At a Glance" biographical section ==========
+      const celebrityNameForGlance = topic
+        .replace(/\b(net\s*worth|biography|bio|age|height|weight|wiki|salary|income|career|lifestyle)\b/gi, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+      const glanceName = celebrityNameForGlance || topic;
+      
+      const glanceRows: { label: string; value: string }[] = [
+        { label: 'Net Worth', value: headingFigure || 'N/A' },
+        { label: 'Full Name', value: bioData.fullName || glanceName },
+        { label: 'Date of Birth', value: bioData.birthDate || 'N/A' },
+        { label: 'Birth Place', value: bioData.birthPlace || 'N/A' },
+        { label: 'Nationality', value: bioData.nationality || 'N/A' },
+        { label: 'Height', value: bioData.height || 'N/A' },
+        { label: 'Profession', value: bioData.profession || 'N/A' },
+        { label: 'Gender', value: bioData.gender || 'N/A' },
+      ];
+      
+      const glanceRowsHtml = glanceRows.map((row, i) => {
+        const bgColor = i % 2 === 0 ? `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.05)` : 'transparent';
+        return `<tr style="background: ${bgColor};"><td style="padding: 10px 14px; font-weight: 600; color: #4a5568; white-space: nowrap; width: 140px; border-bottom: 1px solid rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.1);">${row.label}</td><td style="padding: 10px 14px; color: #1a202c; border-bottom: 1px solid rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.1);">${row.value}</td></tr>`;
+      }).join('');
+      
+      fullContent += `<div style="border: 1px solid rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.25); border-radius: 12px; overflow: hidden; margin: 0 0 30px 0;">` +
+        `<h5 style="background: ${articleThemeColor}; color: #fff; margin: 0; padding: 12px 16px; font-size: 1.1rem; font-weight: 700;">${glanceName} at a Glance</h5>` +
+        `<table style="width: 100%; border-collapse: collapse;">${glanceRowsHtml}</table>` +
+        `</div>\n\n`;
       
       fullContent += articleContent;
       if (youtubeContent) {

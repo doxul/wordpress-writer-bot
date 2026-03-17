@@ -1392,11 +1392,34 @@ Requirements:
       // Assemble full article
       let fullContent = '';
       
+      // Theme color & font — from request or defaults
+      const articleThemeColor = (request as any).themeColor || '#008181';
+      const articleFontFamily = (request as any).fontFamily || '';
+      const articleFontCss = articleFontFamily ? `'${articleFontFamily}',sans-serif` : '';
+      const articleFontUrl = articleFontFamily ? `https://fonts.googleapis.com/css2?family=${encodeURIComponent(articleFontFamily)}&display=swap` : '';
+      
+      // Compute a lighter shade for the gradient background
+      const hexToRgb = (hex: string) => {
+        const r = parseInt(hex.slice(1, 3), 16);
+        const g = parseInt(hex.slice(3, 5), 16);
+        const b = parseInt(hex.slice(5, 7), 16);
+        return { r, g, b };
+      };
+      const rgb = hexToRgb(articleThemeColor);
+      const lightBg1 = `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.08)`;
+      const lightBg2 = `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.12)`;
+      
+      // Google Font link if custom font is set
+      if (articleFontUrl) {
+        fullContent += `<link href="${articleFontUrl}" rel="stylesheet">\n\n`;
+      }
+      
       if (headingFigure) {
-        fullContent += `<div style="background: linear-gradient(135deg, #e6f5f5, #d9f0f0); border-left: 4px solid #008181; border-radius: 12px; padding: 20px 24px; margin: 0 0 30px 0;">
-  <h5 style="font-size: 1.1rem; font-weight: 700; color: #008181; margin: 0 0 8px 0; text-transform: uppercase; letter-spacing: 1px;">Estimated Net Worth <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#008181" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:middle;margin:0 4px;"><circle cx="12" cy="12" r="10"></circle><path d="M16 8h-6a2 2 0 1 0 0 4h4a2 2 0 0 1 0 4H8"></path><path d="M12 18V6"></path></svg></h5>
-  <p style="font-size: 2rem; font-weight: 800; color: #1a202c; margin: 0;">${headingFigure}</p>
-</div>\n\n`;
+        const fontStyle = articleFontCss ? ` font-family: ${articleFontCss};` : '';
+        fullContent += `<div style="background: linear-gradient(135deg, ${lightBg1}, ${lightBg2}); border-left: 4px solid ${articleThemeColor}; border-radius: 12px; padding: 20px 24px; margin: 0 0 30px 0;">` +
+          `<h5 style="font-size: 1.1rem; font-weight: 700; color: ${articleThemeColor}; margin: 0 0 8px 0; text-transform: uppercase; letter-spacing: 1px;${fontStyle}">Estimated Net Worth <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="${articleThemeColor}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:middle;margin:0 4px;"><circle cx="12" cy="12" r="10"></circle><path d="M16 8h-6a2 2 0 1 0 0 4h4a2 2 0 0 1 0 4H8"></path><path d="M12 18V6"></path></svg></h5>` +
+          `<p style="font-size: 2rem; font-weight: 800; color: #1a202c; margin: 0;${fontStyle}">${headingFigure}</p>` +
+          `</div>\n\n`;
       }
       
       fullContent += articleContent;
@@ -1413,8 +1436,9 @@ Requirements:
         fullContent += `\n\n<h2 style="font-size: 1.75rem; font-weight: 700; color: #1a202c; margin: 40px 0 20px 0;">Frequently Asked Questions About ${faqName}</h2>\n\n` + section2Content;
       }
       
+      const fontWrapStyle = articleFontCss ? ` font-family: ${articleFontCss};` : '';
       const content = `
-<div style="font-size: 1.05rem; line-height: 1.8; color: #2d3748;">
+<div style="font-size: 1.05rem; line-height: 1.8; color: #2d3748;${fontWrapStyle}">
 ${fullContent}
 </div>`;
 

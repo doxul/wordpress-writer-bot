@@ -1594,7 +1594,7 @@ ${productBlocks.join('\n')}`;
         title,
         content,
         excerpt,
-        featuredImageUrl: featuredImageUrl || null,
+        featuredImageUrl: null,
         products: finalProducts.map(p => ({ title: p.title, asin: p.asin })),
         tags: [],
         keywords: keywords || [],

@@ -172,8 +172,8 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
       headingPrompt: isArticleType ? headingPrompt.trim() : undefined,
       recipePrompt: isRecipeType ? recipePrompt.trim() : undefined,
       conclusionPrompt: (isRecipeType || isInfolistType) ? conclusionPrompt.trim() : undefined,
-      themeColor: isRecipeType && useCustomThemeColor ? themeColor : undefined,
-      fontFamily: isRecipeType ? fontFamily : undefined,
+      themeColor: (isRecipeType || isArticleType) && useCustomThemeColor ? themeColor : undefined,
+      fontFamily: (isRecipeType || isArticleType) ? fontFamily : undefined,
     });
   };
 

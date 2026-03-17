@@ -508,7 +508,7 @@ async function generateFeaturedImage(topic: string): Promise<string> {
 
     const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
     const templateUrl = `${supabaseUrl}/storage/v1/object/public/featured-templates/banner-template.png`;
-    const fontUrl = `${supabaseUrl}/storage/v1/object/public/featured-templates/Outfit-Bold.ttf`;
+    const fontUrl = `${supabaseUrl}/storage/v1/object/public/featured-templates/Outfit-Regular.ttf`;
 
     console.log(`Generating featured image for: "${titleCased}" using programmatic text overlay`);
 
@@ -541,7 +541,7 @@ async function generateFeaturedImage(topic: string): Promise<string> {
 
     const textImage = await Image.renderText(
       font,
-      43, // font scale
+      55, // font scale
       titleCased,
       0xFFFFFFFF, // white color (RGBA)
       textLayout,

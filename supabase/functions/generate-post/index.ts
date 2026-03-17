@@ -1473,6 +1473,12 @@ If you don't know a field, use "N/A". Return ONLY the JSON object.`;
           `</div>\n\n`;
       }
       
+      // ========== Intro section (custom prompt content, no heading) ==========
+      if (introSectionContent) {
+        fullContent += `<div style="margin: 0 0 30px 0;">${introSectionContent}</div>\n\n`;
+        console.log('Added intro section content');
+      }
+      
       // ========== "At a Glance" biographical section ==========
       const celebrityNameForGlance = topic
         .replace(/\b(net\s*worth|biography|bio|age|height|weight|wiki|salary|income|career|lifestyle)\b/gi, '')

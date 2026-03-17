@@ -1133,7 +1133,7 @@ Requirements:
           return data.choices?.[0]?.message?.content || "";
         })(),
         generateWithAI(introPromptFilled),
-        searchFeaturedImage(topic),
+        generateMistralFeaturedImage(topic, 'ManceWP.com').then(url => url || searchFeaturedImage(topic)),
       ]);
 
       // Parse the JSON response

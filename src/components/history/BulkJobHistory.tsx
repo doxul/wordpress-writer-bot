@@ -58,6 +58,11 @@ function getPublishErrorPostIds(job: BulkJob): string[] {
     .map((p: any) => p.postId);
 }
 
+function getFailedTopics(job: BulkJob): string[] {
+  const failed = Array.isArray(job.failed_posts) ? job.failed_posts : [];
+  return failed.map((p: any) => p.topic).filter(Boolean);
+}
+
 export function BulkJobHistory() {
   const [jobs, setJobs] = useState<BulkJob[]>([]);
   const [loading, setLoading] = useState(true);
@@ -180,6 +185,52 @@ export function BulkJobHistory() {
     }
   };
 
+  const handleRetryFailed = async (job: BulkJob) => {
+    const failedTopics = getFailedTopics(job);
+    if (failedTopics.length === 0) {
+      toast({ title: 'No failed topics', description: 'No failed topics found to retry.' });
+      return;
+    }
+
+    setActionLoading(`retry-failed-${job.id}`);
+    try {
+      const { data: { user } } = await supabase.auth.getUser();
+      if (!user) throw new Error('Not authenticated');
+
+      const { data: newJob, error: insertError } = await supabase
+        .from('bulk_generation_jobs')
+        .insert({
+          user_id: user.id,
+          template_id: job.template_id,
+          ai_provider: job.ai_provider,
+          ai_model: job.ai_model,
+          site_id: job.site_id,
+          auto_publish: job.auto_publish,
+          topics: failedTopics,
+          total_count: failedTopics.length,
+          status: 'pending',
+        })
+        .select('id')
+        .single();
+
+      if (insertError) throw insertError;
+
+      const { error: invokeError } = await supabase.functions.invoke('bulk-generate', {
+        body: { jobId: newJob.id },
+      });
+
+      if (invokeError) throw invokeError;
+
+      toast({ title: 'Retry job created', description: `Retrying ${failedTopics.length} failed topics in a new job.` });
+      await fetchJobs();
+    } catch (err) {
+      console.error('Failed to retry failed posts:', err);
+      toast({ title: 'Retry failed', description: err instanceof Error ? err.message : 'Unknown error', variant: 'destructive' });
+    } finally {
+      setActionLoading(null);
+    }
+  };
+
   if (loading) {
     return (
       <div className="flex items-center justify-center py-20">
@@ -232,8 +283,9 @@ export function BulkJobHistory() {
                 const metrics = parseJobMetrics(job);
                 const isCancelled = job.status === 'cancelled';
                 const hasPublishErrors = metrics.publishErrors > 0;
+                        const hasFailedPosts = metrics.failed > 0;
 
-                return (
+                        return (
                   <TableRow key={job.id}>
                     <TableCell>
                       <Badge className={config.className}>
@@ -299,6 +351,22 @@ export function BulkJobHistory() {
                               <RefreshCw className="w-3 h-3" />
                             )}
                             Retry Publish
+                          </Button>
+                        )}
+                        {hasFailedPosts && (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => handleRetryFailed(job)}
+                            disabled={actionLoading !== null}
+                            className="text-xs"
+                          >
+                            {actionLoading === `retry-failed-${job.id}` ? (
+                              <Loader2 className="w-3 h-3 animate-spin" />
+                            ) : (
+                              <RotateCcw className="w-3 h-3" />
+                            )}
+                            Retry Failed
                           </Button>
                         )}
                       </div>

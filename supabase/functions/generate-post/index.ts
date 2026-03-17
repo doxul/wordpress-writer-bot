@@ -1097,8 +1097,8 @@ Requirements:
       }).join('\n');
 
       const tocHtml = `
-<div style="background: #f0f7ff; border-left: 4px solid #2563eb; border-radius: 8px; padding: 24px 28px; margin: 30px 0;">
-  <h3 style="font-size: 1.1rem; font-weight: 700; color: #1e40af; margin: 0 0 14px 0; text-transform: uppercase; letter-spacing: 0.5px;">📋 Table of Contents</h3>
+<div style="background: #f3edf8; border-left: 4px solid #57257D; border-radius: 8px; padding: 24px 28px; margin: 30px 0;">
+  <h3 style="font-size: 1.1rem; font-weight: 700; color: #57257D; margin: 0 0 14px 0; text-transform: uppercase; letter-spacing: 0.5px;">📋 Table of Contents</h3>
   <ol style="margin: 0; padding: 0; list-style: none;">
     ${tocItems}
   </ol>

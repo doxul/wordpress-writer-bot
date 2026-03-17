@@ -826,10 +826,10 @@ serve(async (req) => {
         aiCalls.push(generateWithAI(section2Prompt.replace(/\{\{TOPIC\}\}/g, topic).replace(/\{topic\}/g, topic)));
       }
 
-      const [aiResults, youtubeContent, featuredImageUrl] = await Promise.all([
+      const [aiResults, youtubeContent, recipeImageUrl] = await Promise.all([
         Promise.all(aiCalls),
         searchYouTube(youtubeQuery),
-        generateFeaturedImage(topic),
+        searchFeaturedImage(topic),
       ]);
 
       const blogContent = aiResults[0].replace(/\*\*/g, '').replace(/\*/g, '').trim();
@@ -945,7 +945,7 @@ serve(async (req) => {
       `<div class="wprm-layout-container meadow-header" style="padding:32px;background:${colorBgCard};">` +
       `<div style="display:flex;gap:24px;flex-wrap:wrap;align-items:stretch;">` +
       // Left column — image (30%)
-      `<div style="flex:0 0 30%;max-width:30%;min-width:150px;display:flex;align-items:center;justify-content:flex-start;">${featuredImageUrl ? `<img src="${featuredImageUrl}" alt="${recipeData.title || topic}" style="width:80%;height:auto;border-radius:8px;object-fit:cover;">` : ''}</div>` +
+      `<div style="flex:0 0 30%;max-width:30%;min-width:150px;display:flex;align-items:center;justify-content:flex-start;">${recipeImageUrl ? `<img src="${recipeImageUrl}" alt="${recipeData.title || topic}" style="width:80%;height:auto;border-radius:8px;object-fit:cover;">` : ''}</div>` +
       // Right column — title, stars, rating text, tagline, buttons (70%)
       `<div style="flex:1;min-width:200px;display:flex;flex-direction:column;justify-content:center;">` +
       `<h2 class="wprm-recipe-name" style="font-size:1.6rem;font-weight:700;margin:0 0 10px 0;color:${colorTextDark};line-height:1.3;font-family:${recipeFontCss};">${recipeData.title || topic}</h2>` +
@@ -954,7 +954,7 @@ serve(async (req) => {
       `<p style="margin:0 0 18px 0;font-size:0.95rem;line-height:1.6;color:${colorTextMuted};font-family:${recipeFontCss};width:70%;text-align:left;">${tagline}</p>` +
       `<div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-start;">` +
       `<a href="javascript:window.print()" style="display:inline-flex;align-items:center;gap:6px;padding:8px 16px;border-radius:50px;text-decoration:none;font-weight:600;font-size:0.8rem;color:${colorTextDark};background:transparent;border:1.5px solid ${colorTextDark};font-family:${recipeFontCss};">🖨️ Print Recipe</a>` +
-      `<a href="https://www.pinterest.com/pin/create/button/?url=' + encodeURIComponent(request.siteUrl || '') + '&media=' + encodeURIComponent(featuredImageUrl || '') + '&description=' + encodeURIComponent(recipeData.title || topic) + '" target="_blank" rel="noopener noreferrer" style="display:inline-flex;align-items:center;gap:6px;padding:8px 16px;border-radius:50px;text-decoration:none;font-weight:600;font-size:0.8rem;color:${colorTextDark};background:transparent;border:1.5px solid ${colorTextDark};font-family:${recipeFontCss};">📌 Pin Recipe</a>` +
+      `<a href="https://www.pinterest.com/pin/create/button/?url=' + encodeURIComponent(request.siteUrl || '') + '&media=' + encodeURIComponent(recipeImageUrl || '') + '&description=' + encodeURIComponent(recipeData.title || topic) + '" target="_blank" rel="noopener noreferrer" style="display:inline-flex;align-items:center;gap:6px;padding:8px 16px;border-radius:50px;text-decoration:none;font-weight:600;font-size:0.8rem;color:${colorTextDark};background:transparent;border:1.5px solid ${colorTextDark};font-family:${recipeFontCss};">📌 Pin Recipe</a>` +
       `<a href="javascript:void(function(){if(window.sidebar&&window.sidebar.addPanel){window.sidebar.addPanel(document.title,window.location.href,\'\')}else if(window.external&&(\'AddFavorite\' in window.external)){window.external.AddFavorite(window.location.href,document.title)}else{alert(\'Press \'+(/Mac/i.test(navigator.platform)?\'Cmd\':\'Ctrl\')+\'+D to bookmark this page.\')}}())" style="display:inline-flex;align-items:center;gap:6px;padding:8px 16px;border-radius:50px;text-decoration:none;font-weight:600;font-size:0.8rem;color:${colorTextDark};background:transparent;border:1.5px solid ${colorTextDark};font-family:${recipeFontCss};">❤️ Add to Collection</a>` +
       `</div></div></div>` +
       // Times row — full width
@@ -1030,7 +1030,7 @@ serve(async (req) => {
           title,
           content,
           excerpt,
-          featuredImageUrl: featuredImageUrl || null,
+          featuredImageUrl: null,
           products: [],
           tags: [],
           keywords: keywords || [],
@@ -1351,10 +1351,10 @@ Requirements:
       }
       
       console.log(`PHASE 2: Running ${aiCalls.length} AI calls + YouTube + Image generation in parallel...`);
-      const [aiResults, youtubeContent, featuredImageUrl] = await Promise.all([
+      const [aiResults, youtubeContent, articleImageUrl] = await Promise.all([
         Promise.all(aiCalls),
         youtubePromise,
-        generateFeaturedImage(topic),
+        searchFeaturedImage(topic),
       ]);
 
       let articleContent = cleanAIContent(aiResults[0]);
@@ -1436,7 +1436,9 @@ Requirements:
         fullContent += `\n\n<h2 style="font-size: 1.75rem; font-weight: 700; color: #1a202c; margin: 40px 0 20px 0;">Frequently Asked Questions About ${faqName}</h2>\n\n` + section2Content;
       }
       
+      const articleImgTag = articleImageUrl ? `<img src="${articleImageUrl}" alt="${topic}" style="width: 100%; max-width: 720px; height: auto; border-radius: 8px; margin: 0 auto 24px auto; display: block;" />` : '';
       const content = `
+${articleImgTag}
 <div style="font-size: 1.05rem; line-height: 1.8; color: #2d3748;">
 ${fullContent}
 </div>`;
@@ -1444,7 +1446,7 @@ ${fullContent}
       const excerpt = articleContent.substring(0, 160).replace(/\n/g, ' ').replace(/<[^>]*>/g, '').trim() + '...';
 
       console.log('Article generation complete!');
-      console.log('Featured image URL:', featuredImageUrl || 'none found');
+      console.log('Article image URL:', articleImageUrl || 'none found');
       
       return new Response(
         JSON.stringify({
@@ -1452,7 +1454,7 @@ ${fullContent}
           title,
           content,
           excerpt,
-          featuredImageUrl: featuredImageUrl || null,
+          featuredImageUrl: null,
           products: [],
           tags: [],
           keywords: keywords || [],
@@ -1542,10 +1544,10 @@ ${fullContent}
     });
 
     // Run intro, all products, and Google Image search in parallel
-    const [introContent, productResults, featuredImageUrl] = await Promise.all([
+    const [introContent, productResults, listicleImageUrl] = await Promise.all([
       generateWithAI(filledIntroPrompt),
       Promise.all(productPromises),
-      generateFeaturedImage(topic),
+      searchFeaturedImage(topic),
     ]);
     
     const sortedResults = productResults.sort((a, b) => a.index - b.index);
@@ -1571,8 +1573,10 @@ ${fullContent}
 }
 </style>`;
 
+    const listicleImgTag = listicleImageUrl ? `<img src="${listicleImageUrl}" alt="${topic}" style="width: 100%; max-width: 720px; height: auto; border-radius: 8px; margin: 0 auto 24px auto; display: block;" />` : '';
     const content = `${mobileStyles}
 
+${listicleImgTag}
 <div style="font-size: 1.05rem; line-height: 1.8; color: #2d3748; margin-bottom: 30px;">
 ${introContent}
 </div>
@@ -1582,7 +1586,7 @@ ${introContent}
 ${productBlocks.join('\n')}`;
 
     const excerpt = introContent.substring(0, 160).replace(/\n/g, ' ').trim() + '...';
-    console.log('Featured image URL:', featuredImageUrl || 'none found');
+    console.log('Listicle image URL:', listicleImageUrl || 'none found');
 
     return new Response(
       JSON.stringify({
@@ -1590,7 +1594,7 @@ ${productBlocks.join('\n')}`;
         title,
         content,
         excerpt,
-        featuredImageUrl: featuredImageUrl || null,
+        featuredImageUrl: null,
         products: finalProducts.map(p => ({ title: p.title, asin: p.asin })),
         tags: [],
         keywords: keywords || [],

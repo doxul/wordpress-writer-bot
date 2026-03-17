@@ -1539,7 +1539,7 @@ ${fullContent}
     const [introContent, productResults, featuredImageUrl] = await Promise.all([
       generateWithAI(filledIntroPrompt),
       Promise.all(productPromises),
-      searchGoogleImage(topic),
+      generateFeaturedImage(topic),
     ]);
     
     const sortedResults = productResults.sort((a, b) => a.index - b.index);

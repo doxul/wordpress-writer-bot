@@ -707,6 +707,7 @@ export function BulkGenerator() {
                   <SelectItem value="mistral">🔷 Mistral AI</SelectItem>
                   <SelectItem value="claude">🧠 Anthropic Claude</SelectItem>
                   <SelectItem value="deepseek">🐋 DeepSeek AI</SelectItem>
+                  <SelectItem value="lovable-ai">🌐 Google Gemini (Lovable AI)</SelectItem>
                 </SelectContent>
               </Select>
             </div>

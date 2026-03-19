@@ -85,6 +85,7 @@ export function BulkGenerator() {
   const [model, setModel] = useState<string>(
     provider === 'mistral' ? aiSettings.defaultMistralModel :
     provider === 'deepseek' ? aiSettings.defaultDeepSeekModel :
+    provider === 'lovable-ai' ? 'google/gemini-3-flash-preview' :
     aiSettings.defaultClaudeModel
   );
   const [autoPublish, setAutoPublish] = useState(true);

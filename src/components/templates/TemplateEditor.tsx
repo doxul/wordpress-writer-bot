@@ -329,15 +329,16 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
+                        <SelectItem value="Cabin">Cabin</SelectItem>
                         <SelectItem value="Delius">Delius</SelectItem>
                         <SelectItem value="Lora">Lora</SelectItem>
                         <SelectItem value="Merriweather">Merriweather</SelectItem>
+                        <SelectItem value="Nunito">Nunito</SelectItem>
+                        <SelectItem value="Open Sans">Open Sans</SelectItem>
+                        <SelectItem value="Outfit">Outfit</SelectItem>
                         <SelectItem value="Playfair Display">Playfair Display</SelectItem>
                         <SelectItem value="Poppins">Poppins</SelectItem>
                         <SelectItem value="Roboto">Roboto</SelectItem>
-                        <SelectItem value="Open Sans">Open Sans</SelectItem>
-                        <SelectItem value="Nunito">Nunito</SelectItem>
-                        <SelectItem value="Cabin">Cabin</SelectItem>
                         <SelectItem value="Satisfy">Satisfy</SelectItem>
                       </SelectContent>
                     </Select>

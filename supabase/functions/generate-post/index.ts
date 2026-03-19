@@ -1571,11 +1571,12 @@ ${fullContent}
     // Final safety fallback if Amazon returns too few products
     if (finalProducts.length < itemCount) {
       console.log(`Only ${finalProducts.length} Amazon products available, filling ${itemCount - finalProducts.length} placeholders`);
+      const fallbackSearchUrl = `https://www.amazon.com/s?k=${encodeURIComponent(topic)}&tag=${amazonAffiliateTag}`;
       const placeholders = Array.from({ length: itemCount - finalProducts.length }, (_, i) => ({
         asin: `placeholder-${i + 1}`,
-        title: `Product ${i + 1} for ${topic}`,
-        imageUrl: 'https://via.placeholder.com/300x300?text=Product+Image',
-        detailPageUrl: '#',
+        title: `Top ${topic} Pick #${finalProducts.length + i + 1}`,
+        imageUrl: '',
+        detailPageUrl: fallbackSearchUrl,
         price: 'Check Amazon for price',
         features: ['Quality product', 'Great reviews'],
         isPrime: false,

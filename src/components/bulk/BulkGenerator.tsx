@@ -32,6 +32,14 @@ const deepseekModels = [
   { value: 'deepseek-reasoner', label: 'DeepSeek R1 (Reasoner)' },
 ];
 
+const googleModels = [
+  { value: 'google/gemini-3.1-pro-preview', label: 'Gemini 3.1 Pro (Latest)' },
+  { value: 'google/gemini-3-flash-preview', label: 'Gemini 3 Flash (Fast)' },
+  { value: 'google/gemini-2.5-pro', label: 'Gemini 2.5 Pro (Most Capable)' },
+  { value: 'google/gemini-2.5-flash', label: 'Gemini 2.5 Flash (Balanced)' },
+  { value: 'google/gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash Lite (Cheapest)' },
+];
+
 interface TopicStatus {
   id: string;
   name: string;

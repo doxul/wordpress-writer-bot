@@ -32,6 +32,14 @@ const deepseekModels = [
   { value: 'deepseek-reasoner', label: 'DeepSeek R1 (Reasoner)' },
 ];
 
+const googleModels = [
+  { value: 'google/gemini-3.1-pro-preview', label: 'Gemini 3.1 Pro (Latest)' },
+  { value: 'google/gemini-3-flash-preview', label: 'Gemini 3 Flash (Fast)' },
+  { value: 'google/gemini-2.5-pro', label: 'Gemini 2.5 Pro (Most Capable)' },
+  { value: 'google/gemini-2.5-flash', label: 'Gemini 2.5 Flash (Balanced)' },
+  { value: 'google/gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash Lite (Cheapest)' },
+];
+
 interface TopicStatus {
   id: string;
   name: string;
@@ -77,6 +85,7 @@ export function BulkGenerator() {
   const [model, setModel] = useState<string>(
     provider === 'mistral' ? aiSettings.defaultMistralModel :
     provider === 'deepseek' ? aiSettings.defaultDeepSeekModel :
+    provider === 'lovable-ai' ? 'google/gemini-3-flash-preview' :
     aiSettings.defaultClaudeModel
   );
   const [autoPublish, setAutoPublish] = useState(true);
@@ -177,6 +186,7 @@ export function BulkGenerator() {
     setProvider(newProvider);
     if (newProvider === 'mistral') setModel(aiSettings.defaultMistralModel);
     else if (newProvider === 'deepseek') setModel(aiSettings.defaultDeepSeekModel);
+    else if (newProvider === 'lovable-ai') setModel('google/gemini-3-flash-preview');
     else setModel(aiSettings.defaultClaudeModel);
   };
 
@@ -359,7 +369,7 @@ export function BulkGenerator() {
     }
   };
 
-  const models = provider === 'mistral' ? mistralModels : provider === 'deepseek' ? deepseekModels : claudeModels;
+  const models = provider === 'mistral' ? mistralModels : provider === 'deepseek' ? deepseekModels : provider === 'lovable-ai' ? googleModels : claudeModels;
   const selectedCount = topicStatuses.filter(t => t.selected).length;
 
   const getSiteName = (siteId: string | null) => {
@@ -697,6 +707,7 @@ export function BulkGenerator() {
                   <SelectItem value="mistral">🔷 Mistral AI</SelectItem>
                   <SelectItem value="claude">🧠 Anthropic Claude</SelectItem>
                   <SelectItem value="deepseek">🐋 DeepSeek AI</SelectItem>
+                  <SelectItem value="lovable-ai">🌐 Google Gemini (Lovable AI)</SelectItem>
                 </SelectContent>
               </Select>
             </div>

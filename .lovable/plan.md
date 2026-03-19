@@ -1,40 +1,31 @@
 
 
-## Problem: Amazon Links Are Broken (All Point to `#`)
+## Add Google (Lovable AI) Models to Bulk Generation
 
-The post at `fashiontrial.com/best-moisturizer-for-dry-skin` has **all 10 products as placeholders**. Every link is `#`, every image is `via.placeholder.com`. This means the Amazon Product Advertising API returned **zero results** for this topic.
+### What Changes
 
-### Root Cause
+**1. Frontend — `src/components/bulk/BulkGenerator.tsx`**
+- Add a `googleModels` array with all available Google models:
+  - `google/gemini-3.1-pro-preview` — Gemini 3.1 Pro (Latest)
+  - `google/gemini-3-flash-preview` — Gemini 3 Flash (Fast)
+  - `google/gemini-2.5-pro` — Gemini 2.5 Pro (Most Capable)
+  - `google/gemini-2.5-flash` — Gemini 2.5 Flash (Balanced)
+  - `google/gemini-2.5-flash-lite` — Gemini 2.5 Flash Lite (Cheapest)
+- Add `lovable-ai` as a provider option in the provider `<Select>` (e.g. "🌐 Google Gemini (Lovable AI)")
+- Update `handleProviderChange` to default to `google/gemini-3-flash-preview` when `lovable-ai` is selected
+- Update the `models` variable to include `googleModels` when provider is `lovable-ai`
+- Update initial `model` state to handle the `lovable-ai` provider
 
-When the Amazon API returns fewer products than needed, the fallback (line 1574) creates placeholder objects with `detailPageUrl: '#'` and fake images. If the API returns nothing at all (credentials issue, throttling, or the query matched no products), **all** products become placeholders.
+**2. Backend — `supabase/functions/generate-post/index.ts`**
+- Add a `lovable-ai` branch in `generateWithAI()` that calls `https://ai.gateway.lovable.dev/v1/chat/completions` using the auto-provisioned `LOVABLE_API_KEY`, passing the selected Google model
+- Handle 429/402 errors with clear messages
 
-### Two Issues to Fix
+**3. Database constraint**
+- The `posts_ai_provider_check` constraint already includes `'lovable-ai'`, so no migration needed.
 
-**1. Placeholder products should never be published with dead `#` links**
+**4. Types — `src/types/index.ts`**
+- Already has `'lovable-ai'` in the `AIProvider` union — no change needed.
 
-When the API returns no results, the fallback should construct a real Amazon search URL instead of `#`, using the site's affiliate tag:
-
-```
-https://www.amazon.com/s?k=best+moisturizer+for+dry+skin&tag=fashiontrial-20
-```
-
-This way even if the API fails, the links still send users to a relevant Amazon search page with the correct affiliate tag.
-
-**2. Placeholder images should use a better fallback**
-
-Instead of `via.placeholder.com`, either omit the image entirely or use a generic "View on Amazon" placeholder.
-
-### Changes
-
-**`supabase/functions/generate-post/index.ts`** (lines ~1572-1583)
-
-Update the placeholder fallback to:
-- Build a real Amazon search URL: `https://www.amazon.com/s?k=${encodeURIComponent(topic)}&tag=${affiliateTag}`
-- Use this URL for `detailPageUrl` instead of `#`
-- Set `imageUrl` to empty string (so the image column is omitted via the existing conditional)
-- Set a more descriptive title like `Top ${topic} Pick #${i+1}` instead of `Product ${i+1} for ${topic}`
-
-This is a single-file change to the edge function, ~10 lines modified. Redeploy required.
-
-**Note:** The already-published post on WordPress will need to be manually re-generated or the content updated, since the fix only affects future posts.
+### Summary
+Three files modified: BulkGenerator (UI), generate-post edge function (backend routing), and redeploy. No database changes required.
 

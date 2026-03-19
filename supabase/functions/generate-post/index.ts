@@ -639,6 +639,28 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false)
   const messages = [{ role: "user", content: prompt }];
   const temperature = strictUserPrompt ? 0.3 : 0.7;
 
+  if (currentProvider === "lovable-ai") {
+    const apiKey = Deno.env.get("LOVABLE_API_KEY");
+    if (!apiKey) throw new Error("LOVABLE_API_KEY is not configured");
+
+    const response = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ model: currentModel || "google/gemini-3-flash-preview", messages, temperature }),
+    });
+
+    if (!response.ok) {
+      const errorText = await response.text();
+      console.error("Lovable AI error:", response.status, errorText);
+      if (response.status === 429) throw new Error("Rate limited — too many requests. Please try again in a moment.");
+      if (response.status === 402) throw new Error("AI credits exhausted. Please add funds at Settings → Workspace → Usage.");
+      throw new Error(`Lovable AI generation failed: ${errorText}`);
+    }
+
+    const data = await response.json();
+    return data.choices?.[0]?.message?.content || "";
+  }
+
   if (currentProvider === "deepseek") {
     const apiKey = Deno.env.get("DEEPSEEK_API_KEY");
     if (!apiKey) throw new Error("DEEPSEEK_API_KEY is not configured");

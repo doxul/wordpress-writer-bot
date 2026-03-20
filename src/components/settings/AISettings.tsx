@@ -30,6 +30,11 @@ const deepseekModels = [
   { value: 'deepseek-reasoner', label: 'DeepSeek R1 (Reasoner)' },
 ];
 
+const perplexityModels = [
+  { value: 'sonar', label: 'Sonar (Fast Web Search)' },
+  { value: 'sonar-pro', label: 'Sonar Pro (Multi-Step Reasoning)' },
+];
+
 export function AISettings() {
   const { aiSettings, setAISettings } = useAppStore();
   const { toast } = useToast();

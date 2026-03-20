@@ -1446,7 +1446,7 @@ Requirements:
         aiCalls.push(generateWithAI(filledSection2));
       }
       
-      // "At a Glance" biographical data
+      // "At a Glance" biographical data — use Perplexity for live web search accuracy
       const bioPrompt = `You are an expert celebrity researcher and biographer with comprehensive knowledge of public figures worldwide. For the person in this topic: "${topic}", provide accurate, real-world biographical data based on your training knowledge.
 
 Return ONLY a valid JSON object with these fields. No markdown, no explanation, just the JSON object.
@@ -1463,7 +1463,7 @@ Return ONLY a valid JSON object with these fields. No markdown, no explanation, 
 
 IMPORTANT: You must provide accurate, factual data for each field. Research the person thoroughly using your knowledge. Only if you genuinely have no information about a specific field, use exactly "Unknown". Do NOT use "N/A". Return ONLY the JSON object.`;
       bioCallIndex = aiCalls.length;
-      aiCalls.push(generateWithAI(bioPrompt));
+      aiCalls.push(generateWithPerplexity(bioPrompt));
       
       console.log(`PHASE 2: Running ${aiCalls.length} AI calls + YouTube + Image generation in parallel...`);
       const [aiResults, youtubeContent, articleImageUrl] = await Promise.all([

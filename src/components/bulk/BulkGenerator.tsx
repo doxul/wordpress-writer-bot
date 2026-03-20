@@ -376,7 +376,7 @@ export function BulkGenerator() {
     }
   };
 
-  const models = provider === 'mistral' ? mistralModels : provider === 'deepseek' ? deepseekModels : provider === 'lovable-ai' ? googleModels : claudeModels;
+  const models = provider === 'mistral' ? mistralModels : provider === 'deepseek' ? deepseekModels : provider === 'lovable-ai' ? googleModels : provider === 'perplexity' ? perplexityModels : claudeModels;
   const selectedCount = topicStatuses.filter(t => t.selected).length;
 
   const getSiteName = (siteId: string | null) => {

@@ -21,7 +21,6 @@ const mistralModels = [
 ];
 
 const claudeModels = [
-  { value: 'claude-opus-4-20250618', label: 'Claude Opus 4.6 (Latest)' },
   { value: 'claude-sonnet-4-20250514', label: 'Claude Sonnet 4' },
   { value: 'claude-opus-4-20250514', label: 'Claude Opus 4' },
   { value: 'claude-haiku-4-5-20251001', label: 'Claude Haiku 4.5 (Fast)' },

@@ -1,31 +1,33 @@
 
 
-## Add Google (Lovable AI) Models to Bulk Generation
+## Fix "At a Glance" Bio Data: Accurate AI Data + "Unknown" Fallback
 
-### What Changes
+### Problem
+The bio prompt (line 1407) instructs the AI to use `"N/A"` for unknown fields, and the fallback values in the glance table (lines 1511-1519) also default to `"N/A"`. This produces unhelpful output. Additionally, the prompt could be stronger about requiring accurate, real-world data.
 
-**1. Frontend — `src/components/bulk/BulkGenerator.tsx`**
-- Add a `googleModels` array with all available Google models:
-  - `google/gemini-3.1-pro-preview` — Gemini 3.1 Pro (Latest)
-  - `google/gemini-3-flash-preview` — Gemini 3 Flash (Fast)
-  - `google/gemini-2.5-pro` — Gemini 2.5 Pro (Most Capable)
-  - `google/gemini-2.5-flash` — Gemini 2.5 Flash (Balanced)
-  - `google/gemini-2.5-flash-lite` — Gemini 2.5 Flash Lite (Cheapest)
-- Add `lovable-ai` as a provider option in the provider `<Select>` (e.g. "🌐 Google Gemini (Lovable AI)")
-- Update `handleProviderChange` to default to `google/gemini-3-flash-preview` when `lovable-ai` is selected
-- Update the `models` variable to include `googleModels` when provider is `lovable-ai`
-- Update initial `model` state to handle the `lovable-ai` provider
+### Changes
 
-**2. Backend — `supabase/functions/generate-post/index.ts`**
-- Add a `lovable-ai` branch in `generateWithAI()` that calls `https://ai.gateway.lovable.dev/v1/chat/completions` using the auto-provisioned `LOVABLE_API_KEY`, passing the selected Google model
-- Handle 429/402 errors with clear messages
+**File: `supabase/functions/generate-post/index.ts`**
 
-**3. Database constraint**
-- The `posts_ai_provider_check` constraint already includes `'lovable-ai'`, so no migration needed.
+1. **Improve the bio prompt** (lines 1395-1407) — make it more authoritative and demand real data:
+   - Emphasize: "You are an expert celebrity researcher. Use your knowledge to provide accurate, real-world biographical data."
+   - Add: "Research thoroughly before answering. Provide the most accurate and up-to-date information available."
+   - Change fallback instruction from `"N/A"` to `"Unknown"`: "If you genuinely cannot determine a field after careful consideration, use exactly \"Unknown\"."
 
-**4. Types — `src/types/index.ts`**
-- Already has `'lovable-ai'` in the `AIProvider` union — no change needed.
+2. **Update fallback values** (lines 1511-1519) — change all `|| 'N/A'` to `|| 'Unknown'`:
+   - `bioData.birthDate || 'Unknown'`
+   - `bioData.birthPlace || 'Unknown'`
+   - `bioData.nationality || 'Unknown'`
+   - `bioData.height || 'Unknown'`
+   - `bioData.profession || 'Unknown'`
+   - `bioData.gender || 'Unknown'`
+   - Net Worth row keeps using `headingFigure || 'Unknown'`
+
+3. **Add post-parse sanitization** (after line 1433) — replace any `"N/A"` values that older-style AI responses might still return:
+   - Loop through bioData fields and replace `"N/A"`, `"n/a"`, or empty strings with `"Unknown"`
+
+4. **Redeploy** the `generate-post` edge function.
 
 ### Summary
-Three files modified: BulkGenerator (UI), generate-post edge function (backend routing), and redeploy. No database changes required.
+Two targeted edits in `generate-post/index.ts`: a better bio prompt demanding real data, and `"Unknown"` replacing `"N/A"` everywhere. One redeploy.
 

@@ -1434,6 +1434,19 @@ IMPORTANT: You must provide accurate, factual data for each field. Research the 
         console.error('Failed to parse bio data:', e);
       }
       
+      // Sanitize bio data: replace any "N/A", "n/a", empty, or whitespace-only values with "Unknown"
+      const sanitizeBioField = (val: string | undefined): string => {
+        if (!val || val.trim() === '' || /^n\/?a$/i.test(val.trim())) return 'Unknown';
+        return val;
+      };
+      bioData.fullName = sanitizeBioField(bioData.fullName);
+      bioData.birthDate = sanitizeBioField(bioData.birthDate);
+      bioData.birthPlace = sanitizeBioField(bioData.birthPlace);
+      bioData.nationality = sanitizeBioField(bioData.nationality);
+      bioData.height = sanitizeBioField(bioData.height);
+      bioData.profession = sanitizeBioField(bioData.profession);
+      bioData.gender = sanitizeBioField(bioData.gender);
+      
       // ========== POST-PROCESSING: Normalize stray net worth figures ==========
       if (headingFigure) {
         // Extract the dollar figure pattern from headingFigure (e.g. "$1.2 Million" -> we use it as-is)

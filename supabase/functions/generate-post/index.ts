@@ -1325,11 +1325,17 @@ Requirements:
       // Clean AI content: strip markdown bold/italic and remove Sources: blocks
       function cleanAIContent(text: string): string {
         return text
+          .replace(/\*\*\[\d+\]\*\*/g, '')       // **[1]**
+          .replace(/\[\d+\]/g, '')                // [1], [2], [3]
+          .replace(/\[source\]/gi, '')            // [source]
           .replace(/\*\*/g, '')
           .replace(/\*/g, '')
           .replace(/\s*[—–-]+\s*$/gm, '')
           .replace(/\s*[—–-]+\s*(?=\n)/g, '')
           .replace(/Sources?:[\s\S]*$/gi, '')
+          .replace(/Citations?:[\s\S]*$/gi, '')
+          .replace(/References?:[\s\S]*$/gi, '')
+          .replace(/https?:\/\/[^\s)<]+/g, '')    // Strip raw URLs
           .replace(/\n{3,}/g, '\n\n')
           .trim();
       }

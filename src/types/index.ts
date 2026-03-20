@@ -1,4 +1,4 @@
-export type AIProvider = 'mistral' | 'claude' | 'deepseek' | 'lovable-ai';
+export type AIProvider = 'mistral' | 'claude' | 'deepseek' | 'lovable-ai' | 'perplexity';
 
 export type MistralModel = 
   | 'mistral-large-2512'

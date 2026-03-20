@@ -1,52 +1,31 @@
 
 
-## Add Perplexity Sonar as an AI Provider for Content Generation
+## Fix Perplexity Artifacts + Use Perplexity Only for Net Worth Box & At a Glance
 
-### Approach
-Add Perplexity as a new AI provider option alongside Mistral, Claude, DeepSeek, and Lovable AI. Perplexity Sonar models generate content grounded in real-time web search results, which means your posts will contain more accurate, up-to-date information with citations.
-
-### Perplexity Pricing Context
-- **sonar**: ~$5/1000 searches + $1/1M tokens (fast, lightweight)
-- **sonar-pro**: ~$5/1000 searches + $3/$15 per 1M tokens (multi-step reasoning, 2× more citations)
+### Problem
+1. Perplexity-generated content includes citation markers like `**[1]**`, `**[2]**`, `[3]` and source links that pollute the output
+2. User wants Perplexity used **only** for the net worth heading figure and the "At a Glance" bio data — not for general content generation. The selected AI provider (e.g. Mistral) should handle all other content.
 
 ### Changes
 
-**1. Connect Perplexity connector**
-- Use the Perplexity connector to link your API key — this injects `PERPLEXITY_API_KEY` into edge functions automatically
+**1. Enhance `cleanAIContent()` in `supabase/functions/generate-post/index.ts`**
+- Add regex to strip Perplexity citation markers: `[1]`, `**[2]**`, `[3]`, etc.
+- Strip inline citation patterns like `[source]`, numbered bracket references
+- Remove any trailing URLs or citation blocks Perplexity appends
 
-**2. Database migration**
-- Update `posts_ai_provider_check` constraint to include `'perplexity'`
+**2. Modify article template generation logic (same file, ~line 1337–1433)**
+- For the **heading figure** (net worth box): Always use Perplexity Sonar when `PERPLEXITY_API_KEY` is available, regardless of the selected AI provider. Fall back to the user's chosen provider if no key.
+- For the **bio data** (At a Glance table): Always use Perplexity Sonar when available, with fallback to the user's chosen provider.
+- For **all other content** (article body, intro section, FAQs, title, etc.): Always use the user's selected AI provider (Mistral, Claude, DeepSeek, Lovable AI, or Perplexity if they explicitly chose it).
 
-**3. Types — `src/types/index.ts`**
-- Add `'perplexity'` to `AIProvider` union
-- Add `PerplexityModel` type: `'sonar'`, `'sonar-pro'`
+Implementation: Create a helper `generateWithPerplexity(prompt)` that directly calls the Perplexity API, separate from the main `generateWithAI()` which respects the user's chosen provider. The heading and bio calls will use `generateWithPerplexity()` with fallback to `generateWithAI()`.
 
-**4. Bulk Generator — `src/components/bulk/BulkGenerator.tsx`**
-- Add `perplexityModels` array with Sonar and Sonar Pro
-- Add "🔍 Perplexity (Web Search)" as a provider option
-- Update model selection logic for the new provider
+**3. Clean bio data from Perplexity artifacts**
+- Apply the same citation-stripping to the bio JSON response before parsing
 
-**5. AI Settings — `src/components/settings/AISettings.tsx`**
-- Add Perplexity to the Default Provider dropdown
-- Add default model selector for Perplexity
-
-**6. Generate Form — `src/components/generate/GenerateForm.tsx`**
-- Update model selection to handle `perplexity` provider
-
-**7. Edge function — `supabase/functions/generate-post/index.ts`**
-- Add `perplexity` branch in `generateWithAI()` that calls `https://api.perplexity.ai/chat/completions` with the Sonar model
-- Uses the same prompt structure as other providers
-- The key difference: Perplexity's responses are grounded in live web search, so content will reference real, current information
-
-**8. Store — `src/stores/appStore.ts`**
-- Add default Perplexity model to AI settings defaults
+### No UI changes needed
+The provider dropdown still works as before — it controls the main content generation provider. Perplexity is silently used for the two data-accuracy-critical sections (net worth figure + bio table) behind the scenes.
 
 ### Files Modified
-- 1 database migration (constraint update)
-- `src/types/index.ts`
-- `src/stores/appStore.ts`
-- `src/components/bulk/BulkGenerator.tsx`
-- `src/components/settings/AISettings.tsx`
-- `src/components/generate/GenerateForm.tsx`
 - `supabase/functions/generate-post/index.ts`
 

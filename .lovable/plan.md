@@ -1,33 +1,52 @@
 
 
-## Fix "At a Glance" Bio Data: Accurate AI Data + "Unknown" Fallback
+## Add Perplexity Sonar as an AI Provider for Content Generation
 
-### Problem
-The bio prompt (line 1407) instructs the AI to use `"N/A"` for unknown fields, and the fallback values in the glance table (lines 1511-1519) also default to `"N/A"`. This produces unhelpful output. Additionally, the prompt could be stronger about requiring accurate, real-world data.
+### Approach
+Add Perplexity as a new AI provider option alongside Mistral, Claude, DeepSeek, and Lovable AI. Perplexity Sonar models generate content grounded in real-time web search results, which means your posts will contain more accurate, up-to-date information with citations.
+
+### Perplexity Pricing Context
+- **sonar**: ~$5/1000 searches + $1/1M tokens (fast, lightweight)
+- **sonar-pro**: ~$5/1000 searches + $3/$15 per 1M tokens (multi-step reasoning, 2× more citations)
 
 ### Changes
 
-**File: `supabase/functions/generate-post/index.ts`**
+**1. Connect Perplexity connector**
+- Use the Perplexity connector to link your API key — this injects `PERPLEXITY_API_KEY` into edge functions automatically
 
-1. **Improve the bio prompt** (lines 1395-1407) — make it more authoritative and demand real data:
-   - Emphasize: "You are an expert celebrity researcher. Use your knowledge to provide accurate, real-world biographical data."
-   - Add: "Research thoroughly before answering. Provide the most accurate and up-to-date information available."
-   - Change fallback instruction from `"N/A"` to `"Unknown"`: "If you genuinely cannot determine a field after careful consideration, use exactly \"Unknown\"."
+**2. Database migration**
+- Update `posts_ai_provider_check` constraint to include `'perplexity'`
 
-2. **Update fallback values** (lines 1511-1519) — change all `|| 'N/A'` to `|| 'Unknown'`:
-   - `bioData.birthDate || 'Unknown'`
-   - `bioData.birthPlace || 'Unknown'`
-   - `bioData.nationality || 'Unknown'`
-   - `bioData.height || 'Unknown'`
-   - `bioData.profession || 'Unknown'`
-   - `bioData.gender || 'Unknown'`
-   - Net Worth row keeps using `headingFigure || 'Unknown'`
+**3. Types — `src/types/index.ts`**
+- Add `'perplexity'` to `AIProvider` union
+- Add `PerplexityModel` type: `'sonar'`, `'sonar-pro'`
 
-3. **Add post-parse sanitization** (after line 1433) — replace any `"N/A"` values that older-style AI responses might still return:
-   - Loop through bioData fields and replace `"N/A"`, `"n/a"`, or empty strings with `"Unknown"`
+**4. Bulk Generator — `src/components/bulk/BulkGenerator.tsx`**
+- Add `perplexityModels` array with Sonar and Sonar Pro
+- Add "🔍 Perplexity (Web Search)" as a provider option
+- Update model selection logic for the new provider
 
-4. **Redeploy** the `generate-post` edge function.
+**5. AI Settings — `src/components/settings/AISettings.tsx`**
+- Add Perplexity to the Default Provider dropdown
+- Add default model selector for Perplexity
 
-### Summary
-Two targeted edits in `generate-post/index.ts`: a better bio prompt demanding real data, and `"Unknown"` replacing `"N/A"` everywhere. One redeploy.
+**6. Generate Form — `src/components/generate/GenerateForm.tsx`**
+- Update model selection to handle `perplexity` provider
+
+**7. Edge function — `supabase/functions/generate-post/index.ts`**
+- Add `perplexity` branch in `generateWithAI()` that calls `https://api.perplexity.ai/chat/completions` with the Sonar model
+- Uses the same prompt structure as other providers
+- The key difference: Perplexity's responses are grounded in live web search, so content will reference real, current information
+
+**8. Store — `src/stores/appStore.ts`**
+- Add default Perplexity model to AI settings defaults
+
+### Files Modified
+- 1 database migration (constraint update)
+- `src/types/index.ts`
+- `src/stores/appStore.ts`
+- `src/components/bulk/BulkGenerator.tsx`
+- `src/components/settings/AISettings.tsx`
+- `src/components/generate/GenerateForm.tsx`
+- `supabase/functions/generate-post/index.ts`
 

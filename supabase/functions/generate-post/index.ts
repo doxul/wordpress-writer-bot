@@ -1524,14 +1524,14 @@ IMPORTANT: You must provide accurate, factual data for each field. Research the 
       const glanceName = celebrityNameForGlance || topic;
       
       const glanceRows: { label: string; value: string }[] = [
-        { label: 'Net Worth', value: headingFigure || 'N/A' },
-        { label: 'Full Name', value: bioData.fullName || glanceName },
-        { label: 'Date of Birth', value: bioData.birthDate || 'N/A' },
-        { label: 'Birth Place', value: bioData.birthPlace || 'N/A' },
-        { label: 'Nationality', value: bioData.nationality || 'N/A' },
-        { label: 'Height', value: bioData.height || 'N/A' },
-        { label: 'Profession', value: bioData.profession || 'N/A' },
-        { label: 'Gender', value: bioData.gender || 'N/A' },
+        { label: 'Net Worth', value: headingFigure || 'Unknown' },
+        { label: 'Full Name', value: bioData.fullName === 'Unknown' ? glanceName : (bioData.fullName || glanceName) },
+        { label: 'Date of Birth', value: bioData.birthDate || 'Unknown' },
+        { label: 'Birth Place', value: bioData.birthPlace || 'Unknown' },
+        { label: 'Nationality', value: bioData.nationality || 'Unknown' },
+        { label: 'Height', value: bioData.height || 'Unknown' },
+        { label: 'Profession', value: bioData.profession || 'Unknown' },
+        { label: 'Gender', value: bioData.gender || 'Unknown' },
       ];
       
       const glanceRowsHtml = glanceRows.map((row, i) => {

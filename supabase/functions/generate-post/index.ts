@@ -1325,13 +1325,46 @@ Requirements:
       // Clean AI content: strip markdown bold/italic and remove Sources: blocks
       function cleanAIContent(text: string): string {
         return text
+          .replace(/\*\*\[\d+\]\*\*/g, '')       // **[1]**
+          .replace(/\[\d+\]/g, '')                // [1], [2], [3]
+          .replace(/\[source\]/gi, '')            // [source]
           .replace(/\*\*/g, '')
           .replace(/\*/g, '')
           .replace(/\s*[—–-]+\s*$/gm, '')
           .replace(/\s*[—–-]+\s*(?=\n)/g, '')
           .replace(/Sources?:[\s\S]*$/gi, '')
+          .replace(/Citations?:[\s\S]*$/gi, '')
+          .replace(/References?:[\s\S]*$/gi, '')
+          .replace(/https?:\/\/[^\s)<]+/g, '')    // Strip raw URLs
           .replace(/\n{3,}/g, '\n\n')
           .trim();
+      }
+
+      // Helper: Always use Perplexity for data-critical sections, fallback to main provider
+      async function generateWithPerplexity(prompt: string): Promise<string> {
+        const perplexityKey = Deno.env.get("PERPLEXITY_API_KEY");
+        if (!perplexityKey) {
+          console.log('No PERPLEXITY_API_KEY, falling back to main provider for data call');
+          return generateWithAI(prompt, true);
+        }
+        try {
+          console.log('Using Perplexity Sonar for data-critical call...');
+          const response = await fetch("https://api.perplexity.ai/chat/completions", {
+            method: "POST",
+            headers: { Authorization: `Bearer ${perplexityKey}`, "Content-Type": "application/json" },
+            body: JSON.stringify({ model: "sonar", messages: [{ role: "user", content: prompt }], temperature: 0.3 }),
+          });
+          if (!response.ok) {
+            const errorText = await response.text();
+            console.error("Perplexity data call failed:", response.status, errorText);
+            return generateWithAI(prompt, true);
+          }
+          const data = await response.json();
+          return data.choices?.[0]?.message?.content || "";
+        } catch (err) {
+          console.error("Perplexity data call error, falling back:", err);
+          return generateWithAI(prompt, true);
+        }
       }
 
       // ========== PHASE 1: Get the heading figure first (e.g. net worth) ==========
@@ -1342,10 +1375,10 @@ Requirements:
         const filledHeading = headingPrompt
           .replace(/\{\{TOPIC\}\}/g, topic)
           .replace(/\{topic\}/g, topic);
-        console.log('PHASE 1: Running heading prompt first to get authoritative figure...');
+        console.log('PHASE 1: Running heading prompt with Perplexity Sonar for authoritative figure...');
         console.log('Heading prompt:', filledHeading.substring(0, 100) + '...');
-        const headingResult = await generateWithAI(filledHeading);
-        headingFigure = (headingResult || '').replace(/["'`\n]/g, '').trim();
+        const headingResult = await generateWithPerplexity(filledHeading);
+        headingFigure = cleanAIContent((headingResult || '').replace(/["'`\n]/g, '').trim());
         console.log('Heading figure extracted:', headingFigure);
       }
 
@@ -1413,7 +1446,7 @@ Requirements:
         aiCalls.push(generateWithAI(filledSection2));
       }
       
-      // "At a Glance" biographical data
+      // "At a Glance" biographical data — use Perplexity for live web search accuracy
       const bioPrompt = `You are an expert celebrity researcher and biographer with comprehensive knowledge of public figures worldwide. For the person in this topic: "${topic}", provide accurate, real-world biographical data based on your training knowledge.
 
 Return ONLY a valid JSON object with these fields. No markdown, no explanation, just the JSON object.
@@ -1430,7 +1463,7 @@ Return ONLY a valid JSON object with these fields. No markdown, no explanation, 
 
 IMPORTANT: You must provide accurate, factual data for each field. Research the person thoroughly using your knowledge. Only if you genuinely have no information about a specific field, use exactly "Unknown". Do NOT use "N/A". Return ONLY the JSON object.`;
       bioCallIndex = aiCalls.length;
-      aiCalls.push(generateWithAI(bioPrompt));
+      aiCalls.push(generateWithPerplexity(bioPrompt));
       
       console.log(`PHASE 2: Running ${aiCalls.length} AI calls + YouTube + Image generation in parallel...`);
       const [aiResults, youtubeContent, articleImageUrl] = await Promise.all([
@@ -1446,7 +1479,7 @@ IMPORTANT: You must provide accurate, factual data for each field. Research the 
       // Parse biographical "At a Glance" data
       let bioData: { fullName?: string; birthDate?: string; birthPlace?: string; nationality?: string; height?: string; profession?: string; gender?: string } = {};
       try {
-        const bioRaw = aiResults[bioCallIndex] || '';
+        const bioRaw = cleanAIContent(aiResults[bioCallIndex] || '');
         const jsonMatch = bioRaw.match(/\{[\s\S]*\}/);
         if (jsonMatch) {
           bioData = JSON.parse(jsonMatch[0]);

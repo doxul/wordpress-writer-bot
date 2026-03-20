@@ -19,6 +19,10 @@ export type DeepSeekModel =
   | 'deepseek-chat'
   | 'deepseek-reasoner';
 
+export type PerplexityModel =
+  | 'sonar'
+  | 'sonar-pro';
+
 export type PostStatus = 'draft' | 'generating' | 'ready' | 'scheduled' | 'published' | 'failed' | 'error';
 
 export interface GeneratedPost {

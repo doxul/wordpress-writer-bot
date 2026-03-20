@@ -661,6 +661,28 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false)
     return data.choices?.[0]?.message?.content || "";
   }
 
+  if (currentProvider === "perplexity") {
+    const apiKey = Deno.env.get("PERPLEXITY_API_KEY");
+    if (!apiKey) throw new Error("PERPLEXITY_API_KEY is not configured. Connect Perplexity in your project settings.");
+
+    const response = await fetch("https://api.perplexity.ai/chat/completions", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ model: currentModel || "sonar", messages, temperature }),
+    });
+
+    if (!response.ok) {
+      const errorText = await response.text();
+      console.error("Perplexity AI error:", response.status, errorText);
+      if (response.status === 429) throw new Error("Perplexity rate limited — too many requests. Please try again in a moment.");
+      if (response.status === 401) throw new Error("Invalid Perplexity API key.");
+      throw new Error(`Perplexity AI generation failed: ${errorText}`);
+    }
+
+    const data = await response.json();
+    return data.choices?.[0]?.message?.content || "";
+  }
+
   if (currentProvider === "deepseek") {
     const apiKey = Deno.env.get("DEEPSEEK_API_KEY");
     if (!apiKey) throw new Error("DEEPSEEK_API_KEY is not configured");

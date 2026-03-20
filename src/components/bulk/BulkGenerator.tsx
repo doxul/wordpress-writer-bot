@@ -40,6 +40,11 @@ const googleModels = [
   { value: 'google/gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash Lite (Cheapest)' },
 ];
 
+const perplexityModels = [
+  { value: 'sonar', label: 'Sonar (Fast Web Search)' },
+  { value: 'sonar-pro', label: 'Sonar Pro (Multi-Step Reasoning)' },
+];
+
 interface TopicStatus {
   id: string;
   name: string;

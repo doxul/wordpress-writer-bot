@@ -108,6 +108,7 @@ export function GenerateForm() {
           aiProvider: aiSettings.defaultProvider,
           aiModel: aiSettings.defaultProvider === 'mistral' ? aiSettings.defaultMistralModel :
                    aiSettings.defaultProvider === 'deepseek' ? aiSettings.defaultDeepSeekModel :
+                   aiSettings.defaultProvider === 'perplexity' ? aiSettings.defaultPerplexityModel :
                    aiSettings.defaultClaudeModel,
         },
       });

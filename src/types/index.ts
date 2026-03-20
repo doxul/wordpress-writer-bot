@@ -74,6 +74,7 @@ export interface AISettings {
   defaultMistralModel: MistralModel;
   defaultClaudeModel: ClaudeModel;
   defaultDeepSeekModel: DeepSeekModel;
+  defaultPerplexityModel: PerplexityModel;
 }
 
 export interface ContentTemplate {

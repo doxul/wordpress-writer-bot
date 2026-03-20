@@ -1479,7 +1479,7 @@ IMPORTANT: You must provide accurate, factual data for each field. Research the 
       // Parse biographical "At a Glance" data
       let bioData: { fullName?: string; birthDate?: string; birthPlace?: string; nationality?: string; height?: string; profession?: string; gender?: string } = {};
       try {
-        const bioRaw = aiResults[bioCallIndex] || '';
+        const bioRaw = cleanAIContent(aiResults[bioCallIndex] || '');
         const jsonMatch = bioRaw.match(/\{[\s\S]*\}/);
         if (jsonMatch) {
           bioData = JSON.parse(jsonMatch[0]);

@@ -1392,19 +1392,21 @@ Requirements:
       }
       
       // "At a Glance" biographical data
-      const bioPrompt = `You are a celebrity biography data extractor. For the person in this topic: "${topic}", return ONLY a valid JSON object with these fields. No markdown, no explanation, just the JSON object.
+      const bioPrompt = `You are an expert celebrity researcher and biographer with comprehensive knowledge of public figures worldwide. For the person in this topic: "${topic}", provide accurate, real-world biographical data based on your training knowledge.
+
+Return ONLY a valid JSON object with these fields. No markdown, no explanation, just the JSON object.
 
 {
-  "fullName": "Full legal/birth name",
-  "birthDate": "Month Day, Year (e.g. July 3, 1962)",
-  "birthPlace": "City, State/Country",
-  "nationality": "e.g. American, British",
-  "height": "e.g. 5 ft 7 in (1.70 m)",
-  "profession": "e.g. Actor, Producer",
+  "fullName": "Their full legal or birth name (e.g. Dwayne Douglas Johnson)",
+  "birthDate": "Month Day, Year (e.g. July 3, 1962) - use their actual date of birth",
+  "birthPlace": "City, State/Country (e.g. Honolulu, Hawaii, USA) - use their actual birthplace",
+  "nationality": "Their actual nationality (e.g. American, British, Canadian)",
+  "height": "Their real height in feet/inches and meters (e.g. 5 ft 7 in (1.70 m))",
+  "profession": "Their primary profession(s) (e.g. Actor, Producer, Entrepreneur)",
   "gender": "Male or Female"
 }
 
-If you don't know a field, use "N/A". Return ONLY the JSON object.`;
+IMPORTANT: You must provide accurate, factual data for each field. Research the person thoroughly using your knowledge. Only if you genuinely have no information about a specific field, use exactly "Unknown". Do NOT use "N/A". Return ONLY the JSON object.`;
       bioCallIndex = aiCalls.length;
       aiCalls.push(generateWithAI(bioPrompt));
       

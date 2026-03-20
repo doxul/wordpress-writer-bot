@@ -1340,6 +1340,33 @@ Requirements:
           .trim();
       }
 
+      // Helper: Always use Perplexity for data-critical sections, fallback to main provider
+      async function generateWithPerplexity(prompt: string): Promise<string> {
+        const perplexityKey = Deno.env.get("PERPLEXITY_API_KEY");
+        if (!perplexityKey) {
+          console.log('No PERPLEXITY_API_KEY, falling back to main provider for data call');
+          return generateWithAI(prompt, true);
+        }
+        try {
+          console.log('Using Perplexity Sonar for data-critical call...');
+          const response = await fetch("https://api.perplexity.ai/chat/completions", {
+            method: "POST",
+            headers: { Authorization: `Bearer ${perplexityKey}`, "Content-Type": "application/json" },
+            body: JSON.stringify({ model: "sonar", messages: [{ role: "user", content: prompt }], temperature: 0.3 }),
+          });
+          if (!response.ok) {
+            const errorText = await response.text();
+            console.error("Perplexity data call failed:", response.status, errorText);
+            return generateWithAI(prompt, true);
+          }
+          const data = await response.json();
+          return data.choices?.[0]?.message?.content || "";
+        } catch (err) {
+          console.error("Perplexity data call error, falling back:", err);
+          return generateWithAI(prompt, true);
+        }
+      }
+
       // ========== PHASE 1: Get the heading figure first (e.g. net worth) ==========
       const headingPrompt = request.headingPrompt?.trim();
       let headingFigure = '';
@@ -1348,10 +1375,10 @@ Requirements:
         const filledHeading = headingPrompt
           .replace(/\{\{TOPIC\}\}/g, topic)
           .replace(/\{topic\}/g, topic);
-        console.log('PHASE 1: Running heading prompt first to get authoritative figure...');
+        console.log('PHASE 1: Running heading prompt with Perplexity Sonar for authoritative figure...');
         console.log('Heading prompt:', filledHeading.substring(0, 100) + '...');
-        const headingResult = await generateWithAI(filledHeading);
-        headingFigure = (headingResult || '').replace(/["'`\n]/g, '').trim();
+        const headingResult = await generateWithPerplexity(filledHeading);
+        headingFigure = cleanAIContent((headingResult || '').replace(/["'`\n]/g, '').trim());
         console.log('Heading figure extracted:', headingFigure);
       }
 

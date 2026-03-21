@@ -1341,18 +1341,26 @@ Requirements:
       }
 
       // Helper: Always use Perplexity for data-critical sections, fallback to main provider
-      async function generateWithPerplexity(prompt: string): Promise<string> {
+      async function generateWithPerplexity(prompt: string, options?: { model?: string; searchDomainFilter?: string[]; searchRecencyFilter?: string }): Promise<string> {
         const perplexityKey = Deno.env.get("PERPLEXITY_API_KEY");
         if (!perplexityKey) {
           console.log('No PERPLEXITY_API_KEY, falling back to main provider for data call');
           return generateWithAI(prompt, true);
         }
         try {
-          console.log('Using Perplexity Sonar for data-critical call...');
+          const model = options?.model || "sonar";
+          console.log(`Using Perplexity ${model} for data-critical call...`);
+          const body: Record<string, unknown> = { model, messages: [{ role: "system", content: "You are an expert research assistant. Search the internet thoroughly and provide accurate, factual data." }, { role: "user", content: prompt }], temperature: 0.2 };
+          if (options?.searchDomainFilter?.length) {
+            body.search_domain_filter = options.searchDomainFilter;
+          }
+          if (options?.searchRecencyFilter) {
+            body.search_recency_filter = options.searchRecencyFilter;
+          }
           const response = await fetch("https://api.perplexity.ai/chat/completions", {
             method: "POST",
             headers: { Authorization: `Bearer ${perplexityKey}`, "Content-Type": "application/json" },
-            body: JSON.stringify({ model: "sonar", messages: [{ role: "user", content: prompt }], temperature: 0.3 }),
+            body: JSON.stringify(body),
           });
           if (!response.ok) {
             const errorText = await response.text();
@@ -1447,23 +1455,25 @@ Requirements:
       }
       
       // "At a Glance" biographical data — use Perplexity for live web search accuracy
-      const bioPrompt = `You are an expert celebrity researcher and biographer with comprehensive knowledge of public figures worldwide. For the person in this topic: "${topic}", provide accurate, real-world biographical data based on your training knowledge.
+      const bioPrompt = `Search the internet thoroughly for biographical information about the person in this topic: "${topic}".
+
+Search for "${topic} date of birth", "${topic} birthplace", "${topic} nationality", "${topic} height", "${topic} profession" etc. Check Wikipedia, Google Knowledge Panel results, Bloomberg, Forbes, IMDb, LinkedIn, news articles, and any available biographical databases.
 
 Return ONLY a valid JSON object with these fields. No markdown, no explanation, just the JSON object.
 
 {
   "fullName": "Their full legal or birth name (e.g. Dwayne Douglas Johnson)",
-  "birthDate": "Month Day, Year (e.g. July 3, 1962) - use their actual date of birth",
-  "birthPlace": "City, State/Country (e.g. Honolulu, Hawaii, USA) - use their actual birthplace",
+  "birthDate": "Month Day, Year (e.g. July 3, 1962) - use their actual date of birth found from search results",
+  "birthPlace": "City, State/Country (e.g. Honolulu, Hawaii, USA) - use their actual birthplace from search results",
   "nationality": "Their actual nationality (e.g. American, British, Canadian)",
   "height": "Their real height in feet/inches and meters (e.g. 5 ft 7 in (1.70 m))",
   "profession": "Their primary profession(s) (e.g. Actor, Producer, Entrepreneur)",
   "gender": "Male or Female"
 }
 
-IMPORTANT: You must provide accurate, factual data for each field. Research the person thoroughly using your knowledge. Only if you genuinely have no information about a specific field, use exactly "Unknown". Do NOT use "N/A". Return ONLY the JSON object.`;
+IMPORTANT: You MUST search the web for this data. Do NOT rely on training knowledge alone. Only if the information genuinely cannot be found anywhere on the internet, use exactly "Unknown". Do NOT use "N/A". Return ONLY the JSON object.`;
       bioCallIndex = aiCalls.length;
-      aiCalls.push(generateWithPerplexity(bioPrompt));
+      aiCalls.push(generateWithPerplexity(bioPrompt, { model: "sonar-pro", searchDomainFilter: ["wikipedia.org", "bloomberg.com", "forbes.com", "imdb.com", "linkedin.com"] }));
       
       console.log(`PHASE 2: Running ${aiCalls.length} AI calls + YouTube + Image generation in parallel...`);
       const [aiResults, youtubeContent, articleImageUrl] = await Promise.all([

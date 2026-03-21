@@ -591,7 +591,7 @@ async function searchFeaturedImage(topic: string): Promise<string> {
   return '';
 }
 
-// YouTube search via HTML scraping — returns an iframe embed for the top result
+// YouTube search via HTML scraping — returns an iframe embed for the top relevant result
 async function searchYouTube(query: string): Promise<string> {
   try {
     const searchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}`;
@@ -610,21 +610,70 @@ async function searchYouTube(query: string): Promise<string> {
     }
 
     const html = await response.text();
-    // Extract the first videoId from the page's JSON data
-    const match = html.match(/"videoId":"([a-zA-Z0-9_-]{11})"/);
-
-    if (!match) {
-      console.log('No YouTube video found via scrape for:', query);
-      return '';
+    
+    // Build keywords from the search query for relevance checking
+    const keywords = query.toLowerCase().split(/\s+/).filter(w => w.length > 2);
+    
+    // Try to parse ytInitialData for structured video results
+    const ytDataMatch = html.match(/var\s+ytInitialData\s*=\s*({.+?});\s*<\/script>/s);
+    if (ytDataMatch) {
+      try {
+        const ytData = JSON.parse(ytDataMatch[1]);
+        const sections = ytData?.contents?.twoColumnSearchResultsRenderer?.primaryContents
+          ?.sectionListRenderer?.contents || [];
+        
+        for (const section of sections) {
+          const items = section?.itemSectionRenderer?.contents || [];
+          for (const item of items) {
+            const renderer = item?.videoRenderer;
+            if (!renderer?.videoId) continue;
+            
+            const title = renderer?.title?.runs?.map((r: any) => r.text).join('') || 
+                          renderer?.title?.simpleText || '';
+            const titleLower = title.toLowerCase();
+            
+            // Check if at least one keyword matches the video title
+            const isRelevant = keywords.some(kw => titleLower.includes(kw));
+            
+            if (isRelevant) {
+              console.log(`Found relevant YouTube video: "${title}" (${renderer.videoId})`);
+              return `
+<div style="text-align:left; margin:30px 0;">
+  <iframe width="560" height="315" src="https://www.youtube.com/embed/${renderer.videoId}" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen style="max-width:100%; border-radius:8px;"></iframe>
+</div>`;
+            } else {
+              console.log(`Skipping irrelevant YouTube video: "${title}" (${renderer.videoId})`);
+            }
+          }
+        }
+        console.log('No relevant YouTube video found in structured results for:', query);
+        return '';
+      } catch (parseErr) {
+        console.log('Failed to parse ytInitialData, falling back to regex');
+      }
     }
-
-    const videoId = match[1];
-    console.log(`Found YouTube video via scrape: ${videoId}`);
-
-    return `
+    
+    // Fallback: extract videoId + title pairs via regex from raw HTML
+    const videoPattern = /"videoRenderer":\{"videoId":"([a-zA-Z0-9_-]{11})".*?"title":\{"runs":\[\{"text":"([^"]+)"\}/g;
+    let regexMatch;
+    while ((regexMatch = videoPattern.exec(html)) !== null) {
+      const [, videoId, title] = regexMatch;
+      const titleLower = title.toLowerCase();
+      const isRelevant = keywords.some(kw => titleLower.includes(kw));
+      
+      if (isRelevant) {
+        console.log(`Found relevant YouTube video (regex): "${title}" (${videoId})`);
+        return `
 <div style="text-align:left; margin:30px 0;">
   <iframe width="560" height="315" src="https://www.youtube.com/embed/${videoId}" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen style="max-width:100%; border-radius:8px;"></iframe>
 </div>`;
+      } else {
+        console.log(`Skipping irrelevant YouTube video (regex): "${title}" (${videoId})`);
+      }
+    }
+
+    console.log('No relevant YouTube video found for:', query);
+    return '';
   } catch (error) {
     console.error('Error searching YouTube:', error);
     return '';

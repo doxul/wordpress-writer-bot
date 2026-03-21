@@ -1,34 +1,31 @@
 
 
-## Fix Birthplace Extraction & Add Height Search Query
+## Fix Incorrect YouTube Video for Obscure Topics
 
-### Root Causes
+### Root Cause
 
-**Birthplace (James Zenni)**: The snippets contain location info in formats like "resides in areas like Wellington, FL (13659 52nd Pl S), Lorraine, NY" — but (a) the extraction prompt fails to pick it up, and (b) the regex fallback only matches patterns like "born in [Place]", not "resides in" or address-style mentions.
+The `searchYouTube()` function grabs the **first `videoId`** from YouTube's search results page HTML. The first video ID in the page JSON is often NOT a search result — it can be an ad, a "shelf" recommendation, or a completely unrelated promoted video. For well-known people (Tom Cruise, Shah Rukh Khan), the first real result is usually relevant. For obscure names like James Zenni, YouTube has no matching video, so whatever random video appears first gets embedded.
 
-**Height (all posts)**: The third search query bundles "biography profession career height" together — too broad. Perplexity returns career/profession info but skips height. Height needs its own dedicated search query like `[Name] height feet tall`.
+### Fix
 
-### Changes — `supabase/functions/generate-post/index.ts`
+**1. Extract video IDs more carefully from YouTube's search results JSON**
+- Instead of matching the very first `"videoId":"..."` in the raw HTML, parse the `ytInitialData` JSON object that YouTube embeds in the page
+- Look specifically inside `contents.twoColumnSearchResultsRenderer.primaryContents.sectionListRenderer.contents[0].itemSectionRenderer.contents` for actual search result entries (type `videoRenderer`)
+- This skips ads, shelf recommendations, and promoted content
 
-**1. Add a 4th search query specifically for height**
-- Current queries: `[name] date of birth...`, `[name] birthplace...`, `[name] biography profession career height`
-- New 4th query: `[name] height how tall feet inches cm`
-- Split height out of query 3: `[name] biography profession career`
+**2. Validate relevance by checking the video title**
+- Extract the video title alongside the videoId
+- Check if the title contains at least one keyword from the search query (e.g., "zenni", "net worth")
+- If no video title matches, return empty string (no embed) rather than embedding a random video
 
-**2. Add height regex fallback patterns**
-After the nationality fallback, add height pattern matching on snippets:
-- `5'7"`, `5 feet 7 inches`, `170 cm`, `1.70 m`, `5ft 7in`
-- Convert cm/m to feet-inches format for consistency
+**3. Add logging for debugging**
+- Log the matched video title so we can see what was selected
+- Log when a video is skipped due to irrelevance
 
-**3. Improve birthplace regex fallback**
-Add patterns to catch:
-- `resides in [Place]` / `lives in [Place]`
-- `from [Place], [State]` 
-- `[Place], [State/Country]` near "born" or "hometown"
-- Address-style: extract city + state from `Wellington, FL` patterns
-
-**4. Strengthen extraction prompt for height**
-Add explicit instruction: "For height, look for measurements in feet/inches, cm, or meters. Convert to feet and inches format (e.g. 5'7\"). Height is commonly listed on Google Knowledge Panels, Wikipedia infoboxes, and celebrity profile sites."
+### Expected Result
+- For James Zenni: no YouTube embed (better than a wrong one)
+- For Tom Cruise/Jackie Chan/SRK: same correct results as before
+- No more random/unrelated videos appearing in posts
 
 ### Files Modified
 - `supabase/functions/generate-post/index.ts`

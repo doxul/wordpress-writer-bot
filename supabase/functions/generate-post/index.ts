@@ -1523,20 +1523,27 @@ Requirements:
 SEARCH EVIDENCE:
 ${allSnippets}
 
-Extract these fields from the evidence above. Use ONLY information explicitly stated in the evidence. If a birth year like "1955" appears in the evidence, use it. If only partial data exists (just a year, or just a country), return that partial data.
+Extract these fields from the evidence above. Use ONLY information explicitly stated in the evidence.
+
+RULES:
+- fullName: Use the LONGEST, most complete version of the person's name found anywhere in the evidence. For example prefer "James Joseph Zenni Jr." over "James J. Zenni Jr." or "James Zenni".
+- birthDate: Use the MOST SPECIFIC date found. If evidence says "born in January 1955", return "January 1955". If it says "January 22, 1955", return "January 22, 1955". If only a year like "1955" is found, return "1955". NEVER return just a year if a month or full date is available in the evidence.
+- birthPlace: Return the city, state, and/or country. Only use actual geographic locations mentioned as birthplace or hometown.
+- nationality: Use the nationality explicitly stated or inferred from citizenship/country of origin.
+- Only return "Unknown" if the field is truly absent from ALL evidence above.
 
 Return ONLY a valid JSON object:
 {
-  "fullName": "full name from evidence",
-  "birthDate": "most specific date/year found in evidence, e.g. '1955' or 'March 15, 1980'",
-  "birthPlace": "most specific location found in evidence",
+  "fullName": "longest most complete name from evidence",
+  "birthDate": "most specific date found, e.g. 'January 22, 1955' or 'January 1955' or '1955'",
+  "birthPlace": "city, state/country from evidence",
   "nationality": "nationality from evidence",
   "height": "height if mentioned",
   "profession": "profession(s) from evidence",
   "gender": "Male or Female"
 }
 
-CRITICAL: Prefer ANY partial truthful value over "Unknown". If evidence says "born in 1955", return "1955". If evidence says "from Ohio", return "Ohio, United States". Only return "Unknown" if the field is truly absent from ALL evidence above.`;
+CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
 
         const extractionResult = await generateWithPerplexity(extractionPrompt, { model: "sonar-pro" });
         const cleanedExtraction = cleanAIContent(extractionResult);
@@ -1550,23 +1557,26 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown". If evidence says "bo
       }
 
       // Step C: Deterministic regex fallback on raw snippets for Unknown fields
-      const snippetsLower = allSnippets.toLowerCase();
+      // Strip query headers from snippets before regex fallback to avoid matching query text
+      const cleanedSnippets = allSnippets.replace(/\[Query:[^\]]*\]/g, '').replace(/---/g, '');
       
       if (!bioData.birthDate || bioData.birthDate === 'Unknown') {
-        // Look for birth year patterns: "born in 1955", "born 1955", "(1955–", "b. 1955"
-        const yearPatterns = [
+        // Try full date patterns first (most specific), then year-only
+        const fullDatePatterns = [
+          /\bborn\s+(?:on\s+)?(?:in\s+)?((?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2},?\s+\d{4})\b/i,
+          /\bdate\s+of\s+birth[:\s]+[^A-Z]*((?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2},?\s+\d{4})\b/i,
+          /\bborn\s+(?:on\s+)?(?:in\s+)?((?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{4})\b/i,
+          /\bdate\s+of\s+birth[:\s]+[^A-Z]*((?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{4})\b/i,
           /\bborn\s+(?:in\s+)?(\d{4})\b/i,
           /\bdate\s+of\s+birth[:\s]+[^0-9]*(\d{4})\b/i,
           /\((\d{4})\s*[–-]/,
           /\bb\.\s*(\d{4})\b/i,
-          /\bbirthday[:\s]+[^0-9]*(\d{4})\b/i,
-          /\bage\s+(\d{1,3})\b/i, // we can calculate from age if current year known
         ];
-        for (const pat of yearPatterns) {
-          const m = allSnippets.match(pat);
+        for (const pat of fullDatePatterns) {
+          const m = cleanedSnippets.match(pat);
           if (m) {
-            bioData.birthDate = m[1];
-            console.log('Bio fallback: extracted birthDate =', m[1], 'via regex');
+            bioData.birthDate = m[1].trim();
+            console.log('Bio fallback: extracted birthDate =', bioData.birthDate, 'via regex');
             break;
           }
         }
@@ -1574,17 +1584,24 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown". If evidence says "bo
 
       if (!bioData.birthPlace || bioData.birthPlace === 'Unknown') {
         const placePatterns = [
-          /\bborn\s+in\s+([A-Z][a-zA-Z\s,]+?)(?:\.|,\s*(?:he|she|they|is|was|and)\b)/,
-          /\bbirthplace[:\s]+([A-Z][a-zA-Z\s,]+?)(?:\.|$)/im,
-          /\bhometown[:\s]+([A-Z][a-zA-Z\s,]+?)(?:\.|$)/im,
-          /\bfrom\s+([A-Z][a-zA-Z\s,]+?)(?:\.|,\s*(?:he|she|they|is|was)\b)/,
+          /\bborn\s+in\s+([A-Z][a-zA-Z\s,]+?)(?:\s+(?:on|in)\s+(?:January|February|March|April|May|June|July|August|September|October|November|December|\d))/i,
+          /\bborn\s+in\s+([A-Z][a-zA-Z\s,]{2,40}?)(?:\.|,\s*(?:he|she|they|is|was|and)\b)/,
+          /\bbirthplace\s*(?:is|was|:)\s*([A-Z][a-zA-Z\s,]{2,40}?)(?:\.|$)/im,
+          /\bhometown\s*(?:is|was|of|:)\s*([A-Z][a-zA-Z\s,]{2,40}?)(?:\.|$)/im,
+          /\bgrew\s+up\s+in\s+([A-Z][a-zA-Z\s,]{2,40}?)(?:\.|,\s*(?:he|she|they|is|was)\b)/,
+          /\braised\s+in\s+([A-Z][a-zA-Z\s,]{2,40}?)(?:\.|,)/,
         ];
         for (const pat of placePatterns) {
-          const m = allSnippets.match(pat);
+          const m = cleanedSnippets.match(pat);
           if (m && m[1].trim().length > 2) {
-            bioData.birthPlace = m[1].trim();
-            console.log('Bio fallback: extracted birthPlace =', bioData.birthPlace, 'via regex');
-            break;
+            // Validate it looks like a real place (not query text)
+            const place = m[1].trim();
+            const invalidWords = ['search', 'results', 'query', 'available', 'hometown appears', 'evidence', 'unknown'];
+            if (!invalidWords.some(w => place.toLowerCase().includes(w))) {
+              bioData.birthPlace = place;
+              console.log('Bio fallback: extracted birthPlace =', bioData.birthPlace, 'via regex');
+              break;
+            }
           }
         }
       }

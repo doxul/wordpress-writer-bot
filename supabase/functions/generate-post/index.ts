@@ -1557,23 +1557,26 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       }
 
       // Step C: Deterministic regex fallback on raw snippets for Unknown fields
-      const snippetsLower = allSnippets.toLowerCase();
+      // Strip query headers from snippets before regex fallback to avoid matching query text
+      const cleanedSnippets = allSnippets.replace(/\[Query:[^\]]*\]/g, '').replace(/---/g, '');
       
       if (!bioData.birthDate || bioData.birthDate === 'Unknown') {
-        // Look for birth year patterns: "born in 1955", "born 1955", "(1955–", "b. 1955"
-        const yearPatterns = [
+        // Try full date patterns first (most specific), then year-only
+        const fullDatePatterns = [
+          /\bborn\s+(?:on\s+)?(?:in\s+)?((?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2},?\s+\d{4})\b/i,
+          /\bdate\s+of\s+birth[:\s]+[^A-Z]*((?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2},?\s+\d{4})\b/i,
+          /\bborn\s+(?:on\s+)?(?:in\s+)?((?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{4})\b/i,
+          /\bdate\s+of\s+birth[:\s]+[^A-Z]*((?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{4})\b/i,
           /\bborn\s+(?:in\s+)?(\d{4})\b/i,
           /\bdate\s+of\s+birth[:\s]+[^0-9]*(\d{4})\b/i,
           /\((\d{4})\s*[–-]/,
           /\bb\.\s*(\d{4})\b/i,
-          /\bbirthday[:\s]+[^0-9]*(\d{4})\b/i,
-          /\bage\s+(\d{1,3})\b/i, // we can calculate from age if current year known
         ];
-        for (const pat of yearPatterns) {
-          const m = allSnippets.match(pat);
+        for (const pat of fullDatePatterns) {
+          const m = cleanedSnippets.match(pat);
           if (m) {
-            bioData.birthDate = m[1];
-            console.log('Bio fallback: extracted birthDate =', m[1], 'via regex');
+            bioData.birthDate = m[1].trim();
+            console.log('Bio fallback: extracted birthDate =', bioData.birthDate, 'via regex');
             break;
           }
         }
@@ -1581,17 +1584,24 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
 
       if (!bioData.birthPlace || bioData.birthPlace === 'Unknown') {
         const placePatterns = [
-          /\bborn\s+in\s+([A-Z][a-zA-Z\s,]+?)(?:\.|,\s*(?:he|she|they|is|was|and)\b)/,
-          /\bbirthplace[:\s]+([A-Z][a-zA-Z\s,]+?)(?:\.|$)/im,
-          /\bhometown[:\s]+([A-Z][a-zA-Z\s,]+?)(?:\.|$)/im,
-          /\bfrom\s+([A-Z][a-zA-Z\s,]+?)(?:\.|,\s*(?:he|she|they|is|was)\b)/,
+          /\bborn\s+in\s+([A-Z][a-zA-Z\s,]+?)(?:\s+(?:on|in)\s+(?:January|February|March|April|May|June|July|August|September|October|November|December|\d))/i,
+          /\bborn\s+in\s+([A-Z][a-zA-Z\s,]{2,40}?)(?:\.|,\s*(?:he|she|they|is|was|and)\b)/,
+          /\bbirthplace\s*(?:is|was|:)\s*([A-Z][a-zA-Z\s,]{2,40}?)(?:\.|$)/im,
+          /\bhometown\s*(?:is|was|of|:)\s*([A-Z][a-zA-Z\s,]{2,40}?)(?:\.|$)/im,
+          /\bgrew\s+up\s+in\s+([A-Z][a-zA-Z\s,]{2,40}?)(?:\.|,\s*(?:he|she|they|is|was)\b)/,
+          /\braised\s+in\s+([A-Z][a-zA-Z\s,]{2,40}?)(?:\.|,)/,
         ];
         for (const pat of placePatterns) {
-          const m = allSnippets.match(pat);
+          const m = cleanedSnippets.match(pat);
           if (m && m[1].trim().length > 2) {
-            bioData.birthPlace = m[1].trim();
-            console.log('Bio fallback: extracted birthPlace =', bioData.birthPlace, 'via regex');
-            break;
+            // Validate it looks like a real place (not query text)
+            const place = m[1].trim();
+            const invalidWords = ['search', 'results', 'query', 'available', 'hometown appears', 'evidence', 'unknown'];
+            if (!invalidWords.some(w => place.toLowerCase().includes(w))) {
+              bioData.birthPlace = place;
+              console.log('Bio fallback: extracted birthPlace =', bioData.birthPlace, 'via regex');
+              break;
+            }
           }
         }
       }

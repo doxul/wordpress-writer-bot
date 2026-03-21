@@ -1491,7 +1491,8 @@ Requirements:
       const bioQueries = [
         `${bioSearchName} date of birth born birthday year`,
         `${bioSearchName} birthplace hometown where from nationality`,
-        `${bioSearchName} biography profession career height`,
+        `${bioSearchName} biography profession career`,
+        `${bioSearchName} height how tall feet inches cm`,
       ];
       console.log('Bio search: running queries:', JSON.stringify(bioQueries));
       

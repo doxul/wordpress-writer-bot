@@ -1473,7 +1473,7 @@ Return ONLY a valid JSON object with these fields. No markdown, no explanation, 
 
 IMPORTANT: You MUST search the web for this data. Do NOT rely on training knowledge alone. Only if the information genuinely cannot be found anywhere on the internet, use exactly "Unknown". Do NOT use "N/A". Return ONLY the JSON object.`;
       bioCallIndex = aiCalls.length;
-      aiCalls.push(generateWithPerplexity(bioPrompt, { model: "sonar-pro", searchDomainFilter: ["wikipedia.org", "bloomberg.com", "forbes.com", "imdb.com", "linkedin.com"] }));
+      aiCalls.push(generateWithPerplexity(bioPrompt, { model: "sonar-pro" }));
       
       console.log(`PHASE 2: Running ${aiCalls.length} AI calls + YouTube + Image generation in parallel...`);
       const [aiResults, youtubeContent, articleImageUrl] = await Promise.all([

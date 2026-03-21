@@ -1341,18 +1341,26 @@ Requirements:
       }
 
       // Helper: Always use Perplexity for data-critical sections, fallback to main provider
-      async function generateWithPerplexity(prompt: string): Promise<string> {
+      async function generateWithPerplexity(prompt: string, options?: { model?: string; searchDomainFilter?: string[]; searchRecencyFilter?: string }): Promise<string> {
         const perplexityKey = Deno.env.get("PERPLEXITY_API_KEY");
         if (!perplexityKey) {
           console.log('No PERPLEXITY_API_KEY, falling back to main provider for data call');
           return generateWithAI(prompt, true);
         }
         try {
-          console.log('Using Perplexity Sonar for data-critical call...');
+          const model = options?.model || "sonar";
+          console.log(`Using Perplexity ${model} for data-critical call...`);
+          const body: Record<string, unknown> = { model, messages: [{ role: "system", content: "You are an expert research assistant. Search the internet thoroughly and provide accurate, factual data." }, { role: "user", content: prompt }], temperature: 0.2 };
+          if (options?.searchDomainFilter?.length) {
+            body.search_domain_filter = options.searchDomainFilter;
+          }
+          if (options?.searchRecencyFilter) {
+            body.search_recency_filter = options.searchRecencyFilter;
+          }
           const response = await fetch("https://api.perplexity.ai/chat/completions", {
             method: "POST",
             headers: { Authorization: `Bearer ${perplexityKey}`, "Content-Type": "application/json" },
-            body: JSON.stringify({ model: "sonar", messages: [{ role: "user", content: prompt }], temperature: 0.3 }),
+            body: JSON.stringify(body),
           });
           if (!response.ok) {
             const errorText = await response.text();

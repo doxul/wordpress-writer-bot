@@ -1454,55 +1454,51 @@ Requirements:
         aiCalls.push(generateWithAI(filledSection2));
       }
       
-      // "At a Glance" biographical data — use Perplexity for live web search accuracy
+      // "At a Glance" biographical data — multi-step live search extraction pipeline
       const bioSearchName = topic
         .replace(/\b(net\s*worth|biography|bio|age|height|weight|wiki|salary|income|career|lifestyle)\b/gi, '')
         .replace(/\s+/g, ' ')
         .trim() || topic;
+      console.log('Bio search: cleaned name =', bioSearchName);
 
-      const bioPrompt = `Search the internet thoroughly for biographical information about: "${bioSearchName}".
-
-Search for "${bioSearchName} date of birth", "${bioSearchName} born", "${bioSearchName} birthplace", "${bioSearchName} nationality", "${bioSearchName} height", and "${bioSearchName} profession". Use the best available web evidence and return the most specific truthful value you can find.
-
-Return ONLY a valid JSON object with these fields. No markdown, no explanation, just the JSON object.
-
-{
-  "fullName": "Their full legal or commonly documented full name",
-  "birthDate": "Use the most complete birth date available from search results. If only a birth year is publicly available, return just the year (example: 1955). If month and year are available, return that. Only use Unknown if no birth date information exists at all.",
-  "birthPlace": "Use the most specific birthplace available from search results. If only a state, region, or country is available, return that instead of Unknown.",
-  "nationality": "Their actual nationality",
-  "height": "Their real height in feet/inches and meters if publicly available",
-  "profession": "Their primary profession(s)",
-  "gender": "Male or Female if publicly documented"
-}
-
-IMPORTANT: You MUST search the web for this data. Do NOT rely on training knowledge alone. Prefer partial but truthful values over "Unknown". For example, if search results show a birth year like "1955", return "1955". Only use exactly "Unknown" when the information genuinely cannot be found anywhere on the web. Do NOT use "N/A". Return ONLY the JSON object.`;
-      bioCallIndex = aiCalls.length;
-      aiCalls.push(generateWithPerplexity(bioPrompt, { model: "sonar-pro" }));
-      
-      console.log(`PHASE 2: Running ${aiCalls.length} AI calls + YouTube + Image generation in parallel...`);
-      const [aiResults, youtubeContent, articleImageUrl] = await Promise.all([
-        Promise.all(aiCalls),
-        youtubePromise,
-        searchFeaturedImage(topic),
-      ]);
-
-      let articleContent = cleanAIContent(aiResults[0]);
-      let introSectionContent = introCallIndex >= 0 ? cleanAIContent(aiResults[introCallIndex] || '') : '';
-      let section2Content = section2CallIndex >= 0 ? cleanAIContent(aiResults[section2CallIndex] || '') : '';
-      
-      // Parse biographical "At a Glance" data
-      let bioData: { fullName?: string; birthDate?: string; birthPlace?: string; nationality?: string; height?: string; profession?: string; gender?: string } = {};
-      try {
-        const bioRaw = cleanAIContent(aiResults[bioCallIndex] || '');
-        const jsonMatch = bioRaw.match(/\{[\s\S]*\}/);
-        if (jsonMatch) {
-          bioData = JSON.parse(jsonMatch[0]);
-          console.log('Bio data parsed:', JSON.stringify(bioData));
-        }
-      } catch (e) {
-        console.error('Failed to parse bio data:', e);
+      // Helper: run a Perplexity search query and return the content + citations
+      async function perplexitySearch(query: string): Promise<{ content: string; citations: string[] }> {
+        const perplexityKey = Deno.env.get("PERPLEXITY_API_KEY");
+        if (!perplexityKey) return { content: '', citations: [] };
+        try {
+          const resp = await fetch("https://api.perplexity.ai/chat/completions", {
+            method: "POST",
+            headers: { Authorization: `Bearer ${perplexityKey}`, "Content-Type": "application/json" },
+            body: JSON.stringify({
+              model: "sonar",
+              messages: [
+                { role: "system", content: "You are a research assistant. Return all facts and data you find from web search results. Include exact dates, years, numbers, and locations mentioned in search results." },
+                { role: "user", content: query }
+              ],
+              temperature: 0.1,
+            }),
+          });
+          if (!resp.ok) return { content: '', citations: [] };
+          const data = await resp.json();
+          return {
+            content: data.choices?.[0]?.message?.content || '',
+            citations: data.citations || [],
+          };
+        } catch { return { content: '', citations: [] }; }
       }
+
+      // Step A: Run multiple targeted search queries in parallel
+      const bioQueries = [
+        `${bioSearchName} date of birth born birthday year`,
+        `${bioSearchName} birthplace hometown where from nationality`,
+        `${bioSearchName} biography profession career height`,
+      ];
+      console.log('Bio search: running queries:', JSON.stringify(bioQueries));
+      
+      const searchResultsPromise = Promise.all(bioQueries.map(q => perplexitySearch(q)));
+      bioCallIndex = -1; // We handle bio separately now
+
+      // We'll resolve searchResults after Promise.all below
       
       // Sanitize bio data: replace any "N/A", "n/a", empty, or whitespace-only values with "Unknown"
       const sanitizeBioField = (val: string | undefined): string => {

@@ -1523,20 +1523,27 @@ Requirements:
 SEARCH EVIDENCE:
 ${allSnippets}
 
-Extract these fields from the evidence above. Use ONLY information explicitly stated in the evidence. If a birth year like "1955" appears in the evidence, use it. If only partial data exists (just a year, or just a country), return that partial data.
+Extract these fields from the evidence above. Use ONLY information explicitly stated in the evidence.
+
+RULES:
+- fullName: Use the LONGEST, most complete version of the person's name found anywhere in the evidence. For example prefer "James Joseph Zenni Jr." over "James J. Zenni Jr." or "James Zenni".
+- birthDate: Use the MOST SPECIFIC date found. If evidence says "born in January 1955", return "January 1955". If it says "January 22, 1955", return "January 22, 1955". If only a year like "1955" is found, return "1955". NEVER return just a year if a month or full date is available in the evidence.
+- birthPlace: Return the city, state, and/or country. Only use actual geographic locations mentioned as birthplace or hometown.
+- nationality: Use the nationality explicitly stated or inferred from citizenship/country of origin.
+- Only return "Unknown" if the field is truly absent from ALL evidence above.
 
 Return ONLY a valid JSON object:
 {
-  "fullName": "full name from evidence",
-  "birthDate": "most specific date/year found in evidence, e.g. '1955' or 'March 15, 1980'",
-  "birthPlace": "most specific location found in evidence",
+  "fullName": "longest most complete name from evidence",
+  "birthDate": "most specific date found, e.g. 'January 22, 1955' or 'January 1955' or '1955'",
+  "birthPlace": "city, state/country from evidence",
   "nationality": "nationality from evidence",
   "height": "height if mentioned",
   "profession": "profession(s) from evidence",
   "gender": "Male or Female"
 }
 
-CRITICAL: Prefer ANY partial truthful value over "Unknown". If evidence says "born in 1955", return "1955". If evidence says "from Ohio", return "Ohio, United States". Only return "Unknown" if the field is truly absent from ALL evidence above.`;
+CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
 
         const extractionResult = await generateWithPerplexity(extractionPrompt, { model: "sonar-pro" });
         const cleanedExtraction = cleanAIContent(extractionResult);

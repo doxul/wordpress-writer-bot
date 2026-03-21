@@ -1455,23 +1455,28 @@ Requirements:
       }
       
       // "At a Glance" biographical data — use Perplexity for live web search accuracy
-      const bioPrompt = `Search the internet thoroughly for biographical information about the person in this topic: "${topic}".
+      const bioSearchName = topic
+        .replace(/\b(net\s*worth|biography|bio|age|height|weight|wiki|salary|income|career|lifestyle)\b/gi, '')
+        .replace(/\s+/g, ' ')
+        .trim() || topic;
 
-Search for "${topic} date of birth", "${topic} birthplace", "${topic} nationality", "${topic} height", "${topic} profession" etc. Check Wikipedia, Google Knowledge Panel results, Bloomberg, Forbes, IMDb, LinkedIn, news articles, and any available biographical databases.
+      const bioPrompt = `Search the internet thoroughly for biographical information about: "${bioSearchName}".
+
+Search for "${bioSearchName} date of birth", "${bioSearchName} born", "${bioSearchName} birthplace", "${bioSearchName} nationality", "${bioSearchName} height", and "${bioSearchName} profession". Use the best available web evidence and return the most specific truthful value you can find.
 
 Return ONLY a valid JSON object with these fields. No markdown, no explanation, just the JSON object.
 
 {
-  "fullName": "Their full legal or birth name (e.g. Dwayne Douglas Johnson)",
-  "birthDate": "Month Day, Year (e.g. July 3, 1962) - use their actual date of birth found from search results",
-  "birthPlace": "City, State/Country (e.g. Honolulu, Hawaii, USA) - use their actual birthplace from search results",
-  "nationality": "Their actual nationality (e.g. American, British, Canadian)",
-  "height": "Their real height in feet/inches and meters (e.g. 5 ft 7 in (1.70 m))",
-  "profession": "Their primary profession(s) (e.g. Actor, Producer, Entrepreneur)",
-  "gender": "Male or Female"
+  "fullName": "Their full legal or commonly documented full name",
+  "birthDate": "Use the most complete birth date available from search results. If only a birth year is publicly available, return just the year (example: 1955). If month and year are available, return that. Only use Unknown if no birth date information exists at all.",
+  "birthPlace": "Use the most specific birthplace available from search results. If only a state, region, or country is available, return that instead of Unknown.",
+  "nationality": "Their actual nationality",
+  "height": "Their real height in feet/inches and meters if publicly available",
+  "profession": "Their primary profession(s)",
+  "gender": "Male or Female if publicly documented"
 }
 
-IMPORTANT: You MUST search the web for this data. Do NOT rely on training knowledge alone. Only if the information genuinely cannot be found anywhere on the internet, use exactly "Unknown". Do NOT use "N/A". Return ONLY the JSON object.`;
+IMPORTANT: You MUST search the web for this data. Do NOT rely on training knowledge alone. Prefer partial but truthful values over "Unknown". For example, if search results show a birth year like "1955", return "1955". Only use exactly "Unknown" when the information genuinely cannot be found anywhere on the web. Do NOT use "N/A". Return ONLY the JSON object.`;
       bioCallIndex = aiCalls.length;
       aiCalls.push(generateWithPerplexity(bioPrompt, { model: "sonar-pro" }));
       

@@ -1491,7 +1491,8 @@ Requirements:
       const bioQueries = [
         `${bioSearchName} date of birth born birthday year`,
         `${bioSearchName} birthplace hometown where from nationality`,
-        `${bioSearchName} biography profession career height`,
+        `${bioSearchName} biography profession career`,
+        `${bioSearchName} height how tall feet inches cm`,
       ];
       console.log('Bio search: running queries:', JSON.stringify(bioQueries));
       
@@ -1528,8 +1529,9 @@ Extract these fields from the evidence above. Use ONLY information explicitly st
 RULES:
 - fullName: Use the LONGEST, most complete version of the person's name found anywhere in the evidence. For example prefer "James Joseph Zenni Jr." over "James J. Zenni Jr." or "James Zenni".
 - birthDate: Use the MOST SPECIFIC date found. If evidence says "born in January 1955", return "January 1955". If it says "January 22, 1955", return "January 22, 1955". If only a year like "1955" is found, return "1955". NEVER return just a year if a month or full date is available in the evidence.
-- birthPlace: Return the city, state, and/or country. Only use actual geographic locations mentioned as birthplace or hometown.
+- birthPlace: Return the city, state, and/or country where the person was born OR grew up OR resides. Check for "born in", "from", "resides in", "lives in", "hometown", "based in" patterns. For example "resides in Wellington, FL" means birthPlace could be "Wellington, Florida".
 - nationality: Use the nationality explicitly stated or inferred from citizenship/country of origin.
+- height: Look for measurements in feet/inches (e.g. 5'7", 5 feet 7 inches, 5ft 7in) OR metric (170 cm, 1.70 m). Convert metric to feet and inches format like 5'7" (170 cm). Height is commonly listed on Google Knowledge Panels, Wikipedia infoboxes, and celebrity profile sites.
 - Only return "Unknown" if the field is truly absent from ALL evidence above.
 
 Return ONLY a valid JSON object:
@@ -1538,7 +1540,7 @@ Return ONLY a valid JSON object:
   "birthDate": "most specific date found, e.g. 'January 22, 1955' or 'January 1955' or '1955'",
   "birthPlace": "city, state/country from evidence",
   "nationality": "nationality from evidence",
-  "height": "height if mentioned",
+  "height": "height in feet and inches format, e.g. 5'7\" (170 cm)",
   "profession": "profession(s) from evidence",
   "gender": "Male or Female"
 }
@@ -1590,13 +1592,16 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
           /\bhometown\s*(?:is|was|of|:)\s*([A-Z][a-zA-Z\s,]{2,40}?)(?:\.|$)/im,
           /\bgrew\s+up\s+in\s+([A-Z][a-zA-Z\s,]{2,40}?)(?:\.|,\s*(?:he|she|they|is|was)\b)/,
           /\braised\s+in\s+([A-Z][a-zA-Z\s,]{2,40}?)(?:\.|,)/,
+          /\bresides?\s+in\s+(?:areas?\s+like\s+)?([A-Z][a-zA-Z\s]{1,30},\s*[A-Z]{2})\b/,
+          /\blives?\s+in\s+([A-Z][a-zA-Z\s]{1,30},\s*[A-Z]{2,20})\b/,
+          /\bfrom\s+([A-Z][a-zA-Z\s]{1,30},\s*[A-Z][a-zA-Z\s]{1,20})\b/,
+          /\bbased\s+in\s+([A-Z][a-zA-Z\s]{1,30},\s*[A-Z][a-zA-Z\s]{1,20})\b/,
         ];
         for (const pat of placePatterns) {
           const m = cleanedSnippets.match(pat);
           if (m && m[1].trim().length > 2) {
-            // Validate it looks like a real place (not query text)
             const place = m[1].trim();
-            const invalidWords = ['search', 'results', 'query', 'available', 'hometown appears', 'evidence', 'unknown'];
+            const invalidWords = ['search', 'results', 'query', 'available', 'hometown appears', 'evidence', 'unknown', 'http', 'www'];
             if (!invalidWords.some(w => place.toLowerCase().includes(w))) {
               bioData.birthPlace = place;
               console.log('Bio fallback: extracted birthPlace =', bioData.birthPlace, 'via regex');
@@ -1608,13 +1613,53 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
 
       if (!bioData.nationality || bioData.nationality === 'Unknown') {
         const natPatterns = [
-          /\b(American|British|Canadian|Australian|Indian|Chinese|Japanese|French|German|Italian|Spanish|Brazilian|Mexican|Russian|Korean|Nigerian|South African|Israeli|Turkish|Swedish|Dutch|Swiss|Irish|Scottish|Welsh|Norwegian|Danish|Finnish|Belgian|Austrian|Polish|Czech|Hungarian|Romanian|Greek|Portuguese|Argentine|Chilean|Colombian|Venezuelan|Peruvian|Cuban|Egyptian|Emirati|Saudi|Kuwaiti|Qatari|Bahraini|Omani|Jordanian|Lebanese|Iraqi|Iranian|Pakistani|Bangladeshi|Sri Lankan|Nepalese|Thai|Vietnamese|Indonesian|Malaysian|Filipino|Singaporean|New Zealand|Taiwanese)\b/i,
+          /\b(American|British|Canadian|Australian|Indian|Chinese|Japanese|French|German|Italian|Spanish|Brazilian|Mexican|Russian|Korean|Nigerian|South African|Israeli|Turkish|Swedish|Dutch|Swiss|Irish|Scottish|Welsh|Norwegian|Danish|Finnish|Belgian|Austrian|Polish|Czech|Hungarian|Romanian|Greek|Portuguese|Argentine|Chilean|Colombian|Venezuelan|Peruvian|Cuban|Egyptian|Emirati|Saudi|Kuwaiti|Qatari|Bahraini|Omani|Jordanian|Lebanese|Iraqi|Iranian|Pakistani|Bangladeshi|Sri Lankan|Nepalese|Thai|Vietnamese|Indonesian|Malaysian|Filipino|Singaporean|New Zealand|Taiwanese|Hong Kong Chinese)\b/i,
         ];
         for (const pat of natPatterns) {
           const m = allSnippets.match(pat);
           if (m) {
             bioData.nationality = m[1];
             console.log('Bio fallback: extracted nationality =', bioData.nationality, 'via regex');
+            break;
+          }
+        }
+      }
+
+      // Height regex fallback
+      if (!bioData.height || bioData.height === 'Unknown') {
+        const heightPatterns = [
+          // feet'inches" patterns: 5'7", 5' 7", 5'7
+          /(\d{1})\s*[''′]\s*(\d{1,2})\s*(?:[""″]|in\b)?/,
+          // X feet Y inches
+          /(\d{1})\s*(?:feet|ft)\s*(\d{1,2})\s*(?:inches|in)?/i,
+          // metric: 170 cm, 170cm
+          /(\d{3})\s*cm\b/i,
+          // metric: 1.70 m, 1.70m, 1,70 m
+          /(1[.,]\d{2})\s*m\b/i,
+        ];
+        for (const pat of heightPatterns) {
+          const m = cleanedSnippets.match(pat);
+          if (m) {
+            if (pat.source.includes('cm')) {
+              const cm = parseInt(m[1]);
+              const totalInches = Math.round(cm / 2.54);
+              const feet = Math.floor(totalInches / 12);
+              const inches = totalInches % 12;
+              bioData.height = `${feet}'${inches}" (${cm} cm)`;
+            } else if (pat.source.includes('1[.,]')) {
+              const meters = parseFloat(m[1].replace(',', '.'));
+              const cm = Math.round(meters * 100);
+              const totalInches = Math.round(cm / 2.54);
+              const feet = Math.floor(totalInches / 12);
+              const inches = totalInches % 12;
+              bioData.height = `${feet}'${inches}" (${cm} cm)`;
+            } else {
+              const feet = m[1];
+              const inches = m[2] || '0';
+              const cm = Math.round((parseInt(feet) * 12 + parseInt(inches)) * 2.54);
+              bioData.height = `${feet}'${inches}" (${cm} cm)`;
+            }
+            console.log('Bio fallback: extracted height =', bioData.height, 'via regex');
             break;
           }
         }

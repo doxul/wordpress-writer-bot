@@ -1496,10 +1496,115 @@ Requirements:
       console.log('Bio search: running queries:', JSON.stringify(bioQueries));
       
       const searchResultsPromise = Promise.all(bioQueries.map(q => perplexitySearch(q)));
-      bioCallIndex = -1; // We handle bio separately now
 
-      // We'll resolve searchResults after Promise.all below
+      console.log(`PHASE 2: Running ${aiCalls.length} AI calls + YouTube + Image + Bio search in parallel...`);
+      const [aiResults, youtubeContent, articleImageUrl, bioSearchResults] = await Promise.all([
+        Promise.all(aiCalls),
+        youtubePromise,
+        searchFeaturedImage(topic),
+        searchResultsPromise,
+      ]);
+
+      let articleContent = cleanAIContent(aiResults[0]);
+      let introSectionContent = introCallIndex >= 0 ? cleanAIContent(aiResults[introCallIndex] || '') : '';
+      let section2Content = section2CallIndex >= 0 ? cleanAIContent(aiResults[section2CallIndex] || '') : '';
+
+      // Combine all search snippets for bio extraction
+      const allSnippets = bioSearchResults.map((r, i) => `[Query: ${bioQueries[i]}]\n${r.content}`).join('\n\n---\n\n');
+      const allCitations = bioSearchResults.flatMap(r => r.citations);
+      console.log('Bio search: collected', allSnippets.length, 'chars of snippets from', allCitations.length, 'citations');
+      console.log('Bio search: snippet preview:', allSnippets.substring(0, 500));
+
+      // Step B: Pass collected evidence to Perplexity for structured extraction
+      let bioData: { fullName?: string; birthDate?: string; birthPlace?: string; nationality?: string; height?: string; profession?: string; gender?: string } = {};
+      try {
+        const extractionPrompt = `Based ONLY on the following web search evidence about "${bioSearchName}", extract biographical facts into a JSON object.
+
+SEARCH EVIDENCE:
+${allSnippets}
+
+Extract these fields from the evidence above. Use ONLY information explicitly stated in the evidence. If a birth year like "1955" appears in the evidence, use it. If only partial data exists (just a year, or just a country), return that partial data.
+
+Return ONLY a valid JSON object:
+{
+  "fullName": "full name from evidence",
+  "birthDate": "most specific date/year found in evidence, e.g. '1955' or 'March 15, 1980'",
+  "birthPlace": "most specific location found in evidence",
+  "nationality": "nationality from evidence",
+  "height": "height if mentioned",
+  "profession": "profession(s) from evidence",
+  "gender": "Male or Female"
+}
+
+CRITICAL: Prefer ANY partial truthful value over "Unknown". If evidence says "born in 1955", return "1955". If evidence says "from Ohio", return "Ohio, United States". Only return "Unknown" if the field is truly absent from ALL evidence above.`;
+
+        const extractionResult = await generateWithPerplexity(extractionPrompt, { model: "sonar-pro" });
+        const cleanedExtraction = cleanAIContent(extractionResult);
+        const jsonMatch = cleanedExtraction.match(/\{[\s\S]*\}/);
+        if (jsonMatch) {
+          bioData = JSON.parse(jsonMatch[0]);
+          console.log('Bio extraction (step B) parsed:', JSON.stringify(bioData));
+        }
+      } catch (e) {
+        console.error('Bio extraction (step B) failed:', e);
+      }
+
+      // Step C: Deterministic regex fallback on raw snippets for Unknown fields
+      const snippetsLower = allSnippets.toLowerCase();
       
+      if (!bioData.birthDate || bioData.birthDate === 'Unknown') {
+        // Look for birth year patterns: "born in 1955", "born 1955", "(1955–", "b. 1955"
+        const yearPatterns = [
+          /\bborn\s+(?:in\s+)?(\d{4})\b/i,
+          /\bdate\s+of\s+birth[:\s]+[^0-9]*(\d{4})\b/i,
+          /\((\d{4})\s*[–-]/,
+          /\bb\.\s*(\d{4})\b/i,
+          /\bbirthday[:\s]+[^0-9]*(\d{4})\b/i,
+          /\bage\s+(\d{1,3})\b/i, // we can calculate from age if current year known
+        ];
+        for (const pat of yearPatterns) {
+          const m = allSnippets.match(pat);
+          if (m) {
+            bioData.birthDate = m[1];
+            console.log('Bio fallback: extracted birthDate =', m[1], 'via regex');
+            break;
+          }
+        }
+      }
+
+      if (!bioData.birthPlace || bioData.birthPlace === 'Unknown') {
+        const placePatterns = [
+          /\bborn\s+in\s+([A-Z][a-zA-Z\s,]+?)(?:\.|,\s*(?:he|she|they|is|was|and)\b)/,
+          /\bbirthplace[:\s]+([A-Z][a-zA-Z\s,]+?)(?:\.|$)/im,
+          /\bhometown[:\s]+([A-Z][a-zA-Z\s,]+?)(?:\.|$)/im,
+          /\bfrom\s+([A-Z][a-zA-Z\s,]+?)(?:\.|,\s*(?:he|she|they|is|was)\b)/,
+        ];
+        for (const pat of placePatterns) {
+          const m = allSnippets.match(pat);
+          if (m && m[1].trim().length > 2) {
+            bioData.birthPlace = m[1].trim();
+            console.log('Bio fallback: extracted birthPlace =', bioData.birthPlace, 'via regex');
+            break;
+          }
+        }
+      }
+
+      if (!bioData.nationality || bioData.nationality === 'Unknown') {
+        const natPatterns = [
+          /\b(American|British|Canadian|Australian|Indian|Chinese|Japanese|French|German|Italian|Spanish|Brazilian|Mexican|Russian|Korean|Nigerian|South African|Israeli|Turkish|Swedish|Dutch|Swiss|Irish|Scottish|Welsh|Norwegian|Danish|Finnish|Belgian|Austrian|Polish|Czech|Hungarian|Romanian|Greek|Portuguese|Argentine|Chilean|Colombian|Venezuelan|Peruvian|Cuban|Egyptian|Emirati|Saudi|Kuwaiti|Qatari|Bahraini|Omani|Jordanian|Lebanese|Iraqi|Iranian|Pakistani|Bangladeshi|Sri Lankan|Nepalese|Thai|Vietnamese|Indonesian|Malaysian|Filipino|Singaporean|New Zealand|Taiwanese)\b/i,
+        ];
+        for (const pat of natPatterns) {
+          const m = allSnippets.match(pat);
+          if (m) {
+            bioData.nationality = m[1];
+            console.log('Bio fallback: extracted nationality =', bioData.nationality, 'via regex');
+            break;
+          }
+        }
+      }
+
+      console.log('Bio final data:', JSON.stringify(bioData));
+
       // Sanitize bio data: replace any "N/A", "n/a", empty, or whitespace-only values with "Unknown"
       const sanitizeBioField = (val: string | undefined): string => {
         if (!val || val.trim() === '' || /^n\/?a$/i.test(val.trim())) return 'Unknown';

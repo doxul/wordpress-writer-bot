@@ -1529,8 +1529,9 @@ Extract these fields from the evidence above. Use ONLY information explicitly st
 RULES:
 - fullName: Use the LONGEST, most complete version of the person's name found anywhere in the evidence. For example prefer "James Joseph Zenni Jr." over "James J. Zenni Jr." or "James Zenni".
 - birthDate: Use the MOST SPECIFIC date found. If evidence says "born in January 1955", return "January 1955". If it says "January 22, 1955", return "January 22, 1955". If only a year like "1955" is found, return "1955". NEVER return just a year if a month or full date is available in the evidence.
-- birthPlace: Return the city, state, and/or country. Only use actual geographic locations mentioned as birthplace or hometown.
+- birthPlace: Return the city, state, and/or country where the person was born OR grew up OR resides. Check for "born in", "from", "resides in", "lives in", "hometown", "based in" patterns. For example "resides in Wellington, FL" means birthPlace could be "Wellington, Florida".
 - nationality: Use the nationality explicitly stated or inferred from citizenship/country of origin.
+- height: Look for measurements in feet/inches (e.g. 5'7", 5 feet 7 inches, 5ft 7in) OR metric (170 cm, 1.70 m). Convert metric to feet and inches format like 5'7" (170 cm). Height is commonly listed on Google Knowledge Panels, Wikipedia infoboxes, and celebrity profile sites.
 - Only return "Unknown" if the field is truly absent from ALL evidence above.
 
 Return ONLY a valid JSON object:
@@ -1539,7 +1540,7 @@ Return ONLY a valid JSON object:
   "birthDate": "most specific date found, e.g. 'January 22, 1955' or 'January 1955' or '1955'",
   "birthPlace": "city, state/country from evidence",
   "nationality": "nationality from evidence",
-  "height": "height if mentioned",
+  "height": "height in feet and inches format, e.g. 5'7\" (170 cm)",
   "profession": "profession(s) from evidence",
   "gender": "Male or Female"
 }

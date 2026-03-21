@@ -1591,13 +1591,16 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
           /\bhometown\s*(?:is|was|of|:)\s*([A-Z][a-zA-Z\s,]{2,40}?)(?:\.|$)/im,
           /\bgrew\s+up\s+in\s+([A-Z][a-zA-Z\s,]{2,40}?)(?:\.|,\s*(?:he|she|they|is|was)\b)/,
           /\braised\s+in\s+([A-Z][a-zA-Z\s,]{2,40}?)(?:\.|,)/,
+          /\bresides?\s+in\s+(?:areas?\s+like\s+)?([A-Z][a-zA-Z\s]{1,30},\s*[A-Z]{2})\b/,
+          /\blives?\s+in\s+([A-Z][a-zA-Z\s]{1,30},\s*[A-Z]{2,20})\b/,
+          /\bfrom\s+([A-Z][a-zA-Z\s]{1,30},\s*[A-Z][a-zA-Z\s]{1,20})\b/,
+          /\bbased\s+in\s+([A-Z][a-zA-Z\s]{1,30},\s*[A-Z][a-zA-Z\s]{1,20})\b/,
         ];
         for (const pat of placePatterns) {
           const m = cleanedSnippets.match(pat);
           if (m && m[1].trim().length > 2) {
-            // Validate it looks like a real place (not query text)
             const place = m[1].trim();
-            const invalidWords = ['search', 'results', 'query', 'available', 'hometown appears', 'evidence', 'unknown'];
+            const invalidWords = ['search', 'results', 'query', 'available', 'hometown appears', 'evidence', 'unknown', 'http', 'www'];
             if (!invalidWords.some(w => place.toLowerCase().includes(w))) {
               bioData.birthPlace = place;
               console.log('Bio fallback: extracted birthPlace =', bioData.birthPlace, 'via regex');
@@ -1609,13 +1612,53 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
 
       if (!bioData.nationality || bioData.nationality === 'Unknown') {
         const natPatterns = [
-          /\b(American|British|Canadian|Australian|Indian|Chinese|Japanese|French|German|Italian|Spanish|Brazilian|Mexican|Russian|Korean|Nigerian|South African|Israeli|Turkish|Swedish|Dutch|Swiss|Irish|Scottish|Welsh|Norwegian|Danish|Finnish|Belgian|Austrian|Polish|Czech|Hungarian|Romanian|Greek|Portuguese|Argentine|Chilean|Colombian|Venezuelan|Peruvian|Cuban|Egyptian|Emirati|Saudi|Kuwaiti|Qatari|Bahraini|Omani|Jordanian|Lebanese|Iraqi|Iranian|Pakistani|Bangladeshi|Sri Lankan|Nepalese|Thai|Vietnamese|Indonesian|Malaysian|Filipino|Singaporean|New Zealand|Taiwanese)\b/i,
+          /\b(American|British|Canadian|Australian|Indian|Chinese|Japanese|French|German|Italian|Spanish|Brazilian|Mexican|Russian|Korean|Nigerian|South African|Israeli|Turkish|Swedish|Dutch|Swiss|Irish|Scottish|Welsh|Norwegian|Danish|Finnish|Belgian|Austrian|Polish|Czech|Hungarian|Romanian|Greek|Portuguese|Argentine|Chilean|Colombian|Venezuelan|Peruvian|Cuban|Egyptian|Emirati|Saudi|Kuwaiti|Qatari|Bahraini|Omani|Jordanian|Lebanese|Iraqi|Iranian|Pakistani|Bangladeshi|Sri Lankan|Nepalese|Thai|Vietnamese|Indonesian|Malaysian|Filipino|Singaporean|New Zealand|Taiwanese|Hong Kong Chinese)\b/i,
         ];
         for (const pat of natPatterns) {
           const m = allSnippets.match(pat);
           if (m) {
             bioData.nationality = m[1];
             console.log('Bio fallback: extracted nationality =', bioData.nationality, 'via regex');
+            break;
+          }
+        }
+      }
+
+      // Height regex fallback
+      if (!bioData.height || bioData.height === 'Unknown') {
+        const heightPatterns = [
+          // feet'inches" patterns: 5'7", 5' 7", 5'7
+          /(\d{1})\s*[''′]\s*(\d{1,2})\s*(?:[""″]|in\b)?/,
+          // X feet Y inches
+          /(\d{1})\s*(?:feet|ft)\s*(\d{1,2})\s*(?:inches|in)?/i,
+          // metric: 170 cm, 170cm
+          /(\d{3})\s*cm\b/i,
+          // metric: 1.70 m, 1.70m, 1,70 m
+          /(1[.,]\d{2})\s*m\b/i,
+        ];
+        for (const pat of heightPatterns) {
+          const m = cleanedSnippets.match(pat);
+          if (m) {
+            if (pat.source.includes('cm')) {
+              const cm = parseInt(m[1]);
+              const totalInches = Math.round(cm / 2.54);
+              const feet = Math.floor(totalInches / 12);
+              const inches = totalInches % 12;
+              bioData.height = `${feet}'${inches}" (${cm} cm)`;
+            } else if (pat.source.includes('1[.,]')) {
+              const meters = parseFloat(m[1].replace(',', '.'));
+              const cm = Math.round(meters * 100);
+              const totalInches = Math.round(cm / 2.54);
+              const feet = Math.floor(totalInches / 12);
+              const inches = totalInches % 12;
+              bioData.height = `${feet}'${inches}" (${cm} cm)`;
+            } else {
+              const feet = m[1];
+              const inches = m[2] || '0';
+              const cm = Math.round((parseInt(feet) * 12 + parseInt(inches)) * 2.54);
+              bioData.height = `${feet}'${inches}" (${cm} cm)`;
+            }
+            console.log('Bio fallback: extracted height =', bioData.height, 'via regex');
             break;
           }
         }

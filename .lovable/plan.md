@@ -1,30 +1,31 @@
 
 
-## Fix Perplexity Artifacts + Use Perplexity Only for Net Worth Box & At a Glance
+## Improve Perplexity Bio Data Search for "At a Glance"
 
 ### Problem
-1. Perplexity-generated content includes citation markers like `**[1]**`, `**[2]**`, `[3]` and source links that pollute the output
-2. User wants Perplexity used **only** for the net worth heading figure and the "At a Glance" bio data — not for general content generation. The selected AI provider (e.g. Mistral) should handle all other content.
+The bio prompt (line 1450) says "based on your training knowledge" which undermines Perplexity's web search capability. The `generateWithPerplexity()` helper (line 1344) doesn't use any search-enhancing parameters. For someone like James Zenni, Google shows he was born in 1955, but Perplexity isn't being told to actively search the web for this data.
 
-### Changes
+### Changes — `supabase/functions/generate-post/index.ts`
 
-**1. Enhance `cleanAIContent()` in `supabase/functions/generate-post/index.ts`**
-- Add regex to strip Perplexity citation markers: `[1]`, `**[2]**`, `[3]`, etc.
-- Strip inline citation patterns like `[source]`, numbered bracket references
-- Remove any trailing URLs or citation blocks Perplexity appends
+**1. Update `generateWithPerplexity()` to accept optional search config** (lines 1344-1368)
+- Add optional `searchDomainFilter` and `searchRecencyFilter` parameters
+- Pass `search_domain_filter` to Perplexity API when provided
+- Use `sonar-pro` model for bio data (multi-step reasoning, 2x more citations — better at finding obscure data)
 
-**2. Modify article template generation logic (same file, ~line 1337–1433)**
-- For the **heading figure** (net worth box): Always use Perplexity Sonar when `PERPLEXITY_API_KEY` is available, regardless of the selected AI provider. Fall back to the user's chosen provider if no key.
-- For the **bio data** (At a Glance table): Always use Perplexity Sonar when available, with fallback to the user's chosen provider.
-- For **all other content** (article body, intro section, FAQs, title, etc.): Always use the user's selected AI provider (Mistral, Claude, DeepSeek, Lovable AI, or Perplexity if they explicitly chose it).
+**2. Rewrite the bio prompt** (lines 1450-1464)
+- Remove "based on your training knowledge" — replace with explicit search instructions
+- New prompt: "Search the internet thoroughly for biographical information about [topic]. Check Wikipedia, Google Knowledge Panel results, Bloomberg, Forbes, IMDb, LinkedIn, news articles, and any available biographical databases. For example, search for '[person name] date of birth', '[person name] birthplace', '[person name] nationality' etc."
+- Keep the JSON schema the same
+- Keep "Unknown" as fallback
 
-Implementation: Create a helper `generateWithPerplexity(prompt)` that directly calls the Perplexity API, separate from the main `generateWithAI()` which respects the user's chosen provider. The heading and bio calls will use `generateWithPerplexity()` with fallback to `generateWithAI()`.
+**3. Pass search config for bio call** (line 1466)
+- Call `generateWithPerplexity(bioPrompt, { searchDomainFilter: ['wikipedia.org', 'bloomberg.com', 'forbes.com', 'imdb.com', 'linkedin.com'] })`
+- This tells Perplexity to prioritize these reliable biographical sources
 
-**3. Clean bio data from Perplexity artifacts**
-- Apply the same citation-stripping to the bio JSON response before parsing
+**4. Redeploy** the edge function
 
-### No UI changes needed
-The provider dropdown still works as before — it controls the main content generation provider. Perplexity is silently used for the two data-accuracy-critical sections (net worth figure + bio table) behind the scenes.
+### Result
+For James Zenni: Perplexity will now actively search Google/web for "James Zenni date of birth" and find the 1955 result. For well-documented celebrities, data accuracy improves significantly. "Unknown" still appears only when data genuinely doesn't exist online.
 
 ### Files Modified
 - `supabase/functions/generate-post/index.ts`

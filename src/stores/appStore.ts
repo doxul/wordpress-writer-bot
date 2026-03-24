@@ -380,6 +380,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
           conclusion_prompt: mergedTemplate.conclusionPrompt,
           theme_color: mergedTemplate.themeColor || null,
           font_family: mergedTemplate.fontFamily || null,
+          custom_top_image_url: mergedTemplate.customTopImageUrl || null,
         } as any)
         .select()
         .single();

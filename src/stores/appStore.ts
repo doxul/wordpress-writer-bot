@@ -311,8 +311,9 @@ export const useAppStore = create<AppState>()((set, get) => ({
         recipe_prompt: template.recipePrompt,
         conclusion_prompt: template.conclusionPrompt,
         theme_color: template.themeColor || null,
-        font_family: template.fontFamily || null,
-      } as any)
+           font_family: template.fontFamily || null,
+           custom_top_image_url: template.customTopImageUrl || null,
+       } as any)
       .select()
       .single();
 

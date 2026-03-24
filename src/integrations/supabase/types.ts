@@ -135,6 +135,7 @@ export type Database = {
           conclusion_prompt: string | null
           content_prompt: string | null
           created_at: string
+          custom_top_image_url: string | null
           description: string | null
           font_family: string | null
           heading_prompt: string | null
@@ -159,6 +160,7 @@ export type Database = {
           conclusion_prompt?: string | null
           content_prompt?: string | null
           created_at?: string
+          custom_top_image_url?: string | null
           description?: string | null
           font_family?: string | null
           heading_prompt?: string | null
@@ -183,6 +185,7 @@ export type Database = {
           conclusion_prompt?: string | null
           content_prompt?: string | null
           created_at?: string
+          custom_top_image_url?: string | null
           description?: string | null
           font_family?: string | null
           heading_prompt?: string | null

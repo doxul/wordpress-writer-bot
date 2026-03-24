@@ -70,6 +70,7 @@ export function useCloudSync(user: User | null) {
             conclusionPrompt: (t as any).conclusion_prompt ?? undefined,
             themeColor: (t as any).theme_color ?? undefined,
             fontFamily: (t as any).font_family ?? undefined,
+            customTopImageUrl: (t as any).custom_top_image_url ?? undefined,
           }));
           // Keep default templates that don't have a cloud counterpart (by type)
           const cloudTypes = new Set(mappedTemplates.map(t => t.type));

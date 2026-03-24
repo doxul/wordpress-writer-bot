@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Save, X, Info } from 'lucide-react';
+import { Save, X, Info, Upload, ImageIcon } from 'lucide-react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -9,6 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Switch } from '@/components/ui/switch';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { useToast } from '@/hooks/use-toast';
+import { supabase } from '@/integrations/supabase/client';
 import type { ContentTemplate } from '@/types';
 
 interface TemplateEditorProps {
@@ -108,6 +109,9 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
   const [useCustomThemeColor, setUseCustomThemeColor] = useState(false);
   const [themeColor, setThemeColor] = useState('#6666AA');
   const [fontFamily, setFontFamily] = useState('Delius');
+  const [useCustomTopImage, setUseCustomTopImage] = useState(false);
+  const [customTopImageUrl, setCustomTopImageUrl] = useState('');
+  const [isUploadingImage, setIsUploadingImage] = useState(false);
 
   const isArticleType = type === 'article';
   const isRecipeType = type === 'recipe';
@@ -134,6 +138,8 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
       setThemeColor(template.themeColor || '#6666AA');
       setUseCustomThemeColor(!!template.themeColor);
       setFontFamily(template.fontFamily || 'Delius');
+      setCustomTopImageUrl(template.customTopImageUrl || '');
+      setUseCustomTopImage(!!template.customTopImageUrl);
     }
   }, [template]);
 
@@ -174,6 +180,7 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
       conclusionPrompt: (isRecipeType || isInfolistType) ? conclusionPrompt.trim() : undefined,
       themeColor: (isRecipeType || isArticleType) && useCustomThemeColor ? themeColor : undefined,
       fontFamily: (isRecipeType || isArticleType) ? fontFamily : undefined,
+      customTopImageUrl: isInfolistType && useCustomTopImage ? customTopImageUrl : undefined,
     });
   };
 
@@ -344,6 +351,76 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
                     </Select>
                   </div>
                 </div>
+              </div>
+            )}
+
+            {/* Custom Top Image for Info List */}
+            {isInfolistType && (
+              <div className="space-y-4 p-4 rounded-lg border border-border/50 bg-muted/30">
+                <h4 className="text-sm font-semibold flex items-center gap-2">
+                  <ImageIcon className="w-4 h-4" />
+                  Custom Top Image
+                </h4>
+                <p className="text-xs text-muted-foreground">
+                  Upload a custom image to use below the title instead of the auto-generated banner.
+                </p>
+                <div className="flex items-center gap-2">
+                  <Switch
+                    id="useCustomTopImage"
+                    checked={useCustomTopImage}
+                    onCheckedChange={(checked) => {
+                      setUseCustomTopImage(checked);
+                      if (!checked) setCustomTopImageUrl('');
+                    }}
+                  />
+                  <Label htmlFor="useCustomTopImage">Use Custom Image</Label>
+                </div>
+                {useCustomTopImage && (
+                  <div className="space-y-3">
+                    <div className="flex items-center gap-2">
+                      <Input
+                        type="file"
+                        accept="image/*"
+                        disabled={isUploadingImage}
+                        onChange={async (e) => {
+                          const file = e.target.files?.[0];
+                          if (!file) return;
+                          setIsUploadingImage(true);
+                          try {
+                            const fileExt = file.name.split('.').pop();
+                            const fileName = `${crypto.randomUUID()}.${fileExt}`;
+                            const { error: uploadError } = await supabase.storage
+                              .from('template-images')
+                              .upload(fileName, file);
+                            if (uploadError) throw uploadError;
+                            const { data: urlData } = supabase.storage
+                              .from('template-images')
+                              .getPublicUrl(fileName);
+                            setCustomTopImageUrl(urlData.publicUrl);
+                            toast({ title: 'Image uploaded successfully' });
+                          } catch (err) {
+                            console.error('Upload error:', err);
+                            toast({ title: 'Failed to upload image', variant: 'destructive' });
+                          } finally {
+                            setIsUploadingImage(false);
+                          }
+                        }}
+                        className="flex-1"
+                      />
+                      {isUploadingImage && <span className="text-xs text-muted-foreground">Uploading...</span>}
+                    </div>
+                    {customTopImageUrl && (
+                      <div className="space-y-2">
+                        <img
+                          src={customTopImageUrl}
+                          alt="Custom top image preview"
+                          className="max-w-xs rounded border border-border"
+                        />
+                        <p className="text-xs text-muted-foreground truncate max-w-xs">{customTopImageUrl}</p>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             )}
           </CardContent>

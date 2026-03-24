@@ -1,55 +1,40 @@
 
 
-## Add Custom Top Image Upload for Info List Template
+## Fix Custom Top Image: Missing Title Overlay & Upload Failures
 
-### Overview
-Add a toggle + image upload field to the Info List (infolist) template editor so you can upload a custom image to use as the top image (below the title) instead of the auto-generated featured image banner.
+### Two Issues Found
 
-### Changes
+**Issue 1 — "best-hosting-for-web-applications" has image but no title on it**
+When `customTopImageUrl` is provided (line 1192), the code skips `generateFeaturedImage(topic)` entirely and uses the raw custom image URL as-is. The `generateFeaturedImage` function is the one that overlays the title text on the banner. So the custom image gets uploaded without any title text.
 
-**1. Database migration — add `custom_top_image_url` column to `content_templates`**
-- New nullable text column: `custom_top_image_url`
-- Stores the public URL of the uploaded image from storage
+**Issue 2 — "best-hosting-and-email-provider" has no image at all**
+The edge function logs show: `Error uploading featured image: TypeError: connection reset`. The WP media upload failed on the first post due to a network error, and there's no retry logic for media uploads.
 
-**2. Storage bucket — create `template-images` bucket**
-- Public bucket for uploaded template images
-- RLS policy: authenticated users can upload/read
+### Fix — `supabase/functions/generate-post/index.ts`
 
-**3. Update TypeScript type — `ContentTemplate` in `src/types/index.ts`**
-- Add `customTopImageUrl?: string` field
+**1. Create a new function `overlayTitleOnImage(imageUrl, topic)` that:**
+- Fetches the image from the provided URL (custom or template)
+- Loads it with imagescript
+- Renders the title text overlay (same logic as `generateFeaturedImage`: white Outfit Regular 55px, Title Case, centered)
+- Returns a data URL with the composited image
 
-**4. Update Template Editor UI — `src/components/templates/TemplateEditor.tsx`**
-- Show a new section only for `infolist` type: "Custom Top Image"
-- Toggle switch to enable/disable custom image
-- When enabled: file input to upload an image + preview of current image
-- Upload goes to `template-images` storage bucket
-- Store the public URL in `customTopImageUrl`
-- Pass the field through `onSave`
+**2. Update `generateFeaturedImage` to use this new helper** with the default template banner URL
 
-**5. Update `handleSave` in template editor**
-- Include `customTopImageUrl` in the saved template data (only for infolist)
+**3. Update line 1192 — when `customTopImageUrl` is provided:**
+- Instead of `Promise.resolve(customTopImageUrl)`, call `overlayTitleOnImage(customTopImageUrl, topic)`
+- This overlays the title on the custom image just like it does on the default banner
 
-**6. Update app store — `src/stores/appStore.ts`**
-- Map `custom_top_image_url` ↔ `customTopImageUrl` in insert/update/read operations
+### Fix — `supabase/functions/bulk-generate/index.ts`
 
-**7. Update cloud sync — `src/hooks/useCloudSync.ts`**
-- Map the new DB column when loading templates
+**4. Add retry logic for WP media upload (lines 672-698)**
+- Wrap the media upload in a retry loop (up to 2 retries with 2s delay)
+- This handles transient connection resets
 
-**8. Update edge function — `supabase/functions/generate-post/index.ts`**
-- Accept `customTopImageUrl` in the `GenerateRequest` interface
-- For infolist: if `customTopImageUrl` is provided, skip `generateFeaturedImage()` and use the custom URL instead
-- Pass the custom URL as `featuredImageUrl` in the response
-
-**9. Update GenerateForm — `src/components/generate/GenerateForm.tsx`**
-- Pass `customTopImageUrl` from the selected template to the edge function request
+### Expected Result
+- Custom images will have the post title overlaid, matching the default banner behavior
+- Failed media uploads get retried, reducing missing-image posts
 
 ### Files Modified
-- `content_templates` table (migration)
-- Storage bucket (migration)
-- `src/types/index.ts`
-- `src/components/templates/TemplateEditor.tsx`
-- `src/stores/appStore.ts`
-- `src/hooks/useCloudSync.ts`
 - `supabase/functions/generate-post/index.ts`
-- `src/components/generate/GenerateForm.tsx`
+- `supabase/functions/bulk-generate/index.ts`
 

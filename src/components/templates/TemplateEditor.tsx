@@ -180,6 +180,7 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
       conclusionPrompt: (isRecipeType || isInfolistType) ? conclusionPrompt.trim() : undefined,
       themeColor: (isRecipeType || isArticleType) && useCustomThemeColor ? themeColor : undefined,
       fontFamily: (isRecipeType || isArticleType) ? fontFamily : undefined,
+      customTopImageUrl: isInfolistType && useCustomTopImage ? customTopImageUrl : undefined,
     });
   };
 

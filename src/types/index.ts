@@ -96,6 +96,7 @@ export interface ContentTemplate {
   conclusionPrompt?: string;
   themeColor?: string;
   fontFamily?: string;
+  customTopImageUrl?: string;
 }
 
 export interface Topic {

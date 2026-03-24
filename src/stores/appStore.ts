@@ -408,10 +408,11 @@ export const useAppStore = create<AppState>()((set, get) => ({
           headingPrompt: (data as any).heading_prompt ?? undefined,
           recipePrompt: (data as any).recipe_prompt ?? undefined,
           conclusionPrompt: (data as any).conclusion_prompt ?? undefined,
-          themeColor: (data as any).theme_color ?? undefined,
-          fontFamily: (data as any).font_family ?? undefined,
-        };
-        // Replace the default template with the new database-backed one
+           themeColor: (data as any).theme_color ?? undefined,
+           fontFamily: (data as any).font_family ?? undefined,
+           customTopImageUrl: (data as any).custom_top_image_url ?? undefined,
+         };
+         // Replace the default template with the new database-backed one
         set((state) => ({
           templates: state.templates.map((t) =>
             t.id === id ? newTemplate : t

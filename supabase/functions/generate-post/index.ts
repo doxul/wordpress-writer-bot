@@ -499,7 +499,8 @@ async function searchGoogleImage(query: string): Promise<string> {
 }
 
 // Generate featured image by overlaying post title on the static template banner
-async function generateFeaturedImage(topic: string): Promise<string> {
+// Overlay title text on any image (custom or template)
+async function overlayTitleOnImage(imageUrl: string, topic: string): Promise<string> {
   try {
     const { Image, TextLayout } = await import("https://deno.land/x/imagescript@1.3.0/mod.ts");
 
@@ -508,28 +509,27 @@ async function generateFeaturedImage(topic: string): Promise<string> {
     ).join(' ');
 
     const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
-    const templateUrl = `${supabaseUrl}/storage/v1/object/public/featured-templates/banner-template.png`;
     const fontUrl = `${supabaseUrl}/storage/v1/object/public/featured-templates/Outfit-Regular.ttf`;
 
-    console.log(`Generating featured image for: "${titleCased}" using programmatic text overlay`);
+    console.log(`Overlaying title on image for: "${titleCased}"`);
 
-    // Fetch template image and font in parallel
-    const [templateResp, fontResp] = await Promise.all([
-      fetch(templateUrl),
+    // Fetch image and font in parallel
+    const [imgResp, fontResp] = await Promise.all([
+      fetch(imageUrl),
       fetch(fontUrl),
     ]);
 
-    if (!templateResp.ok || !fontResp.ok) {
-      console.error('Failed to fetch template or font');
-      return '';
+    if (!imgResp.ok || !fontResp.ok) {
+      console.error('Failed to fetch image or font for overlay');
+      return imageUrl; // Return raw URL as fallback
     }
 
-    const [templateData, fontData] = await Promise.all([
-      templateResp.arrayBuffer(),
+    const [imgData, fontData] = await Promise.all([
+      imgResp.arrayBuffer(),
       fontResp.arrayBuffer(),
     ]);
 
-    const image = await Image.decode(new Uint8Array(templateData));
+    const image = await Image.decode(new Uint8Array(imgData));
     const font = new Uint8Array(fontData);
 
     // Render the title text as a separate image
@@ -548,9 +548,9 @@ async function generateFeaturedImage(topic: string): Promise<string> {
       textLayout,
     );
 
-    // Center the text on the lower portion of the banner (below the ManceWP.com text)
+    // Center the text on the lower portion of the banner
     const x = Math.floor((image.width - textImage.width) / 2);
-    const y = Math.floor(image.height * 0.55); // position in bottom half
+    const y = Math.floor(image.height * 0.55);
 
     image.composite(textImage, x, y);
 
@@ -559,12 +559,18 @@ async function generateFeaturedImage(topic: string): Promise<string> {
     const base64 = btoa(String.fromCharCode(...new Uint8Array(encoded)));
     const dataUrl = `data:image/png;base64,${base64}`;
 
-    console.log('Featured image generated successfully via programmatic text overlay');
+    console.log('Title overlay applied successfully');
     return dataUrl;
   } catch (error) {
-    console.error('Error generating featured image:', error);
-    return '';
+    console.error('Error overlaying title on image:', error);
+    return imageUrl; // Return raw URL as fallback
   }
+}
+
+async function generateFeaturedImage(topic: string): Promise<string> {
+  const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
+  const templateUrl = `${supabaseUrl}/storage/v1/object/public/featured-templates/banner-template.png`;
+  return overlayTitleOnImage(templateUrl, topic);
 }
 
 // Combined image search: tries Google first, falls back to Bing
@@ -1189,7 +1195,7 @@ Requirements:
       const [mainResult, introContent, featuredImageUrl] = await Promise.all([
         generateWithAI(mainPrompt, true),
         generateWithAI(introPromptFilled),
-        customTopImageUrl ? Promise.resolve(customTopImageUrl) : generateFeaturedImage(topic),
+        customTopImageUrl ? overlayTitleOnImage(customTopImageUrl, topic) : generateFeaturedImage(topic),
       ]);
 
       // Parse the JSON response

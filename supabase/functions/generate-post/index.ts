@@ -1195,7 +1195,7 @@ Requirements:
       const [mainResult, introContent, featuredImageUrl] = await Promise.all([
         generateWithAI(mainPrompt, true),
         generateWithAI(introPromptFilled),
-        customTopImageUrl ? Promise.resolve(customTopImageUrl) : generateFeaturedImage(topic),
+        customTopImageUrl ? overlayTitleOnImage(customTopImageUrl, topic) : generateFeaturedImage(topic),
       ]);
 
       // Parse the JSON response

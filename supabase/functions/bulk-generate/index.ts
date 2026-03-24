@@ -670,30 +670,42 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           // Upload featured image to WordPress media library
           let wpMediaId: number | null = null;
           if (generateResult.featuredImageUrl) {
-            try {
-              const imgResp = await fetch(generateResult.featuredImageUrl);
-              if (imgResp.ok) {
-                const imgBlob = await imgResp.blob();
-                const slug = savedPost.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
-                const mediaResp = await fetch(`${wpUrl}wp-json/wp/v2/media`, {
-                  method: 'POST',
-                  headers: {
-                    'Authorization': `Basic ${credentials}`,
-                    'Content-Disposition': `attachment; filename="${slug}.png"`,
-                    'Content-Type': imgBlob.type || 'image/png',
-                  },
-                  body: imgBlob,
-                });
-                if (mediaResp.ok) {
-                  const media = await mediaResp.json();
-                  wpMediaId = media.id;
-                  console.log(`Uploaded featured image as WP media ID: ${wpMediaId}`);
-                } else {
-                  console.error('Failed to upload media:', mediaResp.status);
+            const MAX_MEDIA_RETRIES = 2;
+            for (let mediaAttempt = 0; mediaAttempt <= MAX_MEDIA_RETRIES; mediaAttempt++) {
+              try {
+                const imgResp = await fetch(generateResult.featuredImageUrl);
+                if (imgResp.ok) {
+                  const imgBlob = await imgResp.blob();
+                  const slug = savedPost.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+                  const mediaResp = await fetch(`${wpUrl}wp-json/wp/v2/media`, {
+                    method: 'POST',
+                    headers: {
+                      'Authorization': `Basic ${credentials}`,
+                      'Content-Disposition': `attachment; filename="${slug}.png"`,
+                      'Content-Type': imgBlob.type || 'image/png',
+                    },
+                    body: imgBlob,
+                  });
+                  if (mediaResp.ok) {
+                    const media = await mediaResp.json();
+                    wpMediaId = media.id;
+                    console.log(`Uploaded featured image as WP media ID: ${wpMediaId}`);
+                    break; // Success, exit retry loop
+                  } else {
+                    console.error(`Failed to upload media (attempt ${mediaAttempt + 1}):`, mediaResp.status);
+                  }
+                }
+                if (mediaAttempt < MAX_MEDIA_RETRIES) {
+                  console.log(`Retrying media upload in 2s (attempt ${mediaAttempt + 2}/${MAX_MEDIA_RETRIES + 1})...`);
+                  await new Promise(r => setTimeout(r, 2000));
+                }
+              } catch (imgErr) {
+                console.error(`Error uploading featured image (attempt ${mediaAttempt + 1}):`, imgErr);
+                if (mediaAttempt < MAX_MEDIA_RETRIES) {
+                  console.log(`Retrying media upload in 2s (attempt ${mediaAttempt + 2}/${MAX_MEDIA_RETRIES + 1})...`);
+                  await new Promise(r => setTimeout(r, 2000));
                 }
               }
-            } catch (imgErr) {
-              console.error('Error uploading featured image:', imgErr);
             }
           }
 

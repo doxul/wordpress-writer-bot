@@ -1185,10 +1185,11 @@ Requirements:
 - Include real, accurate information based on your knowledge`;
 
       // Run AI content generation + intro + featured image in parallel
+      const customTopImageUrl = request.customTopImageUrl?.trim() || '';
       const [mainResult, introContent, featuredImageUrl] = await Promise.all([
         generateWithAI(mainPrompt, true),
         generateWithAI(introPromptFilled),
-        generateFeaturedImage(topic),
+        customTopImageUrl ? Promise.resolve(customTopImageUrl) : generateFeaturedImage(topic),
       ]);
 
       // Parse the JSON response

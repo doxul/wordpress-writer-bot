@@ -109,6 +109,9 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
   const [useCustomThemeColor, setUseCustomThemeColor] = useState(false);
   const [themeColor, setThemeColor] = useState('#6666AA');
   const [fontFamily, setFontFamily] = useState('Delius');
+  const [useCustomTopImage, setUseCustomTopImage] = useState(false);
+  const [customTopImageUrl, setCustomTopImageUrl] = useState('');
+  const [isUploadingImage, setIsUploadingImage] = useState(false);
 
   const isArticleType = type === 'article';
   const isRecipeType = type === 'recipe';

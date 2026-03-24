@@ -1198,17 +1198,63 @@ Requirements:
         customTopImageUrl ? overlayTitleOnImage(customTopImageUrl, topic) : generateFeaturedImage(topic),
       ]);
 
-      // Parse the JSON response
+      // Robust JSON parsing with repair and retry
+      function robustJsonParse(raw: string): any {
+        let cleaned = raw.trim();
+        // Remove markdown code fences
+        cleaned = cleaned.replace(/```json\s*/gi, '').replace(/```\s*/g, '');
+        // Remove control characters except newlines and tabs
+        cleaned = cleaned.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '');
+
+        // Extract JSON object
+        const jsonStart = cleaned.indexOf('{');
+        const jsonEnd = cleaned.lastIndexOf('}');
+        if (jsonStart === -1 || jsonEnd === -1 || jsonEnd <= jsonStart) {
+          throw new Error('No JSON object found in response');
+        }
+        cleaned = cleaned.substring(jsonStart, jsonEnd + 1);
+
+        // Repair trailing commas
+        cleaned = cleaned.replace(/,\s*}/g, '}').replace(/,\s*]/g, ']');
+
+        // Attempt to close unclosed braces/brackets
+        let braceCount = 0, bracketCount = 0;
+        for (const ch of cleaned) {
+          if (ch === '{') braceCount++;
+          if (ch === '}') braceCount--;
+          if (ch === '[') bracketCount++;
+          if (ch === ']') bracketCount--;
+        }
+        if (bracketCount > 0) cleaned += ']'.repeat(bracketCount);
+        if (braceCount > 0) cleaned += '}'.repeat(braceCount);
+
+        return JSON.parse(cleaned);
+      }
+
       let parsed: any = {};
       try {
-        const cleaned = mainResult.replace(/```json|```/gi, '').trim();
-        const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
-        if (jsonMatch) {
-          parsed = JSON.parse(jsonMatch[0]);
+        parsed = robustJsonParse(mainResult);
+      } catch (firstErr) {
+        console.error('First parse attempt failed:', firstErr);
+        console.error('Raw AI response (first 500 chars):', mainResult.substring(0, 500));
+
+        // Retry with a simplified prompt
+        console.log('Retrying infolist generation with simplified prompt...');
+        try {
+          const retryPrompt = `The following text was supposed to be a JSON object but had formatting errors. Please extract the data and return ONLY a valid JSON object with this structure: {"items": [{"name": "...", "websiteUrl": "...", "description": "...", "features": [{"label": "...", "value": "..."}], "pricing": "...", "imageSearchQuery": "..."}], "faqs": [{"question": "...", "answer": "..."}]}
+
+Here is the malformed text to fix:
+${mainResult.substring(0, 6000)}
+
+Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
+
+          const retryResult = await generateWithAI(retryPrompt, true);
+          parsed = robustJsonParse(retryResult);
+          console.log('Retry parse succeeded!');
+        } catch (retryErr) {
+          console.error('Retry parse also failed:', retryErr);
+          throw new Error('Failed to parse AI-generated content after retry. Please try again.');
         }
-      } catch (e) {
-        console.error('Failed to parse infolist JSON:', e);
-        throw new Error('Failed to parse AI-generated content. Please try again.');
       }
 
       const items = parsed.items || [];

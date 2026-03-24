@@ -33,6 +33,7 @@ interface GenerateRequest {
   amazonAffiliateTag?: string; // Site-specific Amazon affiliate tag
   aiProvider?: string; // 'mistral' | 'claude' | 'deepseek'
   aiModel?: string;
+  customTopImageUrl?: string; // Custom top image for infolist template
 }
 
 function normalizeProductTitle(title: string): string {

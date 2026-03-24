@@ -138,6 +138,8 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
       setThemeColor(template.themeColor || '#6666AA');
       setUseCustomThemeColor(!!template.themeColor);
       setFontFamily(template.fontFamily || 'Delius');
+      setCustomTopImageUrl(template.customTopImageUrl || '');
+      setUseCustomTopImage(!!template.customTopImageUrl);
     }
   }, [template]);
 

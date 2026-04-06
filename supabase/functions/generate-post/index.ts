@@ -1130,7 +1130,7 @@ serve(async (req) => {
           title,
           content,
           excerpt,
-          featuredImageUrl: null,
+          featuredImageUrl: recipeImageUrl || null,
           products: [],
           tags: [],
           keywords: keywords || [],

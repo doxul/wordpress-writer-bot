@@ -1,25 +1,23 @@
 
 
-## Fix: Improve JSON Parsing Resilience for Infolist Generation
+## Fix Missing Featured Image for Recipe Template
 
 ### Root Cause
-The AI sometimes returns slightly malformed JSON (trailing commas, unescaped quotes in strings, truncated output). The current parser does a simple `JSON.parse` with no recovery, causing 2 out of 3 posts to fail.
+In `supabase/functions/generate-post/index.ts`, the recipe template path:
+- Searches for a featured image on line 932 (`searchFeaturedImage(topic)`) and stores it in `recipeImageUrl`
+- But on line 1133, it **always returns `featuredImageUrl: null`** — the `recipeImageUrl` variable is never passed through to the response
 
-### Changes — `supabase/functions/generate-post/index.ts`
+This means every recipe post gets published without a featured image, even though one was fetched.
 
-**1. Add JSON repair logic before parsing**
-- Strip trailing commas before `}` and `]`
-- Fix unescaped newlines/quotes inside string values
-- Handle truncated JSON by attempting to close unclosed braces/brackets
+### Fix
 
-**2. Add a retry-with-smaller-prompt fallback**
-- If the first parse fails, make a second AI call with a simplified prompt asking to regenerate just the JSON structure
-- This gives the AI a second chance with clearer instructions
+**File: `supabase/functions/generate-post/index.ts`**
 
-**3. Add better logging of the raw AI response on failure**
-- Log the first 500 chars of the raw response so we can diagnose what the AI actually returned
-- Currently we only see "Failed to parse" with no visibility into the actual response
+1. Change line 1133 from `featuredImageUrl: null` to `featuredImageUrl: recipeImageUrl || null`
+2. This passes the already-fetched image URL through to the bulk-generate function, which then uploads it as WordPress featured media
+
+That is the only change needed. The bulk-generate function already has the media upload and retry logic in place (lines 672-710).
 
 ### Files Modified
-- `supabase/functions/generate-post/index.ts`
+- `supabase/functions/generate-post/index.ts` (1 line change)
 

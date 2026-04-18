@@ -1987,19 +1987,31 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       bioData.youtube = sanitizeBioField(bioData.youtube);
       bioData.tiktok = sanitizeBioField(bioData.tiktok);
 
-      // PRIMARY SOURCE: scrape Google Search HTML for outbound social profile links.
-      // Google's result page reliably surfaces official profiles in `/url?q=` href wrappers
-      // and inline anchors — far more accurate than text-evidence extraction.
+      // PRIMARY SOURCE: Firecrawl-rendered Google search → outbound social profile links.
+      // Falls back to raw Google HTML scrape if Firecrawl returns nothing.
       try {
-        const googleSocials = await searchGoogleSocialProfiles(bioSearchName);
+        const fcSocials = await searchGoogleSocialsViaFirecrawl(bioSearchName);
+        const fcCount = (['instagram','facebook','twitter','youtube','tiktok'] as const)
+          .filter((k) => !!fcSocials[k]).length;
+        console.log(`Firecrawl socials picked: ${fcCount}`);
         (['instagram','facebook','twitter','youtube','tiktok'] as const).forEach((k) => {
-          if (googleSocials[k]) {
-            bioData[k] = googleSocials[k]!;
-            console.log(`Bio: using Google-sourced ${k} =`, bioData[k]);
+          if (fcSocials[k]) {
+            bioData[k] = fcSocials[k]!;
+            console.log(`Bio: using Firecrawl-sourced ${k} =`, bioData[k]);
           }
         });
+        if (fcCount === 0) {
+          // Fallback to raw HTML scrape
+          const googleSocials = await searchGoogleSocialProfiles(bioSearchName);
+          (['instagram','facebook','twitter','youtube','tiktok'] as const).forEach((k) => {
+            if (googleSocials[k] && (!bioData[k] || bioData[k] === 'Unknown')) {
+              bioData[k] = googleSocials[k]!;
+              console.log(`Bio: using Google-sourced ${k} =`, bioData[k]);
+            }
+          });
+        }
       } catch (e) {
-        console.error('Google social scrape failed (non-fatal):', e);
+        console.error('Social profile scrape failed (non-fatal):', e);
       }
 
       // Strict: only accept full URLs to the actual platform domain. Bare handles are discarded

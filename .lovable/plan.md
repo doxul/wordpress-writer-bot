@@ -1,23 +1,32 @@
 
 
-## Fix Missing Featured Image for Recipe Template
+## Add Spouse, Children, Parents rows to "At a Glance" table
 
-### Root Cause
-In `supabase/functions/generate-post/index.ts`, the recipe template path:
-- Searches for a featured image on line 932 (`searchFeaturedImage(topic)`) and stores it in `recipeImageUrl`
-- But on line 1133, it **always returns `featuredImageUrl: null`** — the `recipeImageUrl` variable is never passed through to the response
+### Changes in `supabase/functions/generate-post/index.ts`
 
-This means every recipe post gets published without a featured image, even though one was fetched.
+**1. Extend bio search queries (~line 1594)**
+Add 1 query for family info:
+- `${bioSearchName} spouse wife husband children parents family`
 
-### Fix
+**2. Extend `bioData` type and extraction prompt (~lines 1623, 1625-1651)**
+Add three new fields to JSON: `spouse`, `children`, `parents`. Instruct AI:
+- spouse: full name(s), include marriage years if found (e.g. "Katie Holmes (m. 2006–2012), Nicole Kidman (m. 1990–2001)")
+- children: comma-separated full names
+- parents: comma-separated father, mother
+- Return "Unknown" only if truly absent
 
-**File: `supabase/functions/generate-post/index.ts`**
+**3. Sanitize new fields (~line 1778-1784)**
+Add `bioData.spouse/children/parents = sanitizeBioField(...)`
 
-1. Change line 1133 from `featuredImageUrl: null` to `featuredImageUrl: recipeImageUrl || null`
-2. This passes the already-fetched image URL through to the bulk-generate function, which then uploads it as WordPress featured media
+**4. Add three new rows to `glanceRows` (line 1862-1871)** — after Profession, before Gender, add:
+```
+{ label: 'Spouse', value: bioData.spouse || 'Unknown' },
+{ label: 'Children', value: bioData.children || 'Unknown' },
+{ label: 'Parents', value: bioData.parents || 'Unknown' },
+```
 
-That is the only change needed. The bulk-generate function already has the media upload and retry logic in place (lines 672-710).
-
-### Files Modified
-- `supabase/functions/generate-post/index.ts` (1 line change)
+### Notes
+- No layout, styling, color, or other template logic touched
+- No regex fallback for these fields (low value, often noisy) — rely on Perplexity extraction; defaults to "Unknown" as requested
+- All other templates (Listicle, Recipe, Infolist) untouched — net worth template only
 

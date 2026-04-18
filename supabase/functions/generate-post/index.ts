@@ -1640,6 +1640,7 @@ RULES:
 - spouse: Full name(s) of spouse(s). If multiple/former spouses found, list them comma-separated and include marriage years if available, e.g. "Katie Holmes (m. 2006–2012), Nicole Kidman (m. 1990–2001)".
 - children: Comma-separated full names of children if found.
 - parents: Comma-separated names of parents (father, mother) if found.
+- instagram/facebook/twitter/youtube/tiktok: Return the FULL profile URL only if explicitly present in the evidence (e.g. "https://instagram.com/username", "https://facebook.com/username", "https://twitter.com/username" or "https://x.com/username", "https://youtube.com/@channel", "https://tiktok.com/@username"). Do NOT guess or fabricate usernames. Return "Unknown" if not explicitly present.
 - Only return "Unknown" if the field is truly absent from ALL evidence above.
 
 Return ONLY a valid JSON object:
@@ -1653,7 +1654,12 @@ Return ONLY a valid JSON object:
   "gender": "Male or Female",
   "spouse": "spouse name(s) with marriage years if available, or Unknown",
   "children": "comma-separated children names, or Unknown",
-  "parents": "comma-separated parent names, or Unknown"
+  "parents": "comma-separated parent names, or Unknown",
+  "instagram": "full Instagram profile URL or Unknown",
+  "facebook": "full Facebook profile URL or Unknown",
+  "twitter": "full Twitter/X profile URL or Unknown",
+  "youtube": "full YouTube channel URL or Unknown",
+  "tiktok": "full TikTok profile URL or Unknown"
 }
 
 CRITICAL: Prefer ANY partial truthful value over "Unknown".`;

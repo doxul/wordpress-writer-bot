@@ -916,6 +916,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
   // Two-phase processing loop
   let scanIndex = currentIndex;
   let consecutiveFailures = 0;
+  let lastCompletedIndex = currentIndex - 1; // tracks highest absolute index successfully published
 
   while (scanIndex < topics.length) {
     // === TIME/BATCH LIMIT CHECK ===
@@ -1080,10 +1081,10 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       // Check time again before each generation batch
       const genElapsed = Date.now() - startTime;
       if (genElapsed > MAX_EXECUTION_TIME || topicsProcessedThisRun >= MAX_TOPICS_PER_RUN) {
-        // Save progress at scanIndex so the entire scan batch is retried on restart.
-        // Duplicates are already persisted to DB above, so re-scanning them is harmless (alreadyRecorded guard prevents double-counting).
-        const saveIndex = scanIndex;
-        console.log(`Time/batch limit reached during generation (${genElapsed}ms). Saving at index ${saveIndex} (scan batch start, duplicates already persisted)`);
+        // Resume AFTER the last topic that was successfully published to WordPress in this run.
+        // This prevents duplicate WP posts from being created on the next self-continue.
+        const saveIndex = Math.max(scanIndex, lastCompletedIndex + 1);
+        console.log(`Time/batch limit reached during generation (${genElapsed}ms). lastCompletedIndex=${lastCompletedIndex}, saving current_index=${saveIndex}`);
         
         await supabase
           .from('bulk_generation_jobs')
@@ -1102,8 +1103,28 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       }
 
       const genEnd = Math.min(genStart + PARALLEL_BATCH_SIZE, nonDuplicateTopics.length);
-      const genBatch = nonDuplicateTopics.slice(genStart, genEnd);
-      
+      let genBatch = nonDuplicateTopics.slice(genStart, genEnd);
+
+      // SAFETY NET: skip topics already published to WordPress in a prior attempt of this job
+      const beforeGuardCount = genBatch.length;
+      genBatch = genBatch.filter((topic) => {
+        const alreadyPublished = completedPosts.some(
+          (cp: any) => cp.topic === topic.name && (cp.wordpressPostId || cp.published === true || cp.scheduled === true)
+        );
+        if (alreadyPublished) {
+          console.log(`Skipping WordPress publish — already published in prior attempt: "${topic.name}"`);
+        }
+        return !alreadyPublished;
+      });
+      if (genBatch.length === 0) {
+        console.log(`All ${beforeGuardCount} topic(s) in this gen batch already published — advancing.`);
+        // mark these as completed indices so lastCompletedIndex advances
+        for (let k = 0; k < beforeGuardCount; k++) {
+          lastCompletedIndex = Math.max(lastCompletedIndex, scanIndex + genStart + k);
+        }
+        continue;
+      }
+
       console.log(`\n=== Generating batch: ${genBatch.length} topic(s) ===`);
       
       // Pipeline: generate + save/publish in one parallel pass per topic
@@ -1148,6 +1169,9 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           const cp = saveResult.completedPost;
           if (cp.published === true || cp.scheduled === true) {
             consecutiveFailures = 0;
+            // Track highest absolute index that was successfully published, so a mid-batch
+            // timeout resumes after this topic instead of re-publishing it.
+            lastCompletedIndex = Math.max(lastCompletedIndex, saveResult.topicIndex);
           } else if (cp.error) {
             consecutiveFailures++;
           }

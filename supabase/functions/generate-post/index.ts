@@ -1930,17 +1930,45 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         youtube: /^https?:\/\/(?:www\.|m\.)?youtube\.com\/(@[A-Za-z0-9_.-]{2,40}|c\/[A-Za-z0-9_-]{2,40}|channel\/[A-Za-z0-9_-]{2,40}|user\/[A-Za-z0-9_-]{2,40})\/?/i,
         tiktok: /^https?:\/\/(?:www\.)?tiktok\.com\/(@[A-Za-z0-9_.]{2,30})\/?/i,
       };
+      const normalizeSocialUrl = (raw: string): string => {
+        let v = (raw || '').trim();
+        if (!v || v.toLowerCase() === 'unknown') return v;
+        // Strip surrounding markdown/parens/quotes/trailing punctuation
+        v = v.replace(/^[\(\[<"'`]+|[\)\]>"'`.,;]+$/g, '');
+        // Promote protocol-less URLs (www.facebook.com/jackie/, m.instagram.com/x, instagram.com/x)
+        if (!/^https?:\/\//i.test(v)) {
+          if (/^(?:www\.|m\.)?(instagram|facebook|twitter|x|youtube|tiktok)\.com\//i.test(v)) {
+            v = 'https://' + v.replace(/^\/+/, '');
+          }
+        }
+        return v;
+      };
+      console.log('Bio socials RAW (pre-normalize):', JSON.stringify({
+        instagram: bioData.instagram, facebook: bioData.facebook, twitter: bioData.twitter,
+        youtube: bioData.youtube, tiktok: bioData.tiktok,
+      }));
+      (['instagram','facebook','twitter','youtube','tiktok'] as const).forEach((k) => {
+        bioData[k] = normalizeSocialUrl(bioData[k] || '');
+      });
+      console.log('Bio socials NORMALIZED:', JSON.stringify({
+        instagram: bioData.instagram, facebook: bioData.facebook, twitter: bioData.twitter,
+        youtube: bioData.youtube, tiktok: bioData.tiktok,
+      }));
       const validateSocial = (key: 'instagram'|'facebook'|'twitter'|'youtube'|'tiktok') => {
         const v = (bioData[key] || '').trim();
         if (!v || v === 'Unknown') { bioData[key] = 'Unknown'; return; }
         const m = v.match(platformDomains[key]);
-        if (!m) { bioData[key] = 'Unknown'; return; }
+        if (!m) { console.log(`Bio social DROPPED ${key} (no domain match):`, v); bioData[key] = 'Unknown'; return; }
         const handle = m[1].replace(/^@/, '').toLowerCase();
-        if (socialReserved.has(handle) || handle.length < 2) { bioData[key] = 'Unknown'; return; }
+        if (socialReserved.has(handle) || handle.length < 2) { console.log(`Bio social DROPPED ${key} (reserved handle):`, v); bioData[key] = 'Unknown'; return; }
         // Normalize to canonical form
         bioData[key] = v;
       };
       (['instagram','facebook','twitter','youtube','tiktok'] as const).forEach(validateSocial);
+      console.log('Bio socials FINAL:', JSON.stringify({
+        instagram: bioData.instagram, facebook: bioData.facebook, twitter: bioData.twitter,
+        youtube: bioData.youtube, tiktok: bioData.tiktok,
+      }));
 
       // Regex fallback: ONLY match real URLs in snippets (no phrase-based handle guessing)
       const socialUrlPatterns: Array<{ key: 'instagram'|'facebook'|'twitter'|'youtube'|'tiktok'; pattern: RegExp; build: (m: RegExpMatchArray) => string }> = [

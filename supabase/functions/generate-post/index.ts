@@ -498,6 +498,85 @@ async function searchGoogleImage(query: string): Promise<string> {
   }
 }
 
+// Scrape Google Search HTML for social profile links (Instagram, Facebook, X/Twitter, YouTube, TikTok).
+// Google encodes outbound result URLs as `/url?q=<real>&...` — we extract & validate them.
+async function searchGoogleSocialProfiles(name: string): Promise<{
+  instagram?: string; facebook?: string; twitter?: string; youtube?: string; tiktok?: string;
+}> {
+  const result: { instagram?: string; facebook?: string; twitter?: string; youtube?: string; tiktok?: string } = {};
+  try {
+    const query = `${name} official instagram facebook x twitter youtube tiktok`;
+    const searchUrl = `https://www.google.com/search?q=${encodeURIComponent(query)}&hl=en&gl=us`;
+    console.log(`Searching Google for social profiles: "${query}"`);
+
+    const response = await fetch(searchUrl, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+        'Accept-Language': 'en-US,en;q=0.9',
+      },
+    });
+    if (!response.ok) {
+      console.log('Google social search HTTP', response.status);
+      return result;
+    }
+    const html = await response.text();
+
+    // Reserved/generic platform paths that aren't real profiles
+    const reserved = new Set([
+      'share','explore','reel','reels','p','tv','stories','watch','sharer','intent','home','about',
+      'help','privacy','terms','login','signup','search','hashtag','tag','channel','user','c','embed',
+      'feed','results','trending','discover','foryou','for_you','music','live','directory','pages',
+      'public','policies','legal','i','settings','accounts','session','dialog','plugins','sharer.php',
+      'recover','login.php','help.php','policy.php','events','groups','marketplace','gaming','watch.php'
+    ]);
+
+    // Collect every URL referenced in the page (handles both /url?q= and bare https links inside the HTML)
+    const urlSet = new Set<string>();
+    const urlQRegex = /\/url\?q=(https?:\/\/[^&"]+)/gi;
+    let m: RegExpExecArray | null;
+    while ((m = urlQRegex.exec(html)) !== null) {
+      try { urlSet.add(decodeURIComponent(m[1])); } catch { urlSet.add(m[1]); }
+    }
+    const bareRegex = /https?:\/\/(?:www\.|m\.)?(?:instagram\.com|facebook\.com|twitter\.com|x\.com|youtube\.com|tiktok\.com)\/[^\s"'<>)]+/gi;
+    let b: RegExpExecArray | null;
+    while ((b = bareRegex.exec(html)) !== null) urlSet.add(b[0]);
+
+    const allUrls = Array.from(urlSet);
+    console.log(`Google social: collected ${allUrls.length} candidate URLs`);
+
+    // Platform matchers — strict, profile/channel only
+    const matchers: Array<{
+      key: 'instagram'|'facebook'|'twitter'|'youtube'|'tiktok';
+      regex: RegExp;
+      canonical: (handle: string) => string;
+    }> = [
+      { key: 'instagram', regex: /^https?:\/\/(?:www\.)?instagram\.com\/([A-Za-z0-9_.]{2,30})\/?(?:[?#].*)?$/i, canonical: (h) => `https://instagram.com/${h.replace(/^@/, '')}` },
+      { key: 'facebook',  regex: /^https?:\/\/(?:www\.|m\.)?facebook\.com\/([A-Za-z0-9.]{2,50})\/?(?:[?#].*)?$/i, canonical: (h) => `https://facebook.com/${h}` },
+      { key: 'twitter',   regex: /^https?:\/\/(?:www\.)?(?:twitter|x)\.com\/([A-Za-z0-9_]{2,20})\/?(?:[?#].*)?$/i, canonical: (h) => `https://x.com/${h.replace(/^@/, '')}` },
+      { key: 'youtube',   regex: /^https?:\/\/(?:www\.|m\.)?youtube\.com\/(@[A-Za-z0-9_.-]{2,40}|c\/[A-Za-z0-9_-]{2,40}|channel\/[A-Za-z0-9_-]{2,40}|user\/[A-Za-z0-9_-]{2,40})\/?(?:[?#].*)?$/i, canonical: (h) => `https://youtube.com/${h}` },
+      { key: 'tiktok',    regex: /^https?:\/\/(?:www\.)?tiktok\.com\/(@[A-Za-z0-9_.]{2,30})\/?(?:[?#].*)?$/i, canonical: (h) => `https://tiktok.com/${h}` },
+    ];
+
+    for (const url of allUrls) {
+      for (const matcher of matchers) {
+        if (result[matcher.key]) continue;
+        const mm = url.match(matcher.regex);
+        if (!mm) continue;
+        const handleRaw = mm[1];
+        const handleKey = handleRaw.replace(/^@/, '').split('/')[0].toLowerCase();
+        if (reserved.has(handleKey) || handleKey.length < 2) continue;
+        result[matcher.key] = matcher.canonical(handleRaw);
+        console.log(`Google social: ${matcher.key} =`, result[matcher.key]);
+      }
+    }
+
+    return result;
+  } catch (error) {
+    console.error('Error searching Google for social profiles:', error);
+    return result;
+  }
+}
+
 // Generate featured image by overlaying post title on the static template banner
 // Overlay title text on any image (custom or template)
 async function overlayTitleOnImage(imageUrl: string, topic: string): Promise<string> {
@@ -1804,6 +1883,21 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       bioData.twitter = sanitizeBioField(bioData.twitter);
       bioData.youtube = sanitizeBioField(bioData.youtube);
       bioData.tiktok = sanitizeBioField(bioData.tiktok);
+
+      // PRIMARY SOURCE: scrape Google Search HTML for outbound social profile links.
+      // Google's result page reliably surfaces official profiles in `/url?q=` href wrappers
+      // and inline anchors — far more accurate than text-evidence extraction.
+      try {
+        const googleSocials = await searchGoogleSocialProfiles(bioSearchName);
+        (['instagram','facebook','twitter','youtube','tiktok'] as const).forEach((k) => {
+          if (googleSocials[k]) {
+            bioData[k] = googleSocials[k]!;
+            console.log(`Bio: using Google-sourced ${k} =`, bioData[k]);
+          }
+        });
+      } catch (e) {
+        console.error('Google social scrape failed (non-fatal):', e);
+      }
 
       // Strict: only accept full URLs to the actual platform domain. Bare handles are discarded
       // because Perplexity often hallucinates plausible-but-wrong usernames.

@@ -587,16 +587,26 @@ async function searchGoogleSocialsViaFirecrawl(name: string): Promise<{
   }
 
   try {
+    const countFound = () => (['instagram','facebook','twitter','youtube','tiktok'] as const).filter((k) => !!result[k]).length;
+
     const links1 = await scrapeOnce(name);
     pickFromLinks(links1);
 
-    const foundCount = (['instagram','facebook','twitter','youtube','tiktok'] as const).filter((k) => !!result[k]).length;
-    // Retry with explicit social query if first pass was weak
-    if (links1.length < 10 || foundCount < 2) {
-      console.log(`Firecrawl: retry with explicit social query (foundCount=${foundCount}, links=${links1.length})`);
+    const foundCount1 = countFound();
+    // Retry with explicit social query if first pass was weak OR YouTube is still missing.
+    if (links1.length < 10 || foundCount1 < 2 || !result.youtube) {
+      console.log(`Firecrawl: retry with explicit social query (foundCount=${foundCount1}, links=${links1.length}, missingYoutube=${!result.youtube})`);
       const links2 = await scrapeOnce(`${name} instagram facebook youtube twitter tiktok`);
       pickFromLinks(links2);
     }
+
+    // Final targeted retry for YouTube only, since Google often returns watch URLs on broad queries.
+    if (!result.youtube) {
+      console.log('Firecrawl: retry with targeted YouTube query');
+      const links3 = await scrapeOnce(`${name} official youtube channel`);
+      pickFromLinks(links3);
+    }
+
     return result;
   } catch (e) {
     console.error('Firecrawl social scrape error:', e);

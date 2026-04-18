@@ -1640,7 +1640,7 @@ RULES:
 - spouse: Full name(s) of spouse(s). If multiple/former spouses found, list them comma-separated and include marriage years if available, e.g. "Katie Holmes (m. 2006–2012), Nicole Kidman (m. 1990–2001)".
 - children: Comma-separated full names of children if found.
 - parents: Comma-separated names of parents (father, mother) if found.
-- instagram/facebook/twitter/youtube/tiktok: Return the FULL profile URL only if explicitly present in the evidence (e.g. "https://instagram.com/username", "https://facebook.com/username", "https://twitter.com/username" or "https://x.com/username", "https://youtube.com/@channel", "https://tiktok.com/@username"). Do NOT guess or fabricate usernames. Return "Unknown" if not explicitly present.
+- instagram/facebook/twitter/youtube/tiktok: Return the official handle/username (without @) OR a full profile URL if mentioned in the evidence. Examples: "eyeofjackiechan" or "https://instagram.com/eyeofjackiechan". Look for phrases like "his Instagram is", "@username on Twitter", "follow him on Facebook at", "official account on TikTok", "YouTube channel". Do NOT fabricate — only return what the evidence supports. Return "Unknown" if not present.
 - Only return "Unknown" if the field is truly absent from ALL evidence above.
 
 Return ONLY a valid JSON object:
@@ -1805,15 +1805,45 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       bioData.youtube = sanitizeBioField(bioData.youtube);
       bioData.tiktok = sanitizeBioField(bioData.tiktok);
 
+      // Build URL from a handle/username if needed
+      const socialBuilders: Record<'instagram'|'facebook'|'twitter'|'youtube'|'tiktok', (h: string) => string> = {
+        instagram: (h) => `https://instagram.com/${h.replace(/^@/, '')}`,
+        facebook: (h) => `https://facebook.com/${h.replace(/^@/, '')}`,
+        twitter: (h) => `https://x.com/${h.replace(/^@/, '')}`,
+        youtube: (h) => h.startsWith('@') ? `https://youtube.com/${h}` : `https://youtube.com/@${h}`,
+        tiktok: (h) => h.startsWith('@') ? `https://tiktok.com/${h}` : `https://tiktok.com/@${h}`,
+      };
+      const socialReserved = new Set(['share','explore','reel','reels','p','tv','stories','watch','sharer','intent','home','about','help','privacy','terms','login','signup','search','hashtag','tag','channel','user','c','embed','feed','unknown','none','n/a','na','null']);
+      const normalizeSocial = (key: 'instagram'|'facebook'|'twitter'|'youtube'|'tiktok') => {
+        const v = (bioData[key] || '').trim();
+        if (!v || v === 'Unknown') return;
+        // If it's already a URL, keep as-is
+        if (/^https?:\/\//i.test(v)) return;
+        // Strip leading "@" and any trailing punctuation
+        const handle = v.replace(/[^A-Za-z0-9_.@-]/g, '').replace(/^@+/, '@').replace(/^@/, '');
+        if (!handle || socialReserved.has(handle.toLowerCase()) || handle.length < 2) {
+          bioData[key] = 'Unknown';
+          return;
+        }
+        bioData[key] = socialBuilders[key](handle);
+      };
+      (['instagram','facebook','twitter','youtube','tiktok'] as const).forEach(normalizeSocial);
+
       // Regex fallback for social profile URLs from raw snippets
       const socialPatterns: Array<{ key: 'instagram'|'facebook'|'twitter'|'youtube'|'tiktok'; pattern: RegExp; build: (m: RegExpMatchArray) => string }> = [
+        // Direct URLs (highest confidence)
         { key: 'instagram', pattern: /(?:https?:\/\/)?(?:www\.)?instagram\.com\/([A-Za-z0-9_.]+)/i, build: (m) => `https://instagram.com/${m[1]}` },
         { key: 'facebook', pattern: /(?:https?:\/\/)?(?:www\.)?facebook\.com\/([A-Za-z0-9.]+)/i, build: (m) => `https://facebook.com/${m[1]}` },
         { key: 'twitter', pattern: /(?:https?:\/\/)?(?:www\.)?(?:twitter|x)\.com\/([A-Za-z0-9_]+)/i, build: (m) => `https://x.com/${m[1]}` },
         { key: 'youtube', pattern: /(?:https?:\/\/)?(?:www\.)?youtube\.com\/(@[A-Za-z0-9_.-]+|c\/[A-Za-z0-9_-]+|channel\/[A-Za-z0-9_-]+|user\/[A-Za-z0-9_-]+)/i, build: (m) => `https://youtube.com/${m[1]}` },
         { key: 'tiktok', pattern: /(?:https?:\/\/)?(?:www\.)?tiktok\.com\/(@[A-Za-z0-9_.]+)/i, build: (m) => `https://tiktok.com/${m[1]}` },
+        // Phrase-based: "Instagram: @handle", "Instagram handle is @handle", "Instagram (@handle)"
+        { key: 'instagram', pattern: /\bInstagram\b[^A-Za-z0-9@]{1,30}@([A-Za-z0-9_.]{2,30})/i, build: (m) => `https://instagram.com/${m[1]}` },
+        { key: 'facebook', pattern: /\bFacebook\b[^A-Za-z0-9@]{1,30}@?([A-Za-z0-9.]{2,40})/i, build: (m) => `https://facebook.com/${m[1]}` },
+        { key: 'twitter', pattern: /\b(?:Twitter|X)\b[^A-Za-z0-9@]{1,30}@([A-Za-z0-9_]{2,20})/i, build: (m) => `https://x.com/${m[1]}` },
+        { key: 'youtube', pattern: /\bYouTube\b[^A-Za-z0-9@]{1,30}@?([A-Za-z0-9_.-]{2,40})/i, build: (m) => `https://youtube.com/@${m[1].replace(/^@/, '')}` },
+        { key: 'tiktok', pattern: /\bTikTok\b[^A-Za-z0-9@]{1,30}@([A-Za-z0-9_.]{2,30})/i, build: (m) => `https://tiktok.com/@${m[1]}` },
       ];
-      const socialReserved = new Set(['share','explore','reel','reels','p','tv','stories','watch','sharer','intent','home','about','help','privacy','terms','login','signup','search','hashtag','tag','channel','user','c','embed','feed']);
       for (const sp of socialPatterns) {
         const cur = bioData[sp.key];
         if (!cur || cur === 'Unknown') {

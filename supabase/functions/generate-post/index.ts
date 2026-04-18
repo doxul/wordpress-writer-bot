@@ -1596,6 +1596,7 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
         `${bioSearchName} birthplace hometown where from nationality`,
         `${bioSearchName} biography profession career`,
         `${bioSearchName} height how tall feet inches cm`,
+        `${bioSearchName} spouse wife husband children parents family`,
       ];
       console.log('Bio search: running queries:', JSON.stringify(bioQueries));
       
@@ -1620,7 +1621,7 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
       console.log('Bio search: snippet preview:', allSnippets.substring(0, 500));
 
       // Step B: Pass collected evidence to Perplexity for structured extraction
-      let bioData: { fullName?: string; birthDate?: string; birthPlace?: string; nationality?: string; height?: string; profession?: string; gender?: string } = {};
+      let bioData: { fullName?: string; birthDate?: string; birthPlace?: string; nationality?: string; height?: string; profession?: string; gender?: string; spouse?: string; children?: string; parents?: string } = {};
       try {
         const extractionPrompt = `Based ONLY on the following web search evidence about "${bioSearchName}", extract biographical facts into a JSON object.
 
@@ -1635,6 +1636,9 @@ RULES:
 - birthPlace: Return the city, state, and/or country where the person was born OR grew up OR resides. Check for "born in", "from", "resides in", "lives in", "hometown", "based in" patterns. For example "resides in Wellington, FL" means birthPlace could be "Wellington, Florida".
 - nationality: Use the nationality explicitly stated or inferred from citizenship/country of origin.
 - height: Look for measurements in feet/inches (e.g. 5'7", 5 feet 7 inches, 5ft 7in) OR metric (170 cm, 1.70 m). Convert metric to feet and inches format like 5'7" (170 cm). Height is commonly listed on Google Knowledge Panels, Wikipedia infoboxes, and celebrity profile sites.
+- spouse: Full name(s) of spouse(s). If multiple/former spouses found, list them comma-separated and include marriage years if available, e.g. "Katie Holmes (m. 2006–2012), Nicole Kidman (m. 1990–2001)".
+- children: Comma-separated full names of children if found.
+- parents: Comma-separated names of parents (father, mother) if found.
 - Only return "Unknown" if the field is truly absent from ALL evidence above.
 
 Return ONLY a valid JSON object:
@@ -1645,7 +1649,10 @@ Return ONLY a valid JSON object:
   "nationality": "nationality from evidence",
   "height": "height in feet and inches format, e.g. 5'7\" (170 cm)",
   "profession": "profession(s) from evidence",
-  "gender": "Male or Female"
+  "gender": "Male or Female",
+  "spouse": "spouse name(s) with marriage years if available, or Unknown",
+  "children": "comma-separated children names, or Unknown",
+  "parents": "comma-separated parent names, or Unknown"
 }
 
 CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
@@ -1782,6 +1789,9 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       bioData.height = sanitizeBioField(bioData.height);
       bioData.profession = sanitizeBioField(bioData.profession);
       bioData.gender = sanitizeBioField(bioData.gender);
+      bioData.spouse = sanitizeBioField(bioData.spouse);
+      bioData.children = sanitizeBioField(bioData.children);
+      bioData.parents = sanitizeBioField(bioData.parents);
       
       // ========== POST-PROCESSING: Normalize stray net worth figures ==========
       if (headingFigure) {
@@ -1867,6 +1877,9 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         { label: 'Nationality', value: bioData.nationality || 'Unknown' },
         { label: 'Height', value: bioData.height || 'Unknown' },
         { label: 'Profession', value: bioData.profession || 'Unknown' },
+        { label: 'Spouse', value: bioData.spouse || 'Unknown' },
+        { label: 'Children', value: bioData.children || 'Unknown' },
+        { label: 'Parents', value: bioData.parents || 'Unknown' },
         { label: 'Gender', value: bioData.gender || 'Unknown' },
       ];
       

@@ -1,56 +1,39 @@
 
 
-User wants: extract celebrity name from post title (strip " net worth"), search Google with just that name, and link directly to the social profile URLs that Google's knowledge panel shows — same as the screenshot/link they shared.
+Looking at the logs:
 
-Approach: use Firecrawl (already documented as available connector) to scrape `https://www.google.com/search?q={name}` with `formats: ['links']`. Firecrawl renders the page so the knowledge panel's outbound social URLs come through cleanly — which is exactly what the raw fetch+regex approach has been failing to do.
+**Tom Cruise**: Firecrawl returned **0 links** for `"tom cruise"` query. Then fell back to raw Google scraper which got HTTP 429 (rate limited). Result: no profiles.
+
+**Jackie Chan**: Firecrawl returned 128 links and picked 3 (Instagram, Facebook, Twitter). Missing YouTube — Google shows a YouTube profile too. Likely the YouTube link in Google's knowledge panel uses `/channel/UC...` or `/@handle` and either wasn't in the 128 links Firecrawl returned, or our regex filter rejected it.
+
+Why Firecrawl returned 0 for Tom Cruise but 128 for Jackie Chan with the same code path: Google sometimes serves a consent/captcha interstitial. Firecrawl renders whatever Google returns — if Google returned a consent wall, there are no result links. Adding location + a small wait should make this consistent.
 
 ## Plan
 
-### 1. Connect Firecrawl
-- Link the Firecrawl connector so `FIRECRAWL_API_KEY` is available to edge functions.
+Single file: `supabase/functions/generate-post/index.ts` — update `searchGoogleSocialsViaFirecrawl(name)`:
 
-### 2. Update `supabase/functions/generate-post/index.ts`
+### 1. Make Firecrawl scrape more reliable
+- Pass `location: { country: 'US', languages: ['en'] }` to bypass EU consent wall
+- Add `waitFor: 2000` so knowledge panel renders
+- If `links.length < 10`, retry once with query `"{name} instagram facebook youtube twitter"` — forces Google to surface the social row even if knowledge panel doesn't render
 
-**a. Clean name extraction**
-- From the post topic/title, strip trailing modifiers: ` net worth`, ` biography`, ` bio`, ` age`, ` wiki` (case-insensitive).
-- Trim → use as the Google query (e.g. `"Jackie Chan net worth"` → `"Jackie Chan"`).
+### 2. Improve YouTube link detection
+- Current regex likely too strict. Accept all of:
+  - `youtube.com/@handle`
+  - `youtube.com/channel/UC...`
+  - `youtube.com/c/name`
+  - `youtube.com/user/name`
+- Reject only: `/watch`, `/results`, `/shorts`, `/playlist`, `/feed`, `/about`, `/channels`, `/gaming`, `/music`, `/movies`, `/tv`
+- Strip query params (Google often appends `?si=...`)
 
-**b. New helper `searchGoogleSocialsViaFirecrawl(name)`**
-- POST to `https://api.firecrawl.dev/v2/scrape` with:
-  - `url: https://www.google.com/search?q=${encodeURIComponent(name)}`
-  - `formats: ['links']`
-  - `onlyMainContent: false` (knowledge panel is in side rail)
-  - `Authorization: Bearer ${FIRECRAWL_API_KEY}`
-- From returned `links[]`, pick the FIRST URL per platform matching:
-  - `instagram.com/{handle}` (not `/reels`, `/explore`, `/p/`, `/about`)
-  - `facebook.com/{handle}` (not `/sharer`, `/login`, `/policies`)
-  - `x.com/{handle}` or `twitter.com/{handle}` (not `/share`, `/intent`, `/home`)
-  - `youtube.com/@{handle}`, `/channel/`, `/c/`, `/user/` (not `/watch`, `/results`)
-  - `tiktok.com/@{handle}` (not `/discover`, `/foryou`)
-- Strip Google redirect wrappers (`/url?q=...`) and trailing query/fragment if needed.
-- Return `{ instagram, facebook, twitter, youtube, tiktok }`.
+### 3. Better logging
+- Log the first 5 youtube.com links Firecrawl returned (even rejected ones) so we can see why YouTube was skipped for Jackie Chan
+- Log first 10 chars of markdown if links count is low (to detect consent wall)
 
-**c. Pipeline**
-- Call this helper FIRST during the bio block.
-- Use its results directly to fill `bioData.{platform}`.
-- Existing Perplexity/regex logic stays as fallback only.
-- Existing strict validation + render logic stays untouched.
-
-**d. Logging**
-- Log: cleaned name used, count of links Firecrawl returned, the picked URL per platform, final `visibleSocials` count.
-
-### 3. Validate
-- Re-generate Jackie Chan post → confirm Profiles section appears with same links Google shows.
-- Spot-check Tom Cruise.
+### 4. Validation
+- Re-run bulk for Jackie Chan → expect 4 profiles including YouTube
+- Re-run bulk for Tom Cruise → expect profiles to appear
 
 ### Out of scope
-- No UI/template/design changes.
-- No DB changes.
-- No changes to other templates.
-
-### Files modified
-- `supabase/functions/generate-post/index.ts`
-
-### Requirements
-- Connect Firecrawl connector (one-click) before deploy.
+- No UI changes, no DB changes, no other templates touched
 

@@ -1597,6 +1597,7 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
         `${bioSearchName} biography profession career`,
         `${bioSearchName} height how tall feet inches cm`,
         `${bioSearchName} spouse wife husband children parents family`,
+        `${bioSearchName} official Instagram Facebook Twitter X YouTube TikTok account profile username`,
       ];
       console.log('Bio search: running queries:', JSON.stringify(bioQueries));
       

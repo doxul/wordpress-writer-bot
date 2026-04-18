@@ -498,8 +498,90 @@ async function searchGoogleImage(query: string): Promise<string> {
   }
 }
 
-// Scrape Google Search HTML for social profile links (Instagram, Facebook, X/Twitter, YouTube, TikTok).
-// Google encodes outbound result URLs as `/url?q=<real>&...` — we extract & validate them.
+// PRIMARY: Use Firecrawl to render Google search results and extract outbound social profile links.
+// This is far more reliable than raw fetch+regex because Firecrawl renders JS and exposes the
+// knowledge-panel social URLs that Google shows for celebrity name queries.
+async function searchGoogleSocialsViaFirecrawl(name: string): Promise<{
+  instagram?: string; facebook?: string; twitter?: string; youtube?: string; tiktok?: string;
+}> {
+  const result: { instagram?: string; facebook?: string; twitter?: string; youtube?: string; tiktok?: string } = {};
+  const apiKey = Deno.env.get('FIRECRAWL_API_KEY');
+  if (!apiKey) {
+    console.log('Firecrawl: FIRECRAWL_API_KEY not set, skipping');
+    return result;
+  }
+  try {
+    const searchUrl = `https://www.google.com/search?q=${encodeURIComponent(name)}`;
+    console.log(`Firecrawl: scraping Google for "${name}"`);
+    const resp = await fetch('https://api.firecrawl.dev/v2/scrape', {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        url: searchUrl,
+        formats: ['links'],
+        onlyMainContent: false,
+      }),
+    });
+    if (!resp.ok) {
+      console.log(`Firecrawl: HTTP ${resp.status}`);
+      return result;
+    }
+    const data = await resp.json();
+    const links: string[] = data?.data?.links || data?.links || [];
+    console.log(`Firecrawl: returned ${links.length} links`);
+    if (!Array.isArray(links) || links.length === 0) return result;
+
+    const reserved = new Set([
+      'share','explore','reel','reels','p','tv','stories','watch','sharer','intent','home','about',
+      'help','privacy','terms','login','signup','search','hashtag','tag','channel','user','c','embed',
+      'feed','results','trending','discover','foryou','for_you','music','live','directory','pages',
+      'public','policies','legal','i','settings','accounts','session','dialog','plugins',
+      'recover','events','groups','marketplace','gaming','sharer.php','login.php','help.php',
+      'policy.php','watch.php','intl','consumer','business','ads','maps','translate','support',
+    ]);
+
+    const matchers: Array<{
+      key: 'instagram'|'facebook'|'twitter'|'youtube'|'tiktok';
+      regex: RegExp;
+      canonical: (h: string) => string;
+    }> = [
+      { key: 'instagram', regex: /^https?:\/\/(?:www\.)?instagram\.com\/([A-Za-z0-9_.]{2,30})\/?(?:[?#].*)?$/i, canonical: (h) => `https://instagram.com/${h.replace(/^@/, '')}` },
+      { key: 'facebook',  regex: /^https?:\/\/(?:www\.|m\.)?facebook\.com\/([A-Za-z0-9.]{2,50})\/?(?:[?#].*)?$/i, canonical: (h) => `https://facebook.com/${h}` },
+      { key: 'twitter',   regex: /^https?:\/\/(?:www\.)?(?:twitter|x)\.com\/([A-Za-z0-9_]{2,20})\/?(?:[?#].*)?$/i, canonical: (h) => `https://x.com/${h.replace(/^@/, '')}` },
+      { key: 'youtube',   regex: /^https?:\/\/(?:www\.|m\.)?youtube\.com\/(@[A-Za-z0-9_.-]{2,40}|c\/[A-Za-z0-9_-]{2,40}|channel\/[A-Za-z0-9_-]{2,40}|user\/[A-Za-z0-9_-]{2,40})\/?(?:[?#].*)?$/i, canonical: (h) => `https://youtube.com/${h}` },
+      { key: 'tiktok',    regex: /^https?:\/\/(?:www\.)?tiktok\.com\/(@[A-Za-z0-9_.]{2,30})\/?(?:[?#].*)?$/i, canonical: (h) => `https://tiktok.com/${h}` },
+    ];
+
+    for (const rawLink of links) {
+      if (typeof rawLink !== 'string') continue;
+      // Strip Google redirect wrapper if present
+      let url = rawLink;
+      const redirMatch = url.match(/^https?:\/\/(?:www\.)?google\.[^/]+\/url\?(?:[^&]*&)*(?:q|url)=([^&]+)/i);
+      if (redirMatch) {
+        try { url = decodeURIComponent(redirMatch[1]); } catch { /* ignore */ }
+      }
+      for (const matcher of matchers) {
+        if (result[matcher.key]) continue;
+        const mm = url.match(matcher.regex);
+        if (!mm) continue;
+        const handleRaw = mm[1];
+        const handleKey = handleRaw.replace(/^@/, '').split('/')[0].toLowerCase();
+        if (reserved.has(handleKey) || handleKey.length < 2) continue;
+        result[matcher.key] = matcher.canonical(handleRaw);
+        console.log(`Firecrawl: ${matcher.key} =`, result[matcher.key]);
+      }
+    }
+    return result;
+  } catch (e) {
+    console.error('Firecrawl social scrape error:', e);
+    return result;
+  }
+}
+
+// FALLBACK: Scrape Google Search HTML directly for social profile links.
 async function searchGoogleSocialProfiles(name: string): Promise<{
   instagram?: string; facebook?: string; twitter?: string; youtube?: string; tiktok?: string;
 }> {

@@ -1640,7 +1640,7 @@ RULES:
 - spouse: Full name(s) of spouse(s). If multiple/former spouses found, list them comma-separated and include marriage years if available, e.g. "Katie Holmes (m. 2006–2012), Nicole Kidman (m. 1990–2001)".
 - children: Comma-separated full names of children if found.
 - parents: Comma-separated names of parents (father, mother) if found.
-- instagram/facebook/twitter/youtube/tiktok: Return the FULL profile URL only if explicitly present in the evidence (e.g. "https://instagram.com/username", "https://facebook.com/username", "https://twitter.com/username" or "https://x.com/username", "https://youtube.com/@channel", "https://tiktok.com/@username"). Do NOT guess or fabricate usernames. Return "Unknown" if not explicitly present.
+- instagram/facebook/twitter/youtube/tiktok: Return the official handle/username (without @) OR a full profile URL if mentioned in the evidence. Examples: "eyeofjackiechan" or "https://instagram.com/eyeofjackiechan". Look for phrases like "his Instagram is", "@username on Twitter", "follow him on Facebook at", "official account on TikTok", "YouTube channel". Do NOT fabricate — only return what the evidence supports. Return "Unknown" if not present.
 - Only return "Unknown" if the field is truly absent from ALL evidence above.
 
 Return ONLY a valid JSON object:

@@ -1081,10 +1081,10 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       // Check time again before each generation batch
       const genElapsed = Date.now() - startTime;
       if (genElapsed > MAX_EXECUTION_TIME || topicsProcessedThisRun >= MAX_TOPICS_PER_RUN) {
-        // Save progress at scanIndex so the entire scan batch is retried on restart.
-        // Duplicates are already persisted to DB above, so re-scanning them is harmless (alreadyRecorded guard prevents double-counting).
-        const saveIndex = scanIndex;
-        console.log(`Time/batch limit reached during generation (${genElapsed}ms). Saving at index ${saveIndex} (scan batch start, duplicates already persisted)`);
+        // Resume AFTER the last topic that was successfully published to WordPress in this run.
+        // This prevents duplicate WP posts from being created on the next self-continue.
+        const saveIndex = Math.max(scanIndex, lastCompletedIndex + 1);
+        console.log(`Time/batch limit reached during generation (${genElapsed}ms). lastCompletedIndex=${lastCompletedIndex}, saving current_index=${saveIndex}`);
         
         await supabase
           .from('bulk_generation_jobs')

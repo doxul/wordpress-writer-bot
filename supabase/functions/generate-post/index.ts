@@ -1799,6 +1799,31 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       bioData.spouse = sanitizeBioField(bioData.spouse);
       bioData.children = sanitizeBioField(bioData.children);
       bioData.parents = sanitizeBioField(bioData.parents);
+      bioData.instagram = sanitizeBioField(bioData.instagram);
+      bioData.facebook = sanitizeBioField(bioData.facebook);
+      bioData.twitter = sanitizeBioField(bioData.twitter);
+      bioData.youtube = sanitizeBioField(bioData.youtube);
+      bioData.tiktok = sanitizeBioField(bioData.tiktok);
+
+      // Regex fallback for social profile URLs from raw snippets
+      const socialPatterns: Array<{ key: 'instagram'|'facebook'|'twitter'|'youtube'|'tiktok'; pattern: RegExp; build: (m: RegExpMatchArray) => string }> = [
+        { key: 'instagram', pattern: /(?:https?:\/\/)?(?:www\.)?instagram\.com\/([A-Za-z0-9_.]+)/i, build: (m) => `https://instagram.com/${m[1]}` },
+        { key: 'facebook', pattern: /(?:https?:\/\/)?(?:www\.)?facebook\.com\/([A-Za-z0-9.]+)/i, build: (m) => `https://facebook.com/${m[1]}` },
+        { key: 'twitter', pattern: /(?:https?:\/\/)?(?:www\.)?(?:twitter|x)\.com\/([A-Za-z0-9_]+)/i, build: (m) => `https://x.com/${m[1]}` },
+        { key: 'youtube', pattern: /(?:https?:\/\/)?(?:www\.)?youtube\.com\/(@[A-Za-z0-9_.-]+|c\/[A-Za-z0-9_-]+|channel\/[A-Za-z0-9_-]+|user\/[A-Za-z0-9_-]+)/i, build: (m) => `https://youtube.com/${m[1]}` },
+        { key: 'tiktok', pattern: /(?:https?:\/\/)?(?:www\.)?tiktok\.com\/(@[A-Za-z0-9_.]+)/i, build: (m) => `https://tiktok.com/${m[1]}` },
+      ];
+      const socialReserved = new Set(['share','explore','reel','reels','p','tv','stories','watch','sharer','intent','home','about','help','privacy','terms','login','signup','search','hashtag','tag','channel','user','c','embed','feed']);
+      for (const sp of socialPatterns) {
+        const cur = bioData[sp.key];
+        if (!cur || cur === 'Unknown') {
+          const m = cleanedSnippets.match(sp.pattern);
+          if (m && m[1] && !socialReserved.has(m[1].toLowerCase().replace(/^@/, ''))) {
+            bioData[sp.key] = sp.build(m);
+            console.log(`Bio fallback: extracted ${sp.key} =`, bioData[sp.key], 'via regex');
+          }
+        }
+      }
       
       // ========== POST-PROCESSING: Normalize stray net worth figures ==========
       if (headingFigure) {

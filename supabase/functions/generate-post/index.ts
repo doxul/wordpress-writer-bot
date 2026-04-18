@@ -519,7 +519,9 @@ async function searchGoogleSocialProfiles(name: string): Promise<{
       console.log('Google social search HTTP', response.status);
       return result;
     }
-    const html = await response.text();
+    let html = await response.text();
+    // Decode common HTML entities so URL regexes match cleanly
+    html = html.replace(/&amp;/g, '&').replace(/&#x2F;/gi, '/').replace(/&#47;/g, '/').replace(/&quot;/g, '"');
 
     // Reserved/generic platform paths that aren't real profiles
     const reserved = new Set([
@@ -530,19 +532,38 @@ async function searchGoogleSocialProfiles(name: string): Promise<{
       'recover','login.php','help.php','policy.php','events','groups','marketplace','gaming','watch.php'
     ]);
 
-    // Collect every URL referenced in the page (handles both /url?q= and bare https links inside the HTML)
+    // Collect every URL referenced in the page from multiple Google HTML patterns
     const urlSet = new Set<string>();
-    const urlQRegex = /\/url\?q=(https?:\/\/[^&"]+)/gi;
+    const addUrl = (u: string) => {
+      try { urlSet.add(decodeURIComponent(u)); } catch { urlSet.add(u); }
+    };
+
+    // Pattern 1: classic /url?q=<real>
+    const urlQRegex = /\/url\?(?:[^"'\s]*?&)?(?:q|url)=(https?:\/\/[^&"'\s<>]+)/gi;
     let m: RegExpExecArray | null;
-    while ((m = urlQRegex.exec(html)) !== null) {
-      try { urlSet.add(decodeURIComponent(m[1])); } catch { urlSet.add(m[1]); }
-    }
-    const bareRegex = /https?:\/\/(?:www\.|m\.)?(?:instagram\.com|facebook\.com|twitter\.com|x\.com|youtube\.com|tiktok\.com)\/[^\s"'<>)]+/gi;
+    while ((m = urlQRegex.exec(html)) !== null) addUrl(m[1]);
+
+    // Pattern 2: Google's mobile/AMP redirector /imgres?imgrefurl=<real>
+    const imgrefRegex = /imgrefurl=(https?:\/\/[^&"'\s<>]+)/gi;
+    while ((m = imgrefRegex.exec(html)) !== null) addUrl(m[1]);
+
+    // Pattern 3: bare platform URLs anywhere in the HTML (href attrs, JSON blobs, data-* attrs)
+    const bareRegex = /https?:\/\/(?:www\.|m\.)?(?:instagram\.com|facebook\.com|twitter\.com|x\.com|youtube\.com|tiktok\.com)\/[A-Za-z0-9_@.\-/?=&%#]+/gi;
     let b: RegExpExecArray | null;
     while ((b = bareRegex.exec(html)) !== null) urlSet.add(b[0]);
 
+    // Pattern 4: protocol-less mentions like "www.instagram.com/handle" — promote to https://
+    const noProtoRegex = /\b(?:www\.|m\.)?(instagram\.com|facebook\.com|twitter\.com|x\.com|youtube\.com|tiktok\.com)\/([A-Za-z0-9_@.\-/]+)/gi;
+    let n: RegExpExecArray | null;
+    while ((n = noProtoRegex.exec(html)) !== null) {
+      urlSet.add(`https://${n[0].replace(/^https?:\/\//i, '')}`);
+    }
+
     const allUrls = Array.from(urlSet);
     console.log(`Google social: collected ${allUrls.length} candidate URLs`);
+    if (allUrls.length > 0) {
+      console.log(`Google social: sample URLs:`, allUrls.slice(0, 8).join(' | '));
+    }
 
     // Platform matchers — strict, profile/channel only
     const matchers: Array<{

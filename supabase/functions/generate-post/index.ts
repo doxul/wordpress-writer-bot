@@ -1884,6 +1884,21 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       bioData.youtube = sanitizeBioField(bioData.youtube);
       bioData.tiktok = sanitizeBioField(bioData.tiktok);
 
+      // PRIMARY SOURCE: scrape Google Search HTML for outbound social profile links.
+      // Google's result page reliably surfaces official profiles in `/url?q=` href wrappers
+      // and inline anchors — far more accurate than text-evidence extraction.
+      try {
+        const googleSocials = await searchGoogleSocialProfiles(bioSearchName);
+        (['instagram','facebook','twitter','youtube','tiktok'] as const).forEach((k) => {
+          if (googleSocials[k]) {
+            bioData[k] = googleSocials[k]!;
+            console.log(`Bio: using Google-sourced ${k} =`, bioData[k]);
+          }
+        });
+      } catch (e) {
+        console.error('Google social scrape failed (non-fatal):', e);
+      }
+
       // Strict: only accept full URLs to the actual platform domain. Bare handles are discarded
       // because Perplexity often hallucinates plausible-but-wrong usernames.
       const socialReserved = new Set(['share','explore','reel','reels','p','tv','stories','watch','sharer','intent','home','about','help','privacy','terms','login','signup','search','hashtag','tag','channel','user','c','embed','feed','unknown','none','n/a','na','null','official']);

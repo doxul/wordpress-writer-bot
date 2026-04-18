@@ -1924,6 +1924,48 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         `<h5 style="background: ${articleThemeColor}; color: #fff; margin: 0; padding: 12px 16px; font-size: 1.1rem; font-weight: 700;">${glanceName} at a Glance</h5>` +
         `<table style="width: 100%; border-collapse: collapse;">${glanceRowsHtml}</table>` +
         `</div>\n\n`;
+
+      // ========== "Profiles" social media section ==========
+      const socials: Array<{ key: 'instagram'|'facebook'|'twitter'|'youtube'|'tiktok'; label: string; url: string; bg: string; svg: string }> = [
+        {
+          key: 'instagram', label: 'Instagram', url: bioData.instagram || 'Unknown',
+          bg: 'background: radial-gradient(circle at 30% 110%, #fdf497 0%, #fdf497 5%, #fd5949 45%, #d6249f 60%, #285AEB 90%);',
+          svg: '<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="20" height="20" rx="5" ry="5"></rect><path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"></path><line x1="17.5" y1="6.5" x2="17.51" y2="6.5"></line></svg>'
+        },
+        {
+          key: 'facebook', label: 'Facebook', url: bioData.facebook || 'Unknown',
+          bg: 'background: #1877F2;',
+          svg: '<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="#fff"><path d="M22 12c0-5.52-4.48-10-10-10S2 6.48 2 12c0 4.84 3.44 8.87 8 9.8V15H8v-3h2V9.5C10 7.57 11.57 6 13.5 6H16v3h-2c-.55 0-1 .45-1 1v2h3v3h-3v6.95c5.05-.5 9-4.76 9-9.95z"></path></svg>'
+        },
+        {
+          key: 'twitter', label: 'X', url: bioData.twitter || 'Unknown',
+          bg: 'background: #000;',
+          svg: '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="#fff"><path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"></path></svg>'
+        },
+        {
+          key: 'youtube', label: 'YouTube', url: bioData.youtube || 'Unknown',
+          bg: 'background: #FF0000;',
+          svg: '<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="#fff"><path d="M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12l-6.273 3.568z"></path></svg>'
+        },
+        {
+          key: 'tiktok', label: 'TikTok', url: bioData.tiktok || 'Unknown',
+          bg: 'background: #000;',
+          svg: '<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="#fff"><path d="M19.59 6.69a4.83 4.83 0 0 1-3.77-4.25V2h-3.45v13.67a2.89 2.89 0 0 1-5.2 1.74 2.89 2.89 0 0 1 2.31-4.64 2.93 2.93 0 0 1 .88.13V9.4a6.84 6.84 0 0 0-1-.05A6.33 6.33 0 0 0 5.8 20.1a6.34 6.34 0 0 0 10.86-4.43v-7a8.16 8.16 0 0 0 4.77 1.52v-3.4a4.85 4.85 0 0 1-1.84-.1z"></path></svg>'
+        },
+      ];
+      const visibleSocials = socials.filter(s => s.url && s.url !== 'Unknown' && /^https?:\/\//i.test(s.url));
+      if (visibleSocials.length > 0) {
+        const socialsHtml = visibleSocials.map(s => (
+          `<a href="${s.url}" target="_blank" rel="noopener nofollow" style="display: inline-flex; flex-direction: column; align-items: center; gap: 6px; text-decoration: none; color: #4a5568;">` +
+            `<span style="display: inline-flex; align-items: center; justify-content: center; width: 48px; height: 48px; border-radius: 50%; ${s.bg}">${s.svg}</span>` +
+            `<span style="font-size: 0.85rem; font-weight: 600; color: #4a5568;">${s.label}</span>` +
+          `</a>`
+        )).join('');
+        fullContent += `<div style="border: 1px solid rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.25); border-radius: 12px; overflow: hidden; margin: 0 0 30px 0;">` +
+          `<h5 style="background: ${articleThemeColor}; color: #fff; margin: 0; padding: 12px 16px; font-size: 1.1rem; font-weight: 700;">Profiles</h5>` +
+          `<div style="display: flex; flex-wrap: wrap; gap: 16px; padding: 18px 16px; justify-content: flex-start; align-items: flex-start;">${socialsHtml}</div>` +
+          `</div>\n\n`;
+      }
       
       fullContent += articleContent;
       if (youtubeContent) {

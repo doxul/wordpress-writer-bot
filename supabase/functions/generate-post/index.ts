@@ -519,7 +519,9 @@ async function searchGoogleSocialProfiles(name: string): Promise<{
       console.log('Google social search HTTP', response.status);
       return result;
     }
-    const html = await response.text();
+    let html = await response.text();
+    // Decode common HTML entities so URL regexes match cleanly
+    html = html.replace(/&amp;/g, '&').replace(/&#x2F;/gi, '/').replace(/&#47;/g, '/').replace(/&quot;/g, '"');
 
     // Reserved/generic platform paths that aren't real profiles
     const reserved = new Set([
@@ -530,19 +532,38 @@ async function searchGoogleSocialProfiles(name: string): Promise<{
       'recover','login.php','help.php','policy.php','events','groups','marketplace','gaming','watch.php'
     ]);
 
-    // Collect every URL referenced in the page (handles both /url?q= and bare https links inside the HTML)
+    // Collect every URL referenced in the page from multiple Google HTML patterns
     const urlSet = new Set<string>();
-    const urlQRegex = /\/url\?q=(https?:\/\/[^&"]+)/gi;
+    const addUrl = (u: string) => {
+      try { urlSet.add(decodeURIComponent(u)); } catch { urlSet.add(u); }
+    };
+
+    // Pattern 1: classic /url?q=<real>
+    const urlQRegex = /\/url\?(?:[^"'\s]*?&)?(?:q|url)=(https?:\/\/[^&"'\s<>]+)/gi;
     let m: RegExpExecArray | null;
-    while ((m = urlQRegex.exec(html)) !== null) {
-      try { urlSet.add(decodeURIComponent(m[1])); } catch { urlSet.add(m[1]); }
-    }
-    const bareRegex = /https?:\/\/(?:www\.|m\.)?(?:instagram\.com|facebook\.com|twitter\.com|x\.com|youtube\.com|tiktok\.com)\/[^\s"'<>)]+/gi;
+    while ((m = urlQRegex.exec(html)) !== null) addUrl(m[1]);
+
+    // Pattern 2: Google's mobile/AMP redirector /imgres?imgrefurl=<real>
+    const imgrefRegex = /imgrefurl=(https?:\/\/[^&"'\s<>]+)/gi;
+    while ((m = imgrefRegex.exec(html)) !== null) addUrl(m[1]);
+
+    // Pattern 3: bare platform URLs anywhere in the HTML (href attrs, JSON blobs, data-* attrs)
+    const bareRegex = /https?:\/\/(?:www\.|m\.)?(?:instagram\.com|facebook\.com|twitter\.com|x\.com|youtube\.com|tiktok\.com)\/[A-Za-z0-9_@.\-/?=&%#]+/gi;
     let b: RegExpExecArray | null;
     while ((b = bareRegex.exec(html)) !== null) urlSet.add(b[0]);
 
+    // Pattern 4: protocol-less mentions like "www.instagram.com/handle" — promote to https://
+    const noProtoRegex = /\b(?:www\.|m\.)?(instagram\.com|facebook\.com|twitter\.com|x\.com|youtube\.com|tiktok\.com)\/([A-Za-z0-9_@.\-/]+)/gi;
+    let n: RegExpExecArray | null;
+    while ((n = noProtoRegex.exec(html)) !== null) {
+      urlSet.add(`https://${n[0].replace(/^https?:\/\//i, '')}`);
+    }
+
     const allUrls = Array.from(urlSet);
     console.log(`Google social: collected ${allUrls.length} candidate URLs`);
+    if (allUrls.length > 0) {
+      console.log(`Google social: sample URLs:`, allUrls.slice(0, 8).join(' | '));
+    }
 
     // Platform matchers — strict, profile/channel only
     const matchers: Array<{
@@ -1909,17 +1930,45 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         youtube: /^https?:\/\/(?:www\.|m\.)?youtube\.com\/(@[A-Za-z0-9_.-]{2,40}|c\/[A-Za-z0-9_-]{2,40}|channel\/[A-Za-z0-9_-]{2,40}|user\/[A-Za-z0-9_-]{2,40})\/?/i,
         tiktok: /^https?:\/\/(?:www\.)?tiktok\.com\/(@[A-Za-z0-9_.]{2,30})\/?/i,
       };
+      const normalizeSocialUrl = (raw: string): string => {
+        let v = (raw || '').trim();
+        if (!v || v.toLowerCase() === 'unknown') return v;
+        // Strip surrounding markdown/parens/quotes/trailing punctuation
+        v = v.replace(/^[\(\[<"'`]+|[\)\]>"'`.,;]+$/g, '');
+        // Promote protocol-less URLs (www.facebook.com/jackie/, m.instagram.com/x, instagram.com/x)
+        if (!/^https?:\/\//i.test(v)) {
+          if (/^(?:www\.|m\.)?(instagram|facebook|twitter|x|youtube|tiktok)\.com\//i.test(v)) {
+            v = 'https://' + v.replace(/^\/+/, '');
+          }
+        }
+        return v;
+      };
+      console.log('Bio socials RAW (pre-normalize):', JSON.stringify({
+        instagram: bioData.instagram, facebook: bioData.facebook, twitter: bioData.twitter,
+        youtube: bioData.youtube, tiktok: bioData.tiktok,
+      }));
+      (['instagram','facebook','twitter','youtube','tiktok'] as const).forEach((k) => {
+        bioData[k] = normalizeSocialUrl(bioData[k] || '');
+      });
+      console.log('Bio socials NORMALIZED:', JSON.stringify({
+        instagram: bioData.instagram, facebook: bioData.facebook, twitter: bioData.twitter,
+        youtube: bioData.youtube, tiktok: bioData.tiktok,
+      }));
       const validateSocial = (key: 'instagram'|'facebook'|'twitter'|'youtube'|'tiktok') => {
         const v = (bioData[key] || '').trim();
         if (!v || v === 'Unknown') { bioData[key] = 'Unknown'; return; }
         const m = v.match(platformDomains[key]);
-        if (!m) { bioData[key] = 'Unknown'; return; }
+        if (!m) { console.log(`Bio social DROPPED ${key} (no domain match):`, v); bioData[key] = 'Unknown'; return; }
         const handle = m[1].replace(/^@/, '').toLowerCase();
-        if (socialReserved.has(handle) || handle.length < 2) { bioData[key] = 'Unknown'; return; }
+        if (socialReserved.has(handle) || handle.length < 2) { console.log(`Bio social DROPPED ${key} (reserved handle):`, v); bioData[key] = 'Unknown'; return; }
         // Normalize to canonical form
         bioData[key] = v;
       };
       (['instagram','facebook','twitter','youtube','tiktok'] as const).forEach(validateSocial);
+      console.log('Bio socials FINAL:', JSON.stringify({
+        instagram: bioData.instagram, facebook: bioData.facebook, twitter: bioData.twitter,
+        youtube: bioData.youtube, tiktok: bioData.tiktok,
+      }));
 
       // Regex fallback: ONLY match real URLs in snippets (no phrase-based handle guessing)
       const socialUrlPatterns: Array<{ key: 'instagram'|'facebook'|'twitter'|'youtube'|'tiktok'; pattern: RegExp; build: (m: RegExpMatchArray) => string }> = [
@@ -2069,6 +2118,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         },
       ];
       const visibleSocials = socials.filter(s => s.url && s.url !== 'Unknown' && /^https?:\/\//i.test(s.url));
+      console.log(`Profiles section: visibleSocials count = ${visibleSocials.length}`, visibleSocials.map(s => `${s.key}=${s.url}`).join(' | '));
       if (visibleSocials.length > 0) {
         const socialsHtml = visibleSocials.map(s => (
           `<a href="${s.url}" target="_blank" rel="noopener nofollow" style="display: inline-flex; flex-direction: column; align-items: center; gap: 6px; text-decoration: none; color: #4a5568;">` +

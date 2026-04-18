@@ -1169,6 +1169,9 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           const cp = saveResult.completedPost;
           if (cp.published === true || cp.scheduled === true) {
             consecutiveFailures = 0;
+            // Track highest absolute index that was successfully published, so a mid-batch
+            // timeout resumes after this topic instead of re-publishing it.
+            lastCompletedIndex = Math.max(lastCompletedIndex, saveResult.topicIndex);
           } else if (cp.error) {
             consecutiveFailures++;
           }

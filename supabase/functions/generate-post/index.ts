@@ -1622,7 +1622,7 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
       console.log('Bio search: snippet preview:', allSnippets.substring(0, 500));
 
       // Step B: Pass collected evidence to Perplexity for structured extraction
-      let bioData: { fullName?: string; birthDate?: string; birthPlace?: string; nationality?: string; height?: string; profession?: string; gender?: string; spouse?: string; children?: string; parents?: string } = {};
+      let bioData: { fullName?: string; birthDate?: string; birthPlace?: string; nationality?: string; height?: string; profession?: string; gender?: string; spouse?: string; children?: string; parents?: string; instagram?: string; facebook?: string; twitter?: string; youtube?: string; tiktok?: string } = {};
       try {
         const extractionPrompt = `Based ONLY on the following web search evidence about "${bioSearchName}", extract biographical facts into a JSON object.
 

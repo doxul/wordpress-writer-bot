@@ -2118,6 +2118,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         },
       ];
       const visibleSocials = socials.filter(s => s.url && s.url !== 'Unknown' && /^https?:\/\//i.test(s.url));
+      console.log(`Profiles section: visibleSocials count = ${visibleSocials.length}`, visibleSocials.map(s => `${s.key}=${s.url}`).join(' | '));
       if (visibleSocials.length > 0) {
         const socialsHtml = visibleSocials.map(s => (
           `<a href="${s.url}" target="_blank" rel="noopener nofollow" style="display: inline-flex; flex-direction: column; align-items: center; gap: 6px; text-decoration: none; color: #4a5568;">` +

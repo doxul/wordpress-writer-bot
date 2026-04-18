@@ -1102,8 +1102,28 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       }
 
       const genEnd = Math.min(genStart + PARALLEL_BATCH_SIZE, nonDuplicateTopics.length);
-      const genBatch = nonDuplicateTopics.slice(genStart, genEnd);
-      
+      let genBatch = nonDuplicateTopics.slice(genStart, genEnd);
+
+      // SAFETY NET: skip topics already published to WordPress in a prior attempt of this job
+      const beforeGuardCount = genBatch.length;
+      genBatch = genBatch.filter((topic) => {
+        const alreadyPublished = completedPosts.some(
+          (cp: any) => cp.topic === topic.name && (cp.wordpressPostId || cp.published === true || cp.scheduled === true)
+        );
+        if (alreadyPublished) {
+          console.log(`Skipping WordPress publish — already published in prior attempt: "${topic.name}"`);
+        }
+        return !alreadyPublished;
+      });
+      if (genBatch.length === 0) {
+        console.log(`All ${beforeGuardCount} topic(s) in this gen batch already published — advancing.`);
+        // mark these as completed indices so lastCompletedIndex advances
+        for (let k = 0; k < beforeGuardCount; k++) {
+          lastCompletedIndex = Math.max(lastCompletedIndex, scanIndex + genStart + k);
+        }
+        continue;
+      }
+
       console.log(`\n=== Generating batch: ${genBatch.length} topic(s) ===`);
       
       // Pipeline: generate + save/publish in one parallel pass per topic

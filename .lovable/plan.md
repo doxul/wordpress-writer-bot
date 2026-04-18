@@ -1,42 +1,53 @@
 
+Goal: make the Net Worth template pull social profile URLs directly from Google-linked results so the Profiles section appears reliably and points to the correct accounts, without changing the existing card design.
 
-## Add "Profiles" social media section under "At a Glance" table
+Why it is failing now:
+- The current logic renders the Profiles card only when at least one valid social URL exists.
+- Social URLs are currently sourced mainly from Perplexity text evidence, then heavily validated.
+- Google often shows the correct social links in the search UI/knowledge panel, but those links do not reliably come through in Perplexity’s text output, so all five platforms stay `Unknown` and the section is skipped.
 
-### Where (Net Worth template only)
-`supabase/functions/generate-post/index.ts` — the article/net-worth path, immediately after the At-a-Glance table block (after line 1894, before `fullContent += articleContent`).
+Plan
 
-### Data fetching (same Perplexity pipeline as bio)
-1. Add a 6th query to `bioQueries` (line 1594-1600):
-   - `${bioSearchName} official Instagram Facebook Twitter X YouTube TikTok account profile username`
-2. Extend `bioData` type and the extraction prompt (lines 1624 + 1626-1656) to also return:
-   - `instagram`, `facebook`, `twitter`, `youtube`, `tiktok` — each as the **full profile URL** if found, otherwise `"Unknown"`.
-   - Prompt rule: only return URLs explicitly present in the evidence (e.g. `https://instagram.com/username`). Do not guess usernames.
-3. Add `sanitizeBioField` calls for the 5 new fields (line 1785-1794).
-4. Light regex fallback on `cleanedSnippets` for each platform (e.g. `instagram\.com/[A-Za-z0-9_.]+`, `facebook\.com/[A-Za-z0-9.]+`, `(?:twitter|x)\.com/[A-Za-z0-9_]+`, `youtube\.com/(?:@|c/|channel/|user/)[A-Za-z0-9_-]+`, `tiktok\.com/@[A-Za-z0-9_.]+`) — assign to `bioData.<field>` only if still Unknown.
+1. Keep the existing Profiles UI exactly as-is
+- No visual/layout changes to the Net Worth template.
+- No changes to the At a Glance table styling or placement.
+- No changes to other templates.
 
-### Rendering (matches screenshot)
-After the At-a-Glance `</div>`, append a Profiles card using the same theme color, border, and rounded styling as At-a-Glance:
+2. Add a direct Google social-link lookup in `supabase/functions/generate-post/index.ts`
+- Reuse the same approach already used in this file for Google image scraping: fetch Google search HTML server-side with a browser-like user agent.
+- Add a small helper dedicated to social profiles, using a query like:
+  - `${bioSearchName} official instagram facebook x twitter youtube tiktok`
+- Parse the Google response for real outbound links to:
+  - `instagram.com/...`
+  - `facebook.com/...`
+  - `x.com/...` or `twitter.com/...`
+  - `youtube.com/...`
+  - `tiktok.com/...`
 
-```text
-┌─────────────────────────────────────────┐
-│  Profiles                               │
-│  ──────────────────────────────────     │
-│   [IG]   [FB]   [X]   [YT]   [TT]       │
-│  Inst…  Faceb… X…   YouT…  TikTok       │
-└─────────────────────────────────────────┘
-```
+3. Make Google the primary source for social URLs
+- Use direct Google-extracted platform URLs first.
+- Keep the current Perplexity/regex logic only as fallback if Google does not return a usable link.
+- This is the simplest reliable approach based on what you asked for.
 
-- Header: "Profiles" styled like the "at a Glance" header (theme color bar).
-- Body: flex row of icon + label, each wrapped in `<a target="_blank" rel="noopener nofollow">`.
-- Use **inline SVG icons** (Instagram, Facebook, X/Twitter, YouTube, TikTok) so no external assets/fonts are needed — colored circular backgrounds matching each brand (gradient for IG, blue for FB, black for X, red for YT, black for TT) like the screenshot.
-- Only render platforms whose URL is NOT `Unknown`. If **all five are Unknown**, skip the entire Profiles block (don't render an empty card).
-- Mobile: `flex-wrap: wrap; gap: 16px;` so icons wrap nicely on small viewports.
+4. Tighten the extraction rules so links stay correct
+- Only accept full platform profile/channel URLs.
+- Reject generic platform pages like `/explore`, `/watch`, `/reels`, `/share`, `/home`, etc.
+- Normalize accepted links into a clean canonical form before rendering.
 
-### Out of scope
-- No changes to listicle, recipe, or infolist templates.
-- No new search providers — reuses the existing Perplexity bio-search pipeline (one extra query, one extraction).
-- No layout/color changes to the existing At-a-Glance table.
+5. Preserve current render behavior
+- If at least one verified social URL is found, the existing Profiles section will render with the current icons.
+- If none are found, the section will remain hidden.
+- No extra placeholder text will be added.
 
-### Files modified
-- `supabase/functions/generate-post/index.ts` (single file)
+Technical details
+- File to modify: `supabase/functions/generate-post/index.ts`
+- Likely changes:
+  - add `searchGoogleSocialProfiles(...)` helper near the existing Google scraping helpers
+  - call it during the Net Worth bio pipeline
+  - merge Google results into `bioData.instagram/facebook/twitter/youtube/tiktok`
+  - keep current validation/render code in place
 
+Validation after implementation
+- Re-generate the Jackie Chan article and confirm the Profiles section appears
+- Spot-check at least one more celebrity (for example Tom Cruise)
+- Verify each icon opens the correct profile and not a generic or unrelated page

@@ -1,68 +1,106 @@
-## Why Ron Paul shows "Unknown" everywhere
+## Goal
 
-The "At a Glance" table is built in `supabase/functions/generate-post/index.ts` (lines ~1775–2210) by a Perplexity-only pipeline:
+When the bio extractor runs, try sources in this strict order and stop as soon as one returns useful data:
 
-1. **Step A** — fires 6 Perplexity queries about the person.
-2. **Step B** — sends those snippets to Perplexity (`sonar-pro`) and asks for a JSON of bio facts.
-3. **Step C** — regex fallback on raw snippets.
+1. **Google Knowledge Panel** (fixed parser)
+2. **Bing** (Knowledge Card / answer box scrape)
+3. **DuckDuckGo** (HTML endpoint + Instant Answer API)
+4. **Wikipedia / Wikidata** (REST summary + entity properties)
 
-For Ron Paul, the published post shows `Date of Birth / Birth Place / Nationality / Spouse / Children / Parents` = **Unknown**, even though Google's Knowledge Panel has all of it (born Aug 20, 1935, Pittsburgh PA, wife Carol Wells, 5 children including Rand Paul, etc.). Perplexity's snippets for this query mostly returned political-career commentary instead of vital-stats facts, so the JSON extractor defaulted everything to "Unknown".
+No paid APIs. No Perplexity in the chain. Perplexity stays only as a deep fallback for prose snippets if all four fail (cheap, no change).
 
-Fix: scrape Google's Knowledge Panel directly first, then fall back to Perplexity.
+## Scope
 
-## Plan
+Single file: `supabase/functions/generate-post/index.ts`. No DB / template / prompt / UI / bulk-generate / Listicle / Recipe / Info List changes.
 
-Single file: `supabase/functions/generate-post/index.ts`. No DB / template / UI / prompt changes. No connector required.
+## What gets fixed in the Google KP parser
 
-### 1. New helper: `fetchGoogleKnowledgePanel(name)`
+The current parser (lines ~1809–1930) flattens all HTML into one string and runs label regexes. That's why `parsedFields=[]` on Ron Paul — Google's modern KP markup wraps each fact in `<div data-attrid="kc:/people/person:..."`, and the labels (`Born`, `Spouse`, etc.) are now inside nested spans separated by other tags, so the flat-text "Label: value" pattern misses them.
 
-- `GET https://www.google.com/search?q=<name>&hl=en&gl=us&pws=0`
-- Headers: realistic desktop Chrome `User-Agent`, `Accept-Language: en-US,en;q=0.9`, `Accept: text/html,...`.
-- Timeout 8s. If status ≠ 200 or body < 5KB or contains a CAPTCHA marker (`/sorry/`, `unusual traffic`), return `null`.
-- Parse the HTML for Knowledge Panel labeled rows. Google uses fairly stable label patterns inside the right-rail KP — extract via regex on the rendered HTML/text:
-  - `Born:?\s*(.+?)(?:<|\n)` → split into `birthDate` + `birthPlace` (handles `August 20, 1935 (age 90), Pittsburgh, PA`)
-  - `Full name:?\s*(.+)` → `fullName`
-  - `Height:?\s*(.+)` → `height` (normalize `5′ 11″` → `5'11" (180 cm)`)
-  - `Spouse:?\s*(.+)` → `spouse` (with marriage years if present)
-  - `Children:?\s*(.+)` → `children`
-  - `Parents:?\s*(.+)` → `parents`
-  - `Nationality:?\s*(.+)` → `nationality`
-  - `Profession|Occupation|Known for:?\s*(.+)` → `profession`
-- Strip HTML tags from each captured value, collapse whitespace, decode entities.
-- Returns: `{ fullName?, birthDate?, birthPlace?, nationality?, height?, spouse?, children?, parents?, profession? }` with only the fields actually found.
+New parser strategy:
 
-### 2. Wire it into the bio pipeline as primary source
+- **Primary**: extract by `data-attrid` blocks. Google uses stable attrid keys:
+  - `kc:/people/person:date of birth` → birthDate
+  - `kc:/people/person:place of birth` → birthPlace
+  - `kc:/people/person:height` → height
+  - `kc:/people/person:spouse` → spouse
+  - `kc:/people/person:children` → children
+  - `kc:/people/person:parents` → parents
+  - `kc:/people/person:nationality` → nationality
+  - `kc:/people/person:profession` / `kc:/common/topic:notable_for` → profession
+  - `kc:/people/person:full_name` → fullName
+  For each block, capture innerHTML up to the next `data-attrid=` or closing div, strip tags, keep the value portion (after the label span).
+- **Secondary** (same response): the existing flat-text label regex, but with the label list expanded (`Date of birth`, `Place of birth`, `Spouse(s)`, `Partner`).
+- **Tertiary**: parse the OpenGraph / JSON-LD `<script type="application/ld+json">` block Google sometimes embeds (`Person` schema with `birthDate`, `birthPlace`, etc.).
+- Add `&num=10&hl=en&gl=us&pws=0&gws_rd=cr` to URL and rotate one of two desktop User-Agents per call to reduce empty responses.
+- Log: `Google KP: status=200, bytes=X, attridFields=[...], textFields=[...], jsonLdFields=[...]` so we can see which path hit.
 
-Where Step B runs (lines ~1841–1891):
+## New helpers (added near `fetchGoogleKnowledgePanel`)
 
-1. Add `fetchGoogleKnowledgePanel(bioSearchName)` to the existing `Promise.all` at line 1822 (zero added latency).
-2. Build `bioData` in this priority order, **field by field**:
-   - **Google KP** (new, primary)
-   - **Perplexity Step B JSON** (existing, fallback #1)
-   - **Regex Step C on snippets** (existing, fallback #2)
-3. Existing sanitize step at line 2002 stays.
+### 1. `fetchBingKnowledge(name)`
+- `GET https://www.bing.com/search?q=<name>&form=QBLH&setlang=en-US&cc=US`, desktop UA.
+- Bing renders a right-rail "entity card" with class `b_entityTP` and labeled rows `<div class="b_vlist2col"><ul><li><span>Born:</span> ...</li>...`.
+- Parser: extract the `b_entityTP` block, then for each `<li>` capture `Label: value` pairs. Map to the same field shape as Google KP.
+- Bing also exposes `<meta itemprop="...">` tags inside the entity card — use those when present (`birthDate`, `birthPlace`, `nationality`, `height`).
+- Returns same shape as Google KP, or `null` if no entity card / blocked.
 
-A field is only filled by Perplexity/regex if Google didn't return it.
+### 2. `fetchDuckDuckGo(name)`
+Two stages, both free and CORS-friendly from edge functions:
+- **Instant Answer API** (JSON, no scraping): `https://api.duckduckgo.com/?q=<name>&format=json&no_html=1&skip_disambig=1`. The `Infobox.content` array contains `{label, value, data_type}` items — map labels (`Born`, `Spouse`, `Children`, `Height`, `Nationality`) directly. This is a published JSON endpoint, no rate limits in practice.
+- **HTML fallback**: `https://html.duckduckgo.com/html/?q=<name>` if Instant Answer is empty — extract the abstract text and run the existing `Born` / `Born in` regex.
 
-### 3. Don't touch socials
+### 3. `fetchWikipedia(name)`
+- **Step 1 – Wikidata entity lookup** (free, structured):
+  - `GET https://www.wikidata.org/w/api.php?action=wbsearchentities&search=<name>&language=en&format=json&limit=1`
+  - If a Q-id is returned: `GET https://www.wikidata.org/wiki/Special:EntityData/<Qid>.json`
+  - Pull these properties (each has structured values, not free text):
+    - `P569` date of birth → birthDate (format `+1935-08-20T00:00:00Z`, slice to `August 20, 1935`)
+    - `P19` place of birth → resolve label via second `wbgetentities` call → birthPlace
+    - `P27` country of citizenship → nationality
+    - `P26` spouse → resolve label → spouse
+    - `P40` children → count + first names → children
+    - `P22` father / `P25` mother → parents
+    - `P2048` height → height (with unit conversion)
+    - `P106` occupation → profession
+- **Step 2 – Wikipedia REST summary** as a backup for plain-language fields:
+  - `GET https://en.wikipedia.org/api/rest_v1/page/summary/<name>` — gives a clean `extract` string. Run the existing snippet regexes against it for any field Wikidata didn't fill.
 
-Instagram / Facebook / X / YouTube / TikTok logic at line ~2040 stays as-is.
+## Wiring in the bio pipeline (lines ~1932–2030)
 
-### 4. Logging
+Replace the current `Promise.all` of `[bioPromise, ...perplexityPromises, googleKpPromise]` with a sequential cascade for the *primary* bio fields:
 
-- `Google KP: status=200, bytes=X, parsedFields=[birthDate, birthPlace, ...]`
-- `Google KP: blocked or empty — falling back to Perplexity` when `null`.
-- `Bio merge sources: birthDate=google, height=perplexity, parents=regex` — one summary line per generation so we can audit.
+```text
+googleKp = fetchGoogleKnowledgePanel(name)
+if (googleKp has ≥ 3 fields) → use it, skip the rest
+else:
+  bingKp = fetchBingKnowledge(name)
+  ddg    = fetchDuckDuckGo(name)
+  wiki   = fetchWikipedia(name)
+  // Per-field merge in priority order
+  for each field in [fullName, birthDate, birthPlace, nationality, height, spouse, children, parents, profession]:
+     value = googleKp[field] || bingKp[field] || ddg[field] || wiki[field]
+```
 
-### 5. Validation
+- Run Bing + DDG + Wikipedia **in parallel** (`Promise.allSettled`) only when Google returns < 3 fields, to keep latency capped at one round-trip.
+- 8s timeout per source via `AbortController` (same pattern already used for Google).
+- Each call wrapped in try/catch — one failing source never blocks others.
+- Log one summary line per generation:
+  `Bio source map: birthDate=google, birthPlace=bing, height=wikidata, spouse=ddg, parents=wikipedia`
 
-- Regenerate Ron Paul (test mode, no publish) → confirm Date of Birth, Birth Place, Nationality, Height, Spouse, Children, Parents all populate from Google.
-- Spot-check a less-famous name (no KP) → confirm Perplexity fallback still fills the table.
-- Confirm log line shows `google` as source for the famous case and `perplexity` for the obscure one.
+Perplexity Step B JSON extraction stays in the file but is downgraded to a final fallback (only fills fields still `Unknown` after all four scrapers). This avoids burning Perplexity quota when free sources already answered.
 
-### Out of scope
+## Socials
 
-- No re-publish of historical Ron Paul post (stays as-is unless you ask).
-- No Firecrawl, no new connectors, no new secrets.
-- No template, prompt, DB, UI, or bulk-generate changes.
-- Listicle / Recipe / Info List untouched.
+Out of scope this round — keep current Firecrawl → Google HTML chain. (User asked only about KP cascade.)
+
+## Validation
+
+- Regenerate Ron Paul (test mode, no publish) → expect `birthDate, birthPlace, nationality, spouse, children, parents` all populated, sources mostly `google` or `wikidata`.
+- Regenerate a less-famous topic with no Google KP → expect Wikidata or Wikipedia to fill the table.
+- Inspect logs for the new `Bio source map:` line and `attridFields=[...]` to confirm the new parser hit.
+
+## Out of scope
+
+- No new secrets, no Firecrawl, no paid APIs.
+- No changes to socials extraction, templates, prompts, DB, UI, or bulk-generate.
+- No re-publish of historical posts.

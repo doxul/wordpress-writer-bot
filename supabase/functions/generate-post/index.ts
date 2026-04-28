@@ -1806,115 +1806,486 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
       }
 
       // Helper: scrape Google Knowledge Panel directly (primary bio source)
-      async function fetchGoogleKnowledgePanel(name: string): Promise<Record<string, string> | null> {
+      // ========================================================================
+      // Bio source cascade: Google KP → Bing → DuckDuckGo → Wikipedia/Wikidata.
+      // All free, no API keys. Each helper returns a partial bio map or null.
+      // ========================================================================
+
+      const decodeEntities = (s: string) => s
+        .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+        .replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&apos;/g, "'").replace(/&nbsp;/g, ' ')
+        .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
+        .replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCharCode(parseInt(n, 16)));
+      const stripHtml = (s: string) => decodeEntities(s.replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim();
+
+      const normalizeHeight = (raw: string): string => {
+        let h = raw.replace(/′/g, "'").replace(/″/g, '"').replace(/\s+/g, ' ').trim();
+        const cmMatch = h.match(/(\d{2,3})\s*cm/i);
+        const ftMatch = h.match(/(\d)\s*'\s*(\d{1,2})/);
+        const mMatch  = h.match(/^(1[.,]\d{1,2})\s*m\b/);
+        if (ftMatch && cmMatch) return `${ftMatch[1]}'${ftMatch[2]}" (${cmMatch[1]} cm)`;
+        if (ftMatch) {
+          const ft = parseInt(ftMatch[1], 10), inch = parseInt(ftMatch[2], 10);
+          const cm = Math.round((ft * 12 + inch) * 2.54);
+          return `${ft}'${inch}" (${cm} cm)`;
+        }
+        if (cmMatch) {
+          const cm = parseInt(cmMatch[1], 10);
+          const totalIn = Math.round(cm / 2.54);
+          const ft = Math.floor(totalIn / 12), inch = totalIn % 12;
+          return `${ft}'${inch}" (${cm} cm)`;
+        }
+        if (mMatch) {
+          const cm = Math.round(parseFloat(mMatch[1].replace(',', '.')) * 100);
+          const totalIn = Math.round(cm / 2.54);
+          const ft = Math.floor(totalIn / 12), inch = totalIn % 12;
+          return `${ft}'${inch}" (${cm} cm)`;
+        }
+        return h;
+      };
+
+      const UAS = [
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+        'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15',
+      ];
+      const pickUA = () => UAS[Math.floor(Math.random() * UAS.length)];
+
+      async function timedFetch(url: string, ms = 8000, headers: Record<string, string> = {}): Promise<Response | null> {
         try {
-          const url = `https://www.google.com/search?q=${encodeURIComponent(name)}&hl=en&gl=us&pws=0`;
           const ctrl = new AbortController();
-          const t = setTimeout(() => ctrl.abort(), 8000);
+          const t = setTimeout(() => ctrl.abort(), ms);
           const resp = await fetch(url, {
             signal: ctrl.signal,
             headers: {
-              'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
-              'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
+              'User-Agent': pickUA(),
+              'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
               'Accept-Language': 'en-US,en;q=0.9',
-              'Accept-Encoding': 'gzip, deflate, br',
               'Cache-Control': 'no-cache',
+              ...headers,
             },
           });
           clearTimeout(t);
-          if (!resp.ok) {
-            console.log(`Google KP: status=${resp.status} — falling back to Perplexity`);
-            return null;
-          }
-          const html = await resp.text();
-          if (html.length < 5000 || /\/sorry\/|unusual traffic|detected unusual/i.test(html)) {
-            console.log(`Google KP: blocked or empty (${html.length} bytes) — falling back to Perplexity`);
-            return null;
-          }
-
-          // Decode HTML entities + strip tags helper
-          const decode = (s: string) => s
-            .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
-            .replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&nbsp;/g, ' ')
-            .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)));
-          const stripTags = (s: string) => decode(s.replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim();
-
-          // Convert HTML to a flat text representation that preserves "Label: value" patterns.
-          // Google KP labels appear as e.g. <span>Born</span><span>: </span><span>August 20, 1935...</span>
-          // Strategy: replace tags with single space, collapse, then run label regexes.
-          const flat = stripTags(html);
-
-          const out: Record<string, string> = {};
-          const grab = (label: RegExp): string | undefined => {
-            const m = flat.match(label);
-            if (!m) return undefined;
-            let val = m[1].trim();
-            // Cut off at the next known label to avoid bleeding
-            const stops = /\b(Born|Died|Full name|Height|Weight|Spouse|Children|Parents|Siblings|Nationality|Profession|Occupation|Known for|Education|Awards|Net worth|Movies|TV shows|Albums|Books|Party|Office|Nominations|Influenced by)\b\s*:/i;
-            const stopIdx = val.search(stops);
-            if (stopIdx > 0) val = val.slice(0, stopIdx).trim();
-            val = val.replace(/[\s,;·•]+$/, '').trim();
-            return val.length > 0 && val.length < 300 ? val : undefined;
-          };
-
-          const bornRaw = grab(/\bBorn\s*:?\s*([^]{2,200}?)(?=\s+(?:Died|Full name|Height|Weight|Spouse|Children|Parents|Siblings|Nationality|Profession|Occupation|Known for|Education|Net worth|Party|Office)\b\s*:|$)/i);
-          if (bornRaw) {
-            // Format: "August 20, 1935 (age 90), Pittsburgh, PA" or "August 20, 1935, Pittsburgh, Pennsylvania, U.S."
-            const dateMatch = bornRaw.match(/^([A-Z][a-z]+\s+\d{1,2},\s*\d{4}|\d{4})/);
-            if (dateMatch) out.birthDate = dateMatch[1];
-            // Place is whatever comes after the (age N) parenthetical or after the date+comma
-            const placeMatch = bornRaw.match(/\)\s*,?\s*(.+)$/) || bornRaw.match(/\d{4}\s*,\s*(.+)$/);
-            if (placeMatch) {
-              const place = placeMatch[1].replace(/^[,\s]+/, '').trim();
-              if (place && place.length < 150) out.birthPlace = place;
-            }
-          }
-
-          const fullName = grab(/\bFull name\s*:?\s*([^]{2,120}?)(?=\s+(?:Born|Died|Height|Spouse|Children|Parents|Nationality|Profession|Occupation|Known for|Education|Net worth)\b\s*:|$)/i);
-          if (fullName) out.fullName = fullName;
-
-          const heightRaw = grab(/\bHeight\s*:?\s*([^]{2,60}?)(?=\s+(?:Born|Died|Full name|Weight|Spouse|Children|Parents|Nationality|Profession|Occupation|Known for|Education|Net worth)\b\s*:|$)/i);
-          if (heightRaw) {
-            // Normalize 5′ 11″ → 5'11" and append cm if present
-            let h = heightRaw.replace(/′/g, "'").replace(/″/g, '"').replace(/\s+/g, ' ').trim();
-            const cmMatch = h.match(/(\d{2,3})\s*cm/i);
-            const ftMatch = h.match(/(\d)\s*'\s*(\d{1,2})/);
-            if (ftMatch && cmMatch) {
-              h = `${ftMatch[1]}'${ftMatch[2]}" (${cmMatch[1]} cm)`;
-            } else if (ftMatch) {
-              const ft = parseInt(ftMatch[1], 10), inch = parseInt(ftMatch[2], 10);
-              const cm = Math.round((ft * 12 + inch) * 2.54);
-              h = `${ft}'${inch}" (${cm} cm)`;
-            } else if (cmMatch) {
-              const cm = parseInt(cmMatch[1], 10);
-              const totalIn = Math.round(cm / 2.54);
-              const ft = Math.floor(totalIn / 12), inch = totalIn % 12;
-              h = `${ft}'${inch}" (${cm} cm)`;
-            }
-            out.height = h;
-          }
-
-          const spouse = grab(/\bSpouse(?:\(s\))?\s*:?\s*([^]{2,200}?)(?=\s+(?:Born|Died|Full name|Height|Children|Parents|Nationality|Profession|Occupation|Known for|Education|Net worth)\b\s*:|$)/i);
-          if (spouse) out.spouse = spouse;
-
-          const children = grab(/\bChildren\s*:?\s*([^]{2,200}?)(?=\s+(?:Born|Died|Full name|Height|Spouse|Parents|Nationality|Profession|Occupation|Known for|Education|Net worth)\b\s*:|$)/i);
-          if (children) out.children = children;
-
-          const parents = grab(/\bParents\s*:?\s*([^]{2,200}?)(?=\s+(?:Born|Died|Full name|Height|Spouse|Children|Siblings|Nationality|Profession|Occupation|Known for|Education|Net worth)\b\s*:|$)/i);
-          if (parents) out.parents = parents;
-
-          const nationality = grab(/\bNationality\s*:?\s*([^]{2,80}?)(?=\s+(?:Born|Died|Full name|Height|Spouse|Children|Parents|Profession|Occupation|Known for|Education|Net worth)\b\s*:|$)/i);
-          if (nationality) out.nationality = nationality;
-
-          const profession = grab(/\b(?:Profession|Occupation|Known for)\s*:?\s*([^]{2,150}?)(?=\s+(?:Born|Died|Full name|Height|Spouse|Children|Parents|Nationality|Education|Net worth|Awards|Movies|TV shows|Albums|Books|Party|Office)\b\s*:|$)/i);
-          if (profession) out.profession = profession;
-
-          console.log(`Google KP: status=200, bytes=${html.length}, parsedFields=[${Object.keys(out).join(', ')}]`);
-          return Object.keys(out).length > 0 ? out : null;
+          return resp;
         } catch (e) {
-          console.log('Google KP: fetch failed —', e instanceof Error ? e.message : String(e));
+          console.log(`fetch failed (${url.slice(0, 60)}): ${e instanceof Error ? e.message : e}`);
           return null;
         }
+      }
+
+      // ========== 1. GOOGLE KNOWLEDGE PANEL (fixed parser) ==========
+      async function fetchGoogleKnowledgePanel(name: string): Promise<Record<string, string> | null> {
+        const url = `https://www.google.com/search?q=${encodeURIComponent(name)}&num=10&hl=en&gl=us&pws=0&gws_rd=cr`;
+        const resp = await timedFetch(url);
+        if (!resp || !resp.ok) {
+          console.log(`Google KP: status=${resp?.status ?? 'fail'} — skipping`);
+          return null;
+        }
+        const html = await resp.text();
+        if (html.length < 5000 || /\/sorry\/|unusual traffic|detected unusual/i.test(html)) {
+          console.log(`Google KP: blocked or empty (${html.length} bytes)`);
+          return null;
+        }
+
+        const out: Record<string, string> = {};
+        const attridFields: string[] = [];
+        const textFields: string[] = [];
+        const jsonLdFields: string[] = [];
+
+        // --- Strategy 1: data-attrid blocks (modern Google KP markup) ---
+        const attridMap: Record<string, string> = {
+          'kc:/people/person:date of birth': 'birthDate',
+          'kc:/people/person:born': 'birthDate',
+          'kc:/people/person:place of birth': 'birthPlace',
+          'kc:/people/person:height': 'height',
+          'kc:/people/person:spouse': 'spouse',
+          'kc:/people/person:spouses': 'spouse',
+          'kc:/people/person:children': 'children',
+          'kc:/people/person:parents': 'parents',
+          'kc:/people/person:nationality': 'nationality',
+          'kc:/people/person:profession': 'profession',
+          'kc:/common/topic:notable_for': 'profession',
+          'kc:/people/person:full_name': 'fullName',
+        };
+        for (const [attrid, field] of Object.entries(attridMap)) {
+          if (out[field]) continue;
+          // Match the div with this data-attrid and capture ~600 chars of inner content
+          const re = new RegExp(`data-attrid=["']${attrid.replace(/[/.:]/g, '\\$&').replace(/\s/g, '\\s')}["'][^>]*>([\\s\\S]{1,800}?)</div>`, 'i');
+          const m = html.match(re);
+          if (m) {
+            // The label text appears first; cut it off by removing leading "Label:" if present
+            let val = stripHtml(m[1]);
+            val = val.replace(/^(Born|Date of birth|Place of birth|Height|Spouse(?:\(s\))?|Children|Parents|Nationality|Profession|Occupation|Known for|Full name)\s*:?\s*/i, '');
+            // Strip trailing "More" / "Wikipedia" / "View 5+ more" UI noise
+            val = val.replace(/\s+(?:View\s+\d+\+?\s+more|More|Wikipedia|See more)\s*$/i, '').trim();
+            if (val && val.length < 300) {
+              if (field === 'birthDate') {
+                const dm = val.match(/^([A-Z][a-z]+\s+\d{1,2},\s*\d{4}|\d{4})/);
+                out.birthDate = dm ? dm[1] : val;
+                const placeM = val.match(/\)\s*,?\s*(.+)$/) || val.match(/\d{4}\s*,\s*(.+)$/);
+                if (placeM && !out.birthPlace) {
+                  const place = placeM[1].replace(/^[,\s]+/, '').trim();
+                  if (place && place.length < 150) out.birthPlace = place;
+                }
+              } else if (field === 'height') {
+                out.height = normalizeHeight(val);
+              } else {
+                out[field] = val;
+              }
+              attridFields.push(field);
+            }
+          }
+        }
+
+        // --- Strategy 2: flat-text label regex (fallback for fields not in attrid) ---
+        const flat = stripHtml(html);
+        const grab = (re: RegExp): string | undefined => {
+          const m = flat.match(re);
+          if (!m) return undefined;
+          let val = m[1].trim();
+          const stops = /\b(Born|Died|Full name|Height|Weight|Spouse|Children|Parents|Siblings|Nationality|Profession|Occupation|Known for|Education|Awards|Net worth|Movies|TV shows|Albums|Books|Party|Office)\b\s*:/i;
+          const stopIdx = val.search(stops);
+          if (stopIdx > 0) val = val.slice(0, stopIdx).trim();
+          val = val.replace(/[\s,;·•]+$/, '').trim();
+          return val.length > 0 && val.length < 300 ? val : undefined;
+        };
+        if (!out.birthDate) {
+          const bornRaw = grab(/\b(?:Born|Date of birth)\s*:?\s*([^]{2,200}?)(?=\s+(?:Died|Full name|Height|Weight|Spouse|Children|Parents|Siblings|Nationality|Profession|Occupation|Known for|Education|Net worth|Party|Office)\b\s*:|$)/i);
+          if (bornRaw) {
+            const dm = bornRaw.match(/^([A-Z][a-z]+\s+\d{1,2},\s*\d{4}|\d{4})/);
+            if (dm) { out.birthDate = dm[1]; textFields.push('birthDate'); }
+            const placeM = bornRaw.match(/\)\s*,?\s*(.+)$/) || bornRaw.match(/\d{4}\s*,\s*(.+)$/);
+            if (placeM && !out.birthPlace) {
+              const place = placeM[1].replace(/^[,\s]+/, '').trim();
+              if (place && place.length < 150) { out.birthPlace = place; textFields.push('birthPlace'); }
+            }
+          }
+        }
+        const textGrabs: Array<[keyof typeof attridMap | string, RegExp]> = [
+          ['fullName', /\bFull name\s*:?\s*([^]{2,120}?)(?=\s+(?:Born|Died|Height|Spouse|Children|Parents|Nationality|Profession|Occupation|Known for|Education|Net worth)\b\s*:|$)/i],
+          ['height', /\bHeight\s*:?\s*([^]{2,60}?)(?=\s+(?:Born|Died|Full name|Weight|Spouse|Children|Parents|Nationality|Profession|Occupation|Known for|Education|Net worth)\b\s*:|$)/i],
+          ['spouse', /\bSpouse(?:\(s\))?\s*:?\s*([^]{2,200}?)(?=\s+(?:Born|Died|Full name|Height|Children|Parents|Nationality|Profession|Occupation|Known for|Education|Net worth)\b\s*:|$)/i],
+          ['children', /\bChildren\s*:?\s*([^]{2,200}?)(?=\s+(?:Born|Died|Full name|Height|Spouse|Parents|Nationality|Profession|Occupation|Known for|Education|Net worth)\b\s*:|$)/i],
+          ['parents', /\bParents\s*:?\s*([^]{2,200}?)(?=\s+(?:Born|Died|Full name|Height|Spouse|Children|Siblings|Nationality|Profession|Occupation|Known for|Education|Net worth)\b\s*:|$)/i],
+          ['nationality', /\bNationality\s*:?\s*([^]{2,80}?)(?=\s+(?:Born|Died|Full name|Height|Spouse|Children|Parents|Profession|Occupation|Known for|Education|Net worth)\b\s*:|$)/i],
+          ['profession', /\b(?:Profession|Occupation|Known for)\s*:?\s*([^]{2,150}?)(?=\s+(?:Born|Died|Full name|Height|Spouse|Children|Parents|Nationality|Education|Net worth|Awards|Movies|TV shows|Albums|Books|Party|Office)\b\s*:|$)/i],
+        ];
+        for (const [field, re] of textGrabs) {
+          if (out[field as string]) continue;
+          const v = grab(re);
+          if (v) {
+            out[field as string] = field === 'height' ? normalizeHeight(v) : v;
+            textFields.push(field as string);
+          }
+        }
+
+        // --- Strategy 3: JSON-LD Person schema ---
+        const ldMatches = html.matchAll(/<script[^>]+type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi);
+        for (const lm of ldMatches) {
+          try {
+            const parsed = JSON.parse(lm[1].trim());
+            const items = Array.isArray(parsed) ? parsed : [parsed];
+            for (const item of items) {
+              if (item['@type'] === 'Person' || (Array.isArray(item['@type']) && item['@type'].includes('Person'))) {
+                if (!out.fullName && item.name) { out.fullName = String(item.name); jsonLdFields.push('fullName'); }
+                if (!out.birthDate && item.birthDate) { out.birthDate = String(item.birthDate); jsonLdFields.push('birthDate'); }
+                if (!out.birthPlace && item.birthPlace) {
+                  const bp = typeof item.birthPlace === 'string' ? item.birthPlace : item.birthPlace?.name || item.birthPlace?.address?.addressLocality;
+                  if (bp) { out.birthPlace = String(bp); jsonLdFields.push('birthPlace'); }
+                }
+                if (!out.nationality && item.nationality) {
+                  const n = typeof item.nationality === 'string' ? item.nationality : item.nationality?.name;
+                  if (n) { out.nationality = String(n); jsonLdFields.push('nationality'); }
+                }
+                if (!out.height && item.height) { out.height = normalizeHeight(String(item.height)); jsonLdFields.push('height'); }
+                if (!out.profession && item.jobTitle) {
+                  const j = Array.isArray(item.jobTitle) ? item.jobTitle.join(', ') : String(item.jobTitle);
+                  out.profession = j; jsonLdFields.push('profession');
+                }
+              }
+            }
+          } catch { /* ignore malformed JSON-LD */ }
+        }
+
+        console.log(`Google KP: status=200, bytes=${html.length}, attridFields=[${attridFields.join(',')}], textFields=[${textFields.join(',')}], jsonLdFields=[${jsonLdFields.join(',')}]`);
+        return Object.keys(out).length > 0 ? out : null;
+      }
+
+      // ========== 2. BING KNOWLEDGE CARD ==========
+      async function fetchBingKnowledge(name: string): Promise<Record<string, string> | null> {
+        const url = `https://www.bing.com/search?q=${encodeURIComponent(name)}&form=QBLH&setlang=en-US&cc=US`;
+        const resp = await timedFetch(url);
+        if (!resp || !resp.ok) {
+          console.log(`Bing KP: status=${resp?.status ?? 'fail'} — skipping`);
+          return null;
+        }
+        const html = await resp.text();
+        if (html.length < 3000) {
+          console.log(`Bing KP: empty (${html.length} bytes)`);
+          return null;
+        }
+        // Extract the entity panel block
+        const panelMatch = html.match(/<div[^>]+class=["'][^"']*b_entityTP[^"']*["'][\s\S]{0,40000}?(?=<div[^>]+class=["'][^"']*b_ans[^"']*["']|<\/body>)/i)
+          || html.match(/<div[^>]+id=["']b_context["'][\s\S]{0,40000}?<\/div>\s*<\/div>/i);
+        const block = panelMatch ? panelMatch[0] : '';
+        if (!block) {
+          console.log('Bing KP: no entity card found');
+          return null;
+        }
+        const out: Record<string, string> = {};
+
+        // Bing renders rows as <li><a>Label</a> value</li> or <span>Label:</span> value
+        const rowRe = /<li[^>]*>([\s\S]*?)<\/li>/gi;
+        let rm: RegExpExecArray | null;
+        const labelMap: Record<string, string> = {
+          'born': 'birthDate', 'date of birth': 'birthDate',
+          'birthplace': 'birthPlace', 'place of birth': 'birthPlace',
+          'height': 'height',
+          'spouse': 'spouse', 'spouses': 'spouse', 'partner': 'spouse',
+          'children': 'children',
+          'parents': 'parents',
+          'nationality': 'nationality',
+          'profession': 'profession', 'occupation': 'profession',
+          'full name': 'fullName',
+        };
+        while ((rm = rowRe.exec(block)) !== null) {
+          const text = stripHtml(rm[1]);
+          const colon = text.indexOf(':');
+          if (colon < 1 || colon > 30) continue;
+          const label = text.slice(0, colon).trim().toLowerCase();
+          const value = text.slice(colon + 1).trim();
+          const field = labelMap[label];
+          if (field && value && !out[field]) {
+            if (field === 'birthDate') {
+              const dm = value.match(/^([A-Z][a-z]+\s+\d{1,2},\s*\d{4}|\d{4})/);
+              out.birthDate = dm ? dm[1] : value;
+              const placeM = value.match(/\)\s*,?\s*(.+)$/) || value.match(/\d{4}\s*,\s*(.+)$/);
+              if (placeM && !out.birthPlace) out.birthPlace = placeM[1].replace(/^[,\s]+/, '').trim();
+            } else if (field === 'height') {
+              out.height = normalizeHeight(value);
+            } else {
+              out[field] = value.length < 300 ? value : value.slice(0, 300);
+            }
+          }
+        }
+
+        // itemprop fallbacks
+        const ipRe = /<meta[^>]+itemprop=["'](birthDate|birthPlace|nationality|height|name)["'][^>]+content=["']([^"']+)["']/gi;
+        let im: RegExpExecArray | null;
+        while ((im = ipRe.exec(block)) !== null) {
+          const k = im[1] === 'name' ? 'fullName' : im[1] as string;
+          if (!out[k]) out[k] = k === 'height' ? normalizeHeight(im[2]) : im[2];
+        }
+
+        console.log(`Bing KP: bytes=${html.length}, parsedFields=[${Object.keys(out).join(',')}]`);
+        return Object.keys(out).length > 0 ? out : null;
+      }
+
+      // ========== 3. DUCKDUCKGO ==========
+      async function fetchDuckDuckGo(name: string): Promise<Record<string, string> | null> {
+        const out: Record<string, string> = {};
+        // Stage A: Instant Answer JSON
+        try {
+          const iaUrl = `https://api.duckduckgo.com/?q=${encodeURIComponent(name)}&format=json&no_html=1&skip_disambig=1&t=lovable`;
+          const resp = await timedFetch(iaUrl, 6000, { 'Accept': 'application/json' });
+          if (resp && resp.ok) {
+            const data = await resp.json();
+            const labelMap: Record<string, string> = {
+              'born': 'birthDate', 'birth date': 'birthDate', 'date of birth': 'birthDate',
+              'birthplace': 'birthPlace', 'place of birth': 'birthPlace',
+              'height': 'height',
+              'spouse': 'spouse', 'spouses': 'spouse', 'partner': 'spouse',
+              'children': 'children',
+              'parents': 'parents', 'father': 'parents', 'mother': 'parents',
+              'nationality': 'nationality', 'citizenship': 'nationality',
+              'profession': 'profession', 'occupation': 'profession',
+              'full name': 'fullName', 'name': 'fullName',
+            };
+            const items = data?.Infobox?.content || [];
+            for (const it of items) {
+              const label = String(it.label || '').toLowerCase().trim();
+              const field = labelMap[label];
+              if (!field || out[field]) continue;
+              const value = String(it.value || '').trim();
+              if (!value) continue;
+              if (field === 'birthDate') {
+                const dm = value.match(/([A-Z][a-z]+\s+\d{1,2},\s*\d{4}|\d{4})/);
+                out.birthDate = dm ? dm[1] : value;
+              } else if (field === 'height') {
+                out.height = normalizeHeight(value);
+              } else {
+                out[field] = value.length < 300 ? value : value.slice(0, 300);
+              }
+            }
+            // AbstractText sometimes has "X (born Month Day, Year, Place)..."
+            const abs: string = data?.AbstractText || '';
+            if (abs && !out.birthDate) {
+              const m = abs.match(/born\s+([A-Z][a-z]+\s+\d{1,2},\s*\d{4})/);
+              if (m) out.birthDate = m[1];
+            }
+            if (abs && !out.birthPlace) {
+              const m = abs.match(/born[^,]*,\s*\d{4}[^,]*,\s*([A-Z][A-Za-z\s,.]{3,80}?)(?:\.|\)|\s+(?:and|is|was))/);
+              if (m) out.birthPlace = m[1].trim();
+            }
+          }
+        } catch (e) {
+          console.log('DDG IA failed:', e instanceof Error ? e.message : e);
+        }
+        console.log(`DDG: parsedFields=[${Object.keys(out).join(',')}]`);
+        return Object.keys(out).length > 0 ? out : null;
+      }
+
+      // ========== 4. WIKIPEDIA / WIKIDATA ==========
+      async function fetchWikipedia(name: string): Promise<Record<string, string> | null> {
+        const out: Record<string, string> = {};
+
+        // Stage 1: Wikidata entity lookup
+        let qid: string | null = null;
+        try {
+          const sUrl = `https://www.wikidata.org/w/api.php?action=wbsearchentities&search=${encodeURIComponent(name)}&language=en&format=json&limit=1&origin=*`;
+          const sResp = await timedFetch(sUrl, 6000, { 'Accept': 'application/json' });
+          if (sResp && sResp.ok) {
+            const sData = await sResp.json();
+            qid = sData?.search?.[0]?.id || null;
+          }
+        } catch { /* ignore */ }
+
+        if (qid) {
+          try {
+            const eUrl = `https://www.wikidata.org/wiki/Special:EntityData/${qid}.json`;
+            const eResp = await timedFetch(eUrl, 8000, { 'Accept': 'application/json' });
+            if (eResp && eResp.ok) {
+              const eData = await eResp.json();
+              const claims = eData?.entities?.[qid]?.claims || {};
+              const labels = eData?.entities?.[qid]?.labels?.en?.value;
+              if (labels) out.fullName = labels;
+
+              const getMain = (p: string) => claims[p]?.[0]?.mainsnak?.datavalue?.value;
+              const getAll = (p: string) => (claims[p] || []).map((c: any) => c?.mainsnak?.datavalue?.value).filter(Boolean);
+
+              // P569 birth date
+              const bd = getMain('P569');
+              if (bd?.time) {
+                // Format "+1935-08-20T00:00:00Z" → "August 20, 1935"
+                const m = bd.time.match(/^[+-]?(\d{4})-(\d{2})-(\d{2})/);
+                if (m) {
+                  const months = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+                  const y = m[1], mo = parseInt(m[2], 10), d = parseInt(m[3], 10);
+                  out.birthDate = (mo > 0 && d > 0) ? `${months[mo - 1]} ${d}, ${y}` : y;
+                }
+              }
+              // P2048 height (quantity, amount in metres usually)
+              const ht = getMain('P2048');
+              if (ht?.amount) {
+                const meters = parseFloat(String(ht.amount).replace('+', ''));
+                if (meters > 0.5 && meters < 3) {
+                  const cm = Math.round(meters * 100);
+                  const totalIn = Math.round(cm / 2.54);
+                  const ft = Math.floor(totalIn / 12), inch = totalIn % 12;
+                  out.height = `${ft}'${inch}" (${cm} cm)`;
+                }
+              }
+
+              // Resolve referenced Q-ids (place of birth, citizenship, spouse, parents, children, occupation) in one batch
+              const refs: Record<string, string[]> = {
+                birthPlace: [getMain('P19')?.id].filter(Boolean) as string[],
+                nationality: getAll('P27').map((v: any) => v?.id).filter(Boolean),
+                spouse: getAll('P26').map((v: any) => v?.id).filter(Boolean).slice(0, 3),
+                parents: [getMain('P22')?.id, getMain('P25')?.id].filter(Boolean) as string[],
+                children: getAll('P40').map((v: any) => v?.id).filter(Boolean).slice(0, 6),
+                profession: getAll('P106').map((v: any) => v?.id).filter(Boolean).slice(0, 3),
+              };
+              const allIds = Array.from(new Set(Object.values(refs).flat()));
+              if (allIds.length > 0) {
+                try {
+                  const lUrl = `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${allIds.join('|')}&props=labels&languages=en&format=json&origin=*`;
+                  const lResp = await timedFetch(lUrl, 8000, { 'Accept': 'application/json' });
+                  if (lResp && lResp.ok) {
+                    const lData = await lResp.json();
+                    const labelOf = (id: string): string | null => lData?.entities?.[id]?.labels?.en?.value || null;
+                    const join = (ids: string[]) => ids.map(labelOf).filter(Boolean).join(', ');
+                    if (refs.birthPlace.length) { const v = join(refs.birthPlace); if (v) out.birthPlace = v; }
+                    if (refs.nationality.length) { const v = join(refs.nationality); if (v) out.nationality = v; }
+                    if (refs.spouse.length) { const v = join(refs.spouse); if (v) out.spouse = v; }
+                    if (refs.parents.length) { const v = join(refs.parents); if (v) out.parents = v; }
+                    if (refs.children.length) {
+                      const names = refs.children.map(labelOf).filter(Boolean) as string[];
+                      if (names.length) out.children = names.length <= 3 ? names.join(', ') : `${names.length} (incl. ${names.slice(0, 2).join(', ')})`;
+                    }
+                    if (refs.profession.length) { const v = join(refs.profession); if (v) out.profession = v; }
+                  }
+                } catch { /* ignore */ }
+              }
+            }
+          } catch (e) {
+            console.log('Wikidata entity fetch failed:', e instanceof Error ? e.message : e);
+          }
+        }
+
+        // Stage 2: Wikipedia REST summary as backup for fields still missing
+        if (!out.birthDate || !out.birthPlace || !out.profession) {
+          try {
+            const wUrl = `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(name.replace(/\s+/g, '_'))}`;
+            const wResp = await timedFetch(wUrl, 6000, { 'Accept': 'application/json' });
+            if (wResp && wResp.ok) {
+              const wData = await wResp.json();
+              const extract: string = wData?.extract || '';
+              if (extract) {
+                if (!out.birthDate) {
+                  const m = extract.match(/born\s+([A-Z][a-z]+\s+\d{1,2},?\s+\d{4})/) || extract.match(/\(born\s+(\d{4})/);
+                  if (m) out.birthDate = m[1];
+                }
+                if (!out.birthPlace) {
+                  const m = extract.match(/born[^.]*?in\s+([A-Z][A-Za-z\s,.]{3,80}?)(?:\.|,\s*(?:is|was|and))/);
+                  if (m) out.birthPlace = m[1].trim();
+                }
+              }
+            }
+          } catch { /* ignore */ }
+        }
+
+        console.log(`Wikipedia/Wikidata: qid=${qid || 'none'}, parsedFields=[${Object.keys(out).join(',')}]`);
+        return Object.keys(out).length > 0 ? out : null;
+      }
+
+      // ========== Cascade runner ==========
+      async function runBioCascade(name: string): Promise<{ data: Record<string, string>; sources: Record<string, string> }> {
+        const sources: Record<string, string> = {};
+        const merged: Record<string, string> = {};
+
+        const merge = (src: Record<string, string> | null, label: string) => {
+          if (!src) return;
+          for (const [k, v] of Object.entries(src)) {
+            if (v && v.trim() && !/^unknown$/i.test(v.trim()) && !merged[k]) {
+              merged[k] = v.trim();
+              sources[k] = label;
+            }
+          }
+        };
+
+        // Step 1: Google first
+        const google = await fetchGoogleKnowledgePanel(name);
+        merge(google, 'google');
+
+        // If Google gave us 3+ key fields, skip the rest (latency win)
+        const keyFieldCount = ['birthDate', 'birthPlace', 'nationality', 'spouse', 'children', 'parents', 'height']
+          .filter(k => merged[k]).length;
+        if (keyFieldCount >= 3) {
+          console.log(`Bio cascade: Google sufficient (${keyFieldCount} key fields), skipping Bing/DDG/Wiki`);
+          return { data: merged, sources };
+        }
+
+        // Step 2-4: run Bing, DDG, Wikipedia in parallel
+        console.log(`Bio cascade: Google had ${keyFieldCount} key fields — querying Bing+DDG+Wiki`);
+        const [bing, ddg, wiki] = await Promise.allSettled([
+          fetchBingKnowledge(name),
+          fetchDuckDuckGo(name),
+          fetchWikipedia(name),
+        ]);
+        if (bing.status === 'fulfilled') merge(bing.value, 'bing');
+        if (ddg.status === 'fulfilled') merge(ddg.value, 'ddg');
+        if (wiki.status === 'fulfilled') merge(wiki.value, 'wikidata');
+
+        return { data: merged, sources };
       }
 
       // Step A: Run multiple targeted search queries in parallel

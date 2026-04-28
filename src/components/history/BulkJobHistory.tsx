@@ -332,7 +332,7 @@ export function BulkJobHistory() {
                         <span className="text-destructive font-medium">{metrics.failed} fail</span>
                       </div>
                     </TableCell>
-                    <TableCell className="bg-background">
+                    <TableCell>
                       <div className="flex items-center gap-1">
                         {isCancelled && (
                           <Button
@@ -388,7 +388,7 @@ export function BulkJobHistory() {
                 );
               })}
             </TableBody>
-          </Table>
+          </table>
           </div>
         </CardContent>
       </Card>

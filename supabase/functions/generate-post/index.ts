@@ -1805,6 +1805,118 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
         } catch { return { content: '', citations: [] }; }
       }
 
+      // Helper: scrape Google Knowledge Panel directly (primary bio source)
+      async function fetchGoogleKnowledgePanel(name: string): Promise<Record<string, string> | null> {
+        try {
+          const url = `https://www.google.com/search?q=${encodeURIComponent(name)}&hl=en&gl=us&pws=0`;
+          const ctrl = new AbortController();
+          const t = setTimeout(() => ctrl.abort(), 8000);
+          const resp = await fetch(url, {
+            signal: ctrl.signal,
+            headers: {
+              'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+              'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
+              'Accept-Language': 'en-US,en;q=0.9',
+              'Accept-Encoding': 'gzip, deflate, br',
+              'Cache-Control': 'no-cache',
+            },
+          });
+          clearTimeout(t);
+          if (!resp.ok) {
+            console.log(`Google KP: status=${resp.status} — falling back to Perplexity`);
+            return null;
+          }
+          const html = await resp.text();
+          if (html.length < 5000 || /\/sorry\/|unusual traffic|detected unusual/i.test(html)) {
+            console.log(`Google KP: blocked or empty (${html.length} bytes) — falling back to Perplexity`);
+            return null;
+          }
+
+          // Decode HTML entities + strip tags helper
+          const decode = (s: string) => s
+            .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+            .replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&nbsp;/g, ' ')
+            .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)));
+          const stripTags = (s: string) => decode(s.replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim();
+
+          // Convert HTML to a flat text representation that preserves "Label: value" patterns.
+          // Google KP labels appear as e.g. <span>Born</span><span>: </span><span>August 20, 1935...</span>
+          // Strategy: replace tags with single space, collapse, then run label regexes.
+          const flat = stripTags(html);
+
+          const out: Record<string, string> = {};
+          const grab = (label: RegExp): string | undefined => {
+            const m = flat.match(label);
+            if (!m) return undefined;
+            let val = m[1].trim();
+            // Cut off at the next known label to avoid bleeding
+            const stops = /\b(Born|Died|Full name|Height|Weight|Spouse|Children|Parents|Siblings|Nationality|Profession|Occupation|Known for|Education|Awards|Net worth|Movies|TV shows|Albums|Books|Party|Office|Nominations|Influenced by)\b\s*:/i;
+            const stopIdx = val.search(stops);
+            if (stopIdx > 0) val = val.slice(0, stopIdx).trim();
+            val = val.replace(/[\s,;·•]+$/, '').trim();
+            return val.length > 0 && val.length < 300 ? val : undefined;
+          };
+
+          const bornRaw = grab(/\bBorn\s*:?\s*([^]{2,200}?)(?=\s+(?:Died|Full name|Height|Weight|Spouse|Children|Parents|Siblings|Nationality|Profession|Occupation|Known for|Education|Net worth|Party|Office)\b\s*:|$)/i);
+          if (bornRaw) {
+            // Format: "August 20, 1935 (age 90), Pittsburgh, PA" or "August 20, 1935, Pittsburgh, Pennsylvania, U.S."
+            const dateMatch = bornRaw.match(/^([A-Z][a-z]+\s+\d{1,2},\s*\d{4}|\d{4})/);
+            if (dateMatch) out.birthDate = dateMatch[1];
+            // Place is whatever comes after the (age N) parenthetical or after the date+comma
+            const placeMatch = bornRaw.match(/\)\s*,?\s*(.+)$/) || bornRaw.match(/\d{4}\s*,\s*(.+)$/);
+            if (placeMatch) {
+              const place = placeMatch[1].replace(/^[,\s]+/, '').trim();
+              if (place && place.length < 150) out.birthPlace = place;
+            }
+          }
+
+          const fullName = grab(/\bFull name\s*:?\s*([^]{2,120}?)(?=\s+(?:Born|Died|Height|Spouse|Children|Parents|Nationality|Profession|Occupation|Known for|Education|Net worth)\b\s*:|$)/i);
+          if (fullName) out.fullName = fullName;
+
+          const heightRaw = grab(/\bHeight\s*:?\s*([^]{2,60}?)(?=\s+(?:Born|Died|Full name|Weight|Spouse|Children|Parents|Nationality|Profession|Occupation|Known for|Education|Net worth)\b\s*:|$)/i);
+          if (heightRaw) {
+            // Normalize 5′ 11″ → 5'11" and append cm if present
+            let h = heightRaw.replace(/′/g, "'").replace(/″/g, '"').replace(/\s+/g, ' ').trim();
+            const cmMatch = h.match(/(\d{2,3})\s*cm/i);
+            const ftMatch = h.match(/(\d)\s*'\s*(\d{1,2})/);
+            if (ftMatch && cmMatch) {
+              h = `${ftMatch[1]}'${ftMatch[2]}" (${cmMatch[1]} cm)`;
+            } else if (ftMatch) {
+              const ft = parseInt(ftMatch[1], 10), inch = parseInt(ftMatch[2], 10);
+              const cm = Math.round((ft * 12 + inch) * 2.54);
+              h = `${ft}'${inch}" (${cm} cm)`;
+            } else if (cmMatch) {
+              const cm = parseInt(cmMatch[1], 10);
+              const totalIn = Math.round(cm / 2.54);
+              const ft = Math.floor(totalIn / 12), inch = totalIn % 12;
+              h = `${ft}'${inch}" (${cm} cm)`;
+            }
+            out.height = h;
+          }
+
+          const spouse = grab(/\bSpouse(?:\(s\))?\s*:?\s*([^]{2,200}?)(?=\s+(?:Born|Died|Full name|Height|Children|Parents|Nationality|Profession|Occupation|Known for|Education|Net worth)\b\s*:|$)/i);
+          if (spouse) out.spouse = spouse;
+
+          const children = grab(/\bChildren\s*:?\s*([^]{2,200}?)(?=\s+(?:Born|Died|Full name|Height|Spouse|Parents|Nationality|Profession|Occupation|Known for|Education|Net worth)\b\s*:|$)/i);
+          if (children) out.children = children;
+
+          const parents = grab(/\bParents\s*:?\s*([^]{2,200}?)(?=\s+(?:Born|Died|Full name|Height|Spouse|Children|Siblings|Nationality|Profession|Occupation|Known for|Education|Net worth)\b\s*:|$)/i);
+          if (parents) out.parents = parents;
+
+          const nationality = grab(/\bNationality\s*:?\s*([^]{2,80}?)(?=\s+(?:Born|Died|Full name|Height|Spouse|Children|Parents|Profession|Occupation|Known for|Education|Net worth)\b\s*:|$)/i);
+          if (nationality) out.nationality = nationality;
+
+          const profession = grab(/\b(?:Profession|Occupation|Known for)\s*:?\s*([^]{2,150}?)(?=\s+(?:Born|Died|Full name|Height|Spouse|Children|Parents|Nationality|Education|Net worth|Awards|Movies|TV shows|Albums|Books|Party|Office)\b\s*:|$)/i);
+          if (profession) out.profession = profession;
+
+          console.log(`Google KP: status=200, bytes=${html.length}, parsedFields=[${Object.keys(out).join(', ')}]`);
+          return Object.keys(out).length > 0 ? out : null;
+        } catch (e) {
+          console.log('Google KP: fetch failed —', e instanceof Error ? e.message : String(e));
+          return null;
+        }
+      }
+
       // Step A: Run multiple targeted search queries in parallel
       const bioQueries = [
         `${bioSearchName} date of birth born birthday year`,
@@ -1817,13 +1929,15 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
       console.log('Bio search: running queries:', JSON.stringify(bioQueries));
       
       const searchResultsPromise = Promise.all(bioQueries.map(q => perplexitySearch(q)));
+      const googleKpPromise = fetchGoogleKnowledgePanel(bioSearchName);
 
-      console.log(`PHASE 2: Running ${aiCalls.length} AI calls + YouTube + Image + Bio search in parallel...`);
-      const [aiResults, youtubeContent, articleImageUrl, bioSearchResults] = await Promise.all([
+      console.log(`PHASE 2: Running ${aiCalls.length} AI calls + YouTube + Image + Bio search + Google KP in parallel...`);
+      const [aiResults, youtubeContent, articleImageUrl, bioSearchResults, googleKpData] = await Promise.all([
         Promise.all(aiCalls),
         youtubePromise,
         searchFeaturedImage(topic),
         searchResultsPromise,
+        googleKpPromise,
       ]);
 
       let articleContent = cleanAIContent(aiResults[0]);
@@ -1889,6 +2003,27 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       } catch (e) {
         console.error('Bio extraction (step B) failed:', e);
       }
+
+      // PRIORITY MERGE: Google KP overrides Perplexity for any field Google found.
+      // Order of authority per field: Google KP > Perplexity (Step B) > Regex (Step C).
+      const mergeSources: Record<string, string> = {};
+      if (googleKpData) {
+        const kpFields = ['fullName', 'birthDate', 'birthPlace', 'nationality', 'height', 'spouse', 'children', 'parents', 'profession'] as const;
+        for (const k of kpFields) {
+          const v = googleKpData[k];
+          if (v && v.trim() && !/^unknown$/i.test(v.trim())) {
+            (bioData as Record<string, string>)[k] = v.trim();
+            mergeSources[k] = 'google';
+          } else if (bioData[k] && bioData[k] !== 'Unknown') {
+            mergeSources[k] = 'perplexity';
+          }
+        }
+      } else {
+        for (const k of ['fullName','birthDate','birthPlace','nationality','height','spouse','children','parents','profession']) {
+          if ((bioData as Record<string, string>)[k] && (bioData as Record<string, string>)[k] !== 'Unknown') mergeSources[k] = 'perplexity';
+        }
+      }
+      console.log('Bio merge sources:', JSON.stringify(mergeSources));
 
       // Step C: Deterministic regex fallback on raw snippets for Unknown fields
       // Strip query headers from snippets before regex fallback to avoid matching query text

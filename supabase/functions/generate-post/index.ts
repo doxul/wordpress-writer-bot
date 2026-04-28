@@ -2300,16 +2300,18 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
       console.log('Bio search: running queries:', JSON.stringify(bioQueries));
       
       const searchResultsPromise = Promise.all(bioQueries.map(q => perplexitySearch(q)));
-      const googleKpPromise = fetchGoogleKnowledgePanel(bioSearchName);
+      const bioCascadePromise = runBioCascade(bioSearchName);
 
-      console.log(`PHASE 2: Running ${aiCalls.length} AI calls + YouTube + Image + Bio search + Google KP in parallel...`);
-      const [aiResults, youtubeContent, articleImageUrl, bioSearchResults, googleKpData] = await Promise.all([
+      console.log(`PHASE 2: Running ${aiCalls.length} AI calls + YouTube + Image + Bio search + Bio cascade in parallel...`);
+      const [aiResults, youtubeContent, articleImageUrl, bioSearchResults, bioCascadeResult] = await Promise.all([
         Promise.all(aiCalls),
         youtubePromise,
         searchFeaturedImage(topic),
         searchResultsPromise,
-        googleKpPromise,
+        bioCascadePromise,
       ]);
+      const googleKpData = bioCascadeResult.data;
+      const bioCascadeSources = bioCascadeResult.sources;
 
       let articleContent = cleanAIContent(aiResults[0]);
       let introSectionContent = introCallIndex >= 0 ? cleanAIContent(aiResults[introCallIndex] || '') : '';

@@ -319,8 +319,8 @@ export function BulkJobHistory() {
                         {job.current_index}/{job.total_count}
                       </span>
                     </TableCell>
-                    <TableCell>
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs whitespace-nowrap">
+                    <TableCell className="min-w-[280px]">
+                      <div className="flex items-center gap-x-2 text-xs whitespace-nowrap">
                         <span className="text-emerald-600 font-medium">{metrics.published} pub</span>
                         <span className="text-muted-foreground">·</span>
                         <span className="text-muted-foreground font-medium">{metrics.drafted} draft</span>

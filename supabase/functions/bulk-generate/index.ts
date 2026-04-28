@@ -827,6 +827,33 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
             }
           }
           
+          // If the idempotency check confirmed the prior attempt landed, treat as success.
+          if (idempotentSuccess) {
+            const postStatus = wpPostStatus === 'future' ? 'scheduled' : 'published';
+            const updateData: any = {
+              status: postStatus,
+              wordpress_post_id: idempotentSuccess.id,
+            };
+            if (wpPostStatus === 'future' && scheduledDate) {
+              updateData.scheduled_time = scheduledDate.toISOString();
+            } else {
+              updateData.published_at = new Date().toISOString();
+            }
+            await supabase.from('posts').update(updateData).eq('id', savedPost.id);
+            return {
+              success: true,
+              completedPost: {
+                topic: topic.name,
+                postId: savedPost.id,
+                wordpressPostId: idempotentSuccess.id,
+                published: wpPostStatus === 'publish',
+                scheduled: wpPostStatus === 'future',
+                scheduledFor: scheduledDate?.toISOString(),
+                recoveredViaIdempotencyCheck: true,
+              },
+            };
+          }
+
           if (wpLastError || !wpResponse) {
             throw wpLastError || new Error('WordPress publish failed after retries');
           }

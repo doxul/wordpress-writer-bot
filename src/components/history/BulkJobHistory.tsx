@@ -277,7 +277,7 @@ export function BulkJobHistory() {
       <Card>
         <CardContent className="p-0">
           <div className="overflow-auto max-h-[210px] border-t border-border">
-          <Table>
+          <table className="w-full caption-bottom text-sm min-w-[1100px]">
             <TableHeader>
               <TableRow>
                 <TableHead className="w-12">Status</TableHead>
@@ -286,8 +286,8 @@ export function BulkJobHistory() {
                 <TableHead>Site</TableHead>
                 <TableHead>Model</TableHead>
                 <TableHead className="w-20">Progress</TableHead>
-                <TableHead>Results</TableHead>
-                <TableHead className="bg-background">Actions</TableHead>
+                <TableHead className="min-w-[280px]">Results</TableHead>
+                <TableHead>Actions</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>

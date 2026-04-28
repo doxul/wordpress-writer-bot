@@ -302,7 +302,7 @@ export function BulkJobHistory() {
                         return (
                   <TableRow key={job.id}>
                     <TableCell>
-                      <span title={config.label} className={`inline-flex items-center justify-center w-6 h-6 rounded-full ${config.className}`}>
+                      <span title={job.error ? `${config.label}: ${job.error}` : config.label} className={`inline-flex items-center justify-center w-6 h-6 rounded-full ${config.className}`}>
                         <StatusIcon className={`w-3.5 h-3.5 ${job.status === 'processing' || job.status === 'running' ? 'animate-spin' : ''}`} />
                       </span>
                     </TableCell>

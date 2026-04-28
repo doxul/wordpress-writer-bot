@@ -2004,6 +2004,27 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         console.error('Bio extraction (step B) failed:', e);
       }
 
+      // PRIORITY MERGE: Google KP overrides Perplexity for any field Google found.
+      // Order of authority per field: Google KP > Perplexity (Step B) > Regex (Step C).
+      const mergeSources: Record<string, string> = {};
+      if (googleKpData) {
+        const kpFields = ['fullName', 'birthDate', 'birthPlace', 'nationality', 'height', 'spouse', 'children', 'parents', 'profession'] as const;
+        for (const k of kpFields) {
+          const v = googleKpData[k];
+          if (v && v.trim() && !/^unknown$/i.test(v.trim())) {
+            (bioData as Record<string, string>)[k] = v.trim();
+            mergeSources[k] = 'google';
+          } else if (bioData[k] && bioData[k] !== 'Unknown') {
+            mergeSources[k] = 'perplexity';
+          }
+        }
+      } else {
+        for (const k of ['fullName','birthDate','birthPlace','nationality','height','spouse','children','parents','profession']) {
+          if ((bioData as Record<string, string>)[k] && (bioData as Record<string, string>)[k] !== 'Unknown') mergeSources[k] = 'perplexity';
+        }
+      }
+      console.log('Bio merge sources:', JSON.stringify(mergeSources));
+
       // Step C: Deterministic regex fallback on raw snippets for Unknown fields
       // Strip query headers from snippets before regex fallback to avoid matching query text
       const cleanedSnippets = allSnippets.replace(/\[Query:[^\]]*\]/g, '').replace(/---/g, '');

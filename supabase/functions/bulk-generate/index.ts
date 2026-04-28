@@ -732,20 +732,82 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           }
           
           console.log(`Sending to WordPress API: ${wpApiUrl}`);
-          
+
+          // Compute the slug WordPress will assign so we can detect collisions BEFORE posting
+          // (prevents the "-2" auto-suffix when an existing post has the same slug).
+          const expectedSlug = savedPost.title
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, '-')
+            .replace(/(^-|-$)/g, '');
+
+          // Pre-publish slug guard: check if a post with this slug already exists on WP.
+          try {
+            const guardUrl = `${wpUrl}wp-json/wp/v2/posts?slug=${encodeURIComponent(expectedSlug)}&status=publish,future,draft,pending,private&_fields=id,slug,status&per_page=5`;
+            const guardResp = await fetch(guardUrl, {
+              headers: { 'Authorization': `Basic ${credentials}` }
+            });
+            if (guardResp.ok) {
+              const existing = await guardResp.json();
+              if (Array.isArray(existing) && existing.length > 0) {
+                const existingPost = existing[0];
+                console.log(`Pre-publish dup guard tripped: slug="${expectedSlug}" already exists on WP (id=${existingPost.id}, status=${existingPost.status}) — skipping publish for "${topic.name}"`);
+                await supabase
+                  .from('posts')
+                  .update({ status: 'error', error: `Skipped: WordPress slug "${expectedSlug}" already exists (id ${existingPost.id})` })
+                  .eq('id', savedPost.id);
+                return {
+                  success: true,
+                  completedPost: {
+                    topic: topic.name,
+                    postId: savedPost.id,
+                    published: false,
+                    skipped: true,
+                    reason: `WordPress slug "${expectedSlug}" already exists`,
+                    existingWordpressPostId: existingPost.id,
+                  },
+                };
+              }
+            } else {
+              console.warn(`Pre-publish slug guard lookup failed (${guardResp.status}) — proceeding with POST`);
+            }
+          } catch (guardErr) {
+            console.warn('Pre-publish slug guard error — proceeding with POST:', guardErr);
+          }
+
           // Retry logic for WordPress publishing (up to 2 retries with 3s delay)
+          // Each retry first checks if the previous attempt actually succeeded server-side
+          // (WP saved the post but the response was lost), to avoid creating "-2" duplicates.
           const WP_MAX_RETRIES = 2;
           let wpResponse: Response | null = null;
           let wpResponseText = '';
           let wpLastError: Error | null = null;
-          
+          let idempotentSuccess: { id: number; link?: string } | null = null;
+
           for (let wpAttempt = 0; wpAttempt <= WP_MAX_RETRIES; wpAttempt++) {
             try {
               if (wpAttempt > 0) {
                 console.log(`WordPress publish retry ${wpAttempt}/${WP_MAX_RETRIES} for "${savedPost.title}"...`);
                 await new Promise(r => setTimeout(r, 3000));
+
+                // Idempotency check — did the prior attempt actually create the post?
+                try {
+                  const checkUrl = `${wpUrl}wp-json/wp/v2/posts?slug=${encodeURIComponent(expectedSlug)}&status=publish,future,draft,pending,private&_fields=id,slug,status,link&per_page=5`;
+                  const checkResp = await fetch(checkUrl, {
+                    headers: { 'Authorization': `Basic ${credentials}` }
+                  });
+                  if (checkResp.ok) {
+                    const found = await checkResp.json();
+                    if (Array.isArray(found) && found.length > 0) {
+                      idempotentSuccess = { id: found[0].id, link: found[0].link };
+                      console.log(`WP retry: prior attempt actually succeeded (id=${found[0].id}, status=${found[0].status}), skipping retry`);
+                      break;
+                    }
+                  }
+                } catch (checkErr) {
+                  console.warn('WP retry idempotency check failed, will retry POST:', checkErr);
+                }
               }
-              
+
               wpResponse = await fetch(wpApiUrl, {
                 method: 'POST',
                 headers: {
@@ -754,7 +816,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
                 },
                 body: JSON.stringify(wpPostData),
               });
-              
+
               wpResponseText = await wpResponse.text();
               console.log(`WordPress response status: ${wpResponse.status}`);
               wpLastError = null;
@@ -765,6 +827,33 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
             }
           }
           
+          // If the idempotency check confirmed the prior attempt landed, treat as success.
+          if (idempotentSuccess) {
+            const postStatus = wpPostStatus === 'future' ? 'scheduled' : 'published';
+            const updateData: any = {
+              status: postStatus,
+              wordpress_post_id: idempotentSuccess.id,
+            };
+            if (wpPostStatus === 'future' && scheduledDate) {
+              updateData.scheduled_time = scheduledDate.toISOString();
+            } else {
+              updateData.published_at = new Date().toISOString();
+            }
+            await supabase.from('posts').update(updateData).eq('id', savedPost.id);
+            return {
+              success: true,
+              completedPost: {
+                topic: topic.name,
+                postId: savedPost.id,
+                wordpressPostId: idempotentSuccess.id,
+                published: wpPostStatus === 'publish',
+                scheduled: wpPostStatus === 'future',
+                scheduledFor: scheduledDate?.toISOString(),
+                recoveredViaIdempotencyCheck: true,
+              },
+            };
+          }
+
           if (wpLastError || !wpResponse) {
             throw wpLastError || new Error('WordPress publish failed after retries');
           }
@@ -999,29 +1088,30 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       
       const dupCheckResults = await Promise.all(
         scanBatch.map(async (topic) => {
+          const topicSlug = dupHelpers.slugify(topic.name);
           try {
-            const searchUrl = `${dupHelpers.wpUrl}wp-json/wp/v2/posts?search=${encodeURIComponent(topic.name)}&per_page=100&status=publish`;
-            const wpResponse = await fetch(searchUrl, {
+            // Slug-exact lookup — bypasses ?search= relevance ranking + 100-result cap.
+            // Authenticated so non-public statuses (draft/future/pending/private) are visible.
+            const slugUrl = `${dupHelpers.wpUrl}wp-json/wp/v2/posts?slug=${encodeURIComponent(topicSlug)}&status=publish,future,draft,pending,private&_fields=id,slug,status&per_page=5`;
+            const wpResponse = await fetch(slugUrl, {
               headers: { 'Authorization': `Basic ${dupHelpers.wpCredentials}` }
             });
 
             if (wpResponse.ok) {
               const wpPosts = await wpResponse.json();
-              if (Array.isArray(wpPosts)) {
-                const topicSlug = dupHelpers.slugify(topic.name);
-                const found = wpPosts.find((post: any) => post.slug === topicSlug);
-
-                if (found) {
-                  const status = found.status || 'unknown';
-                  console.log(`Skipping topic "${topic.name}" — already on WordPress (status: ${status}, id: ${found.id})`);
-                  return { topic, isDuplicate: true, status };
-                }
+              if (Array.isArray(wpPosts) && wpPosts.length > 0) {
+                const found = wpPosts[0];
+                const status = found.status || 'unknown';
+                console.log(`Dup-scan: slug="${topicSlug}" → found id=${found.id} status=${status} — skipping "${topic.name}"`);
+                return { topic, isDuplicate: true, status };
               }
+              // Not found — log only at low volume to avoid spam
+              // console.log(`Dup-scan: slug="${topicSlug}" → not found`);
             } else {
-              console.warn(`WordPress search failed for "${topic.name}": ${wpResponse.status}`);
+              console.warn(`WordPress slug lookup failed for "${topic.name}" (slug=${topicSlug}): ${wpResponse.status}`);
             }
           } catch (err) {
-            console.error(`Error checking WordPress for "${topic.name}":`, err);
+            console.error(`Error checking WordPress slug for "${topic.name}" (slug=${topicSlug}):`, err);
           }
           return { topic, isDuplicate: false };
         })

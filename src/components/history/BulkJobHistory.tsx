@@ -393,20 +393,6 @@ export function BulkJobHistory() {
         </CardContent>
       </Card>
 
-      {/* Show errors for failed jobs */}
-      {jobs.filter(j => j.error).map(job => (
-        <Card key={`error-${job.id}`} className="border-destructive/30">
-          <CardHeader className="pb-2">
-            <CardTitle className="text-sm flex items-center gap-2 text-destructive">
-              <AlertTriangle className="w-4 h-4" />
-              Error — {format(new Date(job.created_at), 'MMM d, yyyy HH:mm')}
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <p className="text-sm text-muted-foreground font-mono">{job.error}</p>
-          </CardContent>
-        </Card>
-      ))}
     </div>
   );
 }

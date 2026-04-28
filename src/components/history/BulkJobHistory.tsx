@@ -328,12 +328,20 @@ export function BulkJobHistory() {
                         </span>
                       </div>
                     </TableCell>
-                    <TableCell className="text-right text-emerald-400 font-medium">{metrics.published}</TableCell>
-                    <TableCell className="text-right text-muted-foreground font-medium">{metrics.drafted}</TableCell>
-                    <TableCell className="text-right text-yellow-400 font-medium">{metrics.skipped}</TableCell>
-                    <TableCell className="text-right text-orange-400 font-medium">{metrics.publishErrors}</TableCell>
-                    <TableCell className="text-right text-destructive font-medium">{metrics.failed}</TableCell>
-                    <TableCell className="sticky right-0 bg-background z-10">
+                    <TableCell>
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs whitespace-nowrap">
+                        <span className="text-emerald-600 font-medium">{metrics.published} pub</span>
+                        <span className="text-muted-foreground">·</span>
+                        <span className="text-muted-foreground font-medium">{metrics.drafted} draft</span>
+                        <span className="text-muted-foreground">·</span>
+                        <span className="text-yellow-600 font-medium">{metrics.skipped} skip</span>
+                        <span className="text-muted-foreground">·</span>
+                        <span className="text-orange-600 font-medium">{metrics.publishErrors} pub-err</span>
+                        <span className="text-muted-foreground">·</span>
+                        <span className="text-destructive font-medium">{metrics.failed} fail</span>
+                      </div>
+                    </TableCell>
+                    <TableCell className="bg-background">
                       <div className="flex items-center gap-1">
                         {isCancelled && (
                           <Button
@@ -390,6 +398,7 @@ export function BulkJobHistory() {
               })}
             </TableBody>
           </Table>
+          </div>
         </CardContent>
       </Card>
 

@@ -741,6 +741,8 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
             .replace(/(^-|-$)/g, '');
 
           // Pre-publish slug guard: check if a post with this slug already exists on WP.
+          // Bypassed when job.skip_duplicate_check = true (user explicitly opted out of dup checks).
+          if (!job.skip_duplicate_check) {
           try {
             const guardUrl = `${wpUrl}wp-json/wp/v2/posts?slug=${encodeURIComponent(expectedSlug)}&status=publish,future,draft,pending,private&_fields=id,slug,status&per_page=5`;
             const guardResp = await fetch(guardUrl, {
@@ -772,6 +774,9 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
             }
           } catch (guardErr) {
             console.warn('Pre-publish slug guard error — proceeding with POST:', guardErr);
+          }
+          } else {
+            console.log(`skip_duplicate_check=true — bypassing pre-publish slug guard for "${topic.name}"`);
           }
 
           // Retry logic for WordPress publishing (up to 2 retries with 3s delay)

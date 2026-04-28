@@ -276,16 +276,16 @@ export function BulkJobHistory() {
 
       <Card>
         <CardContent className="p-0">
-          <div className="overflow-auto max-h-[180px]">
+          <div className="overflow-auto max-h-[210px] border-t border-border">
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>Status</TableHead>
-                <TableHead>Date</TableHead>
+                <TableHead className="w-12">Status</TableHead>
+                <TableHead className="w-24">Date</TableHead>
                 <TableHead>Template</TableHead>
                 <TableHead>Site</TableHead>
                 <TableHead>Model</TableHead>
-                <TableHead>Progress</TableHead>
+                <TableHead className="w-20">Progress</TableHead>
                 <TableHead>Results</TableHead>
                 <TableHead className="bg-background">Actions</TableHead>
               </TableRow>
@@ -302,13 +302,12 @@ export function BulkJobHistory() {
                         return (
                   <TableRow key={job.id}>
                     <TableCell>
-                      <Badge className={config.className}>
-                        <StatusIcon className={`w-3 h-3 mr-1 ${job.status === 'processing' ? 'animate-spin' : ''}`} />
-                        {config.label}
-                      </Badge>
+                      <span title={config.label} className={`inline-flex items-center justify-center w-6 h-6 rounded-full ${config.className}`}>
+                        <StatusIcon className={`w-3.5 h-3.5 ${job.status === 'processing' || job.status === 'running' ? 'animate-spin' : ''}`} />
+                      </span>
                     </TableCell>
-                    <TableCell className="text-muted-foreground whitespace-nowrap">
-                      {format(new Date(job.created_at), 'MMM d, yyyy HH:mm')}
+                    <TableCell className="text-muted-foreground whitespace-nowrap text-xs">
+                      {format(new Date(job.created_at), 'MMM d, HH:mm')}
                     </TableCell>
                     <TableCell className="font-medium">{job.template_name}</TableCell>
                     <TableCell className="text-muted-foreground">{job.site_name}</TableCell>
@@ -316,17 +315,9 @@ export function BulkJobHistory() {
                       {job.ai_model || '—'}
                     </TableCell>
                     <TableCell>
-                      <div className="flex items-center gap-2">
-                        <div className="w-20 h-1.5 bg-muted rounded-full overflow-hidden">
-                          <div
-                            className="h-full bg-primary rounded-full transition-all"
-                            style={{ width: `${job.total_count > 0 ? (job.current_index / job.total_count) * 100 : 0}%` }}
-                          />
-                        </div>
-                        <span className="text-xs text-muted-foreground whitespace-nowrap">
-                          {job.current_index}/{job.total_count}
-                        </span>
-                      </div>
+                      <span className="text-xs text-muted-foreground whitespace-nowrap font-mono">
+                        {job.current_index}/{job.total_count}
+                      </span>
                     </TableCell>
                     <TableCell>
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs whitespace-nowrap">

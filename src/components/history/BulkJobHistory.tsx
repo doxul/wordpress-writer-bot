@@ -276,7 +276,7 @@ export function BulkJobHistory() {
 
       <Card>
         <CardContent className="p-0">
-          <div className="overflow-x-auto">
+          <div className="overflow-auto max-h-[180px]">
           <Table>
             <TableHeader>
               <TableRow>

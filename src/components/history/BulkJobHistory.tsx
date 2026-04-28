@@ -277,7 +277,7 @@ export function BulkJobHistory() {
       <Card>
         <CardContent className="p-0">
           <div className="overflow-auto max-h-[210px] border-t border-border">
-          <Table>
+          <table className="w-full caption-bottom text-sm min-w-[1100px]">
             <TableHeader>
               <TableRow>
                 <TableHead className="w-12">Status</TableHead>
@@ -286,8 +286,8 @@ export function BulkJobHistory() {
                 <TableHead>Site</TableHead>
                 <TableHead>Model</TableHead>
                 <TableHead className="w-20">Progress</TableHead>
-                <TableHead>Results</TableHead>
-                <TableHead className="bg-background">Actions</TableHead>
+                <TableHead className="min-w-[280px]">Results</TableHead>
+                <TableHead>Actions</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -302,7 +302,7 @@ export function BulkJobHistory() {
                         return (
                   <TableRow key={job.id}>
                     <TableCell>
-                      <span title={config.label} className={`inline-flex items-center justify-center w-6 h-6 rounded-full ${config.className}`}>
+                      <span title={job.error ? `${config.label}: ${job.error}` : config.label} className={`inline-flex items-center justify-center w-6 h-6 rounded-full ${config.className}`}>
                         <StatusIcon className={`w-3.5 h-3.5 ${job.status === 'processing' || job.status === 'running' ? 'animate-spin' : ''}`} />
                       </span>
                     </TableCell>
@@ -319,8 +319,8 @@ export function BulkJobHistory() {
                         {job.current_index}/{job.total_count}
                       </span>
                     </TableCell>
-                    <TableCell>
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs whitespace-nowrap">
+                    <TableCell className="min-w-[280px]">
+                      <div className="flex items-center gap-x-2 text-xs whitespace-nowrap">
                         <span className="text-emerald-600 font-medium">{metrics.published} pub</span>
                         <span className="text-muted-foreground">·</span>
                         <span className="text-muted-foreground font-medium">{metrics.drafted} draft</span>
@@ -332,7 +332,7 @@ export function BulkJobHistory() {
                         <span className="text-destructive font-medium">{metrics.failed} fail</span>
                       </div>
                     </TableCell>
-                    <TableCell className="bg-background">
+                    <TableCell>
                       <div className="flex items-center gap-1">
                         {isCancelled && (
                           <Button
@@ -388,25 +388,11 @@ export function BulkJobHistory() {
                 );
               })}
             </TableBody>
-          </Table>
+          </table>
           </div>
         </CardContent>
       </Card>
 
-      {/* Show errors for failed jobs */}
-      {jobs.filter(j => j.error).map(job => (
-        <Card key={`error-${job.id}`} className="border-destructive/30">
-          <CardHeader className="pb-2">
-            <CardTitle className="text-sm flex items-center gap-2 text-destructive">
-              <AlertTriangle className="w-4 h-4" />
-              Error — {format(new Date(job.created_at), 'MMM d, yyyy HH:mm')}
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <p className="text-sm text-muted-foreground font-mono">{job.error}</p>
-          </CardContent>
-        </Card>
-      ))}
     </div>
   );
 }

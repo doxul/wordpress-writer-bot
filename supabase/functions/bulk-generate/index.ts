@@ -999,29 +999,30 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       
       const dupCheckResults = await Promise.all(
         scanBatch.map(async (topic) => {
+          const topicSlug = dupHelpers.slugify(topic.name);
           try {
-            const searchUrl = `${dupHelpers.wpUrl}wp-json/wp/v2/posts?search=${encodeURIComponent(topic.name)}&per_page=100&status=publish`;
-            const wpResponse = await fetch(searchUrl, {
+            // Slug-exact lookup — bypasses ?search= relevance ranking + 100-result cap.
+            // Authenticated so non-public statuses (draft/future/pending/private) are visible.
+            const slugUrl = `${dupHelpers.wpUrl}wp-json/wp/v2/posts?slug=${encodeURIComponent(topicSlug)}&status=publish,future,draft,pending,private&_fields=id,slug,status&per_page=5`;
+            const wpResponse = await fetch(slugUrl, {
               headers: { 'Authorization': `Basic ${dupHelpers.wpCredentials}` }
             });
 
             if (wpResponse.ok) {
               const wpPosts = await wpResponse.json();
-              if (Array.isArray(wpPosts)) {
-                const topicSlug = dupHelpers.slugify(topic.name);
-                const found = wpPosts.find((post: any) => post.slug === topicSlug);
-
-                if (found) {
-                  const status = found.status || 'unknown';
-                  console.log(`Skipping topic "${topic.name}" — already on WordPress (status: ${status}, id: ${found.id})`);
-                  return { topic, isDuplicate: true, status };
-                }
+              if (Array.isArray(wpPosts) && wpPosts.length > 0) {
+                const found = wpPosts[0];
+                const status = found.status || 'unknown';
+                console.log(`Dup-scan: slug="${topicSlug}" → found id=${found.id} status=${status} — skipping "${topic.name}"`);
+                return { topic, isDuplicate: true, status };
               }
+              // Not found — log only at low volume to avoid spam
+              // console.log(`Dup-scan: slug="${topicSlug}" → not found`);
             } else {
-              console.warn(`WordPress search failed for "${topic.name}": ${wpResponse.status}`);
+              console.warn(`WordPress slug lookup failed for "${topic.name}" (slug=${topicSlug}): ${wpResponse.status}`);
             }
           } catch (err) {
-            console.error(`Error checking WordPress for "${topic.name}":`, err);
+            console.error(`Error checking WordPress slug for "${topic.name}" (slug=${topicSlug}):`, err);
           }
           return { topic, isDuplicate: false };
         })

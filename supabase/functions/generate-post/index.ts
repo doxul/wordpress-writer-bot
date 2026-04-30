@@ -2076,6 +2076,30 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
           if (!out[k]) out[k] = k === 'height' ? normalizeHeight(im[2]) : im[2];
         }
 
+        // Social profile links inside the entity card
+        const aRe = /<a[^>]+href=["']([^"']+)["'][^>]*>/gi;
+        const socialMap: Array<[RegExp, string]> = [
+          [/(?:https?:\/\/)?(?:www\.)?instagram\.com\/[A-Za-z0-9_.]+\/?/i, 'instagram'],
+          [/(?:https?:\/\/)?(?:www\.)?facebook\.com\/[A-Za-z0-9_.\-]+\/?/i, 'facebook'],
+          [/(?:https?:\/\/)?(?:www\.)?(?:twitter|x)\.com\/[A-Za-z0-9_]+\/?/i, 'twitter'],
+          [/(?:https?:\/\/)?(?:www\.)?youtube\.com\/(?:channel\/|user\/|@)[A-Za-z0-9_\-]+\/?/i, 'youtube'],
+          [/(?:https?:\/\/)?(?:www\.)?tiktok\.com\/@[A-Za-z0-9_.]+\/?/i, 'tiktok'],
+        ];
+        let am: RegExpExecArray | null;
+        while ((am = aRe.exec(block)) !== null) {
+          let href = am[1];
+          // Bing wraps externals in /ck/a?...&u=<encoded>
+          const uMatch = href.match(/[?&]u=([^&]+)/);
+          if (uMatch) {
+            try { href = decodeURIComponent(uMatch[1].replace(/^a1/, '')); } catch { /* ignore */ }
+          }
+          for (const [re, key] of socialMap) {
+            if (out[key]) continue;
+            const m = href.match(re);
+            if (m) { out[key] = m[0].startsWith('http') ? m[0] : `https://${m[0]}`; break; }
+          }
+        }
+
         console.log(`Bing KP: bytes=${html.length}, parsedFields=[${Object.keys(out).join(',')}]`);
         return Object.keys(out).length > 0 ? out : null;
       }

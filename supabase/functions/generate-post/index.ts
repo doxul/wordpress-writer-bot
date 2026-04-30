@@ -2318,11 +2318,12 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
         const google = await fetchGoogleKnowledgePanel(name);
         merge(google, 'google');
 
-        // If Google gave us 3+ key fields, skip the rest (latency win)
+        // If Google gave us 3+ key fields AND at least one social, skip the rest (latency win)
         const keyFieldCount = ['birthDate', 'birthPlace', 'nationality', 'spouse', 'children', 'parents', 'height']
           .filter(k => merged[k]).length;
-        if (keyFieldCount >= 3) {
-          console.log(`Bio cascade: Google sufficient (${keyFieldCount} key fields), skipping Bing/DDG/Wiki`);
+        const hasAnySocial = ['instagram','facebook','twitter','youtube','tiktok'].some(k => merged[k]);
+        if (keyFieldCount >= 3 && hasAnySocial) {
+          console.log(`Bio cascade: Google sufficient (${keyFieldCount} key fields + socials), skipping Bing/DDG/Wiki`);
           return { data: merged, sources };
         }
 

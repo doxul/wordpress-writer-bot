@@ -2076,6 +2076,30 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
           if (!out[k]) out[k] = k === 'height' ? normalizeHeight(im[2]) : im[2];
         }
 
+        // Social profile links inside the entity card
+        const aRe = /<a[^>]+href=["']([^"']+)["'][^>]*>/gi;
+        const socialMap: Array<[RegExp, string]> = [
+          [/(?:https?:\/\/)?(?:www\.)?instagram\.com\/[A-Za-z0-9_.]+\/?/i, 'instagram'],
+          [/(?:https?:\/\/)?(?:www\.)?facebook\.com\/[A-Za-z0-9_.\-]+\/?/i, 'facebook'],
+          [/(?:https?:\/\/)?(?:www\.)?(?:twitter|x)\.com\/[A-Za-z0-9_]+\/?/i, 'twitter'],
+          [/(?:https?:\/\/)?(?:www\.)?youtube\.com\/(?:channel\/|user\/|@)[A-Za-z0-9_\-]+\/?/i, 'youtube'],
+          [/(?:https?:\/\/)?(?:www\.)?tiktok\.com\/@[A-Za-z0-9_.]+\/?/i, 'tiktok'],
+        ];
+        let am: RegExpExecArray | null;
+        while ((am = aRe.exec(block)) !== null) {
+          let href = am[1];
+          // Bing wraps externals in /ck/a?...&u=<encoded>
+          const uMatch = href.match(/[?&]u=([^&]+)/);
+          if (uMatch) {
+            try { href = decodeURIComponent(uMatch[1].replace(/^a1/, '')); } catch { /* ignore */ }
+          }
+          for (const [re, key] of socialMap) {
+            if (out[key]) continue;
+            const m = href.match(re);
+            if (m) { out[key] = m[0].startsWith('http') ? m[0] : `https://${m[0]}`; break; }
+          }
+        }
+
         console.log(`Bing KP: bytes=${html.length}, parsedFields=[${Object.keys(out).join(',')}]`);
         return Object.keys(out).length > 0 ? out : null;
       }
@@ -2125,6 +2149,20 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
             if (abs && !out.birthPlace) {
               const m = abs.match(/born[^,]*,\s*\d{4}[^,]*,\s*([A-Z][A-Za-z\s,.]{3,80}?)(?:\.|\)|\s+(?:and|is|was))/);
               if (m) out.birthPlace = m[1].trim();
+            }
+            // Social URLs anywhere in the IA response
+            const socialDomains: Array<[RegExp, string]> = [
+              [/(?:https?:\/\/)?(?:www\.)?instagram\.com\/[A-Za-z0-9_.]+\/?/i, 'instagram'],
+              [/(?:https?:\/\/)?(?:www\.)?facebook\.com\/[A-Za-z0-9_.\-]+\/?/i, 'facebook'],
+              [/(?:https?:\/\/)?(?:www\.)?(?:twitter|x)\.com\/[A-Za-z0-9_]+\/?/i, 'twitter'],
+              [/(?:https?:\/\/)?(?:www\.)?youtube\.com\/(?:channel\/|user\/|@)[A-Za-z0-9_\-]+\/?/i, 'youtube'],
+              [/(?:https?:\/\/)?(?:www\.)?tiktok\.com\/@[A-Za-z0-9_.]+\/?/i, 'tiktok'],
+            ];
+            const blob = JSON.stringify(data);
+            for (const [re, key] of socialDomains) {
+              if (out[key]) continue;
+              const m = blob.match(re);
+              if (m) out[key] = m[0].startsWith('http') ? m[0] : `https://${m[0]}`;
             }
           }
         } catch (e) {
@@ -2215,6 +2253,20 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
                   }
                 } catch { /* ignore */ }
               }
+
+              // Social handles (string-valued claims)
+              const socialProps: Array<[string, string, (v: string) => string]> = [
+                ['P2003', 'instagram', (v) => `https://www.instagram.com/${v.replace(/^@/, '')}/`],
+                ['P2002', 'twitter',   (v) => `https://x.com/${v.replace(/^@/, '')}`],
+                ['P2013', 'facebook',  (v) => `https://www.facebook.com/${v.replace(/^@/, '')}`],
+                ['P2397', 'youtube',   (v) => `https://www.youtube.com/channel/${v}`],
+                ['P7085', 'tiktok',    (v) => `https://www.tiktok.com/@${v.replace(/^@/, '')}`],
+              ];
+              for (const [prop, key, build] of socialProps) {
+                const raw = getMain(prop);
+                const val = typeof raw === 'string' ? raw : (raw?.text || '');
+                if (val && !out[key]) out[key] = build(String(val).trim());
+              }
             }
           } catch (e) {
             console.log('Wikidata entity fetch failed:', e instanceof Error ? e.message : e);
@@ -2266,11 +2318,12 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
         const google = await fetchGoogleKnowledgePanel(name);
         merge(google, 'google');
 
-        // If Google gave us 3+ key fields, skip the rest (latency win)
+        // If Google gave us 3+ key fields AND at least one social, skip the rest (latency win)
         const keyFieldCount = ['birthDate', 'birthPlace', 'nationality', 'spouse', 'children', 'parents', 'height']
           .filter(k => merged[k]).length;
-        if (keyFieldCount >= 3) {
-          console.log(`Bio cascade: Google sufficient (${keyFieldCount} key fields), skipping Bing/DDG/Wiki`);
+        const hasAnySocial = ['instagram','facebook','twitter','youtube','tiktok'].some(k => merged[k]);
+        if (keyFieldCount >= 3 && hasAnySocial) {
+          console.log(`Bio cascade: Google sufficient (${keyFieldCount} key fields + socials), skipping Bing/DDG/Wiki`);
           return { data: merged, sources };
         }
 
@@ -2379,7 +2432,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
 
       // PRIORITY MERGE: Bio cascade (Google → Bing → DDG → Wiki) overrides Perplexity for any field it found.
       const mergeSources: Record<string, string> = {};
-      const kpFields = ['fullName', 'birthDate', 'birthPlace', 'nationality', 'height', 'spouse', 'children', 'parents', 'profession'] as const;
+      const kpFields = ['fullName', 'birthDate', 'birthPlace', 'nationality', 'height', 'spouse', 'children', 'parents', 'profession', 'instagram', 'facebook', 'twitter', 'youtube', 'tiktok'] as const;
       for (const k of kpFields) {
         const v = googleKpData?.[k];
         if (v && v.trim() && !/^unknown$/i.test(v.trim())) {
@@ -2390,6 +2443,9 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         }
       }
       console.log('Bio source map:', JSON.stringify(mergeSources));
+      const socialMapLog = ['instagram','facebook','twitter','youtube','tiktok']
+        .map(k => `${k}=${mergeSources[k] || 'Unknown'}`).join(', ');
+      console.log('Bio socials cascade:', socialMapLog);
 
       // Step C: Deterministic regex fallback on raw snippets for Unknown fields
       // Strip query headers from snippets before regex fallback to avoid matching query text

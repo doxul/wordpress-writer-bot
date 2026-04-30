@@ -2215,6 +2215,20 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
                   }
                 } catch { /* ignore */ }
               }
+
+              // Social handles (string-valued claims)
+              const socialProps: Array<[string, string, (v: string) => string]> = [
+                ['P2003', 'instagram', (v) => `https://www.instagram.com/${v.replace(/^@/, '')}/`],
+                ['P2002', 'twitter',   (v) => `https://x.com/${v.replace(/^@/, '')}`],
+                ['P2013', 'facebook',  (v) => `https://www.facebook.com/${v.replace(/^@/, '')}`],
+                ['P2397', 'youtube',   (v) => `https://www.youtube.com/channel/${v}`],
+                ['P7085', 'tiktok',    (v) => `https://www.tiktok.com/@${v.replace(/^@/, '')}`],
+              ];
+              for (const [prop, key, build] of socialProps) {
+                const raw = getMain(prop);
+                const val = typeof raw === 'string' ? raw : (raw?.text || '');
+                if (val && !out[key]) out[key] = build(String(val).trim());
+              }
             }
           } catch (e) {
             console.log('Wikidata entity fetch failed:', e instanceof Error ? e.message : e);

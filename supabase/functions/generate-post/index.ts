@@ -2126,6 +2126,20 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
               const m = abs.match(/born[^,]*,\s*\d{4}[^,]*,\s*([A-Z][A-Za-z\s,.]{3,80}?)(?:\.|\)|\s+(?:and|is|was))/);
               if (m) out.birthPlace = m[1].trim();
             }
+            // Social URLs anywhere in the IA response
+            const socialDomains: Array<[RegExp, string]> = [
+              [/(?:https?:\/\/)?(?:www\.)?instagram\.com\/[A-Za-z0-9_.]+\/?/i, 'instagram'],
+              [/(?:https?:\/\/)?(?:www\.)?facebook\.com\/[A-Za-z0-9_.\-]+\/?/i, 'facebook'],
+              [/(?:https?:\/\/)?(?:www\.)?(?:twitter|x)\.com\/[A-Za-z0-9_]+\/?/i, 'twitter'],
+              [/(?:https?:\/\/)?(?:www\.)?youtube\.com\/(?:channel\/|user\/|@)[A-Za-z0-9_\-]+\/?/i, 'youtube'],
+              [/(?:https?:\/\/)?(?:www\.)?tiktok\.com\/@[A-Za-z0-9_.]+\/?/i, 'tiktok'],
+            ];
+            const blob = JSON.stringify(data);
+            for (const [re, key] of socialDomains) {
+              if (out[key]) continue;
+              const m = blob.match(re);
+              if (m) out[key] = m[0].startsWith('http') ? m[0] : `https://${m[0]}`;
+            }
           }
         } catch (e) {
           console.log('DDG IA failed:', e instanceof Error ? e.message : e);

@@ -1,106 +1,84 @@
+## Diagnosis
+
+**The URL you opened (`/ron-paul-net-worth-2/`) is an old post**, published before the Google KP → Bing → DDG → Wikipedia cascade was deployed. The cascade IS working — the post regenerated today at 17:46 UTC (WP id 119512) has correct values: `Ron Paul / August 20, 1935 / Pittsburgh / United States / …`. It's at a different WP slug (likely `-3`) because `-2` was already taken.
+
+**The socials row is missing on every new post** because all three social sources are dead:
+
+1. **Perplexity Step B** — returns `401 insufficient_quota` on every call, so the JSON arrives empty.
+2. **Firecrawl** — intentionally skipped (no key, by design).
+3. **Google social search** — getting `HTTP 429` or returning `0 candidate URLs` (Google HTML no longer surfaces clean profile links to the current regex).
+
+The bio cascade I added last round was scoped to *facts only* — socials were explicitly out of scope, so nothing fills them when Google fails.
+
 ## Goal
 
-When the bio extractor runs, try sources in this strict order and stop as soon as one returns useful data:
+Extend the same free-source cascade to socials so the Profiles row populates without paid APIs.
 
-1. **Google Knowledge Panel** (fixed parser)
-2. **Bing** (Knowledge Card / answer box scrape)
-3. **DuckDuckGo** (HTML endpoint + Instant Answer API)
-4. **Wikipedia / Wikidata** (REST summary + entity properties)
+Priority order (free, no new keys):
 
-No paid APIs. No Perplexity in the chain. Perplexity stays only as a deep fallback for prose snippets if all four fail (cheap, no change).
+1. **Wikidata** structured properties (most reliable — exact handles)
+2. **DuckDuckGo Instant Answer** infobox
+3. **Bing entity card** external links
+4. **Google** scrape (existing, kept as last resort)
 
 ## Scope
 
-Single file: `supabase/functions/generate-post/index.ts`. No DB / template / prompt / UI / bulk-generate / Listicle / Recipe / Info List changes.
+Single file: `supabase/functions/generate-post/index.ts`. No DB / template / prompt / UI / bulk-generate / Listicle / Recipe / Info List changes. No new secrets.
 
-## What gets fixed in the Google KP parser
+## What changes
 
-The current parser (lines ~1809–1930) flattens all HTML into one string and runs label regexes. That's why `parsedFields=[]` on Ron Paul — Google's modern KP markup wraps each fact in `<div data-attrid="kc:/people/person:..."`, and the labels (`Born`, `Spouse`, etc.) are now inside nested spans separated by other tags, so the flat-text "Label: value" pattern misses them.
+### 1. Extend `fetchWikipedia` (Wikidata) to read social properties
 
-New parser strategy:
+The current `fetchWikipedia` already pulls the entity JSON. Add these property reads to the same call (no extra HTTP):
 
-- **Primary**: extract by `data-attrid` blocks. Google uses stable attrid keys:
-  - `kc:/people/person:date of birth` → birthDate
-  - `kc:/people/person:place of birth` → birthPlace
-  - `kc:/people/person:height` → height
-  - `kc:/people/person:spouse` → spouse
-  - `kc:/people/person:children` → children
-  - `kc:/people/person:parents` → parents
-  - `kc:/people/person:nationality` → nationality
-  - `kc:/people/person:profession` / `kc:/common/topic:notable_for` → profession
-  - `kc:/people/person:full_name` → fullName
-  For each block, capture innerHTML up to the next `data-attrid=` or closing div, strip tags, keep the value portion (after the label span).
-- **Secondary** (same response): the existing flat-text label regex, but with the label list expanded (`Date of birth`, `Place of birth`, `Spouse(s)`, `Partner`).
-- **Tertiary**: parse the OpenGraph / JSON-LD `<script type="application/ld+json">` block Google sometimes embeds (`Person` schema with `birthDate`, `birthPlace`, etc.).
-- Add `&num=10&hl=en&gl=us&pws=0&gws_rd=cr` to URL and rotate one of two desktop User-Agents per call to reduce empty responses.
-- Log: `Google KP: status=200, bytes=X, attridFields=[...], textFields=[...], jsonLdFields=[...]` so we can see which path hit.
+- `P2003` → Instagram username  → `https://www.instagram.com/<value>/`
+- `P2002` → Twitter/X username   → `https://x.com/<value>`
+- `P2013` → Facebook username/id → `https://www.facebook.com/<value>`
+- `P2397` → YouTube channel id   → `https://www.youtube.com/channel/<value>`
+- `P7085` → TikTok username      → `https://www.tiktok.com/@<value>`
 
-## New helpers (added near `fetchGoogleKnowledgePanel`)
+Return them on the same shape as the bio fields (`instagram`, `facebook`, `twitter`, `youtube`, `tiktok`). Ron Paul's Q-id (Q170581 from logs of similar runs) has these populated for many public figures.
 
-### 1. `fetchBingKnowledge(name)`
-- `GET https://www.bing.com/search?q=<name>&form=QBLH&setlang=en-US&cc=US`, desktop UA.
-- Bing renders a right-rail "entity card" with class `b_entityTP` and labeled rows `<div class="b_vlist2col"><ul><li><span>Born:</span> ...</li>...`.
-- Parser: extract the `b_entityTP` block, then for each `<li>` capture `Label: value` pairs. Map to the same field shape as Google KP.
-- Bing also exposes `<meta itemprop="...">` tags inside the entity card — use those when present (`birthDate`, `birthPlace`, `nationality`, `height`).
-- Returns same shape as Google KP, or `null` if no entity card / blocked.
+### 2. Extend `fetchDuckDuckGo` to harvest social links from Instant Answer
 
-### 2. `fetchDuckDuckGo(name)`
-Two stages, both free and CORS-friendly from edge functions:
-- **Instant Answer API** (JSON, no scraping): `https://api.duckduckgo.com/?q=<name>&format=json&no_html=1&skip_disambig=1`. The `Infobox.content` array contains `{label, value, data_type}` items — map labels (`Born`, `Spouse`, `Children`, `Height`, `Nationality`) directly. This is a published JSON endpoint, no rate limits in practice.
-- **HTML fallback**: `https://html.duckduckgo.com/html/?q=<name>` if Instant Answer is empty — extract the abstract text and run the existing `Born` / `Born in` regex.
+The DDG JSON `RelatedTopics[]` and `AbstractSource` URLs sometimes include `instagram.com/…` / `x.com/…` etc. Walk every URL field in the response and bucket-map by domain into the five social fields. Same shape.
 
-### 3. `fetchWikipedia(name)`
-- **Step 1 – Wikidata entity lookup** (free, structured):
-  - `GET https://www.wikidata.org/w/api.php?action=wbsearchentities&search=<name>&language=en&format=json&limit=1`
-  - If a Q-id is returned: `GET https://www.wikidata.org/wiki/Special:EntityData/<Qid>.json`
-  - Pull these properties (each has structured values, not free text):
-    - `P569` date of birth → birthDate (format `+1935-08-20T00:00:00Z`, slice to `August 20, 1935`)
-    - `P19` place of birth → resolve label via second `wbgetentities` call → birthPlace
-    - `P27` country of citizenship → nationality
-    - `P26` spouse → resolve label → spouse
-    - `P40` children → count + first names → children
-    - `P22` father / `P25` mother → parents
-    - `P2048` height → height (with unit conversion)
-    - `P106` occupation → profession
-- **Step 2 – Wikipedia REST summary** as a backup for plain-language fields:
-  - `GET https://en.wikipedia.org/api/rest_v1/page/summary/<name>` — gives a clean `extract` string. Run the existing snippet regexes against it for any field Wikidata didn't fill.
+### 3. Extend `fetchBingKnowledge` to read entity-card external links
 
-## Wiring in the bio pipeline (lines ~1932–2030)
+Bing's `b_entityTP` block contains a `<ul class="b_vList">` of "official site / Twitter / Instagram" anchors. Extract `<a href="…">` inside that block and bucket-map by domain.
 
-Replace the current `Promise.all` of `[bioPromise, ...perplexityPromises, googleKpPromise]` with a sequential cascade for the *primary* bio fields:
+### 4. Wire socials into the merge
+
+In the existing `runBioCascade` merge step (around lines 2380–2392), extend the field list:
 
 ```text
-googleKp = fetchGoogleKnowledgePanel(name)
-if (googleKp has ≥ 3 fields) → use it, skip the rest
-else:
-  bingKp = fetchBingKnowledge(name)
-  ddg    = fetchDuckDuckGo(name)
-  wiki   = fetchWikipedia(name)
-  // Per-field merge in priority order
-  for each field in [fullName, birthDate, birthPlace, nationality, height, spouse, children, parents, profession]:
-     value = googleKp[field] || bingKp[field] || ddg[field] || wiki[field]
+const socialFields = ['instagram', 'facebook', 'twitter', 'youtube', 'tiktok']
+for k in socialFields:
+  v = wikidata[k] || ddg[k] || bing[k]
+  if v: bioData[k] = v; mergeSources[k] = ...
 ```
 
-- Run Bing + DDG + Wikipedia **in parallel** (`Promise.allSettled`) only when Google returns < 3 fields, to keep latency capped at one round-trip.
-- 8s timeout per source via `AbortController` (same pattern already used for Google).
-- Each call wrapped in try/catch — one failing source never blocks others.
-- Log one summary line per generation:
-  `Bio source map: birthDate=google, birthPlace=bing, height=wikidata, spouse=ddg, parents=wikipedia`
+Run before the existing Google fallback, so Google only fires if all three free sources are empty for that platform.
 
-Perplexity Step B JSON extraction stays in the file but is downgraded to a final fallback (only fills fields still `Unknown` after all four scrapers). This avoids burning Perplexity quota when free sources already answered.
+### 5. URL normalization
 
-## Socials
+All three new sources hand back full URLs (or we build them). The existing `normalizeSocialUrl` + reserved-handle guard stays as the final filter.
 
-Out of scope this round — keep current Firecrawl → Google HTML chain. (User asked only about KP cascade.)
+## Logging
+
+Add one summary line:
+`Bio socials cascade: instagram=wikidata, twitter=ddg, facebook=bing, youtube=Unknown, tiktok=Unknown`
+
+So we can see, per generation, which free source covered which platform.
 
 ## Validation
 
-- Regenerate Ron Paul (test mode, no publish) → expect `birthDate, birthPlace, nationality, spouse, children, parents` all populated, sources mostly `google` or `wikidata`.
-- Regenerate a less-famous topic with no Google KP → expect Wikidata or Wikipedia to fill the table.
-- Inspect logs for the new `Bio source map:` line and `attridFields=[...]` to confirm the new parser hit.
+- Regenerate Ron Paul → expect at least Instagram + X + Facebook + YouTube populated from Wikidata.
+- Regenerate a less-famous topic with no Wikidata page → expect Unknowns (acceptable, no false guesses).
+- Inspect logs for the new `Bio socials cascade:` line.
 
 ## Out of scope
 
-- No new secrets, no Firecrawl, no paid APIs.
-- No changes to socials extraction, templates, prompts, DB, UI, or bulk-generate.
-- No re-publish of historical posts.
+- No re-publish of historical posts (`/ron-paul-net-worth-2/` stays as is — it predates the fix).
+- No changes to Perplexity quota handling. It stays as the dead fallback it currently is.
+- No new API keys, no Firecrawl, no UI/template/prompt/DB changes.

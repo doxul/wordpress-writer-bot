@@ -2916,6 +2916,31 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
             }
           }
 
+          // Pre-refinement scrub: drop garbage values so refinement treats them as missing.
+          {
+            const proseWordsScrub = /\b(both|highly|political|activists?|professors?|teachers?|was|were|became|raised|known|famous|prominent|popular)\b/i;
+            const cleared: string[] = [];
+            const sv = (merged.spouse || '').trim();
+            if (sv && (/^(husband|wife|spouse|partner|boyfriend|girlfriend|ex|fiance|fiancee)$/i.test(sv) || !/[A-Z][a-z]+/.test(sv) || /\bunknown\b/i.test(sv))) {
+              merged.spouse = ''; cleared.push('spouse');
+            }
+            const cv = (merged.children || '').trim();
+            if (cv) {
+              const okPureInt = /^\d+$/.test(cv);
+              const okIntNames = /^\d+\s*\([A-Z][^)]+\)$/.test(cv);
+              const okIntIncl = /^\d+\s*,?\s*including\s+[A-Z]/i.test(cv);
+              const okNameList = /^[A-Z][A-Za-z'’\-]+(?:(?:,\s*|\s+and\s+)[A-Z][A-Za-z'’\-]+){0,5}$/.test(cv);
+              if (!(okPureInt || okIntNames || okIntIncl || okNameList) || /\bunknown\b/i.test(cv)) {
+                merged.children = ''; cleared.push('children');
+              }
+            }
+            const pv = (merged.parents || '').trim();
+            if (pv && (proseWordsScrub.test(pv) || /\bunknown\b/i.test(pv) || !/^[A-Z]/.test(pv))) {
+              merged.parents = ''; cleared.push('parents');
+            }
+            if (cleared.length) console.log('Bio scrub: cleared', cleared.join(','));
+          }
+
           // Always-on REFINEMENT pass for public figures: upgrade partial values
           // (e.g. "Ron Paul" -> "Ronald Ernest Paul", "Pittsburgh" -> "Pittsburgh, Pennsylvania",
           // "Carol" -> "Carol Wells", "5" -> "5 (Ronald, Lori, Rand, Robert, Joy)").

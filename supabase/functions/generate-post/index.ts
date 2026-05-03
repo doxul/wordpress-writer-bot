@@ -2439,27 +2439,34 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
         })).filter(r => r.link || r.snippet || r.title);
       }
 
+      let lastSearloAt = 0;
       async function fetchSearloWeb(query: string, opts: { timeoutMs?: number; retries?: number } = {}): Promise<any | null> {
         if (!SEARLO_API_KEY) return null;
         if (searloCallCount >= SEARLO_MAX_CALLS) {
           console.log('Searlo: cap reached, skipping query:', query);
           return null;
         }
+        // Inter-call gap: ensure ~600ms between any two Searlo requests to avoid 429.
+        const sinceLast = Date.now() - lastSearloAt;
+        if (lastSearloAt && sinceLast < 600) {
+          await new Promise(r => setTimeout(r, 600 - sinceLast));
+        }
         searloCallCount++;
         const timeoutMs = opts.timeoutMs ?? 8000;
-        const retries = opts.retries ?? 0;
+        // Force at least 2 attempts so a single 429 always gets one retry.
+        const retries = Math.max(opts.retries ?? 0, 2);
         const url = `https://api.searlo.tech/api/v1/search/web?q=${encodeURIComponent(query)}&limit=10&gl=us&safe=off`;
         let attempt = 0;
         let lastErr: unknown = null;
         while (attempt <= retries) {
-          // Exponential backoff between attempts: 0ms, 500ms, 1500ms
+          // Backoff between attempts. Longer for 429-prone retries.
           if (attempt > 0) {
-            const delay = 500 * Math.pow(3, attempt - 1);
+            const delay = 2500 * attempt; // 2.5s, 5s, 7.5s
             await new Promise(r => setTimeout(r, delay));
           }
-          // Grow timeout slightly on retries
           const thisTimeout = timeoutMs + attempt * 4000;
           try {
+            lastSearloAt = Date.now();
             const resp = await timedFetch(url, thisTimeout, {
               'x-api-key': SEARLO_API_KEY,
               'Accept': 'application/json',
@@ -2470,9 +2477,13 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
               continue;
             }
             if (!resp.ok) {
+              if (resp.status === 429) {
+                console.log(`Searlo: 429 retry in ${2500 * (attempt + 1)}ms for query="${query}"`);
+                attempt++;
+                continue;
+              }
               console.log(`Searlo: status=${resp.status} for query="${query}"`);
-              // Retry only on transient errors (5xx, 429)
-              if (resp.status >= 500 || resp.status === 429) { attempt++; continue; }
+              if (resp.status >= 500) { attempt++; continue; }
               return null;
             }
             const j = await resp.json();
@@ -2620,7 +2631,20 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
           text.match(/\bParents?\s*[:\-]\s*([A-Z][A-Za-z'’\-.\s,&]+?)(?=\s{2,}|\.|$)/) ||
           text.match(/\bparents?\s+(?:are|were|include)\s+([^.;\n]{4,120})/i) ||
           text.match(/\b(?:son|daughter)\s+of\s+([A-Z][A-Za-z'’\-.]+(?:\s+[A-Z][A-Za-z'’\-.]+)?(?:\s+and\s+[A-Z][A-Za-z'’\-.]+(?:\s+[A-Z][A-Za-z'’\-.]+)?)?)/i);
-        if (parents) out.parents = parents[1].trim();
+        if (parents) {
+          let pv = parents[1].trim().replace(/\s+/g, ' ');
+          // Reject truncated fragments ending in a connector or stop-word.
+          if (pv.length >= 6 && !/\b(and|or|the|of|with|but|for)$/i.test(pv)) {
+            // If "and" appears, require ≥ 2 words on each side (full names).
+            if (/\sand\s/i.test(pv)) {
+              const [a, b] = pv.split(/\sand\s/i, 2);
+              const ok = (s: string) => s && s.trim().split(/\s+/).length >= 2;
+              if (ok(a) && ok(b)) out.parents = pv;
+            } else {
+              out.parents = pv;
+            }
+          }
+        }
         // Height
         const ftin = text.match(/\b(\d)\s*(?:ft|feet|')\s*(\d{1,2})\s*(?:in|inches|"|″)?/i);
         const cm = text.match(/\b(\d{2,3})\s*cm\b/);
@@ -2753,9 +2777,25 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
           const missingFacts = factKeys.filter(k => !merged[k]);
           const missingSocials = ['instagram','facebook','twitter','youtube','tiktok'].filter(k => !merged[k]);
 
+          // Accumulate raw snippet text across every Searlo call so we can do
+          // an LLM extraction pass at the end for fields the regex missed.
+          const searloRawSnippets: string[] = [];
+          const collectSnippets = (j: any, label: string) => {
+            try {
+              const items: any[] = (j as any)?.__items || [];
+              if (!items.length) return;
+              const block = items.slice(0, 10)
+                .map((r: any) => `${r?.title || ''}. ${r?.snippet || r?.description || ''}`.trim())
+                .filter(Boolean)
+                .join('\n');
+              if (block) searloRawSnippets.push(`[${label}]\n${block}`);
+            } catch { /* ignore */ }
+          };
+
           if (missingFacts.length > 0) {
             const j = await fetchSearloWeb(name);
             if (j) {
+              collectSnippets(j, `name:${name}`);
               const kp = extractSearloKnowledge(j);
               if (kp) merge(kp, 'searlo-kp');
               const stillMissing = factKeys.filter(k => !merged[k]).length > 0;
@@ -2771,19 +2811,8 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
             }
           }
 
-          // Dedicated socials query if still missing ANY handles (was: 3+).
-          // Use a site:-scoped query for highest yield on niche figures.
-          const stillMissingSocials = ['instagram','facebook','twitter','youtube','tiktok'].filter(k => !merged[k]);
-          if (stillMissingSocials.length >= 1) {
-            const siteQuery = `${name} (site:instagram.com OR site:tiktok.com OR site:youtube.com OR site:x.com OR site:twitter.com OR site:facebook.com)`;
-            const j2 = await fetchSearloWeb(siteQuery, { timeoutMs: 12000, retries: 2 });
-            if (j2) {
-              const so = extractSearloSocials(j2);
-              if (so) merge(so, 'searlo-socials');
-            }
-          }
-
-          // Final pass: targeted, per-field Searlo probes (mimic how a human would search)
+          // Targeted, per-field Searlo probes (mimic how a human would search).
+          // Run BEFORE the dedicated socials probe so bio fields get priority on the call cap.
           const probes: Array<{ keys: string[]; query: string }> = [
             { keys: ['fullName'],                              query: `${name} real name full name` },
             { keys: ['birthDate','birthPlace','nationality'],  query: `${name} date of birth and birthplace` },
@@ -2800,9 +2829,71 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
             if (!stillNeeded) continue;
             const j = await fetchSearloWeb(probe.query, { timeoutMs: 10000, retries: 1 });
             if (!j) continue;
+            collectSnippets(j, probe.keys.join(','));
             const sn = extractSearloSnippets(j);
             if (sn) merge(sn, `searlo-bio:${probe.keys[0]}`);
           }
+
+          // Dedicated socials query — only if 2+ handles are still missing
+          // (some socials usually come back from the initial name call).
+          const stillMissingSocials = ['instagram','facebook','twitter','youtube','tiktok'].filter(k => !merged[k]);
+          if (stillMissingSocials.length >= 2 && searloCallCount < SEARLO_MAX_CALLS) {
+            const siteQuery = `${name} (site:instagram.com OR site:tiktok.com OR site:youtube.com OR site:x.com OR site:twitter.com OR site:facebook.com)`;
+            const j2 = await fetchSearloWeb(siteQuery, { timeoutMs: 12000, retries: 1 });
+            if (j2) {
+              const so = extractSearloSocials(j2);
+              if (so) merge(so, 'searlo-socials');
+            }
+          }
+
+          // LLM extraction pass over the accumulated Searlo snippets — recovers
+          // free-form text the regex layer can't match (most niche figures).
+          const bioKeys = ['fullName','birthDate','birthPlace','nationality','height','profession','spouse','children','parents','gender'];
+          const stillMissingBio = bioKeys.filter(k => !merged[k]);
+          const LOVABLE_API_KEY = Deno.env.get('LOVABLE_API_KEY');
+          if (stillMissingBio.length > 0 && searloRawSnippets.length > 0 && LOVABLE_API_KEY) {
+            const blob = searloRawSnippets.join('\n\n').slice(0, 12000);
+            const sys = `You extract biographical facts from raw Google search snippets. Reply with ONLY a JSON object. Use "Unknown" for any field not explicitly supported by the snippets. Do not guess.`;
+            const usr = `Subject: ${name}\n\nMissing fields: ${stillMissingBio.join(', ')}\n\nReturn JSON with exactly these keys (only the missing ones above):\n- fullName: legal/full name\n- birthDate: "Month DD, YYYY"\n- birthPlace: "City, Region/Country"\n- nationality: e.g. "American"\n- height: "X'Y\\" (Z cm)"\n- profession: short comma list, lowercase\n- spouse: list ALL spouses (current + ex), comma-separated\n- children: number or comma-separated names\n- parents: "Father Name, Mother Name"\n- gender: "Male" or "Female"\n\nSnippets:\n${blob}`;
+            try {
+              const ctrl = new AbortController();
+              const to = setTimeout(() => ctrl.abort(), 12000);
+              const r = await fetch('https://ai.gateway.lovable.dev/v1/chat/completions', {
+                method: 'POST',
+                signal: ctrl.signal,
+                headers: { 'Authorization': `Bearer ${LOVABLE_API_KEY}`, 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  model: 'google/gemini-2.5-flash',
+                  messages: [{ role: 'system', content: sys }, { role: 'user', content: usr }],
+                  response_format: { type: 'json_object' },
+                }),
+              });
+              clearTimeout(to);
+              if (r.ok) {
+                const j = await r.json();
+                const content = j?.choices?.[0]?.message?.content || '{}';
+                const parsed = JSON.parse(content);
+                const cleaned: Record<string, string> = {};
+                for (const k of stillMissingBio) {
+                  const v = parsed?.[k];
+                  if (typeof v === 'string' && v.trim() && !/^unknown$/i.test(v.trim())) {
+                    cleaned[k] = v.trim();
+                  }
+                }
+                if (Object.keys(cleaned).length > 0) {
+                  merge(cleaned, 'searlo-llm');
+                  console.log('Searlo LLM fallback filled:', Object.keys(cleaned).join(','));
+                } else {
+                  console.log('Searlo LLM fallback: no new fields extracted');
+                }
+              } else {
+                console.log('Searlo LLM fallback: gateway status', r.status);
+              }
+            } catch (e) {
+              console.log('Searlo LLM fallback error:', e instanceof Error ? e.message : e);
+            }
+          }
+
           console.log('Searlo bio-fill: calls=', searloCallCount, 'filled=', Object.keys(merged).join(','));
         }
 

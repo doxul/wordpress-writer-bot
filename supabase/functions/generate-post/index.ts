@@ -2412,16 +2412,19 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
         }
         searloCallCount++;
         try {
-          const url = `https://api.searlo.tech/search?q=${encodeURIComponent(query)}&gl=us&hl=en`;
+          const url = `https://api.searlo.tech/api/v1/search/web?q=${encodeURIComponent(query)}&limit=10&gl=us&safe=off`;
           const resp = await timedFetch(url, 8000, {
-            'Authorization': `Bearer ${SEARLO_API_KEY}`,
+            'x-api-key': SEARLO_API_KEY,
             'Accept': 'application/json',
           });
           if (!resp || !resp.ok) {
             console.log(`Searlo: status=${resp?.status} for query="${query}"`);
             return null;
           }
-          return await resp.json();
+          const j = await resp.json();
+          const itemCount = Array.isArray(j?.items) ? j.items.length : 0;
+          console.log(`Searlo: items=${itemCount} for query="${query}"`);
+          return j;
         } catch (e) {
           console.log('Searlo fetch failed:', e instanceof Error ? e.message : e);
           return null;

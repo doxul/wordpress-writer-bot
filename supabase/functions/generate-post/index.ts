@@ -2618,13 +2618,16 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
         const spouseMatch =
           text.match(/\bSpouse(?:\(s\))?\s*[:\-]\s*([A-Z][A-Za-z'’\-.]+(?:\s+[A-Z][A-Za-z'’\-.]+){1,3})(?:\s*\(m\.\s*\d{4}\))?/) ||
           text.match(/\b(?:wife|husband)\s+(?:is|was)\s+([A-Z][A-Za-z'’\-.]+(?:\s+[A-Z][A-Za-z'’\-.]+){1,3})/i) ||
+          text.match(/\b(?:and his|and her)\s+(?:wife|husband|spouse)\s+([A-Z][A-Za-z'’\-.]+(?:\s+[A-Z][A-Za-z'’\-.]+){1,3})/i) ||
+          text.match(/\bmarried\s+(?:to\s+)?([A-Z][A-Za-z'’\-.]+(?:\s+[A-Z][A-Za-z'’\-.]+){1,3})/i) ||
           text.match(/([A-Z][A-Za-z'’\-.]+(?:\s+[A-Z][A-Za-z'’\-.]+){1,3})\s*\(m\.\s*\d{4}\)/);
         if (spouseMatch && !spouseStop.test(spouseMatch[1])) out.spouse = spouseMatch[1].trim();
         // Children
         const children =
           text.match(/\bChildren\s*[:\-]?\s*(\d+(?:\s*,?\s*including\s+[A-Z][A-Za-z'’\-.\s,]+)?)/) ||
           text.match(/\bchildren\s*(?:are|include|:)?\s*([A-Z][A-Za-z'’\-]+(?:(?:,\s*|\s+and\s+)[A-Z][A-Za-z'’\-]+){0,5})/i) ||
-          text.match(/\bhas\s+(\d+)\s+children\b/i);
+          text.match(/\b(?:father|mother)\s+of\s+([A-Z][A-Za-z'’\-]+(?:(?:,\s*|\s+and\s+)[A-Z][A-Za-z'’\-]+){0,4})/i) ||
+          text.match(/\bhas\s+(\d+)\s+(?:children|kids|daughters?|sons?)\b/i);
         if (children) out.children = children[1].trim();
         // Parents
         const parents =

@@ -2223,7 +2223,16 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
                 }
               }
 
-              // Resolve referenced Q-ids (place of birth, citizenship, spouse, parents, children, occupation) in one batch
+              // P21 sex/gender — fast path for common QIDs, otherwise resolved via batch label lookup below
+              const genderId = getMain('P21')?.id;
+              const genderFastMap: Record<string, string> = {
+                Q6581097: 'Male', Q6581072: 'Female',
+                Q1052281: 'Female', Q2449503: 'Male',
+                Q1097630: 'Intersex', Q48270: 'Non-binary',
+              };
+              if (genderId && genderFastMap[genderId]) out.gender = genderFastMap[genderId];
+
+              // Resolve referenced Q-ids (place of birth, citizenship, spouse, parents, children, occupation, gender) in one batch
               const refs: Record<string, string[]> = {
                 birthPlace: [getMain('P19')?.id].filter(Boolean) as string[],
                 nationality: getAll('P27').map((v: any) => v?.id).filter(Boolean),
@@ -2231,6 +2240,7 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
                 parents: [getMain('P22')?.id, getMain('P25')?.id].filter(Boolean) as string[],
                 children: getAll('P40').map((v: any) => v?.id).filter(Boolean).slice(0, 6),
                 profession: getAll('P106').map((v: any) => v?.id).filter(Boolean).slice(0, 3),
+                gender: (!out.gender && genderId) ? [genderId] : [],
               };
               const allIds = Array.from(new Set(Object.values(refs).flat()));
               if (allIds.length > 0) {

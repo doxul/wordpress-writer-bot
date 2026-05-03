@@ -2700,10 +2700,12 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
             }
           }
 
-          // Dedicated socials query if still missing several handles
+          // Dedicated socials query if still missing ANY handles (was: 3+).
+          // Use a site:-scoped query for highest yield on niche figures.
           const stillMissingSocials = ['instagram','facebook','twitter','youtube','tiktok'].filter(k => !merged[k]);
-          if (stillMissingSocials.length >= 3) {
-            const j2 = await fetchSearloWeb(`${name} instagram twitter facebook youtube tiktok`);
+          if (stillMissingSocials.length >= 1) {
+            const siteQuery = `${name} (site:instagram.com OR site:tiktok.com OR site:youtube.com OR site:x.com OR site:twitter.com OR site:facebook.com)`;
+            const j2 = await fetchSearloWeb(siteQuery);
             if (j2) {
               const so = extractSearloSocials(j2);
               if (so) merge(so, 'searlo-socials');

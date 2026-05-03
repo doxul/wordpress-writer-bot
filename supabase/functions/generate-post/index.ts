@@ -2260,6 +2260,12 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
                       if (names.length) out.children = names.length <= 3 ? names.join(', ') : `${names.length} (incl. ${names.slice(0, 2).join(', ')})`;
                     }
                     if (refs.profession.length) { const v = join(refs.profession); if (v) out.profession = v; }
+                    if (refs.gender.length && !out.gender) {
+                      const g = (join(refs.gender) || '').toLowerCase();
+                      if (/female|woman|girl/.test(g)) out.gender = 'Female';
+                      else if (/male|man|boy/.test(g)) out.gender = 'Male';
+                      else if (g) out.gender = join(refs.gender);
+                    }
                   }
                 } catch { /* ignore */ }
               }

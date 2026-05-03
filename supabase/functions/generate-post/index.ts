@@ -2641,7 +2641,9 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
         if (parents) {
           let pv = parents[1].trim().replace(/\s+/g, ' ');
           // Reject truncated fragments ending in a connector or stop-word.
-          if (pv.length >= 6 && !/\b(and|or|the|of|with|but|for)$/i.test(pv)) {
+          const proseWords = /\b(both|highly|political|activists?|professors?|teachers?|was|were|is|are|became|raised|known|famous|prominent|popular)\b/i;
+          const startsCapital = /^[A-Z]/.test(pv);
+          if (pv.length >= 6 && startsCapital && !proseWords.test(pv) && !/\b(and|or|the|of|with|but|for)$/i.test(pv)) {
             // If "and" appears, require ≥ 2 words on each side (full names).
             if (/\sand\s/i.test(pv)) {
               const [a, b] = pv.split(/\sand\s/i, 2);
@@ -2857,20 +2859,20 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
           // free-form text the regex layer can't match (most niche figures).
           const bioKeys = ['fullName','birthDate','birthPlace','nationality','height','profession','spouse','children','parents','gender'];
           const stillMissingBio = bioKeys.filter(k => !merged[k]);
-          const LOVABLE_API_KEY = Deno.env.get('LOVABLE_API_KEY');
-          if (stillMissingBio.length > 0 && searloRawSnippets.length > 0 && LOVABLE_API_KEY) {
+          const MISTRAL_API_KEY = Deno.env.get('MISTRAL_API_KEY');
+          if (stillMissingBio.length > 0 && searloRawSnippets.length > 0 && MISTRAL_API_KEY) {
             const blob = searloRawSnippets.join('\n\n').slice(0, 12000);
             const sys = `You extract biographical facts about a public figure. Reply with ONLY a JSON object. For factual stats (birth date, birthplace, height, gender, full legal name, profession) only use what is explicitly stated in the snippets — do not guess. For family fields (spouse, children, parents) of clearly public figures (musicians, actors, athletes, politicians, well-known internet personalities), if the snippets don't say it but the information is widely-reported public knowledge, you may fill it in from your training. Use "Unknown" only if uncertain or if the person keeps that detail private.`;
             const usr = `Subject: ${name}\n\nMissing fields: ${stillMissingBio.join(', ')}\n\nReturn JSON with exactly these keys (only the missing ones above):\n- fullName: legal/full name (snippets only)\n- birthDate: "Month DD, YYYY" (snippets only)\n- birthPlace: "City, Region/Country" (snippets only)\n- nationality: demonym (e.g. "American", "British"). If snippets state a country/region/state, infer the demonym. Use "Unknown" only if no country/region is mentioned.\n- height: "X'Y\\" (Z cm)" (snippets only)\n- profession: short comma list, lowercase (snippets only)\n- spouse: list ALL spouses (current + ex), comma-separated. Snippets first; for public figures, widely-reported public knowledge is allowed.\n- children: number or comma-separated names. Same rule as spouse.\n- parents: "Father Name, Mother Name". Same rule as spouse.\n- gender: "Male" or "Female" (snippets or obvious from context)\n\nSnippets:\n${blob}`;
             try {
               const ctrl = new AbortController();
               const to = setTimeout(() => ctrl.abort(), 12000);
-              const r = await fetch('https://ai.gateway.lovable.dev/v1/chat/completions', {
+              const r = await fetch('https://api.mistral.ai/v1/chat/completions', {
                 method: 'POST',
                 signal: ctrl.signal,
-                headers: { 'Authorization': `Bearer ${LOVABLE_API_KEY}`, 'Content-Type': 'application/json' },
+                headers: { 'Authorization': `Bearer ${MISTRAL_API_KEY}`, 'Content-Type': 'application/json' },
                 body: JSON.stringify({
-                  model: 'google/gemini-2.5-flash',
+                  model: 'mistral-large-2512',
                   messages: [{ role: 'system', content: sys }, { role: 'user', content: usr }],
                   response_format: { type: 'json_object' },
                 }),
@@ -2888,16 +2890,16 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
                   }
                 }
                 if (Object.keys(cleaned).length > 0) {
-                  merge(cleaned, 'searlo-llm');
-                  console.log('Searlo LLM fallback filled:', Object.keys(cleaned).join(','));
+                  merge(cleaned, 'searlo-mistral');
+                  console.log('Bio fill (mistral-large-2512):', Object.keys(cleaned).join(','));
                 } else {
-                  console.log('Searlo LLM fallback: no new fields extracted');
+                  console.log('Bio fill (mistral-large-2512): no new fields extracted');
                 }
               } else {
-                console.log('Searlo LLM fallback: gateway status', r.status);
+                console.log('Bio fill (mistral) status', r.status);
               }
             } catch (e) {
-              console.log('Searlo LLM fallback error:', e instanceof Error ? e.message : e);
+              console.log('Bio fill (mistral) error:', e instanceof Error ? e.message : e);
             }
           }
 
@@ -2905,38 +2907,40 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
           // (e.g. "Ron Paul" -> "Ronald Ernest Paul", "Pittsburgh" -> "Pittsburgh, Pennsylvania",
           // "Carol" -> "Carol Wells", "5" -> "5 (Ronald, Lori, Rand, Robert, Joy)").
           const isPublicFigure = !!(merged.birthDate || merged.nationality || merged.profession);
-          if (isPublicFigure && LOVABLE_API_KEY) {
+          if (isPublicFigure && MISTRAL_API_KEY) {
             try {
               const current = {
                 fullName: merged.fullName || 'Unknown',
                 birthPlace: merged.birthPlace || 'Unknown',
+                height: merged.height || 'Unknown',
                 spouse: merged.spouse || 'Unknown',
                 children: merged.children || 'Unknown',
                 parents: merged.parents || 'Unknown',
               };
-              const sysR = `You refine biographical fields for a notable public figure using widely-reported public information. Reply with ONLY a JSON object. Do not invent facts. If you are not confident or the detail is private/disputed, return "Unknown" or the existing value unchanged. Use full names. Format strictly as requested.`;
+              const sysR = `You refine biographical fields for a notable public figure using widely-reported public information. Reply with ONLY a JSON object. Do not invent obscure facts, but for famous figures (musicians, actors, athletes, politicians, well-known personalities) you may use widely-reported public knowledge from your training even if not present in the current values. If a current value looks like a sentence fragment or prose rather than a clean fact, replace it with the correct value or "Unknown". Format strictly as requested.`;
               const usrR = `Subject: ${name}${merged.profession ? ` (${merged.profession})` : ''}${merged.birthDate ? `, born ${merged.birthDate}` : ''}.
 
-Current values (some may be partial or wrong):
+Current values (some may be partial, wrong, or contain prose fragments):
 ${JSON.stringify(current, null, 2)}
 
-Return JSON with these EXACT keys, refined to the format below. Only upgrade a field if you are confident in the more complete value; otherwise keep the current value.
+Return JSON with these EXACT keys, refined to the format below.
 
 - fullName: full legal name (First Middle Last). Upgrade if you know the middle name(s).
-- birthPlace: "City, State/Region, Country" (e.g. "Pittsburgh, Pennsylvania, United States"). Upgrade single-city values when state/country is well known.
-- spouse: full name(s) of all spouses, comma-separated (e.g. "Carol Wells"). Upgrade first-name-only values when the full name is widely known.
-- children: "<count> (Name1, Name2, ...)" if names are publicly known, else just "<count>", else "Unknown" (e.g. "5 (Ronald, Lori, Rand, Robert, Joy)").
-- parents: "Father Full Name, Mother Full Name" if widely known.
+- birthPlace: "City, State/Region, Country" (e.g. "Pittsburgh, Pennsylvania, United States").
+- height: "X'Y\\" (Z cm)" (e.g. "6'1\\" (185 cm)").
+- spouse: full name(s) of all spouses, comma-separated (e.g. "Carol Wells").
+- children: "<count> (Name1, Name2, ...)" if names are publicly known, else just "<count>", else "Unknown".
+- parents: "Father Full Name, Mother Full Name" if widely known, else "Unknown". Never return prose like "both were activists".
 
 Return JSON only.`;
               const ctrlR = new AbortController();
               const toR = setTimeout(() => ctrlR.abort(), 12000);
-              const rR = await fetch('https://ai.gateway.lovable.dev/v1/chat/completions', {
+              const rR = await fetch('https://api.mistral.ai/v1/chat/completions', {
                 method: 'POST',
                 signal: ctrlR.signal,
-                headers: { 'Authorization': `Bearer ${LOVABLE_API_KEY}`, 'Content-Type': 'application/json' },
+                headers: { 'Authorization': `Bearer ${MISTRAL_API_KEY}`, 'Content-Type': 'application/json' },
                 body: JSON.stringify({
-                  model: 'google/gemini-2.5-flash',
+                  model: 'mistral-large-2512',
                   messages: [{ role: 'system', content: sysR }, { role: 'user', content: usrR }],
                   response_format: { type: 'json_object' },
                 }),
@@ -2947,17 +2951,23 @@ Return JSON only.`;
                 const contentR = jR?.choices?.[0]?.message?.content || '{}';
                 const parsedR = JSON.parse(contentR);
                 const upgrades: Record<string, string> = {};
-                const refineKeys = ['fullName','birthPlace','spouse','children','parents'];
+                const refineKeys = ['fullName','birthPlace','height','spouse','children','parents'];
+                const proseWords = /\b(both|highly|political|activists?|professors?|teachers?|was|were|became|raised|known|famous|prominent|popular)\b/i;
+                const isInvalid = (k: string, v: string): boolean => {
+                  if (!v) return true;
+                  if ((k === 'parents' || k === 'spouse') && (proseWords.test(v) || !/^[A-Z]/.test(v))) return true;
+                  return false;
+                };
                 for (const k of refineKeys) {
                   const nv = parsedR?.[k];
                   if (typeof nv !== 'string') continue;
                   const newV = nv.trim();
                   if (!newV || /^unknown$/i.test(newV)) continue;
+                  if (isInvalid(k, newV)) continue;
                   const oldV = (merged[k] || '').trim();
-                  // Upgrade rules:
-                  //  - field empty -> always take new
-                  //  - new is strictly longer AND (contains old as substring OR adds a comma/space-separated token)
                   if (!oldV) {
+                    upgrades[k] = newV;
+                  } else if (isInvalid(k, oldV)) {
                     upgrades[k] = newV;
                   } else if (newV.length > oldV.length + 1) {
                     const oldLow = oldV.toLowerCase();
@@ -2970,17 +2980,17 @@ Return JSON only.`;
                 if (Object.keys(upgrades).length > 0) {
                   for (const [k, v] of Object.entries(upgrades)) {
                     merged[k] = v;
-                    sources[k] = 'searlo-llm-refine';
+                    sources[k] = 'searlo-mistral-refine';
                   }
-                  console.log('Bio refinement upgraded:', Object.keys(upgrades).join(','));
+                  console.log('Bio refinement (mistral-large-2512) upgraded:', Object.keys(upgrades).join(','));
                 } else {
-                  console.log('Bio refinement: no upgrades applied');
+                  console.log('Bio refinement (mistral-large-2512): no upgrades applied');
                 }
               } else {
-                console.log('Bio refinement: gateway status', rR.status);
+                console.log('Bio refinement (mistral) status', rR.status);
               }
             } catch (e) {
-              console.log('Bio refinement error:', e instanceof Error ? e.message : e);
+              console.log('Bio refinement (mistral) error:', e instanceof Error ? e.message : e);
             }
           }
 

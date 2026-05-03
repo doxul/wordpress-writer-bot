@@ -1,57 +1,36 @@
-## Problem (verified on Ron Paul post)
+## Switch bio enrichment LLM from Gemini to Mistral Large 3 (v25.12)
 
-Current output looks like:
-- fullName: `Ron Paul` (should be `Ronald Ernest Paul`)
-- birthPlace: `Pittsburgh` (should be `Pittsburgh, Pennsylvania`)
-- spouse: `to Carol` (should be `Carol Wells`)
-- children: `Unknown` or partial (should be `5 (Ronald, Lori, Rand, Robert, Joy)`)
-- parents: `Unknown` (should be `Howard Caspar Paul, Margaret Dumont`)
+The biographical enrichment in `supabase/functions/generate-post/index.ts` currently makes 2 calls to Lovable AI (`google/gemini-2.5-flash`):
 
-Root causes in `supabase/functions/generate-post/index.ts`:
+1. **Searlo LLM fallback** (~L2858-2900) — fills missing bio fields from search snippets
+2. **Refinement pass** (~L2904-2985) — upgrades partial values (full names, birthplace, family)
 
-1. **Spouse regex bleed-through**: `extractSearloSnippets` (~L2618-2624) matches `married to carol` and stores `to carol` because the `married\s+(?:to\s+)?` capture group is the next word — when the snippet is `Paul married to Carol Wells`, regex captures `to Carol` (lowercase `to` survives because `[A-Za-z]` allows it after first char). Plus once `out.spouse = "to Carol"` is set, downstream layers don't overwrite.
-2. **No refinement step**: The Searlo regex sets `spouse=Carol`, then the LLM passes early-exit because the field is "filled". Same for `fullName=Ron Paul` (matches `Full name: Ron Paul` infobox) — never gets upgraded to legal name.
-3. **birthPlace** comes from KP/infobox as a single token (`Pittsburgh`) and is never enriched with the state.
-4. **Children/parents** from snippets often capture only one name (e.g., `father of Rand`) and the LLM-knowledge pass currently only runs when **all three** family fields are empty (L2902) — so partial bad values block it.
+Both will be switched to **Mistral Large 3 v25.12** (`mistral-large-2512`) via the official Mistral API. `MISTRAL_API_KEY` is already configured as a project secret.
 
-## Fix (single file: `supabase/functions/generate-post/index.ts`)
+### Changes (single file: `supabase/functions/generate-post/index.ts`)
 
-### 1. Clean the spouse regex capture
-- Change spouse `married` regex to require a capital first word (drop the optional `to` lookahead leaking through):
-  `/\bmarried\s+(?:to\s+)?([A-Z][A-Za-z'’\-.]+(?:\s+[A-Z][A-Za-z'’\-.]+){1,3})/`
-- Add a post-clean strip: trim leading `to `, `the `, `a `, `an ` from any captured spouse value before assigning.
-- Apply same trimming inside the `extractInfobox` and KP paths for safety.
+1. Read `MISTRAL_API_KEY` from `Deno.env` near the existing `LOVABLE_API_KEY` lookup.
+2. Replace the two `fetch('https://ai.gateway.lovable.dev/v1/chat/completions', …)` calls with calls to `https://api.mistral.ai/v1/chat/completions`:
+   - `Authorization: Bearer ${MISTRAL_API_KEY}`
+   - `model: 'mistral-large-2512'`
+   - Keep the same `messages` and `response_format: { type: 'json_object' }` (Mistral supports JSON mode).
+3. Keep the existing 12s `AbortController` timeout and `try/catch` so a Mistral failure falls through cleanly.
+4. Update the gating check from `if (… && LOVABLE_API_KEY)` to `if (… && MISTRAL_API_KEY)` for both blocks.
+5. Update the `sources[k]` tag from `'searlo-llm-refine'` / `'searlo-llm'` to `'searlo-mistral-refine'` / `'searlo-mistral'` so the bio source map reflects the provider.
+6. Leave **all other** Lovable AI / Gemini usage in the project untouched (image generation, content writing, etc. — only the bio enrichment is switched).
 
-### 2. Always-on LLM REFINEMENT pass (replaces the "fill only if missing" gate)
-
-After the existing extraction cascade, if the subject looks like a public figure (`merged.birthDate || merged.nationality || merged.profession`), run ONE Gemini-2.5-flash call that **refines** existing values, not just fills missing ones. Pass the current merged values plus the accumulated Searlo snippets and ask the model to:
-
-- `fullName`: return the full legal name (first + middle + last). If current value is only first+last and the model knows the middle name (widely-reported), upgrade it. Otherwise keep current.
-- `birthPlace`: return `City, State/Region, Country` format. If current is just the city and the state/country is widely known, append it. Otherwise keep current.
-- `spouse`: return full name(s) of spouse(s). If current is only a first name (`Carol`) and the public figure has a known full spouse name (`Carol Wells`), upgrade.
-- `children`: return `<count> (Name1, Name2, …)` when names are publicly known, else just `<count>`, else `Unknown`.
-- `parents`: return `Father Full Name, Mother Full Name` when widely reported.
-
-Replace existing values only when the new value is clearly more complete (longer, contains the old value as a substring OR adds a comma/region/middle-token). Keep current if model returns "Unknown".
-
-### 3. Remove the redundant "all-three-missing" family pass
-The new always-on refinement pass supersedes the L2900-2949 `familyMissing` block — delete it to avoid double LLM calls.
-
-### 4. Tighten the children regex to keep counts
-Currently `/\bhas\s+(\d+)\s+(?:children|kids|...)/` captures `5` alone. Keep that, but mark it as a "partial" so the refinement pass knows to enrich it with names.
+### Bundled with the previously-discussed Chuck D fix
+While editing this file, also apply the validation/refinement fixes I planned earlier (reject prose-like parents captures, add `height` to refinement keys, allow refinement to replace clearly-invalid values, slightly looser prompt). All of those run inside the same two LLM calls, so they get the Mistral switch automatically.
 
 ### Validation
-Regenerate **Ron Paul** with `skip_duplicate_check=true`. Expect:
-- `fullName: Ronald Ernest Paul`
-- `birthPlace: Pittsburgh, Pennsylvania` (or `…, United States`)
-- `spouse: Carol Wells`
-- `children: 5 (Ronald, Lori, Rand, Robert, Joy)`
-- `parents: Howard Caspar Paul, Margaret Dumont`
-- Bio source map should show `searlo-llm-refine` for the upgraded fields.
+Regenerate **Chuck D** with `skip_duplicate_check=true`. Expect:
+- Edge function logs show `Bio refinement: mistral-large-2512` (not gemini)
+- Bio sources map shows `searlo-mistral-refine`
+- `parents`, `spouse`, `children`, `height` populated or cleanly `Unknown` (no prose garbage)
 
-Spot-check a private figure (e.g. **Bryan the Diamond**) to confirm refinement keeps `Unknown` when there's no widely-reported info — i.e. doesn't hallucinate.
+Spot-check **Ron Paul** to confirm no regression.
 
-## Out of scope
-- No template, prompt-template, DB, UI, or other-provider changes.
-- Wikipedia/Wikidata/DDG paths unchanged.
-- One additional ~5s LLM call per generation when subject is a public figure.
+### Out of scope
+- No template, prompt-template, DB, or UI changes.
+- Other LLM features in the project (Mistral/Claude/DeepSeek/Perplexity content generation) keep their existing routing.
+- One LLM call per generation; cost shifts from Lovable AI balance to your existing Mistral account.

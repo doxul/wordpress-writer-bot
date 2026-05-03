@@ -2897,6 +2897,57 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
             }
           }
 
+          // Final family-knowledge LLM pass: only if all 3 family fields are still
+          // unknown AND we have evidence the subject is a real public figure.
+          const familyMissing = ['spouse','children','parents'].every(k => !merged[k]);
+          const isPublicFigure = !!(merged.birthDate || merged.nationality || merged.profession);
+          if (familyMissing && isPublicFigure && LOVABLE_API_KEY) {
+            try {
+              const ctx = [
+                merged.profession ? `profession: ${merged.profession}` : null,
+                merged.birthDate ? `born: ${merged.birthDate}` : null,
+                merged.nationality ? `nationality: ${merged.nationality}` : null,
+              ].filter(Boolean).join(', ');
+              const sys2 = `You answer with widely-reported public information about a notable public figure. Reply with ONLY a JSON object {"spouse","children","parents"}. Use "Unknown" for any field that is private, disputed, contested, or that you are not confident about. Use full names. No commentary, no sources.`;
+              const usr2 = `Subject: ${name}${ctx ? ` (${ctx})` : ''}\n\nReturn JSON {"spouse": "...", "children": "...", "parents": "..."}.\n- spouse: full name(s) of current and notable past spouses, comma-separated.\n- children: number, or comma-separated names if publicly known.\n- parents: "Father Name, Mother Name" if publicly known.`;
+              const ctrl2 = new AbortController();
+              const to2 = setTimeout(() => ctrl2.abort(), 8000);
+              const r2 = await fetch('https://ai.gateway.lovable.dev/v1/chat/completions', {
+                method: 'POST',
+                signal: ctrl2.signal,
+                headers: { 'Authorization': `Bearer ${LOVABLE_API_KEY}`, 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  model: 'google/gemini-2.5-flash',
+                  messages: [{ role: 'system', content: sys2 }, { role: 'user', content: usr2 }],
+                  response_format: { type: 'json_object' },
+                }),
+              });
+              clearTimeout(to2);
+              if (r2.ok) {
+                const j2 = await r2.json();
+                const content2 = j2?.choices?.[0]?.message?.content || '{}';
+                const parsed2 = JSON.parse(content2);
+                const cleaned2: Record<string, string> = {};
+                for (const k of ['spouse','children','parents']) {
+                  const v = parsed2?.[k];
+                  if (typeof v === 'string' && v.trim() && !/^unknown$/i.test(v.trim())) {
+                    cleaned2[k] = v.trim();
+                  }
+                }
+                if (Object.keys(cleaned2).length > 0) {
+                  merge(cleaned2, 'llm-knowledge');
+                  console.log('Family LLM knowledge filled:', Object.keys(cleaned2).join(','));
+                } else {
+                  console.log('Family LLM knowledge: no fields returned');
+                }
+              } else {
+                console.log('Family LLM knowledge: gateway status', r2.status);
+              }
+            } catch (e) {
+              console.log('Family LLM knowledge error:', e instanceof Error ? e.message : e);
+            }
+          }
+
           console.log('Searlo bio-fill: calls=', searloCallCount, 'filled=', Object.keys(merged).join(','));
         }
 

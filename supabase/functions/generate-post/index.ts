@@ -2655,7 +2655,8 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
           // Reject truncated fragments ending in a connector or stop-word.
           const proseWords = /\b(both|highly|political|activists?|professors?|teachers?|was|were|is|are|became|raised|known|famous|prominent|popular)\b/i;
           const startsCapital = /^[A-Z]/.test(pv);
-          if (pv.length >= 6 && startsCapital && !proseWords.test(pv) && !/\b(and|or|the|of|with|but|for)$/i.test(pv)) {
+          const hasUnknown = /\bunknown\b/i.test(pv);
+          if (pv.length >= 6 && startsCapital && !proseWords.test(pv) && !hasUnknown && !/\b(and|or|the|of|with|but|for)$/i.test(pv)) {
             // If "and" appears, require ≥ 2 words on each side (full names).
             if (/\sand\s/i.test(pv)) {
               const [a, b] = pv.split(/\sand\s/i, 2);

@@ -2329,33 +2329,44 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
           const tableMatch = html.match(/<table[^>]*class="[^"]*infobox[^"]*"[\s\S]*?<\/table>/i);
           if (!tableMatch) return null;
           const table = tableMatch[0];
-          const stripHtml = (s: string) =>
-            s.replace(/<sup[\s\S]*?<\/sup>/gi, '')
-             .replace(/<style[\s\S]*?<\/style>/gi, '')
-             .replace(/<br\s*\/?>/gi, ', ')
-             .replace(/<li[^>]*>/gi, '• ')
-             .replace(/<\/li>/gi, ' ')
-             .replace(/<[^>]+>/g, '')
-             .replace(/&nbsp;/g, ' ')
-             .replace(/&amp;/g, '&')
-             .replace(/&#39;|&apos;/g, "'")
-             .replace(/&quot;/g, '"')
-             .replace(/&lt;/g, '<').replace(/&gt;/g, '>')
-             .replace(/\[\d+\]/g, '')
-             .replace(/\s+/g, ' ')
-             .replace(/^[•,\s]+|[•,\s]+$/g, '')
-             .trim();
-          const rowRe = /<tr[^>]*>[\s\S]*?<th[^>]*>([\s\S]*?)<\/th>[\s\S]*?<td[^>]*>([\s\S]*?)<\/td>[\s\S]*?<\/tr>/gi;
+          const stripHtml = (s: string, keepParens = true) => {
+            let t = s.replace(/<style[\s\S]*?<\/style>/gi, '')
+              .replace(/<sup[\s\S]*?<\/sup>/gi, '')
+              .replace(/<br\s*\/?>/gi, ', ')
+              .replace(/<li[^>]*>/gi, '• ')
+              .replace(/<\/li>/gi, ' ')
+              .replace(/<[^>]+>/g, '')
+              .replace(/&nbsp;/g, ' ')
+              .replace(/&amp;/g, '&')
+              .replace(/&#39;|&apos;/g, "'")
+              .replace(/&quot;/g, '"')
+              .replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+              .replace(/\[\d+\]/g, '')
+              .replace(/\s+/g, ' ')
+              .replace(/^[•,\s]+|[•,\s]+$/g, '')
+              .trim();
+            if (!keepParens) t = t.replace(/\s*\([^)]*\)/g, '').trim();
+            return t;
+          };
+          // Walk every <tr ...>...</tr> and pull the FIRST direct <th> + <td> pair.
+          // Use a depth-aware scan so nested tables inside cells don't pollute the match.
           const rows: Array<[string, string]> = [];
-          let m: RegExpExecArray | null;
-          while ((m = rowRe.exec(table)) !== null) {
-            const label = stripHtml(m[1]).toLowerCase();
-            const value = stripHtml(m[2]);
-            if (label && value) rows.push([label, value]);
+          const trRe = /<tr\b[^>]*>([\s\S]*?)<\/tr>/gi;
+          let trM: RegExpExecArray | null;
+          while ((trM = trRe.exec(table)) !== null) {
+            const inner = trM[1];
+            // Skip <tr>s that begin a nested table (no <th>/<td> at top level)
+            const thM = inner.match(/<th\b[^>]*>([\s\S]*?)<\/th>/i);
+            const tdM = inner.match(/<td\b[^>]*>([\s\S]*?)<\/td>/i);
+            if (!thM || !tdM) continue;
+            const label = stripHtml(thM[1]).toLowerCase();
+            const value = stripHtml(tdM[1]);
+            if (label && value && label.length < 60) rows.push([label, value]);
           }
           let father = '', mother = '';
+          const unmatched: string[] = [];
           for (const [label, value] of rows) {
-            if (/^height$/.test(label) && !out.height) {
+            if (/^height\b/.test(label) && !out.height) {
               const cm = value.match(/(\d{2,3})\s*cm/i);
               const ftin = value.match(/(\d)\s*ft\s*(\d{1,2})\s*in/i) || value.match(/(\d)['′]\s*(\d{1,2})/);
               if (ftin) {
@@ -2368,15 +2379,15 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
               } else {
                 out.height = value;
               }
-            } else if (/spouse/.test(label) && !out.spouse) {
+            } else if (/spouse|partner/.test(label) && !out.spouse) {
               out.spouse = value;
-            } else if (/^children/.test(label) && !out.children) {
+            } else if (/^children\b/.test(label) && !out.children) {
               out.children = value;
-            } else if (/^parents?/.test(label) && !out.parents) {
+            } else if (/^(parents?|family|relatives?)\b/.test(label) && !out.parents) {
               out.parents = value;
-            } else if (/^father/.test(label)) {
+            } else if (/^father\b/.test(label)) {
               father = value;
-            } else if (/^mother/.test(label)) {
+            } else if (/^mother\b/.test(label)) {
               mother = value;
             } else if (/born/.test(label)) {
               if (!out.birthDate) {
@@ -2387,15 +2398,18 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
                 const p = value.match(/\d{4}\s*\(?[^)]*\)?\s*[,\)]\s*(.+)$/);
                 if (p) out.birthPlace = p[1].trim();
               }
+            } else {
+              if (unmatched.length < 8) unmatched.push(label);
             }
           }
           if (!out.parents && (father || mother)) {
             out.parents = [father, mother].filter(Boolean).join(', ');
           }
+          if (unmatched.length) console.log(`Wikipedia infobox: unmatched labels=[${unmatched.join('|')}]`);
         } catch (e) {
           console.log('Wikipedia infobox failed:', e instanceof Error ? e.message : e);
         }
-        console.log(`Wikipedia infobox: parsedFields=[${Object.keys(out).join(',')}]`);
+        console.log(`Wikipedia infobox: rows scanned, parsedFields=[${Object.keys(out).join(',')}]`);
         return Object.keys(out).length > 0 ? out : null;
       }
 

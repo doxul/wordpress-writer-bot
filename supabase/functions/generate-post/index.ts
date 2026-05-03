@@ -2821,9 +2821,9 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
             { keys: ['birthDate','birthPlace','nationality'],  query: `${name} date of birth and birthplace` },
             { keys: ['height'],                                query: `${name} height feet tall` },
             { keys: ['profession'],                            query: `${name} profession occupation career` },
-            { keys: ['spouse'],                                query: `${name} wife husband spouse married` },
-            { keys: ['children'],                              query: `${name} children kids` },
-            { keys: ['parents'],                               query: `${name} parents mother father` },
+            { keys: ['spouse'],                                query: `${name} wife husband "married to"` },
+            { keys: ['children'],                              query: `${name} "father of" OR "mother of" children daughter son` },
+            { keys: ['parents'],                               query: `${name} "son of" OR "daughter of" OR "born to" parents` },
             { keys: ['gender'],                                query: `${name} biography` },
           ];
           for (const probe of probes) {

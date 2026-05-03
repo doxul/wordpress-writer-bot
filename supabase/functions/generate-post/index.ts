@@ -2621,7 +2621,11 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
           text.match(/\b(?:and his|and her)\s+(?:wife|husband|spouse)\s+([A-Z][A-Za-z'’\-.]+(?:\s+[A-Z][A-Za-z'’\-.]+){1,3})/i) ||
           text.match(/\bmarried\s+(?:to\s+)?([A-Z][A-Za-z'’\-.]+(?:\s+[A-Z][A-Za-z'’\-.]+){1,3})/i) ||
           text.match(/([A-Z][A-Za-z'’\-.]+(?:\s+[A-Z][A-Za-z'’\-.]+){1,3})\s*\(m\.\s*\d{4}\)/);
-        if (spouseMatch && !spouseStop.test(spouseMatch[1])) out.spouse = spouseMatch[1].trim();
+        if (spouseMatch && !spouseStop.test(spouseMatch[1])) {
+          // Strip stray leading connector words ("to Carol" -> "Carol")
+          let sv = spouseMatch[1].trim().replace(/^(?:to|the|a|an|his|her)\s+/i, '').trim();
+          if (sv) out.spouse = sv;
+        }
         // Children
         const children =
           text.match(/\bChildren\s*[:\-]?\s*(\d+(?:\s*,?\s*including\s+[A-Z][A-Za-z'’\-.\s,]+)?)/) ||

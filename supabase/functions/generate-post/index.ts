@@ -2530,18 +2530,33 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
 
       function extractSearloSnippets(json: any): Record<string, string> | null {
         if (!json) return null;
-        const organic: any[] = json?.organic || json?.results || json?.web || [];
-        if (!Array.isArray(organic) || organic.length === 0) return null;
-        const text = organic.slice(0, 10).map(r => `${r?.title || ''}. ${r?.snippet || r?.description || ''}`).join('\n');
+        const items: any[] = json?.items || json?.organic || json?.results || json?.web || [];
+        if (!Array.isArray(items) || items.length === 0) return null;
+        const text = items.slice(0, 10)
+          .map(r => `${r?.title || ''}. ${r?.snippet || r?.description || ''}`)
+          .join('\n');
         const out: Record<string, string> = {};
-        const spouse = text.match(/\b(?:wife|husband|spouse)\s*(?:is|:)?\s*([A-Z][A-Za-z'’\-]+(?:\s+[A-Z][A-Za-z'’\-]+){1,3})/);
+        // Spouse: "Spouse Carol Paul", "wife Carol Paul (m. 1957)", "married to Carol Paul"
+        const spouse =
+          text.match(/\bSpouse(?:\(s\))?\s*[:\-]?\s*([A-Z][A-Za-z'’\-.]+(?:\s+[A-Z][A-Za-z'’\-.]+){1,3}(?:\s*\(m\.\s*\d{4}\))?)/) ||
+          text.match(/\bmarried\s+(?:to\s+)?([A-Z][A-Za-z'’\-.]+(?:\s+[A-Z][A-Za-z'’\-.]+){1,3})/) ||
+          text.match(/\b(?:wife|husband)\s*(?:is|was|:)?\s*([A-Z][A-Za-z'’\-.]+(?:\s+[A-Z][A-Za-z'’\-.]+){1,3})/i);
         if (spouse) out.spouse = spouse[1].trim();
-        const children = text.match(/\bchildren\s*(?:are|include|:)?\s*([A-Z][A-Za-z'’\-]+(?:(?:,\s*|\s+and\s+)[A-Z][A-Za-z'’\-]+){0,5})/i);
+        // Children
+        const children =
+          text.match(/\bChildren\s*[:\-]?\s*(\d+(?:\s*,?\s*including\s+[A-Z][A-Za-z'’\-.\s,]+)?)/) ||
+          text.match(/\bchildren\s*(?:are|include|:)?\s*([A-Z][A-Za-z'’\-]+(?:(?:,\s*|\s+and\s+)[A-Z][A-Za-z'’\-]+){0,5})/i) ||
+          text.match(/\bhas\s+(\d+)\s+children\b/i);
         if (children) out.children = children[1].trim();
-        const parents = text.match(/\bparents\s*(?:are|:)?\s*([A-Z][A-Za-z'’\-]+(?:\s+[A-Z][A-Za-z'’\-]+)?(?:\s+and\s+[A-Z][A-Za-z'’\-]+(?:\s+[A-Z][A-Za-z'’\-]+)?)?)/i);
+        // Parents
+        const parents =
+          text.match(/\bParents?\s*[:\-]\s*([A-Z][A-Za-z'’\-.\s,&]+?)(?=\s{2,}|\.|$)/) ||
+          text.match(/\bparents?\s+(?:are|were|include)\s+([^.;\n]{4,120})/i) ||
+          text.match(/\b(?:son|daughter)\s+of\s+([A-Z][A-Za-z'’\-.]+(?:\s+[A-Z][A-Za-z'’\-.]+)?(?:\s+and\s+[A-Z][A-Za-z'’\-.]+(?:\s+[A-Z][A-Za-z'’\-.]+)?)?)/i);
         if (parents) out.parents = parents[1].trim();
-        const ftin = text.match(/\b(\d)\s*(?:ft|feet|')\s*(\d{1,2})\s*(?:in|inches|")/i);
-        const cm = text.match(/\b(\d{3})\s*cm\b/);
+        // Height
+        const ftin = text.match(/\b(\d)\s*(?:ft|feet|')\s*(\d{1,2})\s*(?:in|inches|"|″)?/i);
+        const cm = text.match(/\b(\d{2,3})\s*cm\b/);
         if (ftin) {
           const ft = parseInt(ftin[1], 10), inch = parseInt(ftin[2], 10);
           const cmCalc = cm ? cm[1] : Math.round((ft * 12 + inch) * 2.54);
@@ -2552,8 +2567,6 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
         }
         return Object.keys(out).length > 0 ? out : null;
       }
-
-      function extractSearloSocials(json: any): Record<string, string> | null {
         if (!json) return null;
         const blob = JSON.stringify(json);
         const out: Record<string, string> = {};

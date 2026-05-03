@@ -2418,6 +2418,27 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
       let searloCallCount = 0;
       const SEARLO_MAX_CALLS = 3;
 
+      // Normalize Searlo response into a common items[] shape, regardless of which
+      // key the API uses (items / results / organic / data.results / web.results / etc).
+      function pickSearloItems(j: any): Array<{ title: string; link: string; snippet: string }> {
+        if (!j || typeof j !== 'object') return [];
+        const candidates: any[] = [
+          j.items, j.results, j.organic, j.organic_results,
+          j?.data?.items, j?.data?.results, j?.data?.organic,
+          j?.web?.results, j?.web?.items, j?.search?.results,
+        ];
+        let raw: any[] | null = null;
+        for (const c of candidates) {
+          if (Array.isArray(c) && c.length > 0) { raw = c; break; }
+        }
+        if (!raw) return [];
+        return raw.map((r: any) => ({
+          title: String(r?.title || r?.name || r?.heading || ''),
+          link: String(r?.link || r?.url || r?.href || r?.displayed_link || ''),
+          snippet: String(r?.snippet || r?.description || r?.text || r?.excerpt || ''),
+        })).filter(r => r.link || r.snippet || r.title);
+      }
+
       async function fetchSearloWeb(query: string): Promise<any | null> {
         if (!SEARLO_API_KEY) return null;
         if (searloCallCount >= SEARLO_MAX_CALLS) {

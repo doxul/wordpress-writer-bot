@@ -1,57 +1,57 @@
-## Why Chuck D shows Unknown for spouse/parents/children
+## Problem (verified on Ron Paul post)
 
-I traced the data sources:
+Current output looks like:
+- fullName: `Ron Paul` (should be `Ronald Ernest Paul`)
+- birthPlace: `Pittsburgh` (should be `Pittsburgh, Pennsylvania`)
+- spouse: `to Carol` (should be `Carol Wells`)
+- children: `Unknown` or partial (should be `5 (Ronald, Lori, Rand, Robert, Joy)`)
+- parents: `Unknown` (should be `Howard Caspar Paul, Margaret Dumont`)
 
-1. **Wikidata `Q733373` is empty** for Chuck D's family: `P26` (spouse), `P40` (children), `P22`/`P25` (parents) all return `[]`. So the entire Wikipedia/Wikidata path contributes nothing.
-2. **Wikipedia infobox** for Chuck D doesn't list spouse/children either (he's notoriously private about family).
-3. **Searlo snippet regex** in `extractSearloSnippets` only captures explicit patterns like `Spouse: Name`, `wife is Name`, or `Name (m. 2009)`. Google snippets for Chuck D don't contain those tokens — they say things like *"Chuck D and his wife Gaye Theresa Johnson…"* in flowing prose, which the regex misses.
-4. **The LLM fallback prompt** currently says *"Use 'Unknown' for any field not explicitly supported by the snippets. Do not guess."* That's the correct rule for niche figures but for well-known people it's blocking valid extraction even when the LLM (Gemini) knows the answer from training.
+Root causes in `supabase/functions/generate-post/index.ts`:
 
-Result: nothing fills `spouse`, `children`, `parents`, so they all sanitize to `Unknown`.
+1. **Spouse regex bleed-through**: `extractSearloSnippets` (~L2618-2624) matches `married to carol` and stores `to carol` because the `married\s+(?:to\s+)?` capture group is the next word — when the snippet is `Paul married to Carol Wells`, regex captures `to Carol` (lowercase `to` survives because `[A-Za-z]` allows it after first char). Plus once `out.spouse = "to Carol"` is set, downstream layers don't overwrite.
+2. **No refinement step**: The Searlo regex sets `spouse=Carol`, then the LLM passes early-exit because the field is "filled". Same for `fullName=Ron Paul` (matches `Full name: Ron Paul` infobox) — never gets upgraded to legal name.
+3. **birthPlace** comes from KP/infobox as a single token (`Pittsburgh`) and is never enriched with the state.
+4. **Children/parents** from snippets often capture only one name (e.g., `father of Rand`) and the LLM-knowledge pass currently only runs when **all three** family fields are empty (L2902) — so partial bad values block it.
 
 ## Fix (single file: `supabase/functions/generate-post/index.ts`)
 
-### 1. Loosen the LLM extraction prompt for family fields
-Change the Searlo LLM fallback (~line 2856) to a two-tier rule:
+### 1. Clean the spouse regex capture
+- Change spouse `married` regex to require a capital first word (drop the optional `to` lookahead leaking through):
+  `/\bmarried\s+(?:to\s+)?([A-Z][A-Za-z'’\-.]+(?:\s+[A-Z][A-Za-z'’\-.]+){1,3})/`
+- Add a post-clean strip: trim leading `to `, `the `, `a `, `an ` from any captured spouse value before assigning.
+- Apply same trimming inside the `extractInfobox` and KP paths for safety.
 
-- **Tier A (current behavior, factual fields)**: `birthDate`, `birthPlace`, `nationality`, `height`, `gender`, `profession`, `fullName` → only extract if snippets explicitly support it.
-- **Tier B (family fields)**: `spouse`, `children`, `parents` → if snippets mention them, use the snippet value. **Otherwise**, the model MAY use widely-reported public information from its own knowledge for clearly-public figures (musicians, actors, athletes, politicians). It must still return `Unknown` if uncertain or if the person is private/unknown.
+### 2. Always-on LLM REFINEMENT pass (replaces the "fill only if missing" gate)
 
-Also: drop the system-message "Do not guess" line in favor of: *"For factual stats (birth date, height, etc.) only use the snippets. For family relationships of public figures, you may use widely-reported public information."*
+After the existing extraction cascade, if the subject looks like a public figure (`merged.birthDate || merged.nationality || merged.profession`), run ONE Gemini-2.5-flash call that **refines** existing values, not just fills missing ones. Pass the current merged values plus the accumulated Searlo snippets and ask the model to:
 
-### 2. Add a softer family-relations regex pass over snippets
-In `extractSearloSnippets` (~line 2616), broaden the spouse/children regexes to match conversational prose:
+- `fullName`: return the full legal name (first + middle + last). If current value is only first+last and the model knows the middle name (widely-reported), upgrade it. Otherwise keep current.
+- `birthPlace`: return `City, State/Region, Country` format. If current is just the city and the state/country is widely known, append it. Otherwise keep current.
+- `spouse`: return full name(s) of spouse(s). If current is only a first name (`Carol`) and the public figure has a known full spouse name (`Carol Wells`), upgrade.
+- `children`: return `<count> (Name1, Name2, …)` when names are publicly known, else just `<count>`, else `Unknown`.
+- `parents`: return `Father Full Name, Mother Full Name` when widely reported.
 
-- Spouse: also match `(?:and his|and her)\s+(?:wife|husband|spouse)\s+([A-Z]\w+(?:\s+[A-Z]\w+){1,3})` and `married\s+(?:to\s+)?([A-Z]\w+(?:\s+[A-Z]\w+){1,3})`.
-- Children: also match `father\s+of\s+([A-Z]\w+(?:,\s+[A-Z]\w+){0,4})` and `daughter[s]?\s+([A-Z]\w+)` / `son[s]?\s+([A-Z]\w+)` aggregated.
-- Apply the same stop-word/full-name validation already used for `parents` (≥ 2 word names, no trailing connector).
+Replace existing values only when the new value is clearly more complete (longer, contains the old value as a substring OR adds a comma/region/middle-token). Keep current if model returns "Unknown".
 
-### 3. Tighten the spouse/children/parents Searlo probe queries
-In the probes list (~line 2820), make them more search-friendly:
+### 3. Remove the redundant "all-three-missing" family pass
+The new always-on refinement pass supersedes the L2900-2949 `familyMissing` block — delete it to avoid double LLM calls.
 
-- spouse: `${name} wife "married to"` (forces Google to return marriage-context snippets)
-- children: `${name} "father of" OR "mother of" daughter son children`
-- parents: `${name} "born to" OR "son of" OR "daughter of" parents`
+### 4. Tighten the children regex to keep counts
+Currently `/\bhas\s+(\d+)\s+(?:children|kids|...)/` captures `5` alone. Keep that, but mark it as a "partial" so the refinement pass knows to enrich it with names.
 
-### 4. Final family-knowledge LLM pass (after all extraction)
-After the existing LLM fallback finishes, if **all three** of `spouse`, `children`, `parents` are still `Unknown` AND the subject is a recognizably public figure (heuristic: at least one of `birthDate`, `nationality`, `profession` is filled), make ONE small targeted LLM call:
+### Validation
+Regenerate **Ron Paul** with `skip_duplicate_check=true`. Expect:
+- `fullName: Ronald Ernest Paul`
+- `birthPlace: Pittsburgh, Pennsylvania` (or `…, United States`)
+- `spouse: Carol Wells`
+- `children: 5 (Ronald, Lori, Rand, Robert, Joy)`
+- `parents: Howard Caspar Paul, Margaret Dumont`
+- Bio source map should show `searlo-llm-refine` for the upgraded fields.
 
-- Model: `google/gemini-2.5-flash`
-- Prompt: *"Subject: <name> (<profession>, born <birthDate>). Return JSON `{spouse, children, parents}` using widely-reported public information. Use 'Unknown' for any field that is private, disputed, or that you are not confident about. Names only, no commentary."*
-- 8-second timeout, response_format json_object.
-- Source label: `llm-knowledge`.
-
-This adds at most one extra ~5-second AI call per generation, only when really needed, and only for public figures.
-
-## Validation
-Regenerate **Chuck D** with `skip_duplicate_check=true`. Expect:
-- `Bio source map` showing `spouse: llm-knowledge` (or `searlo-llm`/`searlo-bio:spouse` if regex broadening catches it first).
-- `Bio final data` showing `spouse: "Gaye Theresa Johnson"`, `children: "1"` or `"Dr. Diana"`, etc.
-
-Spot-check **Tom Cruise** stays correct (Wikidata fills him; new code path won't run).
-Spot-check **Bryan the Diamond** doesn't regress (no widely-reported family → LLM should return Unknown).
+Spot-check a private figure (e.g. **Bryan the Diamond**) to confirm refinement keeps `Unknown` when there's no widely-reported info — i.e. doesn't hallucinate.
 
 ## Out of scope
-- No template, prompt-template, DB, UI changes.
-- No new providers — uses existing Lovable AI Gateway.
+- No template, prompt-template, DB, UI, or other-provider changes.
 - Wikipedia/Wikidata/DDG paths unchanged.
+- One additional ~5s LLM call per generation when subject is a public figure.

@@ -2618,13 +2618,16 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
         const spouseMatch =
           text.match(/\bSpouse(?:\(s\))?\s*[:\-]\s*([A-Z][A-Za-z'’\-.]+(?:\s+[A-Z][A-Za-z'’\-.]+){1,3})(?:\s*\(m\.\s*\d{4}\))?/) ||
           text.match(/\b(?:wife|husband)\s+(?:is|was)\s+([A-Z][A-Za-z'’\-.]+(?:\s+[A-Z][A-Za-z'’\-.]+){1,3})/i) ||
+          text.match(/\b(?:and his|and her)\s+(?:wife|husband|spouse)\s+([A-Z][A-Za-z'’\-.]+(?:\s+[A-Z][A-Za-z'’\-.]+){1,3})/i) ||
+          text.match(/\bmarried\s+(?:to\s+)?([A-Z][A-Za-z'’\-.]+(?:\s+[A-Z][A-Za-z'’\-.]+){1,3})/i) ||
           text.match(/([A-Z][A-Za-z'’\-.]+(?:\s+[A-Z][A-Za-z'’\-.]+){1,3})\s*\(m\.\s*\d{4}\)/);
         if (spouseMatch && !spouseStop.test(spouseMatch[1])) out.spouse = spouseMatch[1].trim();
         // Children
         const children =
           text.match(/\bChildren\s*[:\-]?\s*(\d+(?:\s*,?\s*including\s+[A-Z][A-Za-z'’\-.\s,]+)?)/) ||
           text.match(/\bchildren\s*(?:are|include|:)?\s*([A-Z][A-Za-z'’\-]+(?:(?:,\s*|\s+and\s+)[A-Z][A-Za-z'’\-]+){0,5})/i) ||
-          text.match(/\bhas\s+(\d+)\s+children\b/i);
+          text.match(/\b(?:father|mother)\s+of\s+([A-Z][A-Za-z'’\-]+(?:(?:,\s*|\s+and\s+)[A-Z][A-Za-z'’\-]+){0,4})/i) ||
+          text.match(/\bhas\s+(\d+)\s+(?:children|kids|daughters?|sons?)\b/i);
         if (children) out.children = children[1].trim();
         // Parents
         const parents =
@@ -2818,9 +2821,9 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
             { keys: ['birthDate','birthPlace','nationality'],  query: `${name} date of birth and birthplace` },
             { keys: ['height'],                                query: `${name} height feet tall` },
             { keys: ['profession'],                            query: `${name} profession occupation career` },
-            { keys: ['spouse'],                                query: `${name} wife husband spouse married` },
-            { keys: ['children'],                              query: `${name} children kids` },
-            { keys: ['parents'],                               query: `${name} parents mother father` },
+            { keys: ['spouse'],                                query: `${name} wife husband "married to"` },
+            { keys: ['children'],                              query: `${name} "father of" OR "mother of" children daughter son` },
+            { keys: ['parents'],                               query: `${name} "son of" OR "daughter of" OR "born to" parents` },
             { keys: ['gender'],                                query: `${name} biography` },
           ];
           for (const probe of probes) {
@@ -2853,8 +2856,8 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
           const LOVABLE_API_KEY = Deno.env.get('LOVABLE_API_KEY');
           if (stillMissingBio.length > 0 && searloRawSnippets.length > 0 && LOVABLE_API_KEY) {
             const blob = searloRawSnippets.join('\n\n').slice(0, 12000);
-            const sys = `You extract biographical facts from raw Google search snippets. Reply with ONLY a JSON object. Use "Unknown" for any field not explicitly supported by the snippets. Do not guess.`;
-            const usr = `Subject: ${name}\n\nMissing fields: ${stillMissingBio.join(', ')}\n\nReturn JSON with exactly these keys (only the missing ones above):\n- fullName: legal/full name\n- birthDate: "Month DD, YYYY"\n- birthPlace: "City, Region/Country"\n- nationality: demonym (e.g. "American", "British", "Canadian"). If snippets state a country/region/state of birth or residence (e.g. "United States", "Florida", "London", "Ontario"), infer the demonym from that. Only use "Unknown" if no country/region is mentioned at all.\n- height: "X'Y\\" (Z cm)"\n- profession: short comma list, lowercase\n- spouse: list ALL spouses (current + ex), comma-separated\n- children: number or comma-separated names\n- parents: "Father Name, Mother Name"\n- gender: "Male" or "Female"\n\nSnippets:\n${blob}`;
+            const sys = `You extract biographical facts about a public figure. Reply with ONLY a JSON object. For factual stats (birth date, birthplace, height, gender, full legal name, profession) only use what is explicitly stated in the snippets — do not guess. For family fields (spouse, children, parents) of clearly public figures (musicians, actors, athletes, politicians, well-known internet personalities), if the snippets don't say it but the information is widely-reported public knowledge, you may fill it in from your training. Use "Unknown" only if uncertain or if the person keeps that detail private.`;
+            const usr = `Subject: ${name}\n\nMissing fields: ${stillMissingBio.join(', ')}\n\nReturn JSON with exactly these keys (only the missing ones above):\n- fullName: legal/full name (snippets only)\n- birthDate: "Month DD, YYYY" (snippets only)\n- birthPlace: "City, Region/Country" (snippets only)\n- nationality: demonym (e.g. "American", "British"). If snippets state a country/region/state, infer the demonym. Use "Unknown" only if no country/region is mentioned.\n- height: "X'Y\\" (Z cm)" (snippets only)\n- profession: short comma list, lowercase (snippets only)\n- spouse: list ALL spouses (current + ex), comma-separated. Snippets first; for public figures, widely-reported public knowledge is allowed.\n- children: number or comma-separated names. Same rule as spouse.\n- parents: "Father Name, Mother Name". Same rule as spouse.\n- gender: "Male" or "Female" (snippets or obvious from context)\n\nSnippets:\n${blob}`;
             try {
               const ctrl = new AbortController();
               const to = setTimeout(() => ctrl.abort(), 12000);
@@ -2891,6 +2894,57 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
               }
             } catch (e) {
               console.log('Searlo LLM fallback error:', e instanceof Error ? e.message : e);
+            }
+          }
+
+          // Final family-knowledge LLM pass: only if all 3 family fields are still
+          // unknown AND we have evidence the subject is a real public figure.
+          const familyMissing = ['spouse','children','parents'].every(k => !merged[k]);
+          const isPublicFigure = !!(merged.birthDate || merged.nationality || merged.profession);
+          if (familyMissing && isPublicFigure && LOVABLE_API_KEY) {
+            try {
+              const ctx = [
+                merged.profession ? `profession: ${merged.profession}` : null,
+                merged.birthDate ? `born: ${merged.birthDate}` : null,
+                merged.nationality ? `nationality: ${merged.nationality}` : null,
+              ].filter(Boolean).join(', ');
+              const sys2 = `You answer with widely-reported public information about a notable public figure. Reply with ONLY a JSON object {"spouse","children","parents"}. Use "Unknown" for any field that is private, disputed, contested, or that you are not confident about. Use full names. No commentary, no sources.`;
+              const usr2 = `Subject: ${name}${ctx ? ` (${ctx})` : ''}\n\nReturn JSON {"spouse": "...", "children": "...", "parents": "..."}.\n- spouse: full name(s) of current and notable past spouses, comma-separated.\n- children: number, or comma-separated names if publicly known.\n- parents: "Father Name, Mother Name" if publicly known.`;
+              const ctrl2 = new AbortController();
+              const to2 = setTimeout(() => ctrl2.abort(), 8000);
+              const r2 = await fetch('https://ai.gateway.lovable.dev/v1/chat/completions', {
+                method: 'POST',
+                signal: ctrl2.signal,
+                headers: { 'Authorization': `Bearer ${LOVABLE_API_KEY}`, 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  model: 'google/gemini-2.5-flash',
+                  messages: [{ role: 'system', content: sys2 }, { role: 'user', content: usr2 }],
+                  response_format: { type: 'json_object' },
+                }),
+              });
+              clearTimeout(to2);
+              if (r2.ok) {
+                const j2 = await r2.json();
+                const content2 = j2?.choices?.[0]?.message?.content || '{}';
+                const parsed2 = JSON.parse(content2);
+                const cleaned2: Record<string, string> = {};
+                for (const k of ['spouse','children','parents']) {
+                  const v = parsed2?.[k];
+                  if (typeof v === 'string' && v.trim() && !/^unknown$/i.test(v.trim())) {
+                    cleaned2[k] = v.trim();
+                  }
+                }
+                if (Object.keys(cleaned2).length > 0) {
+                  merge(cleaned2, 'llm-knowledge');
+                  console.log('Family LLM knowledge filled:', Object.keys(cleaned2).join(','));
+                } else {
+                  console.log('Family LLM knowledge: no fields returned');
+                }
+              } else {
+                console.log('Family LLM knowledge: gateway status', r2.status);
+              }
+            } catch (e) {
+              console.log('Family LLM knowledge error:', e instanceof Error ? e.message : e);
             }
           }
 

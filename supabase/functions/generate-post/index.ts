@@ -2624,15 +2624,27 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
         if (spouseMatch && !spouseStop.test(spouseMatch[1])) {
           // Strip stray leading connector words ("to Carol" -> "Carol")
           let sv = spouseMatch[1].trim().replace(/^(?:to|the|a|an|his|her)\s+/i, '').trim();
-          if (sv) out.spouse = sv;
+          // Reject if just a common noun like "husband" / "wife" or no capitalized name token
+          const commonNoun = /^(husband|wife|spouse|partner|boyfriend|girlfriend|ex|fiance|fiancee)$/i;
+          const hasCapName = /\b[A-Z][a-z]+\b/.test(sv);
+          if (sv && !commonNoun.test(sv) && hasCapName) out.spouse = sv;
         }
         // Children
-        const children =
+        const childrenM =
           text.match(/\bChildren\s*[:\-]?\s*(\d+(?:\s*,?\s*including\s+[A-Z][A-Za-z'’\-.\s,]+)?)/) ||
           text.match(/\bchildren\s*(?:are|include|:)?\s*([A-Z][A-Za-z'’\-]+(?:(?:,\s*|\s+and\s+)[A-Z][A-Za-z'’\-]+){0,5})/i) ||
           text.match(/\b(?:father|mother)\s+of\s+([A-Z][A-Za-z'’\-]+(?:(?:,\s*|\s+and\s+)[A-Z][A-Za-z'’\-]+){0,4})/i) ||
           text.match(/\bhas\s+(\d+)\s+(?:children|kids|daughters?|sons?)\b/i);
-        if (children) out.children = children[1].trim();
+        if (childrenM) {
+          const cv = childrenM[1].trim();
+          // Accept: pure integer, "N (Name1, Name2)", or comma list of capitalized names.
+          // Reject prose fragments like "two, an" or "3, the".
+          const pureInt = /^\d+$/.test(cv);
+          const intWithNames = /^\d+\s*\([A-Z][^)]+\)$/.test(cv);
+          const nameList = /^[A-Z][A-Za-z'’\-]+(?:(?:,\s*|\s+and\s+)[A-Z][A-Za-z'’\-]+){0,5}$/.test(cv);
+          const intIncluding = /^\d+\s*,?\s*including\s+[A-Z]/i.test(cv);
+          if (pureInt || intWithNames || nameList || intIncluding) out.children = cv;
+        }
         // Parents
         const parents =
           text.match(/\bParents?\s*[:\-]\s*([A-Z][A-Za-z'’\-.\s,&]+?)(?=\s{2,}|\.|$)/) ||

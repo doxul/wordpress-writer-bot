@@ -1,36 +1,57 @@
-## Switch bio enrichment LLM from Gemini to Mistral Large 3 (v25.12)
+## Why Darcy Donavan still showed garbage
 
-The biographical enrichment in `supabase/functions/generate-post/index.ts` currently makes 2 calls to Lovable AI (`google/gemini-2.5-flash`):
+From the edge function logs for that generation:
 
-1. **Searlo LLM fallback** (~L2858-2900) — fills missing bio fields from search snippets
-2. **Refinement pass** (~L2904-2985) — upgrades partial values (full names, birthplace, family)
+```
+spouse:  "husband"            (source: searlo-bio:spouse)
+children:"two, an"            (source: searlo-bio:children)
+parents: "Unknown, Unknown"   (source: searlo-mistral)
+```
 
-Both will be switched to **Mistral Large 3 v25.12** (`mistral-large-2512`) via the official Mistral API. `MISTRAL_API_KEY` is already configured as a project secret.
+Three separate bugs in `supabase/functions/generate-post/index.ts` let this through:
 
-### Changes (single file: `supabase/functions/generate-post/index.ts`)
+1. **Snippet regexes accept common nouns.** The spouse regex (`text.match(/\bSpouse(?:\(s\))?\s*[:\-]\s*(...)/...`) and the "married to" / "wife is" patterns happily capture single words like `husband` or `wife` because the snippet text often reads "...her husband..." with no real name. Same for children — the fallback `\bhas\s+(\d+)\s+(?:children|kids|...)/i` returns `"two"`, and a sibling pattern produced `"two, an"` from prose like "two, an actress and...".
+2. **`isInvalid()` in the Mistral refinement pass only checks `parents` and `spouse`** — `children` is never validated, and even for spouse it only rejects lowercase / prose-word strings. `"husband"` starts lowercase so it WOULD be replaced — but the Mistral call returned `"Unknown"` for spouse (Darcy's marriage isn't widely reported), and the loop skips Unknown responses, leaving the garbage in place.
+3. **`"Unknown, Unknown"` is treated as a valid value.** The refinement only treats `oldV` as invalid via `isInvalid`, which doesn't catch the literal string `Unknown, Unknown` (starts capital, no prose words). So Mistral's fresh `"Unknown"` reply gets discarded as "shorter than current" and the bogus pair sticks.
 
-1. Read `MISTRAL_API_KEY` from `Deno.env` near the existing `LOVABLE_API_KEY` lookup.
-2. Replace the two `fetch('https://ai.gateway.lovable.dev/v1/chat/completions', …)` calls with calls to `https://api.mistral.ai/v1/chat/completions`:
-   - `Authorization: Bearer ${MISTRAL_API_KEY}`
-   - `model: 'mistral-large-2512'`
-   - Keep the same `messages` and `response_format: { type: 'json_object' }` (Mistral supports JSON mode).
-3. Keep the existing 12s `AbortController` timeout and `try/catch` so a Mistral failure falls through cleanly.
-4. Update the gating check from `if (… && LOVABLE_API_KEY)` to `if (… && MISTRAL_API_KEY)` for both blocks.
-5. Update the `sources[k]` tag from `'searlo-llm-refine'` / `'searlo-llm'` to `'searlo-mistral-refine'` / `'searlo-mistral'` so the bio source map reflects the provider.
-6. Leave **all other** Lovable AI / Gemini usage in the project untouched (image generation, content writing, etc. — only the bio enrichment is switched).
+## Fix (single file: `supabase/functions/generate-post/index.ts`)
 
-### Bundled with the previously-discussed Chuck D fix
-While editing this file, also apply the validation/refinement fixes I planned earlier (reject prose-like parents captures, add `height` to refinement keys, allow refinement to replace clearly-invalid values, slightly looser prompt). All of those run inside the same two LLM calls, so they get the Mistral switch automatically.
+### A. Tighten snippet extraction (around L2615-2645)
 
-### Validation
-Regenerate **Chuck D** with `skip_duplicate_check=true`. Expect:
-- Edge function logs show `Bio refinement: mistral-large-2512` (not gemini)
-- Bio sources map shows `searlo-mistral-refine`
-- `parents`, `spouse`, `children`, `height` populated or cleanly `Unknown` (no prose garbage)
+- Spouse: after capturing `sv`, reject if the result (after stripping leading `to/the/his/her`) is just a common noun (`husband|wife|spouse|partner|boyfriend|girlfriend|ex`) or a single lowercase token. Require ≥2 capitalized name tokens for the broader patterns (already partly true — extend to all branches).
+- Children: reject captures that are just bare counts followed by junk (`"two, an"`, `"3, the"`, `"5, and"`). Accept either a pure integer (`"3"`) or a list of capitalized names; otherwise drop. When result is a bare number, normalize to the digit only.
+- Parents: in addition to existing `proseWords` filter, reject the literal string `Unknown` or anything that contains `Unknown` after split (so `"Unknown, Unknown"` is dropped here too).
 
-Spot-check **Ron Paul** to confirm no regression.
+### B. Add a pre-refinement sanitizer (just before L2906)
 
-### Out of scope
-- No template, prompt-template, DB, or UI changes.
-- Other LLM features in the project (Mistral/Claude/DeepSeek/Perplexity content generation) keep their existing routing.
-- One LLM call per generation; cost shifts from Lovable AI balance to your existing Mistral account.
+Run a small `scrubInvalid(merged)` step that nulls out:
+- `spouse` if value matches `/^(husband|wife|spouse|partner|ex)$/i` or has no capitalized token.
+- `children` if value isn't `^\d+$`, `^\d+\s*\(.+\)$`, or a comma list of `^[A-Z]\w+`.
+- `parents` if value contains `Unknown` or matches the existing prose filter.
+
+Wiping these to empty means the Mistral refinement pass treats the field as missing and will fill it from public knowledge (which works for figures like Ron Paul / Chuck D) instead of trying to "lengthen" the existing garbage.
+
+### C. Extend `isInvalid()` in the refinement loop (L2956)
+
+- Add `children` to the validated keys with the same shape rules as in B.
+- For all three family fields, also flag any value containing the substring `Unknown` (case-insensitive) as invalid.
+- Allow the loop to overwrite invalid `oldV` even when the new value is a clean `"Unknown"` (i.e., explicitly clear bad data when Mistral can't confirm). Today the early `if (/^unknown$/i.test(newV)) continue;` blocks this — change it so that when `oldV` is invalid AND `newV === 'Unknown'`, we set `merged[k] = ''` and source to `searlo-mistral-refine:cleared`. The downstream UI already renders empty as `Unknown`.
+
+### D. Logging
+
+Add one log line `Bio scrub: cleared <keys>` so we can see in the function logs which fields were thrown away before refinement. Keep the existing `Bio refinement (...) upgraded` / `no upgrades applied` lines.
+
+## Out of scope
+
+- No template, prompt, DB, RLS, or UI changes.
+- Other LLM providers and routing untouched.
+- No new dependencies; pure logic edits inside the existing `runBioCascade` function.
+
+## Validation
+
+After deploy, regenerate **Darcy Donavan** (`skip_duplicate_check=true`). Expected log output:
+- `Bio scrub: cleared spouse,children,parents`
+- `Bio refinement (mistral-large-2512) upgraded:` lists whatever Mistral could confirm, or `no upgrades applied` if it couldn't.
+- Final bio shows clean `Unknown` (not `"husband"` / `"two, an"` / `"Unknown, Unknown"`) for any field Mistral declined.
+
+Spot-check **Ron Paul** and **Chuck D** to confirm the public-figure path still produces full names + parents.

@@ -2726,7 +2726,7 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
           const stillMissingSocials = ['instagram','facebook','twitter','youtube','tiktok'].filter(k => !merged[k]);
           if (stillMissingSocials.length >= 1) {
             const siteQuery = `${name} (site:instagram.com OR site:tiktok.com OR site:youtube.com OR site:x.com OR site:twitter.com OR site:facebook.com)`;
-            const j2 = await fetchSearloWeb(siteQuery);
+            const j2 = await fetchSearloWeb(siteQuery, { timeoutMs: 12000, retries: 2 });
             if (j2) {
               const so = extractSearloSocials(j2);
               if (so) merge(so, 'searlo-socials');

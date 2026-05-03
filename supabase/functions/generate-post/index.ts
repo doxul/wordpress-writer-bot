@@ -2742,7 +2742,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
 
       // PRIORITY MERGE: Bio cascade (Google → Bing → DDG → Wiki) overrides Perplexity for any field it found.
       const mergeSources: Record<string, string> = {};
-      const kpFields = ['fullName', 'birthDate', 'birthPlace', 'nationality', 'height', 'spouse', 'children', 'parents', 'profession', 'instagram', 'facebook', 'twitter', 'youtube', 'tiktok'] as const;
+      const kpFields = ['fullName', 'birthDate', 'birthPlace', 'nationality', 'height', 'gender', 'spouse', 'children', 'parents', 'profession', 'instagram', 'facebook', 'twitter', 'youtube', 'tiktok'] as const;
       for (const k of kpFields) {
         const v = googleKpData?.[k];
         if (v && v.trim() && !/^unknown$/i.test(v.trim())) {

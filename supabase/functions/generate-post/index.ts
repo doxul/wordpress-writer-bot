@@ -2223,7 +2223,16 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
                 }
               }
 
-              // Resolve referenced Q-ids (place of birth, citizenship, spouse, parents, children, occupation) in one batch
+              // P21 sex/gender — fast path for common QIDs, otherwise resolved via batch label lookup below
+              const genderId = getMain('P21')?.id;
+              const genderFastMap: Record<string, string> = {
+                Q6581097: 'Male', Q6581072: 'Female',
+                Q1052281: 'Female', Q2449503: 'Male',
+                Q1097630: 'Intersex', Q48270: 'Non-binary',
+              };
+              if (genderId && genderFastMap[genderId]) out.gender = genderFastMap[genderId];
+
+              // Resolve referenced Q-ids (place of birth, citizenship, spouse, parents, children, occupation, gender) in one batch
               const refs: Record<string, string[]> = {
                 birthPlace: [getMain('P19')?.id].filter(Boolean) as string[],
                 nationality: getAll('P27').map((v: any) => v?.id).filter(Boolean),
@@ -2231,6 +2240,7 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
                 parents: [getMain('P22')?.id, getMain('P25')?.id].filter(Boolean) as string[],
                 children: getAll('P40').map((v: any) => v?.id).filter(Boolean).slice(0, 6),
                 profession: getAll('P106').map((v: any) => v?.id).filter(Boolean).slice(0, 3),
+                gender: (!out.gender && genderId) ? [genderId] : [],
               };
               const allIds = Array.from(new Set(Object.values(refs).flat()));
               if (allIds.length > 0) {
@@ -2250,6 +2260,12 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
                       if (names.length) out.children = names.length <= 3 ? names.join(', ') : `${names.length} (incl. ${names.slice(0, 2).join(', ')})`;
                     }
                     if (refs.profession.length) { const v = join(refs.profession); if (v) out.profession = v; }
+                    if (refs.gender.length && !out.gender) {
+                      const g = (join(refs.gender) || '').toLowerCase();
+                      if (/female|woman|girl/.test(g)) out.gender = 'Female';
+                      else if (/male|man|boy/.test(g)) out.gender = 'Male';
+                      else if (g) out.gender = join(refs.gender);
+                    }
                   }
                 } catch { /* ignore */ }
               }
@@ -2299,6 +2315,263 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
         return Object.keys(out).length > 0 ? out : null;
       }
 
+      // ========== 4b. WIKIPEDIA INFOBOX (HTML scrape via Parse API) ==========
+      async function fetchWikipediaInfobox(name: string): Promise<Record<string, string> | null> {
+        const out: Record<string, string> = {};
+        try {
+          const pageTitle = name.replace(/\s+/g, '_');
+          const url = `https://en.wikipedia.org/w/api.php?action=parse&page=${encodeURIComponent(pageTitle)}&prop=text&section=0&format=json&origin=*`;
+          const resp = await timedFetch(url, 8000, { 'Accept': 'application/json' });
+          if (!resp || !resp.ok) return null;
+          const data = await resp.json();
+          const html: string = data?.parse?.text?.['*'] || '';
+          if (!html) return null;
+          const tableMatch = html.match(/<table[^>]*class="[^"]*infobox[^"]*"[\s\S]*?<\/table>/i);
+          if (!tableMatch) return null;
+          const table = tableMatch[0];
+          const stripHtml = (s: string) =>
+            s.replace(/<sup[\s\S]*?<\/sup>/gi, '')
+             .replace(/<style[\s\S]*?<\/style>/gi, '')
+             .replace(/<br\s*\/?>/gi, ', ')
+             .replace(/<li[^>]*>/gi, '• ')
+             .replace(/<\/li>/gi, ' ')
+             .replace(/<[^>]+>/g, '')
+             .replace(/&nbsp;/g, ' ')
+             .replace(/&amp;/g, '&')
+             .replace(/&#39;|&apos;/g, "'")
+             .replace(/&quot;/g, '"')
+             .replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+             .replace(/\[\d+\]/g, '')
+             .replace(/\s+/g, ' ')
+             .replace(/^[•,\s]+|[•,\s]+$/g, '')
+             .trim();
+          const rowRe = /<tr[^>]*>[\s\S]*?<th[^>]*>([\s\S]*?)<\/th>[\s\S]*?<td[^>]*>([\s\S]*?)<\/td>[\s\S]*?<\/tr>/gi;
+          const rows: Array<[string, string]> = [];
+          let m: RegExpExecArray | null;
+          while ((m = rowRe.exec(table)) !== null) {
+            const label = stripHtml(m[1]).toLowerCase();
+            const value = stripHtml(m[2]);
+            if (label && value) rows.push([label, value]);
+          }
+          let father = '', mother = '';
+          for (const [label, value] of rows) {
+            if (/^height$/.test(label) && !out.height) {
+              const cm = value.match(/(\d{2,3})\s*cm/i);
+              const ftin = value.match(/(\d)\s*ft\s*(\d{1,2})\s*in/i) || value.match(/(\d)['′]\s*(\d{1,2})/);
+              if (ftin) {
+                const ft = parseInt(ftin[1], 10), inch = parseInt(ftin[2], 10);
+                const cmCalc = cm ? cm[1] : Math.round((ft * 12 + inch) * 2.54);
+                out.height = `${ft}'${inch}" (${cmCalc} cm)`;
+              } else if (cm) {
+                const totalIn = Math.round(parseInt(cm[1], 10) / 2.54);
+                out.height = `${Math.floor(totalIn / 12)}'${totalIn % 12}" (${cm[1]} cm)`;
+              } else {
+                out.height = value;
+              }
+            } else if (/spouse/.test(label) && !out.spouse) {
+              out.spouse = value;
+            } else if (/^children/.test(label) && !out.children) {
+              out.children = value;
+            } else if (/^parents?/.test(label) && !out.parents) {
+              out.parents = value;
+            } else if (/^father/.test(label)) {
+              father = value;
+            } else if (/^mother/.test(label)) {
+              mother = value;
+            } else if (/born/.test(label)) {
+              if (!out.birthDate) {
+                const d = value.match(/([A-Z][a-z]+\s+\d{1,2},?\s+\d{4})/) || value.match(/(\d{4})/);
+                if (d) out.birthDate = d[1];
+              }
+              if (!out.birthPlace) {
+                const p = value.match(/\d{4}\s*\(?[^)]*\)?\s*[,\)]\s*(.+)$/);
+                if (p) out.birthPlace = p[1].trim();
+              }
+            }
+          }
+          if (!out.parents && (father || mother)) {
+            out.parents = [father, mother].filter(Boolean).join(', ');
+          }
+        } catch (e) {
+          console.log('Wikipedia infobox failed:', e instanceof Error ? e.message : e);
+        }
+        console.log(`Wikipedia infobox: parsedFields=[${Object.keys(out).join(',')}]`);
+        return Object.keys(out).length > 0 ? out : null;
+      }
+
+      // ========== 5. SEARLO.TECH (gated by SEARLO_API_KEY) ==========
+      const SEARLO_API_KEY = Deno.env.get('SEARLO_API_KEY');
+      let searloCallCount = 0;
+      const SEARLO_MAX_CALLS = 3;
+
+      async function fetchSearloWeb(query: string): Promise<any | null> {
+        if (!SEARLO_API_KEY) return null;
+        if (searloCallCount >= SEARLO_MAX_CALLS) {
+          console.log('Searlo: cap reached, skipping query:', query);
+          return null;
+        }
+        searloCallCount++;
+        try {
+          const url = `https://api.searlo.tech/search?q=${encodeURIComponent(query)}&gl=us&hl=en`;
+          const resp = await timedFetch(url, 8000, {
+            'Authorization': `Bearer ${SEARLO_API_KEY}`,
+            'Accept': 'application/json',
+          });
+          if (!resp || !resp.ok) {
+            console.log(`Searlo: status=${resp?.status} for query="${query}"`);
+            return null;
+          }
+          return await resp.json();
+        } catch (e) {
+          console.log('Searlo fetch failed:', e instanceof Error ? e.message : e);
+          return null;
+        }
+      }
+
+      // Walk an arbitrary object to find the first nested object whose keys look like a knowledge block
+      function findKnowledgeBlock(obj: any): any | null {
+        const targetKeys = ['knowledge_graph','knowledgeGraph','entity','entity_card','entityCard','infobox','answer_box','answerBox'];
+        const seen = new Set<any>();
+        const walk = (n: any): any | null => {
+          if (!n || typeof n !== 'object' || seen.has(n)) return null;
+          seen.add(n);
+          for (const k of targetKeys) {
+            if (n[k] && typeof n[k] === 'object') return n[k];
+          }
+          if (Array.isArray(n)) {
+            for (const it of n) { const r = walk(it); if (r) return r; }
+          } else {
+            for (const v of Object.values(n)) { const r = walk(v); if (r) return r; }
+          }
+          return null;
+        };
+        return walk(obj);
+      }
+
+      function flattenKB(block: any): Record<string, string> {
+        // Normalize KB into label→value pairs (case-insensitive label keys)
+        const out: Record<string, string> = {};
+        const cleanVal = (v: any): string => {
+          if (v == null) return '';
+          if (typeof v === 'string') return v.replace(/\[\d+\]/g, '').replace(/\s+/g, ' ').trim();
+          if (Array.isArray(v)) return v.map(cleanVal).filter(Boolean).join(', ');
+          if (typeof v === 'object') {
+            if ('value' in v) return cleanVal(v.value);
+            if ('text' in v) return cleanVal(v.text);
+            if ('name' in v) return cleanVal(v.name);
+            return '';
+          }
+          return String(v);
+        };
+        const setLbl = (lbl: string, val: string) => {
+          const k = lbl.toLowerCase().trim();
+          if (k && val && !out[k]) out[k] = val;
+        };
+        // Direct key map
+        for (const [k, v] of Object.entries(block || {})) {
+          const cv = cleanVal(v);
+          if (cv) setLbl(k, cv);
+        }
+        // Common nested arrays of {label/title, value}
+        for (const arrKey of ['attributes','facts','rows','items','properties']) {
+          const arr = (block as any)?.[arrKey];
+          if (Array.isArray(arr)) {
+            for (const r of arr) {
+              const lbl = r?.label || r?.title || r?.name || r?.key;
+              const val = cleanVal(r?.value ?? r?.text ?? r?.content);
+              if (lbl && val) setLbl(String(lbl), val);
+            }
+          }
+        }
+        return out;
+      }
+
+      function extractSearloKnowledge(json: any): Record<string, string> | null {
+        if (!json) return null;
+        const block = findKnowledgeBlock(json);
+        if (!block) return null;
+        const kv = flattenKB(block);
+        const out: Record<string, string> = {};
+        const get = (...labels: string[]): string => {
+          for (const l of labels) { if (kv[l]) return kv[l]; }
+          return '';
+        };
+        const spouse = get('spouse','spouse(s)','spouses','partner');
+        if (spouse) out.spouse = spouse;
+        const children = get('children');
+        if (children) out.children = children;
+        const father = get('father'); const mother = get('mother');
+        const parents = get('parents','parent(s)') || [father, mother].filter(Boolean).join(', ');
+        if (parents) out.parents = parents;
+        const height = get('height');
+        if (height) out.height = height;
+        const gender = get('gender','sex');
+        if (gender) out.gender = /female|woman/i.test(gender) ? 'Female' : /male|man/i.test(gender) ? 'Male' : gender;
+        const nat = get('nationality');
+        if (nat) out.nationality = nat;
+        const occ = get('occupation','occupations','profession');
+        if (occ) out.profession = occ;
+        const born = get('born','date of birth','birthdate','birthday');
+        if (born) {
+          const d = born.match(/([A-Z][a-z]+\s+\d{1,2},?\s+\d{4})/) || born.match(/(\d{4})/);
+          if (d) out.birthDate = d[1];
+          const p = born.match(/\d{4}\s*\(?[^)]*\)?\s*[,\)]\s*(.+)$/);
+          if (p) out.birthPlace = p[1].trim();
+        }
+        const bp = get('place of birth','birthplace');
+        if (bp && !out.birthPlace) out.birthPlace = bp;
+        const name = get('full name','name');
+        if (name) out.fullName = name;
+        return Object.keys(out).length > 0 ? out : null;
+      }
+
+      function extractSearloSnippets(json: any): Record<string, string> | null {
+        if (!json) return null;
+        const organic: any[] = json?.organic || json?.results || json?.web || [];
+        if (!Array.isArray(organic) || organic.length === 0) return null;
+        const text = organic.slice(0, 10).map(r => `${r?.title || ''}. ${r?.snippet || r?.description || ''}`).join('\n');
+        const out: Record<string, string> = {};
+        const spouse = text.match(/\b(?:wife|husband|spouse)\s*(?:is|:)?\s*([A-Z][A-Za-z'’\-]+(?:\s+[A-Z][A-Za-z'’\-]+){1,3})/);
+        if (spouse) out.spouse = spouse[1].trim();
+        const children = text.match(/\bchildren\s*(?:are|include|:)?\s*([A-Z][A-Za-z'’\-]+(?:(?:,\s*|\s+and\s+)[A-Z][A-Za-z'’\-]+){0,5})/i);
+        if (children) out.children = children[1].trim();
+        const parents = text.match(/\bparents\s*(?:are|:)?\s*([A-Z][A-Za-z'’\-]+(?:\s+[A-Z][A-Za-z'’\-]+)?(?:\s+and\s+[A-Z][A-Za-z'’\-]+(?:\s+[A-Z][A-Za-z'’\-]+)?)?)/i);
+        if (parents) out.parents = parents[1].trim();
+        const ftin = text.match(/\b(\d)\s*(?:ft|feet|')\s*(\d{1,2})\s*(?:in|inches|")/i);
+        const cm = text.match(/\b(\d{3})\s*cm\b/);
+        if (ftin) {
+          const ft = parseInt(ftin[1], 10), inch = parseInt(ftin[2], 10);
+          const cmCalc = cm ? cm[1] : Math.round((ft * 12 + inch) * 2.54);
+          out.height = `${ft}'${inch}" (${cmCalc} cm)`;
+        } else if (cm) {
+          const totalIn = Math.round(parseInt(cm[1], 10) / 2.54);
+          out.height = `${Math.floor(totalIn / 12)}'${totalIn % 12}" (${cm[1]} cm)`;
+        }
+        return Object.keys(out).length > 0 ? out : null;
+      }
+
+      function extractSearloSocials(json: any): Record<string, string> | null {
+        if (!json) return null;
+        const blob = JSON.stringify(json);
+        const out: Record<string, string> = {};
+        const patterns: Array<[string, RegExp, (h: string) => string]> = [
+          ['instagram', /https?:\/\/(?:www\.)?instagram\.com\/([A-Za-z0-9_.]{2,30})\/?/i, h => `https://www.instagram.com/${h}/`],
+          ['facebook',  /https?:\/\/(?:www\.|m\.)?facebook\.com\/([A-Za-z0-9.]{2,40})\/?/i, h => `https://www.facebook.com/${h}`],
+          ['twitter',   /https?:\/\/(?:www\.)?(?:twitter|x)\.com\/([A-Za-z0-9_]{2,20})\/?/i, h => `https://x.com/${h}`],
+          ['youtube',   /https?:\/\/(?:www\.|m\.)?youtube\.com\/(@[A-Za-z0-9_.\-]{2,40}|channel\/[A-Za-z0-9_\-]{2,40}|user\/[A-Za-z0-9_\-]{2,40}|c\/[A-Za-z0-9_\-]{2,40})\/?/i, h => `https://www.youtube.com/${h}`],
+          ['tiktok',    /https?:\/\/(?:www\.)?tiktok\.com\/(@[A-Za-z0-9_.]{2,30})\/?/i, h => `https://www.tiktok.com/${h}`],
+        ];
+        const reserved = new Set(['share','explore','reel','reels','p','tv','stories','watch','sharer','intent','home','about','help','privacy','terms','login','signup','search','hashtag','tag','channel','user','c','embed','feed']);
+        for (const [key, re, build] of patterns) {
+          const m = blob.match(re);
+          if (m) {
+            const handle = m[1].replace(/^@/, '').toLowerCase();
+            if (!reserved.has(handle) && handle.length >= 2) out[key] = build(m[1]);
+          }
+        }
+        return Object.keys(out).length > 0 ? out : null;
+      }
+
       // ========== Cascade runner ==========
       async function runBioCascade(name: string): Promise<{ data: Record<string, string>; sources: Record<string, string> }> {
         const sources: Record<string, string> = {};
@@ -2327,16 +2600,53 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
           return { data: merged, sources };
         }
 
-        // Step 2-4: run Bing, DDG, Wikipedia in parallel
-        console.log(`Bio cascade: Google had ${keyFieldCount} key fields — querying Bing+DDG+Wiki`);
-        const [bing, ddg, wiki] = await Promise.allSettled([
+        // Step 2-4: run Bing, DDG, Wikipedia (entity + infobox) in parallel
+        console.log(`Bio cascade: Google had ${keyFieldCount} key fields — querying Bing+DDG+Wiki(+infobox)`);
+        const [bing, ddg, wiki, wikiInfo] = await Promise.allSettled([
           fetchBingKnowledge(name),
           fetchDuckDuckGo(name),
           fetchWikipedia(name),
+          fetchWikipediaInfobox(name),
         ]);
         if (bing.status === 'fulfilled') merge(bing.value, 'bing');
         if (ddg.status === 'fulfilled') merge(ddg.value, 'ddg');
         if (wiki.status === 'fulfilled') merge(wiki.value, 'wikidata');
+        if (wikiInfo.status === 'fulfilled') merge(wikiInfo.value, 'wiki-infobox');
+
+        // Step 5: Searlo fallback (gated). Only call if key bio facts or socials are still missing.
+        if (SEARLO_API_KEY) {
+          const factKeys = ['spouse','children','parents','height','gender'];
+          const missingFacts = factKeys.filter(k => !merged[k]);
+          const missingSocials = ['instagram','facebook','twitter','youtube','tiktok'].filter(k => !merged[k]);
+
+          if (missingFacts.length > 0) {
+            const j = await fetchSearloWeb(name);
+            if (j) {
+              const kp = extractSearloKnowledge(j);
+              if (kp) merge(kp, 'searlo-kp');
+              const stillMissing = factKeys.filter(k => !merged[k]).length > 0;
+              if (stillMissing) {
+                const sn = extractSearloSnippets(j);
+                if (sn) merge(sn, 'searlo-snippets');
+              }
+              // Opportunistically harvest socials from the same response
+              if (missingSocials.length > 0) {
+                const so = extractSearloSocials(j);
+                if (so) merge(so, 'searlo-socials');
+              }
+            }
+          }
+
+          // Dedicated socials query if still missing several handles
+          const stillMissingSocials = ['instagram','facebook','twitter','youtube','tiktok'].filter(k => !merged[k]);
+          if (stillMissingSocials.length >= 3) {
+            const j2 = await fetchSearloWeb(`${name} instagram twitter facebook youtube tiktok`);
+            if (j2) {
+              const so = extractSearloSocials(j2);
+              if (so) merge(so, 'searlo-socials');
+            }
+          }
+        }
 
         return { data: merged, sources };
       }
@@ -2432,7 +2742,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
 
       // PRIORITY MERGE: Bio cascade (Google → Bing → DDG → Wiki) overrides Perplexity for any field it found.
       const mergeSources: Record<string, string> = {};
-      const kpFields = ['fullName', 'birthDate', 'birthPlace', 'nationality', 'height', 'spouse', 'children', 'parents', 'profession', 'instagram', 'facebook', 'twitter', 'youtube', 'tiktok'] as const;
+      const kpFields = ['fullName', 'birthDate', 'birthPlace', 'nationality', 'height', 'gender', 'spouse', 'children', 'parents', 'profession', 'instagram', 'facebook', 'twitter', 'youtube', 'tiktok'] as const;
       for (const k of kpFields) {
         const v = googleKpData?.[k];
         if (v && v.trim() && !/^unknown$/i.test(v.trim())) {

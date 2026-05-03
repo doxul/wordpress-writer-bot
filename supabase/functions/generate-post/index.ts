@@ -2439,27 +2439,34 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
         })).filter(r => r.link || r.snippet || r.title);
       }
 
+      let lastSearloAt = 0;
       async function fetchSearloWeb(query: string, opts: { timeoutMs?: number; retries?: number } = {}): Promise<any | null> {
         if (!SEARLO_API_KEY) return null;
         if (searloCallCount >= SEARLO_MAX_CALLS) {
           console.log('Searlo: cap reached, skipping query:', query);
           return null;
         }
+        // Inter-call gap: ensure ~600ms between any two Searlo requests to avoid 429.
+        const sinceLast = Date.now() - lastSearloAt;
+        if (lastSearloAt && sinceLast < 600) {
+          await new Promise(r => setTimeout(r, 600 - sinceLast));
+        }
         searloCallCount++;
         const timeoutMs = opts.timeoutMs ?? 8000;
-        const retries = opts.retries ?? 0;
+        // Force at least 2 attempts so a single 429 always gets one retry.
+        const retries = Math.max(opts.retries ?? 0, 2);
         const url = `https://api.searlo.tech/api/v1/search/web?q=${encodeURIComponent(query)}&limit=10&gl=us&safe=off`;
         let attempt = 0;
         let lastErr: unknown = null;
         while (attempt <= retries) {
-          // Exponential backoff between attempts: 0ms, 500ms, 1500ms
+          // Backoff between attempts. Longer for 429-prone retries.
           if (attempt > 0) {
-            const delay = 500 * Math.pow(3, attempt - 1);
+            const delay = 2500 * attempt; // 2.5s, 5s, 7.5s
             await new Promise(r => setTimeout(r, delay));
           }
-          // Grow timeout slightly on retries
           const thisTimeout = timeoutMs + attempt * 4000;
           try {
+            lastSearloAt = Date.now();
             const resp = await timedFetch(url, thisTimeout, {
               'x-api-key': SEARLO_API_KEY,
               'Accept': 'application/json',
@@ -2470,9 +2477,13 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
               continue;
             }
             if (!resp.ok) {
+              if (resp.status === 429) {
+                console.log(`Searlo: 429 retry in ${2500 * (attempt + 1)}ms for query="${query}"`);
+                attempt++;
+                continue;
+              }
               console.log(`Searlo: status=${resp.status} for query="${query}"`);
-              // Retry only on transient errors (5xx, 429)
-              if (resp.status >= 500 || resp.status === 429) { attempt++; continue; }
+              if (resp.status >= 500) { attempt++; continue; }
               return null;
             }
             const j = await resp.json();

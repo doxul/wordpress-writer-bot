@@ -2567,6 +2567,8 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
         }
         return Object.keys(out).length > 0 ? out : null;
       }
+
+      function extractSearloSocials(json: any): Record<string, string> | null {
         if (!json) return null;
         const blob = JSON.stringify(json);
         const out: Record<string, string> = {};

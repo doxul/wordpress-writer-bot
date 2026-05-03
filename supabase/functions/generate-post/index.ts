@@ -2641,7 +2641,9 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
         if (parents) {
           let pv = parents[1].trim().replace(/\s+/g, ' ');
           // Reject truncated fragments ending in a connector or stop-word.
-          if (pv.length >= 6 && !/\b(and|or|the|of|with|but|for)$/i.test(pv)) {
+          const proseWords = /\b(both|highly|political|activists?|professors?|teachers?|was|were|is|are|became|raised|known|famous|prominent|popular)\b/i;
+          const startsCapital = /^[A-Z]/.test(pv);
+          if (pv.length >= 6 && startsCapital && !proseWords.test(pv) && !/\b(and|or|the|of|with|but|for)$/i.test(pv)) {
             // If "and" appears, require ≥ 2 words on each side (full names).
             if (/\sand\s/i.test(pv)) {
               const [a, b] = pv.split(/\sand\s/i, 2);

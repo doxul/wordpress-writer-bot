@@ -2783,19 +2783,27 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
             }
           }
 
-          // Final pass: targeted bio-fill query for ANY at-a-glance field still missing
-          const atGlanceKeys = ['fullName','birthDate','birthPlace','nationality','height','profession','gender','spouse','children','parents'];
-          const stillMissingFacts = atGlanceKeys.filter(k => !merged[k]);
-          if (stillMissingFacts.length > 0) {
-            const factTerms = stillMissingFacts.slice(0, 5)
-              .map(k => k === 'birthDate' ? 'born' : k === 'birthPlace' ? 'birthplace' : k === 'fullName' ? 'biography' : k)
-              .join(' ');
-            const j3 = await fetchSearloWeb(`${name} biography ${factTerms}`, { timeoutMs: 12000, retries: 1 });
-            if (j3) {
-              const sn = extractSearloSnippets(j3);
-              if (sn) merge(sn, 'searlo-bio');
-            }
+          // Final pass: targeted, per-field Searlo probes (mimic how a human would search)
+          const probes: Array<{ keys: string[]; query: string }> = [
+            { keys: ['fullName'],                              query: `${name} real name full name` },
+            { keys: ['birthDate','birthPlace','nationality'],  query: `${name} date of birth and birthplace` },
+            { keys: ['height'],                                query: `${name} height feet tall` },
+            { keys: ['profession'],                            query: `${name} profession occupation career` },
+            { keys: ['spouse'],                                query: `${name} wife husband spouse married` },
+            { keys: ['children'],                              query: `${name} children kids` },
+            { keys: ['parents'],                               query: `${name} parents mother father` },
+            { keys: ['gender'],                                query: `${name} biography` },
+          ];
+          for (const probe of probes) {
+            if (searloCallCount >= SEARLO_MAX_CALLS) break;
+            const stillNeeded = probe.keys.some(k => !merged[k]);
+            if (!stillNeeded) continue;
+            const j = await fetchSearloWeb(probe.query, { timeoutMs: 10000, retries: 1 });
+            if (!j) continue;
+            const sn = extractSearloSnippets(j);
+            if (sn) merge(sn, `searlo-bio:${probe.keys[0]}`);
           }
+          console.log('Searlo bio-fill: calls=', searloCallCount, 'filled=', Object.keys(merged).join(','));
         }
 
         return { data: merged, sources };

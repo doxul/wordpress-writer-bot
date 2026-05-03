@@ -2781,6 +2781,20 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
               if (so) merge(so, 'searlo-socials');
             }
           }
+
+          // Final pass: targeted bio-fill query for ANY at-a-glance field still missing
+          const atGlanceKeys = ['fullName','birthDate','birthPlace','nationality','height','profession','gender','spouse','children','parents'];
+          const stillMissingFacts = atGlanceKeys.filter(k => !merged[k]);
+          if (stillMissingFacts.length > 0) {
+            const factTerms = stillMissingFacts.slice(0, 5)
+              .map(k => k === 'birthDate' ? 'born' : k === 'birthPlace' ? 'birthplace' : k === 'fullName' ? 'biography' : k)
+              .join(' ');
+            const j3 = await fetchSearloWeb(`${name} biography ${factTerms}`, { timeoutMs: 12000, retries: 1 });
+            if (j3) {
+              const sn = extractSearloSnippets(j3);
+              if (sn) merge(sn, 'searlo-bio');
+            }
+          }
         }
 
         return { data: merged, sources };

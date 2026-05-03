@@ -1,69 +1,54 @@
-## Why `bryan-the-diamond-net-worth` has zero socials
+## Goal
+For the "At a Glance" section, run Searlo on **every field still missing** after Wikipedia/Wikidata/Bing/DDG/Google so we ship far fewer "Unknown" values.
 
-Edge function logs for that exact run show:
+## Changes (one file: `supabase/functions/generate-post/index.ts`)
 
-```
-Bio final data: { fullName:"Unknown", ... instagram:"Unknown", facebook:"Unknown", ... }
-Bio source map: {}
-Bio socials cascade: instagram=Unknown, facebook=Unknown, twitter=Unknown, youtube=Unknown, tiktok=Unknown
-Google social: collected 0 candidate URLs
-Firecrawl: FIRECRAWL_API_KEY not set, skipping
-```
-
-`Bio source map: {}` means **every** source in the cascade (Google KP → Bing → DDG → Wikipedia → Wikidata → Wikipedia infobox → Searlo) returned nothing for "bryan the diamond". That's expected for the first six (he has no Wikipedia page, no Knowledge Panel). The one that *should* have helped is Searlo — and it didn't, because Searlo itself is broken.
-
-### The real bug: Searlo is returning empty results even for huge names
-
-In the same log batch, the Tom Cruise run shows:
-```
-Searlo: items=0 for query="tom cruise"
+### 1. Raise Searlo call cap from 3 → 4
+We currently use up to 2 calls (entity + site:-socials). Add headroom for the new bio-fill call.
+```ts
+const SEARLO_MAX_CALLS = 4;
 ```
 
-Tom Cruise. Zero items. So the Searlo call is reaching the API (no 404 anymore — that part of the previous fix worked), but the response body has an empty `items` array. The cause is one of:
+### 2. Extend `extractSearloSnippets` to cover all "At a Glance" fields
+Today it only pulls `spouse`, `children`, `parents`, `height`. Add regex extractors for the remaining bio fields so they can be filled from Searlo snippets too:
+- `fullName` — `"Full name: …"`, `"born <FullName>"`, title-line capitalization
+- `birthDate` — `"born <Month DD, YYYY>"`, `"(b. <date>)"`, `"DOB: <date>"`
+- `birthPlace` — `"born … in <City>, <State/Country>"`, `"birthplace: …"`
+- `nationality` — `"American"`, `"British"`, etc. + `"nationality: …"` (whitelist of common demonyms)
+- `profession` — `"is a/an <profession>"`, `"<Name> is a <X> and <Y>"`, `"occupation: …"`
+- `gender` — infer from pronouns ("he/his/him" → Male, "she/her/hers" → Female) when explicit gender absent
 
-1. **Wrong response shape** — Searlo's actual response key may not be `items`. It could be `results`, `organic`, `data.results`, etc. Our extractor (`fetchSearloWeb` → `j.items`) returns 0 even when results exist.
-2. **Wrong query parameter** — the endpoint may expect `query=` instead of `q=`, or require `engine=google`, or reject `limit=10`/`safe=off`.
-3. **Plan/region restriction** — `gl=us` or missing required params silently returns empty results on the free tier.
+### 3. Add a final Searlo bio-fill pass in the cascade
+After the existing Searlo entity call + site-socials call, if **any** of the at-a-glance fields are still missing, run one targeted Searlo query and re-run the snippet extractor:
+```ts
+const atGlanceKeys = ['fullName','birthDate','birthPlace','nationality','height',
+                      'profession','gender','spouse','children','parents'];
+const stillMissingFacts = atGlanceKeys.filter(k => !merged[k]);
+if (stillMissingFacts.length > 0) {
+  const factQuery = `${name} biography ${stillMissingFacts.slice(0,5).join(' ')}`;
+  const j3 = await fetchSearloWeb(factQuery, { timeoutMs: 12000, retries: 1 });
+  if (j3) merge(extractSearloSnippets(j3), 'searlo-bio');
+}
+```
 
-Either way: Searlo never contributes anything, so anyone *not* on Wikipedia ends up with the all-Unknown bio + no socials block — exactly what you see on Bryan the Diamond.
+The query is dynamic — it asks Searlo specifically for the fields we don't have yet, which keeps the snippet text relevant.
 
-A secondary contributor: Bryan the Diamond is a niche YouTube personality. The Google socials helper (`Searching Google for social profiles`) also returned 0 URLs because Google scraping without an API is unreliable and gets blocked. Searlo was supposed to be the safety net for exactly this case.
+### 4. Extractor merge order (no change to merge logic)
+`merge()` already skips fields that are already populated, so the new pass only fills holes — never overrides Wikipedia/Wikidata data.
 
-## Fix plan (one file: `supabase/functions/generate-post/index.ts`)
+## Cost / latency
 
-### 1. Diagnose Searlo's actual response shape
-Add a one-time debug log in `fetchSearloWeb` that logs `Object.keys(j)` and the first 300 chars of the response when `items` is empty. This tells us in the next run whether the data is under `results`, `organic`, `data`, etc. Strip the diagnostic after we confirm.
+- Worst case: 3 Searlo calls per generation (entity + site-socials + bio-fill). Cap raised to 4 leaves one slot of safety.
+- Each call has its own timeout (8s primary, 12s + retries on the secondaries). All execute *after* the parallel Bing/DDG/Wiki block, so the 50s edge function budget still has plenty of room.
+- For a figure like Tom Cruise (Wikipedia complete), zero Searlo calls fire — unchanged.
 
-### 2. Make the Searlo response parser shape-tolerant
-Update `fetchSearloWeb` and the three extractors (`extractSearloKnowledge`, `extractSearloSnippets`, `extractSearloSocials`) to look for results in any of these locations:
-- `j.items`
-- `j.results`
-- `j.organic`
-- `j.data.results`
-- `j.data.organic`
-- `j.web.results`
+## Validation
 
-Normalize to a single `items[]` shape `{ title, link, snippet }` before extraction. Each item field also has aliases — `link`/`url`/`href`, `snippet`/`description`/`text`.
-
-### 3. Always run the dedicated socials query when handles are missing
-Currently the dedicated `${name} instagram twitter facebook youtube tiktok` Searlo query only fires when **3+ socials** are missing. Lower the threshold to **1+ missing** so Bryan-the-Diamond-class profiles (where Wikipedia gave us nothing) actually get a socials probe. We're already capped at 3 Searlo calls per generation, so cost is bounded.
-
-### 4. Add a Searlo fallback query for socials specifically
-For each missing platform, run targeted `site:` queries via Searlo (single call, OR'd):
-`bryan the diamond (site:instagram.com OR site:tiktok.com OR site:youtube.com OR site:x.com OR site:facebook.com)`
-Then bucket the returned `link` URLs through the existing `normalizeSocialUrl` + reserved-handle filter. This is the highest-yield Searlo query for niche YouTubers/influencers who have no Wikipedia presence.
-
-### 5. Last-resort: Perplexity socials prompt (only if Perplexity quota is restored)
-Logs show `Perplexity: 401 insufficient_quota` on every run, so Perplexity is dead right now. Once you top it up, add a single Perplexity call asking specifically for the five social URLs as a strict JSON object — used only when Searlo also returns nothing. (No code change needed today; just note for later.)
-
-## Validation after deploy
-
-- Regenerate **bryan the diamond net worth** (with `skip_duplicate_check=true`). Expect at least his TikTok/Instagram to populate via `searlo-socials`.
-- Regenerate **tom cruise net worth**. Watch the new debug log: confirm we now see `items > 0` (or identify the actual response key and patch).
-- Confirm `Searlo: items=N` is non-zero for at least 5 consecutive generations on known figures.
+- Regenerate Bryan the Diamond → expect `birthDate`, `birthPlace`, `profession`, `nationality` to now be populated from `searlo-bio` or `searlo-snippets`.
+- Regenerate a known figure (Tom Cruise) → expect zero new Searlo calls (cascade short-circuits).
+- Inspect `Bio source map:` log line; new source label `searlo-bio` should appear for filled fields on niche figures.
 
 ## Out of scope
-
-- No template, prompt, DB, UI, bulk, Listicle, Recipe, or Info List changes.
-- Not republishing existing posts.
-- No Perplexity changes (quota is exhausted; separate billing issue).
+- No template, prompt, DB, UI, or bulk-generation changes.
+- No new providers; Perplexity untouched.
+- The existing locked extractors (Wikipedia infobox, Wikidata) are unchanged.

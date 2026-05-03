@@ -2416,7 +2416,7 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
       // ========== 5. SEARLO.TECH (gated by SEARLO_API_KEY) ==========
       const SEARLO_API_KEY = Deno.env.get('SEARLO_API_KEY');
       let searloCallCount = 0;
-      const SEARLO_MAX_CALLS = 3;
+      const SEARLO_MAX_CALLS = 4;
 
       // Normalize Searlo response into a common items[] shape, regardless of which
       // key the API uses (items / results / organic / data.results / web.results / etc).

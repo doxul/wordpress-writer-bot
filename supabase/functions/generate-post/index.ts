@@ -2854,7 +2854,7 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
           if (stillMissingBio.length > 0 && searloRawSnippets.length > 0 && LOVABLE_API_KEY) {
             const blob = searloRawSnippets.join('\n\n').slice(0, 12000);
             const sys = `You extract biographical facts from raw Google search snippets. Reply with ONLY a JSON object. Use "Unknown" for any field not explicitly supported by the snippets. Do not guess.`;
-            const usr = `Subject: ${name}\n\nMissing fields: ${stillMissingBio.join(', ')}\n\nReturn JSON with exactly these keys (only the missing ones above):\n- fullName: legal/full name\n- birthDate: "Month DD, YYYY"\n- birthPlace: "City, Region/Country"\n- nationality: e.g. "American"\n- height: "X'Y\\" (Z cm)"\n- profession: short comma list, lowercase\n- spouse: list ALL spouses (current + ex), comma-separated\n- children: number or comma-separated names\n- parents: "Father Name, Mother Name"\n- gender: "Male" or "Female"\n\nSnippets:\n${blob}`;
+            const usr = `Subject: ${name}\n\nMissing fields: ${stillMissingBio.join(', ')}\n\nReturn JSON with exactly these keys (only the missing ones above):\n- fullName: legal/full name\n- birthDate: "Month DD, YYYY"\n- birthPlace: "City, Region/Country"\n- nationality: demonym (e.g. "American", "British", "Canadian"). If snippets state a country/region/state of birth or residence (e.g. "United States", "Florida", "London", "Ontario"), infer the demonym from that. Only use "Unknown" if no country/region is mentioned at all.\n- height: "X'Y\\" (Z cm)"\n- profession: short comma list, lowercase\n- spouse: list ALL spouses (current + ex), comma-separated\n- children: number or comma-separated names\n- parents: "Father Name, Mother Name"\n- gender: "Male" or "Female"\n\nSnippets:\n${blob}`;
             try {
               const ctrl = new AbortController();
               const to = setTimeout(() => ctrl.abort(), 12000);
@@ -3108,6 +3108,82 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
               bioData.height = `${feet}'${inches}" (${cm} cm)`;
             }
             console.log('Bio fallback: extracted height =', bioData.height, 'via regex');
+            break;
+          }
+        }
+      }
+
+      // Clean birthPlace tail (cut at sentence boundaries / trailing junk)
+      if (bioData.birthPlace && bioData.birthPlace !== 'Unknown') {
+        let bp = bioData.birthPlace;
+        // Cut at first ". " (sentence end) or ".X" where X is uppercase
+        const dotIdx = bp.search(/\.\s+[A-Z]|\.\s*$/);
+        if (dotIdx > 3) bp = bp.slice(0, dotIdx);
+        // Strip trailing connectors
+        bp = bp.replace(/[\s,.;:-]+(?:and|in|where|known|who|is|was|he|she|they)\b.*$/i, '');
+        bp = bp.replace(/[\s,.;:-]+$/, '').trim();
+        if (bp.length > 80) bp = bp.slice(0, 80).replace(/[\s,.;:-]+\S*$/, '');
+        if (bp && bp !== bioData.birthPlace) {
+          console.log('Bio cleanup: birthPlace', JSON.stringify(bioData.birthPlace), '->', JSON.stringify(bp));
+          bioData.birthPlace = bp;
+        }
+      }
+
+      // Derive nationality from birthPlace country/state if still unknown
+      if ((!bioData.nationality || bioData.nationality === 'Unknown') && bioData.birthPlace && bioData.birthPlace !== 'Unknown') {
+        const bp = bioData.birthPlace;
+        const usStates = ['Alabama','Alaska','Arizona','Arkansas','California','Colorado','Connecticut','Delaware','Florida','Georgia','Hawaii','Idaho','Illinois','Indiana','Iowa','Kansas','Kentucky','Louisiana','Maine','Maryland','Massachusetts','Michigan','Minnesota','Mississippi','Missouri','Montana','Nebraska','Nevada','New Hampshire','New Jersey','New Mexico','New York','North Carolina','North Dakota','Ohio','Oklahoma','Oregon','Pennsylvania','Rhode Island','South Carolina','South Dakota','Tennessee','Texas','Utah','Vermont','Virginia','Washington','West Virginia','Wisconsin','Wyoming'];
+        const ukRegions = ['England','Scotland','Wales','Northern Ireland','London','Manchester','Liverpool','Birmingham','Glasgow','Edinburgh'];
+        const countryMap: Array<[RegExp, string]> = [
+          [/\b(?:United States|U\.?S\.?A?\.?|America)\b/i, 'American'],
+          [new RegExp(`\\b(?:${usStates.join('|')})\\b`, 'i'), 'American'],
+          [/\b(?:United Kingdom|U\.?K\.?|Britain|Great Britain)\b/i, 'British'],
+          [new RegExp(`\\b(?:${ukRegions.join('|')})\\b`, 'i'), 'British'],
+          [/\bCanad(?:a|ian)\b|\b(?:Ontario|Quebec|Alberta|British Columbia|Manitoba|Saskatchewan|Nova Scotia)\b/i, 'Canadian'],
+          [/\bAustralia\b|\b(?:Sydney|Melbourne|Brisbane|Perth|Queensland|Victoria|New South Wales)\b/i, 'Australian'],
+          [/\bNew Zealand\b|\bAuckland\b|\bWellington\b/i, 'New Zealand'],
+          [/\bIndia\b|\b(?:Mumbai|Delhi|Bangalore|Chennai|Kolkata|Hyderabad)\b/i, 'Indian'],
+          [/\bChina\b|\b(?:Beijing|Shanghai|Guangzhou)\b/i, 'Chinese'],
+          [/\bJapan\b|\bTokyo\b|\bOsaka\b/i, 'Japanese'],
+          [/\bFrance\b|\bParis\b/i, 'French'],
+          [/\bGermany\b|\bBerlin\b|\bMunich\b/i, 'German'],
+          [/\bItaly\b|\bRome\b|\bMilan\b/i, 'Italian'],
+          [/\bSpain\b|\bMadrid\b|\bBarcelona\b/i, 'Spanish'],
+          [/\bBrazil\b|\b(?:Rio de Janeiro|S[ãa]o Paulo)\b/i, 'Brazilian'],
+          [/\bMexico\b/i, 'Mexican'],
+          [/\bRussia\b|\bMoscow\b/i, 'Russian'],
+          [/\b(?:South )?Korea\b|\bSeoul\b/i, 'Korean'],
+          [/\bNigeria\b|\bLagos\b/i, 'Nigerian'],
+          [/\bSouth Africa\b|\bJohannesburg\b|\bCape Town\b/i, 'South African'],
+          [/\bIsrael\b|\bTel Aviv\b/i, 'Israeli'],
+          [/\bTurkey\b|\bIstanbul\b/i, 'Turkish'],
+          [/\bSweden\b|\bStockholm\b/i, 'Swedish'],
+          [/\bNetherlands\b|\bAmsterdam\b/i, 'Dutch'],
+          [/\bSwitzerland\b/i, 'Swiss'],
+          [/\bIreland\b|\bDublin\b/i, 'Irish'],
+          [/\bNorway\b|\bOslo\b/i, 'Norwegian'],
+          [/\bDenmark\b|\bCopenhagen\b/i, 'Danish'],
+          [/\bFinland\b|\bHelsinki\b/i, 'Finnish'],
+          [/\bBelgium\b|\bBrussels\b/i, 'Belgian'],
+          [/\bAustria\b|\bVienna\b/i, 'Austrian'],
+          [/\bPoland\b|\bWarsaw\b/i, 'Polish'],
+          [/\bPortugal\b|\bLisbon\b/i, 'Portuguese'],
+          [/\bGreece\b|\bAthens\b/i, 'Greek'],
+          [/\bArgentina\b|\bBuenos Aires\b/i, 'Argentine'],
+          [/\bPakistan\b/i, 'Pakistani'],
+          [/\bBangladesh\b/i, 'Bangladeshi'],
+          [/\bPhilippines\b|\bManila\b/i, 'Filipino'],
+          [/\bIndonesia\b|\bJakarta\b/i, 'Indonesian'],
+          [/\bThailand\b|\bBangkok\b/i, 'Thai'],
+          [/\bVietnam\b|\bHanoi\b/i, 'Vietnamese'],
+          [/\bMalaysia\b/i, 'Malaysian'],
+          [/\bSingapore\b/i, 'Singaporean'],
+          [/\bEgypt\b|\bCairo\b/i, 'Egyptian'],
+        ];
+        for (const [re, demonym] of countryMap) {
+          if (re.test(bp)) {
+            bioData.nationality = demonym;
+            console.log('Bio fallback: derived nationality =', demonym, 'from birthPlace =', bp);
             break;
           }
         }

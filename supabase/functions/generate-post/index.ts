@@ -2418,6 +2418,27 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
       let searloCallCount = 0;
       const SEARLO_MAX_CALLS = 3;
 
+      // Normalize Searlo response into a common items[] shape, regardless of which
+      // key the API uses (items / results / organic / data.results / web.results / etc).
+      function pickSearloItems(j: any): Array<{ title: string; link: string; snippet: string }> {
+        if (!j || typeof j !== 'object') return [];
+        const candidates: any[] = [
+          j.items, j.results, j.organic, j.organic_results,
+          j?.data?.items, j?.data?.results, j?.data?.organic,
+          j?.web?.results, j?.web?.items, j?.search?.results,
+        ];
+        let raw: any[] | null = null;
+        for (const c of candidates) {
+          if (Array.isArray(c) && c.length > 0) { raw = c; break; }
+        }
+        if (!raw) return [];
+        return raw.map((r: any) => ({
+          title: String(r?.title || r?.name || r?.heading || ''),
+          link: String(r?.link || r?.url || r?.href || r?.displayed_link || ''),
+          snippet: String(r?.snippet || r?.description || r?.text || r?.excerpt || ''),
+        })).filter(r => r.link || r.snippet || r.title);
+      }
+
       async function fetchSearloWeb(query: string): Promise<any | null> {
         if (!SEARLO_API_KEY) return null;
         if (searloCallCount >= SEARLO_MAX_CALLS) {
@@ -2436,8 +2457,18 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
             return null;
           }
           const j = await resp.json();
-          const itemCount = Array.isArray(j?.items) ? j.items.length : 0;
-          console.log(`Searlo: items=${itemCount} for query="${query}"`);
+          // Shape-tolerant: API may return items under various keys
+          const items = pickSearloItems(j);
+          const itemCount = items.length;
+          if (itemCount === 0) {
+            const keys = j && typeof j === 'object' ? Object.keys(j).join(',') : typeof j;
+            const preview = JSON.stringify(j).slice(0, 300);
+            console.log(`Searlo: items=0 for query="${query}" topKeys=[${keys}] preview=${preview}`);
+          } else {
+            console.log(`Searlo: items=${itemCount} for query="${query}"`);
+          }
+          // Attach normalized items so extractors don't have to guess the shape
+          (j as any).__items = items;
           return j;
         } catch (e) {
           console.log('Searlo fetch failed:', e instanceof Error ? e.message : e);
@@ -2544,10 +2575,10 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
 
       function extractSearloSnippets(json: any): Record<string, string> | null {
         if (!json) return null;
-        const items: any[] = json?.items || json?.organic || json?.results || json?.web || [];
+        const items: any[] = (json as any).__items || pickSearloItems(json);
         if (!Array.isArray(items) || items.length === 0) return null;
         const text = items.slice(0, 10)
-          .map(r => `${r?.title || ''}. ${r?.snippet || r?.description || ''}`)
+          .map((r: any) => `${r?.title || ''}. ${r?.snippet || r?.description || ''}`)
           .join('\n');
         const out: Record<string, string> = {};
         // Spouse: "Spouse Carol Paul", "wife Carol Paul (m. 1957)", "married to Carol Paul"
@@ -2669,10 +2700,12 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
             }
           }
 
-          // Dedicated socials query if still missing several handles
+          // Dedicated socials query if still missing ANY handles (was: 3+).
+          // Use a site:-scoped query for highest yield on niche figures.
           const stillMissingSocials = ['instagram','facebook','twitter','youtube','tiktok'].filter(k => !merged[k]);
-          if (stillMissingSocials.length >= 3) {
-            const j2 = await fetchSearloWeb(`${name} instagram twitter facebook youtube tiktok`);
+          if (stillMissingSocials.length >= 1) {
+            const siteQuery = `${name} (site:instagram.com OR site:tiktok.com OR site:youtube.com OR site:x.com OR site:twitter.com OR site:facebook.com)`;
+            const j2 = await fetchSearloWeb(siteQuery);
             if (j2) {
               const so = extractSearloSocials(j2);
               if (so) merge(so, 'searlo-socials');

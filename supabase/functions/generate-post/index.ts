@@ -2575,10 +2575,10 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
 
       function extractSearloSnippets(json: any): Record<string, string> | null {
         if (!json) return null;
-        const items: any[] = json?.items || json?.organic || json?.results || json?.web || [];
+        const items: any[] = (json as any).__items || pickSearloItems(json);
         if (!Array.isArray(items) || items.length === 0) return null;
         const text = items.slice(0, 10)
-          .map(r => `${r?.title || ''}. ${r?.snippet || r?.description || ''}`)
+          .map((r: any) => `${r?.title || ''}. ${r?.snippet || r?.description || ''}`)
           .join('\n');
         const out: Record<string, string> = {};
         // Spouse: "Spouse Carol Paul", "wife Carol Paul (m. 1957)", "married to Carol Paul"

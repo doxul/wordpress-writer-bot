@@ -2439,41 +2439,62 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
         })).filter(r => r.link || r.snippet || r.title);
       }
 
-      async function fetchSearloWeb(query: string): Promise<any | null> {
+      async function fetchSearloWeb(query: string, opts: { timeoutMs?: number; retries?: number } = {}): Promise<any | null> {
         if (!SEARLO_API_KEY) return null;
         if (searloCallCount >= SEARLO_MAX_CALLS) {
           console.log('Searlo: cap reached, skipping query:', query);
           return null;
         }
         searloCallCount++;
-        try {
-          const url = `https://api.searlo.tech/api/v1/search/web?q=${encodeURIComponent(query)}&limit=10&gl=us&safe=off`;
-          const resp = await timedFetch(url, 8000, {
-            'x-api-key': SEARLO_API_KEY,
-            'Accept': 'application/json',
-          });
-          if (!resp || !resp.ok) {
-            console.log(`Searlo: status=${resp?.status} for query="${query}"`);
-            return null;
+        const timeoutMs = opts.timeoutMs ?? 8000;
+        const retries = opts.retries ?? 0;
+        const url = `https://api.searlo.tech/api/v1/search/web?q=${encodeURIComponent(query)}&limit=10&gl=us&safe=off`;
+        let attempt = 0;
+        let lastErr: unknown = null;
+        while (attempt <= retries) {
+          // Exponential backoff between attempts: 0ms, 500ms, 1500ms
+          if (attempt > 0) {
+            const delay = 500 * Math.pow(3, attempt - 1);
+            await new Promise(r => setTimeout(r, delay));
           }
-          const j = await resp.json();
-          // Shape-tolerant: API may return items under various keys
-          const items = pickSearloItems(j);
-          const itemCount = items.length;
-          if (itemCount === 0) {
-            const keys = j && typeof j === 'object' ? Object.keys(j).join(',') : typeof j;
-            const preview = JSON.stringify(j).slice(0, 300);
-            console.log(`Searlo: items=0 for query="${query}" topKeys=[${keys}] preview=${preview}`);
-          } else {
-            console.log(`Searlo: items=${itemCount} for query="${query}"`);
+          // Grow timeout slightly on retries
+          const thisTimeout = timeoutMs + attempt * 4000;
+          try {
+            const resp = await timedFetch(url, thisTimeout, {
+              'x-api-key': SEARLO_API_KEY,
+              'Accept': 'application/json',
+            });
+            if (!resp) {
+              console.log(`Searlo: no response (attempt ${attempt + 1}/${retries + 1}, timeout=${thisTimeout}ms) for query="${query}"`);
+              attempt++;
+              continue;
+            }
+            if (!resp.ok) {
+              console.log(`Searlo: status=${resp.status} for query="${query}"`);
+              // Retry only on transient errors (5xx, 429)
+              if (resp.status >= 500 || resp.status === 429) { attempt++; continue; }
+              return null;
+            }
+            const j = await resp.json();
+            const items = pickSearloItems(j);
+            const itemCount = items.length;
+            if (itemCount === 0) {
+              const keys = j && typeof j === 'object' ? Object.keys(j).join(',') : typeof j;
+              const preview = JSON.stringify(j).slice(0, 300);
+              console.log(`Searlo: items=0 for query="${query}" topKeys=[${keys}] preview=${preview}`);
+            } else {
+              console.log(`Searlo: items=${itemCount} for query="${query}" (attempt ${attempt + 1})`);
+            }
+            (j as any).__items = items;
+            return j;
+          } catch (e) {
+            lastErr = e;
+            console.log(`Searlo fetch failed (attempt ${attempt + 1}/${retries + 1}):`, e instanceof Error ? e.message : e);
+            attempt++;
           }
-          // Attach normalized items so extractors don't have to guess the shape
-          (j as any).__items = items;
-          return j;
-        } catch (e) {
-          console.log('Searlo fetch failed:', e instanceof Error ? e.message : e);
-          return null;
         }
+        console.log(`Searlo: all ${retries + 1} attempts failed for query="${query}"`, lastErr instanceof Error ? lastErr.message : '');
+        return null;
       }
 
       // Walk an arbitrary object to find the first nested object whose keys look like a knowledge block
@@ -2705,7 +2726,7 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
           const stillMissingSocials = ['instagram','facebook','twitter','youtube','tiktok'].filter(k => !merged[k]);
           if (stillMissingSocials.length >= 1) {
             const siteQuery = `${name} (site:instagram.com OR site:tiktok.com OR site:youtube.com OR site:x.com OR site:twitter.com OR site:facebook.com)`;
-            const j2 = await fetchSearloWeb(siteQuery);
+            const j2 = await fetchSearloWeb(siteQuery, { timeoutMs: 12000, retries: 2 });
             if (j2) {
               const so = extractSearloSocials(j2);
               if (so) merge(so, 'searlo-socials');

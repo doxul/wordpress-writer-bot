@@ -2993,16 +2993,32 @@ Return JSON only.`;
                 const proseWords = /\b(both|highly|political|activists?|professors?|teachers?|was|were|became|raised|known|famous|prominent|popular)\b/i;
                 const isInvalid = (k: string, v: string): boolean => {
                   if (!v) return true;
+                  if (/\bunknown\b/i.test(v)) return true;
                   if ((k === 'parents' || k === 'spouse') && (proseWords.test(v) || !/^[A-Z]/.test(v))) return true;
+                  if (k === 'spouse' && /^(husband|wife|spouse|partner|boyfriend|girlfriend|ex|fiance|fiancee)$/i.test(v)) return true;
+                  if (k === 'children') {
+                    const okPureInt = /^\d+$/.test(v);
+                    const okIntNames = /^\d+\s*\([A-Z][^)]+\)$/.test(v);
+                    const okIntIncl = /^\d+\s*,?\s*including\s+[A-Z]/i.test(v);
+                    const okNameList = /^[A-Z][A-Za-z'’\-]+(?:(?:,\s*|\s+and\s+)[A-Z][A-Za-z'’\-]+){0,5}$/.test(v);
+                    if (!(okPureInt || okIntNames || okIntIncl || okNameList)) return true;
+                  }
                   return false;
                 };
                 for (const k of refineKeys) {
                   const nv = parsedR?.[k];
                   if (typeof nv !== 'string') continue;
                   const newV = nv.trim();
-                  if (!newV || /^unknown$/i.test(newV)) continue;
-                  if (isInvalid(k, newV)) continue;
                   const oldV = (merged[k] || '').trim();
+                  // If Mistral returns "Unknown" but old value is invalid garbage, clear the field.
+                  if (!newV || /^unknown$/i.test(newV)) {
+                    if (oldV && isInvalid(k, oldV)) {
+                      merged[k] = '';
+                      sources[k] = 'searlo-mistral-refine:cleared';
+                    }
+                    continue;
+                  }
+                  if (isInvalid(k, newV)) continue;
                   if (!oldV) {
                     upgrades[k] = newV;
                   } else if (isInvalid(k, oldV)) {

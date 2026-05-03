@@ -1,65 +1,69 @@
-## What's actually wrong on `/ron-paul-net-worth-3/`
+## Why `bryan-the-diamond-net-worth` has zero socials
 
-Pulled the live post + the edge function logs. Two independent bugs are causing the "Unknown" rows:
+Edge function logs for that exact run show:
 
-### Bug 1 — Searlo integration is calling the wrong URL with the wrong auth header
-Logs show: `Searlo: status=404 for query="tom cruise"`. Every Searlo call is 404'ing, so the entire Track B fallback (the whole reason you added the key) has never contributed a single field.
-
-Current code (in `supabase/functions/generate-post/index.ts` ~line 2415):
 ```
-https://api.searlo.tech/search?q=...     ← wrong
-Authorization: Bearer <key>              ← wrong header
-```
-
-Searlo's real API (per their docs at searlo.tech/docs):
-```
-https://api.searlo.tech/api/v1/search/web?q=...&limit=10&gl=us
-x-api-key: sk_...
+Bio final data: { fullName:"Unknown", ... instagram:"Unknown", facebook:"Unknown", ... }
+Bio source map: {}
+Bio socials cascade: instagram=Unknown, facebook=Unknown, twitter=Unknown, youtube=Unknown, tiktok=Unknown
+Google social: collected 0 candidate URLs
+Firecrawl: FIRECRAWL_API_KEY not set, skipping
 ```
 
-Also: Searlo only returns `{ items: [{ title, link, snippet, domain }] }` — **no Knowledge Panel / entity / infobox / answer-box objects**. The `extractSearloKnowledge` walker we shipped will always return null against the real response. Only `extractSearloSnippets` (regex over snippets) and `extractSearloSocials` (URL bucketing) will ever fire.
+`Bio source map: {}` means **every** source in the cascade (Google KP → Bing → DDG → Wikipedia → Wikidata → Wikipedia infobox → Searlo) returned nothing for "bryan the diamond". That's expected for the first six (he has no Wikipedia page, no Knowledge Panel). The one that *should* have helped is Searlo — and it didn't, because Searlo itself is broken.
 
-### Bug 2 — Wikipedia infobox parser silently produced nothing for Ron Paul
-Ron Paul's Wikipedia infobox clearly has `Spouse Carol Paul (m. 1957)` and `Children 5, including Rand`, yet the `Bio source map:` log for that run shows zero `wiki-infobox` contributions. Two likely causes in the current regex:
-- The row regex `<tr…>[\s\S]*?<th…>(…)</th>[\s\S]*?<td…>(…)</td>` is greedy across nested tables that Wikipedia inserts inside infobox cells (e.g. the "Personal details" sub-table for politicians). The first `<th>` it captures is from the wrapping table, not a real label row.
-- `section=0` of `Ron_Paul` returns the lead section *with* the infobox, but the politician infobox uses `class="infobox vcard"` plus a nested `infobox-data` structure where `<th>` and `<td>` live inside `<tr class="infobox-data">`. Our row scan misses those.
+### The real bug: Searlo is returning empty results even for huge names
+
+In the same log batch, the Tom Cruise run shows:
+```
+Searlo: items=0 for query="tom cruise"
+```
+
+Tom Cruise. Zero items. So the Searlo call is reaching the API (no 404 anymore — that part of the previous fix worked), but the response body has an empty `items` array. The cause is one of:
+
+1. **Wrong response shape** — Searlo's actual response key may not be `items`. It could be `results`, `organic`, `data.results`, etc. Our extractor (`fetchSearloWeb` → `j.items`) returns 0 even when results exist.
+2. **Wrong query parameter** — the endpoint may expect `query=` instead of `q=`, or require `engine=google`, or reject `limit=10`/`safe=off`.
+3. **Plan/region restriction** — `gl=us` or missing required params silently returns empty results on the free tier.
+
+Either way: Searlo never contributes anything, so anyone *not* on Wikipedia ends up with the all-Unknown bio + no socials block — exactly what you see on Bryan the Diamond.
+
+A secondary contributor: Bryan the Diamond is a niche YouTube personality. The Google socials helper (`Searching Google for social profiles`) also returned 0 URLs because Google scraping without an API is unreliable and gets blocked. Searlo was supposed to be the safety net for exactly this case.
 
 ## Fix plan (one file: `supabase/functions/generate-post/index.ts`)
 
-1. **Searlo helper — rewrite to the documented API**
-   - URL: `https://api.searlo.tech/api/v1/search/web`
-   - Header: `x-api-key: <SEARLO_API_KEY>` (drop the Bearer header)
-   - Params: `q`, `limit=10`, `gl=us`, `safe=off`
-   - Keep the 8s timeout, 3-call cap, gracefully return null on non-200.
+### 1. Diagnose Searlo's actual response shape
+Add a one-time debug log in `fetchSearloWeb` that logs `Object.keys(j)` and the first 300 chars of the response when `items` is empty. This tells us in the next run whether the data is under `results`, `organic`, `data`, etc. Strip the diagnostic after we confirm.
 
-2. **Drop / neuter `extractSearloKnowledge`** (no KP in response). Make `extractSearloSnippets` the primary path: concat top 10 `items[].snippet` + `items[].title`, then run the existing prose-extraction regexes for `spouse`, `children`, `parents`, `height`, plus `nationality` and `occupation`. Add explicit patterns:
-   - `Spouse(?:\(s\))?\s*[:\-]?\s*([A-Z][^.;\n]{2,80})`
-   - `(?:wife|husband)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+){0,3})`
-   - `parents?\s+(?:are|were|include)\s+([^.;\n]{4,120})`
-   - `height\s*[:\-]?\s*(\d['′]\s*\d{1,2}(?:["″])?|\d{2,3}\s*cm)`
+### 2. Make the Searlo response parser shape-tolerant
+Update `fetchSearloWeb` and the three extractors (`extractSearloKnowledge`, `extractSearloSnippets`, `extractSearloSocials`) to look for results in any of these locations:
+- `j.items`
+- `j.results`
+- `j.organic`
+- `j.data.results`
+- `j.data.organic`
+- `j.web.results`
 
-3. **`extractSearloSocials` — rename `link`→`link` (already correct), but iterate `items[]` (not `organic[]`)**, plus scan snippet bodies for embedded `instagram.com/<handle>`, `x.com/<handle>`, `facebook.com/<handle>`, `youtube.com/(@|channel/|user/)<handle>`, `tiktok.com/@<handle>`. Reuse `normalizeSocialUrl` and reserved-handle filter.
+Normalize to a single `items[]` shape `{ title, link, snippet }` before extraction. Each item field also has aliases — `link`/`url`/`href`, `snippet`/`description`/`text`.
 
-4. **Wikipedia infobox parser — make it robust**
-   - Switch from the `<tr>…<th>…<td>…</tr>` regex to a two-pass DOM-ish scan: find every `<tr…>…</tr>` block first, then inside each block extract the *first* top-level `<th>` and `<td>` (counting tag depth so nested tables don't break the match).
-   - Accept both `<th scope="row">` and `<th class="infobox-label">` variants.
-   - Strip nested `<style data-mw-deduplicate=…>` blobs (Wikipedia injects them inside cells).
-   - For `Spouse(s)` keep parenthetical marriage info (`Carol Paul (m. 1957)`); only strip footnote `<sup>` refs.
-   - Add label aliases: `partner`, `domestic partner`, `relatives`, `family`.
-   - Log a sample of unmatched labels at debug level so future "Unknown" cases are diagnosable.
+### 3. Always run the dedicated socials query when handles are missing
+Currently the dedicated `${name} instagram twitter facebook youtube tiktok` Searlo query only fires when **3+ socials** are missing. Lower the threshold to **1+ missing** so Bryan-the-Diamond-class profiles (where Wikipedia gave us nothing) actually get a socials probe. We're already capped at 3 Searlo calls per generation, so cost is bounded.
 
-5. **Cascade ordering** — keep current order (Google → Bing+DDG+Wikipedia+Infobox in parallel → Searlo). After fix, the Searlo socials query (`name instagram twitter facebook youtube tiktok`) will actually return useful URLs for figures like Chuck D where Wikidata socials are missing.
+### 4. Add a Searlo fallback query for socials specifically
+For each missing platform, run targeted `site:` queries via Searlo (single call, OR'd):
+`bryan the diamond (site:instagram.com OR site:tiktok.com OR site:youtube.com OR site:x.com OR site:facebook.com)`
+Then bucket the returned `link` URLs through the existing `normalizeSocialUrl` + reserved-handle filter. This is the highest-yield Searlo query for niche YouTubers/influencers who have no Wikipedia presence.
 
-6. **Logging** — keep `Bio source map:` line; add a one-liner `Searlo: items=N, snippetChars=K` so we can confirm Searlo is alive without leaking content.
+### 5. Last-resort: Perplexity socials prompt (only if Perplexity quota is restored)
+Logs show `Perplexity: 401 insufficient_quota` on every run, so Perplexity is dead right now. Once you top it up, add a single Perplexity call asking specifically for the five social URLs as a strict JSON object — used only when Searlo also returns nothing. (No code change needed today; just note for later.)
 
-## Validation plan (after deploy)
+## Validation after deploy
 
-- Regenerate `ron-paul-net-worth` with `skip_duplicate_check=true`. Expected: Spouse = "Carol Paul (m. 1957)", Parents populated from infobox, Height = "5'11" (180 cm)" via Searlo snippets if absent from Wikipedia. `Bio source map:` should now show `wiki-infobox` for spouse/parents.
-- Regenerate a figure with no Wikipedia article (e.g. a niche YouTuber) → verify `searlo-snippets` and `searlo-socials` show up in source map and no 404 logs remain.
-- Confirm zero Searlo 404s in logs over the next 10 generations.
+- Regenerate **bryan the diamond net worth** (with `skip_duplicate_check=true`). Expect at least his TikTok/Instagram to populate via `searlo-socials`.
+- Regenerate **tom cruise net worth**. Watch the new debug log: confirm we now see `items > 0` (or identify the actual response key and patch).
+- Confirm `Searlo: items=N` is non-zero for at least 5 consecutive generations on known figures.
 
 ## Out of scope
 
-- No template, prompt, DB, UI, bulk-generate, Listicle, Recipe, or Info List changes.
-- No new providers; no Perplexity quota changes.
-- Not republishing existing posts — you'll regenerate the two test posts manually to validate.
+- No template, prompt, DB, UI, bulk, Listicle, Recipe, or Info List changes.
+- Not republishing existing posts.
+- No Perplexity changes (quota is exhausted; separate billing issue).

@@ -2901,54 +2901,86 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
             }
           }
 
-          // Final family-knowledge LLM pass: only if all 3 family fields are still
-          // unknown AND we have evidence the subject is a real public figure.
-          const familyMissing = ['spouse','children','parents'].every(k => !merged[k]);
+          // Always-on REFINEMENT pass for public figures: upgrade partial values
+          // (e.g. "Ron Paul" -> "Ronald Ernest Paul", "Pittsburgh" -> "Pittsburgh, Pennsylvania",
+          // "Carol" -> "Carol Wells", "5" -> "5 (Ronald, Lori, Rand, Robert, Joy)").
           const isPublicFigure = !!(merged.birthDate || merged.nationality || merged.profession);
-          if (familyMissing && isPublicFigure && LOVABLE_API_KEY) {
+          if (isPublicFigure && LOVABLE_API_KEY) {
             try {
-              const ctx = [
-                merged.profession ? `profession: ${merged.profession}` : null,
-                merged.birthDate ? `born: ${merged.birthDate}` : null,
-                merged.nationality ? `nationality: ${merged.nationality}` : null,
-              ].filter(Boolean).join(', ');
-              const sys2 = `You answer with widely-reported public information about a notable public figure. Reply with ONLY a JSON object {"spouse","children","parents"}. Use "Unknown" for any field that is private, disputed, contested, or that you are not confident about. Use full names. No commentary, no sources.`;
-              const usr2 = `Subject: ${name}${ctx ? ` (${ctx})` : ''}\n\nReturn JSON {"spouse": "...", "children": "...", "parents": "..."}.\n- spouse: full name(s) of current and notable past spouses, comma-separated.\n- children: number, or comma-separated names if publicly known.\n- parents: "Father Name, Mother Name" if publicly known.`;
-              const ctrl2 = new AbortController();
-              const to2 = setTimeout(() => ctrl2.abort(), 8000);
-              const r2 = await fetch('https://ai.gateway.lovable.dev/v1/chat/completions', {
+              const current = {
+                fullName: merged.fullName || 'Unknown',
+                birthPlace: merged.birthPlace || 'Unknown',
+                spouse: merged.spouse || 'Unknown',
+                children: merged.children || 'Unknown',
+                parents: merged.parents || 'Unknown',
+              };
+              const sysR = `You refine biographical fields for a notable public figure using widely-reported public information. Reply with ONLY a JSON object. Do not invent facts. If you are not confident or the detail is private/disputed, return "Unknown" or the existing value unchanged. Use full names. Format strictly as requested.`;
+              const usrR = `Subject: ${name}${merged.profession ? ` (${merged.profession})` : ''}${merged.birthDate ? `, born ${merged.birthDate}` : ''}.
+
+Current values (some may be partial or wrong):
+${JSON.stringify(current, null, 2)}
+
+Return JSON with these EXACT keys, refined to the format below. Only upgrade a field if you are confident in the more complete value; otherwise keep the current value.
+
+- fullName: full legal name (First Middle Last). Upgrade if you know the middle name(s).
+- birthPlace: "City, State/Region, Country" (e.g. "Pittsburgh, Pennsylvania, United States"). Upgrade single-city values when state/country is well known.
+- spouse: full name(s) of all spouses, comma-separated (e.g. "Carol Wells"). Upgrade first-name-only values when the full name is widely known.
+- children: "<count> (Name1, Name2, ...)" if names are publicly known, else just "<count>", else "Unknown" (e.g. "5 (Ronald, Lori, Rand, Robert, Joy)").
+- parents: "Father Full Name, Mother Full Name" if widely known.
+
+Return JSON only.`;
+              const ctrlR = new AbortController();
+              const toR = setTimeout(() => ctrlR.abort(), 12000);
+              const rR = await fetch('https://ai.gateway.lovable.dev/v1/chat/completions', {
                 method: 'POST',
-                signal: ctrl2.signal,
+                signal: ctrlR.signal,
                 headers: { 'Authorization': `Bearer ${LOVABLE_API_KEY}`, 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                   model: 'google/gemini-2.5-flash',
-                  messages: [{ role: 'system', content: sys2 }, { role: 'user', content: usr2 }],
+                  messages: [{ role: 'system', content: sysR }, { role: 'user', content: usrR }],
                   response_format: { type: 'json_object' },
                 }),
               });
-              clearTimeout(to2);
-              if (r2.ok) {
-                const j2 = await r2.json();
-                const content2 = j2?.choices?.[0]?.message?.content || '{}';
-                const parsed2 = JSON.parse(content2);
-                const cleaned2: Record<string, string> = {};
-                for (const k of ['spouse','children','parents']) {
-                  const v = parsed2?.[k];
-                  if (typeof v === 'string' && v.trim() && !/^unknown$/i.test(v.trim())) {
-                    cleaned2[k] = v.trim();
+              clearTimeout(toR);
+              if (rR.ok) {
+                const jR = await rR.json();
+                const contentR = jR?.choices?.[0]?.message?.content || '{}';
+                const parsedR = JSON.parse(contentR);
+                const upgrades: Record<string, string> = {};
+                const refineKeys = ['fullName','birthPlace','spouse','children','parents'];
+                for (const k of refineKeys) {
+                  const nv = parsedR?.[k];
+                  if (typeof nv !== 'string') continue;
+                  const newV = nv.trim();
+                  if (!newV || /^unknown$/i.test(newV)) continue;
+                  const oldV = (merged[k] || '').trim();
+                  // Upgrade rules:
+                  //  - field empty -> always take new
+                  //  - new is strictly longer AND (contains old as substring OR adds a comma/space-separated token)
+                  if (!oldV) {
+                    upgrades[k] = newV;
+                  } else if (newV.length > oldV.length + 1) {
+                    const oldLow = oldV.toLowerCase();
+                    const newLow = newV.toLowerCase();
+                    const containsOld = newLow.includes(oldLow);
+                    const addsToken = newV.includes(',') || newV.split(/\s+/).length > oldV.split(/\s+/).length;
+                    if (containsOld || addsToken) upgrades[k] = newV;
                   }
                 }
-                if (Object.keys(cleaned2).length > 0) {
-                  merge(cleaned2, 'llm-knowledge');
-                  console.log('Family LLM knowledge filled:', Object.keys(cleaned2).join(','));
+                if (Object.keys(upgrades).length > 0) {
+                  for (const [k, v] of Object.entries(upgrades)) {
+                    merged[k] = v;
+                    sources[k] = 'searlo-llm-refine';
+                  }
+                  console.log('Bio refinement upgraded:', Object.keys(upgrades).join(','));
                 } else {
-                  console.log('Family LLM knowledge: no fields returned');
+                  console.log('Bio refinement: no upgrades applied');
                 }
               } else {
-                console.log('Family LLM knowledge: gateway status', r2.status);
+                console.log('Bio refinement: gateway status', rR.status);
               }
             } catch (e) {
-              console.log('Family LLM knowledge error:', e instanceof Error ? e.message : e);
+              console.log('Bio refinement error:', e instanceof Error ? e.message : e);
             }
           }
 

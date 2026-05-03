@@ -2436,8 +2436,18 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
             return null;
           }
           const j = await resp.json();
-          const itemCount = Array.isArray(j?.items) ? j.items.length : 0;
-          console.log(`Searlo: items=${itemCount} for query="${query}"`);
+          // Shape-tolerant: API may return items under various keys
+          const items = pickSearloItems(j);
+          const itemCount = items.length;
+          if (itemCount === 0) {
+            const keys = j && typeof j === 'object' ? Object.keys(j).join(',') : typeof j;
+            const preview = JSON.stringify(j).slice(0, 300);
+            console.log(`Searlo: items=0 for query="${query}" topKeys=[${keys}] preview=${preview}`);
+          } else {
+            console.log(`Searlo: items=${itemCount} for query="${query}"`);
+          }
+          // Attach normalized items so extractors don't have to guess the shape
+          (j as any).__items = items;
           return j;
         } catch (e) {
           console.log('Searlo fetch failed:', e instanceof Error ? e.message : e);

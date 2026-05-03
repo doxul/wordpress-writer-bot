@@ -2631,7 +2631,20 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
           text.match(/\bParents?\s*[:\-]\s*([A-Z][A-Za-z'’\-.\s,&]+?)(?=\s{2,}|\.|$)/) ||
           text.match(/\bparents?\s+(?:are|were|include)\s+([^.;\n]{4,120})/i) ||
           text.match(/\b(?:son|daughter)\s+of\s+([A-Z][A-Za-z'’\-.]+(?:\s+[A-Z][A-Za-z'’\-.]+)?(?:\s+and\s+[A-Z][A-Za-z'’\-.]+(?:\s+[A-Z][A-Za-z'’\-.]+)?)?)/i);
-        if (parents) out.parents = parents[1].trim();
+        if (parents) {
+          let pv = parents[1].trim().replace(/\s+/g, ' ');
+          // Reject truncated fragments ending in a connector or stop-word.
+          if (pv.length >= 6 && !/\b(and|or|the|of|with|but|for)$/i.test(pv)) {
+            // If "and" appears, require ≥ 2 words on each side (full names).
+            if (/\sand\s/i.test(pv)) {
+              const [a, b] = pv.split(/\sand\s/i, 2);
+              const ok = (s: string) => s && s.trim().split(/\s+/).length >= 2;
+              if (ok(a) && ok(b)) out.parents = pv;
+            } else {
+              out.parents = pv;
+            }
+          }
+        }
         // Height
         const ftin = text.match(/\b(\d)\s*(?:ft|feet|')\s*(\d{1,2})\s*(?:in|inches|"|″)?/i);
         const cm = text.match(/\b(\d{2,3})\s*cm\b/);

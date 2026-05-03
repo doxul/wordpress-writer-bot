@@ -2631,6 +2631,55 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
           const totalIn = Math.round(parseInt(cm[1], 10) / 2.54);
           out.height = `${Math.floor(totalIn / 12)}'${totalIn % 12}" (${cm[1]} cm)`;
         }
+
+        // Full name
+        const fullName =
+          text.match(/\bFull\s+name\s*[:\-]\s*([A-Z][A-Za-z'’\-.]+(?:\s+[A-Z][A-Za-z'’\-.]+){1,4})/i) ||
+          text.match(/\bborn\s+([A-Z][A-Za-z'’\-.]+(?:\s+[A-Z][A-Za-z'’\-.]+){1,4})\s+on\s+[A-Z]/);
+        if (fullName) out.fullName = fullName[1].trim();
+
+        // Birth date
+        const birthDate =
+          text.match(/\bborn\s+(?:on\s+)?([A-Z][a-z]+\s+\d{1,2},?\s+\d{4})/) ||
+          text.match(/\b(?:DOB|Date of Birth|Birthday)\s*[:\-]\s*([A-Z][a-z]+\s+\d{1,2},?\s+\d{4})/i) ||
+          text.match(/\(\s*b\.\s*([A-Z][a-z]+\s+\d{1,2},?\s+\d{4})\s*\)/) ||
+          text.match(/\bborn\s+(?:on\s+)?(\d{1,2}\s+[A-Z][a-z]+\s+\d{4})/);
+        if (birthDate) out.birthDate = birthDate[1].trim();
+
+        // Birth place
+        const birthPlace =
+          text.match(/\bborn\s+(?:[^.;\n]{0,40}?)\s+in\s+([A-Z][A-Za-z'’\-.\s]+(?:,\s*[A-Z][A-Za-z'’\-.\s]+){0,2})/) ||
+          text.match(/\b(?:Birthplace|Place of Birth)\s*[:\-]\s*([A-Z][A-Za-z'’\-.\s]+(?:,\s*[A-Z][A-Za-z'’\-.\s]+){0,2})/i);
+        if (birthPlace) {
+          const v = birthPlace[1].trim().replace(/\s{2,}.*$/, '').replace(/\.$/, '');
+          if (v.length >= 3 && v.length <= 80) out.birthPlace = v;
+        }
+
+        // Nationality
+        const natLabel = text.match(/\bNationality\s*[:\-]\s*([A-Z][A-Za-z\-]+)/i);
+        if (natLabel) out.nationality = natLabel[1].trim();
+        else {
+          const demonyms = ['American','British','English','Scottish','Irish','Welsh','Canadian','Australian','Indian','Pakistani','Chinese','Japanese','Korean','Filipino','Vietnamese','Thai','Indonesian','Malaysian','Singaporean','French','German','Italian','Spanish','Portuguese','Brazilian','Mexican','Argentine','Argentinian','Chilean','Colombian','Peruvian','Venezuelan','Cuban','Jamaican','Russian','Ukrainian','Polish','Czech','Hungarian','Romanian','Greek','Turkish','Israeli','Lebanese','Iranian','Saudi','Egyptian','Moroccan','Nigerian','Ghanaian','Kenyan','Ethiopian','South African','Dutch','Belgian','Swiss','Austrian','Swedish','Norwegian','Danish','Finnish','Icelandic'];
+          const reNat = new RegExp(`\\b(${demonyms.join('|')})\\b`, 'i');
+          const m = text.match(reNat);
+          if (m) out.nationality = m[1];
+        }
+
+        // Profession
+        const profession =
+          text.match(/\b(?:Occupation|Profession)\s*[:\-]\s*([A-Za-z][A-Za-z,\s\-/]{3,80})/i) ||
+          text.match(/\bis\s+(?:an?\s+)?(?:American|British|Canadian|Australian|Indian|French|German|Italian|Spanish|Brazilian|Mexican|Russian|Chinese|Japanese|Korean|Nigerian|South African)?\s*((?:rapper|singer|songwriter|actor|actress|musician|comedian|YouTuber|TikToker|streamer|content creator|entrepreneur|businessman|businesswoman|politician|athlete|basketball player|football player|soccer player|baseball player|director|film director|producer|writer|author|journalist|model|chef|designer|DJ)(?:\s+and\s+(?:rapper|singer|songwriter|actor|actress|musician|comedian|YouTuber|TikToker|streamer|entrepreneur|director|producer|writer|model|DJ))?)/i);
+        if (profession) {
+          const v = profession[1].trim().replace(/[.,;].*$/, '');
+          if (v.length >= 3 && v.length <= 80) out.profession = v.toLowerCase();
+        }
+
+        // Gender via pronoun frequency
+        const malePronouns = (text.match(/\b(?:he|his|him|himself)\b/gi) || []).length;
+        const femalePronouns = (text.match(/\b(?:she|her|hers|herself)\b/gi) || []).length;
+        if (malePronouns >= 3 && malePronouns > femalePronouns * 2) out.gender = 'Male';
+        else if (femalePronouns >= 3 && femalePronouns > malePronouns * 2) out.gender = 'Female';
+
         return Object.keys(out).length > 0 ? out : null;
       }
 

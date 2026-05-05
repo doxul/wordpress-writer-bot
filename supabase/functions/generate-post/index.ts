@@ -3230,7 +3230,7 @@ RULES:
 - birthPlace: Return the city, state, and/or country where the person was born OR grew up OR resides. Check for "born in", "from", "resides in", "lives in", "hometown", "based in" patterns. For example "resides in Wellington, FL" means birthPlace could be "Wellington, Florida".
 - nationality: Use the nationality explicitly stated or inferred from citizenship/country of origin.
 - height: Look for measurements in feet/inches (e.g. 5'7", 5 feet 7 inches, 5ft 7in) OR metric (170 cm, 1.70 m). Convert metric to feet and inches format like 5'7" (170 cm). Height is commonly listed on Google Knowledge Panels, Wikipedia infoboxes, and celebrity profile sites.
-- spouse: Full name(s) of spouse(s). If multiple/former spouses found, list them comma-separated and include marriage years if available, e.g. "Katie Holmes (m. 2006–2012), Nicole Kidman (m. 1990–2001)".
+- spouse: Full name(s) of spouse(s). If multiple/former spouses found, list them comma-separated and include marriage years if available, e.g. "Katie Holmes (m. 2006–2012), Nicole Kidman (m. 1990–2001)". MUST be a proper-noun person name. NEVER return status descriptions like "Legally Married to Another", "Separated", "Undisclosed", "Currently Single". If unknown, return "Unknown".
 - children: Comma-separated full names of children if found.
 - parents: Comma-separated names of parents (father, mother) if found.
 - instagram/facebook/twitter/youtube/tiktok: Return ONLY the FULL profile URL exactly as it appears in the evidence (e.g. "https://www.instagram.com/eyeofjackiechan/"). DO NOT return bare usernames, handles, or guess URLs from a name. If the evidence does not contain an explicit, full URL to the platform domain, return "Unknown". Better to return "Unknown" than guess.

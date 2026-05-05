@@ -3699,10 +3699,13 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
                 const j = await r.json();
                 const parsed = JSON.parse(j?.choices?.[0]?.message?.content || '{}');
                 for (const k of stillMissingBody) {
-                  const v = parsed?.[k];
+                  let v = parsed?.[k];
                   if (typeof v === 'string' && v.trim() && !/^unknown$/i.test(v.trim())) {
-                    (bioData as Record<string, string>)[k] = v.trim();
-                    filledByMistral.push(k);
+                    v = selfFilterKey(k, v.trim());
+                    if (v) {
+                      (bioData as Record<string, string>)[k] = v;
+                      filledByMistral.push(k);
+                    }
                   }
                 }
               }

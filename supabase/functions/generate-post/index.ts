@@ -3003,10 +3003,19 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
             const proseWordsScrub = /\b(both|highly|political|activists?|professors?|teachers?|was|were|became|raised|known|famous|prominent|popular)\b/i;
             const cleared: string[] = [];
             const sv = (merged.spouse || '').trim();
-            if (sv && (/^(husband|wife|spouse|partner|boyfriend|girlfriend|ex|fiance|fiancee)$/i.test(sv) || !/[A-Z][a-z]+/.test(sv) || /\bunknown\b/i.test(sv))) {
+            if (sv && isSelfName(sv, name)) {
+              console.log(`Bio: rejected self-as-spouse value="${sv}" subject="${name}" (step5)`);
+              merged.spouse = ''; cleared.push('spouse');
+            } else if (sv && (/^(husband|wife|spouse|partner|boyfriend|girlfriend|ex|fiance|fiancee)$/i.test(sv) || !/[A-Z][a-z]+/.test(sv) || /\bunknown\b/i.test(sv))) {
               merged.spouse = ''; cleared.push('spouse');
             }
-            const cv = (merged.children || '').trim();
+            let cv = (merged.children || '').trim();
+            if (cv && !/^\d+$/.test(cv)) {
+              const filtered = filterSelfFromList(cv, name);
+              if (filtered !== cv) console.log(`Bio: stripped self from children "${cv}" -> "${filtered}" subject="${name}" (step5)`);
+              cv = filtered;
+              merged.children = cv;
+            }
             if (cv) {
               const okPureInt = /^\d+$/.test(cv);
               const okIntNames = /^\d+\s*\([A-Z][^)]+\)$/.test(cv);
@@ -3015,10 +3024,20 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
               if (!(okPureInt || okIntNames || okIntIncl || okNameList) || /\bunknown\b/i.test(cv)) {
                 merged.children = ''; cleared.push('children');
               }
+            } else if (merged.children !== undefined && merged.children === '') {
+              cleared.push('children');
             }
-            const pv = (merged.parents || '').trim();
+            let pv = (merged.parents || '').trim();
+            if (pv) {
+              const filteredP = filterSelfFromList(pv, name);
+              if (filteredP !== pv) console.log(`Bio: stripped self from parents "${pv}" -> "${filteredP}" subject="${name}" (step5)`);
+              pv = filteredP;
+              merged.parents = pv;
+            }
             if (pv && (proseWordsScrub.test(pv) || /\bunknown\b/i.test(pv) || !/^[A-Z]/.test(pv))) {
               merged.parents = ''; cleared.push('parents');
+            } else if (!pv && merged.parents === '') {
+              cleared.push('parents');
             }
             if (cleared.length) console.log('Bio scrub: cleared', cleared.join(','));
           }

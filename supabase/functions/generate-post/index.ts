@@ -3379,6 +3379,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       // Sanitize bio data: replace any "N/A", "n/a", empty, or whitespace-only values with "Unknown"
       const sanitizeBioField = (val: string | undefined): string => {
         if (!val || val.trim() === '' || /^n\/?a$/i.test(val.trim())) return 'Unknown';
+        if (/\[object\s+object\]/i.test(val)) return 'Unknown';
         return val;
       };
       bioData.fullName = sanitizeBioField(bioData.fullName);

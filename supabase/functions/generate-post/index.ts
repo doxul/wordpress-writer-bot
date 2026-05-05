@@ -2681,12 +2681,14 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
           text.match(/\bmarried\s+(?:to\s+)?([A-Z][A-Za-z'’\-.]+(?:\s+[A-Z][A-Za-z'’\-.]+){1,3})/i) ||
           text.match(/([A-Z][A-Za-z'’\-.]+(?:\s+[A-Z][A-Za-z'’\-.]+){1,3})\s*\(m\.\s*\d{4}\)/);
         if (spouseMatch && !spouseStop.test(spouseMatch[1])) {
-          // Strip stray leading connector words ("to Carol" -> "Carol")
           let sv = spouseMatch[1].trim().replace(/^(?:to|the|a|an|his|her)\s+/i, '').trim();
-          // Reject if just a common noun like "husband" / "wife" or no capitalized name token
           const commonNoun = /^(husband|wife|spouse|partner|boyfriend|girlfriend|ex|fiance|fiancee)$/i;
           const hasCapName = /\b[A-Z][a-z]+\b/.test(sv);
-          if (sv && !commonNoun.test(sv) && hasCapName) out.spouse = sv;
+          if (sv && isSelfName(sv, subject)) {
+            console.log(`Bio: rejected self-as-spouse value="${sv}" subject="${subject}" (snippets)`);
+          } else if (sv && !commonNoun.test(sv) && hasCapName) {
+            out.spouse = sv;
+          }
         }
         // Children
         const childrenM =

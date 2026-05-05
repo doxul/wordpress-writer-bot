@@ -2798,16 +2798,26 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
           }
         };
 
-        // Step 1: Google first
-        const google = await fetchGoogleKnowledgePanel(name);
-        merge(google, 'google');
+        // Step 1: Searlo (Google KP via Searlo API) — primary source
+        if (SEARLO_API_KEY) {
+          const j = await fetchSearloWeb(name);
+          if (j) {
+            const kp = extractSearloKnowledge(j);
+            if (kp) merge(kp, 'searlo-primary');
+            const sn = extractSearloSnippets(j);
+            if (sn) merge(sn, 'searlo-primary');
+            const so = extractSearloSocials(j);
+            if (so) merge(so, 'searlo-primary');
+            console.log(`searlo-primary: filled [${Object.keys(merged).join(', ')}]`);
+          }
+        }
 
-        // If Google gave us 3+ key fields AND at least one social, skip the rest (latency win)
+        // If Searlo gave us 3+ key fields AND at least one social, skip the rest (latency win)
         const keyFieldCount = ['birthDate', 'birthPlace', 'nationality', 'spouse', 'children', 'parents', 'height']
           .filter(k => merged[k]).length;
         const hasAnySocial = ['instagram','facebook','twitter','youtube','tiktok'].some(k => merged[k]);
         if (keyFieldCount >= 3 && hasAnySocial) {
-          console.log(`Bio cascade: Google sufficient (${keyFieldCount} key fields + socials), skipping Bing/DDG/Wiki`);
+          console.log(`Bio cascade: searlo-primary sufficient (${keyFieldCount} key fields + socials), skipping Bing/DDG/Wiki`);
           return { data: merged, sources };
         }
 

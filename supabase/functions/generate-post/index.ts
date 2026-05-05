@@ -3586,7 +3586,8 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       
       const glanceRowsHtml = glanceRows.map((row, i) => {
         const bgColor = i % 2 === 0 ? `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.05)` : 'transparent';
-        return `<tr style="background: ${bgColor};"><td style="padding: 10px 14px; font-weight: 600; color: #4a5568; white-space: nowrap; width: 140px; border-bottom: 1px solid rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.1);">${row.label}</td><td style="padding: 10px 14px; color: #1a202c; border-bottom: 1px solid rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.1);">${row.value}</td></tr>`;
+        const safeValue = (!row.value || /\[object\s+object\]/i.test(String(row.value))) ? 'Unknown' : row.value;
+        return `<tr style="background: ${bgColor};"><td style="padding: 10px 14px; font-weight: 600; color: #4a5568; white-space: nowrap; width: 140px; border-bottom: 1px solid rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.1);">${row.label}</td><td style="padding: 10px 14px; color: #1a202c; border-bottom: 1px solid rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.1);">${safeValue}</td></tr>`;
       }).join('');
       
       fullContent += `<div style="border: 1px solid rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.25); border-radius: 12px; overflow: hidden; margin: 0 0 30px 0;">` +

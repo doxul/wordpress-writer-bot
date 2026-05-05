@@ -3653,11 +3653,23 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
           const fakeJson = { __items: [{ title: bioSearchName, snippet: bodyText }] };
           const mined = extractSearloSnippets(fakeJson, bioSearchName) || {};
           const filledByRegex: string[] = [];
+          const selfFilterKey = (k: string, v: string): string => {
+            if (k === 'spouse' || k === 'children' || k === 'parents') {
+              if (k === 'children' && /^\d+$/.test(v.trim())) return v;
+              const filtered = filterSelfFromList(v, bioSearchName);
+              if (filtered !== v) console.log(`Bio: stripped self from ${k} "${v}" -> "${filtered}" subject="${bioSearchName}" (body-mine)`);
+              return filtered;
+            }
+            return v;
+          };
           for (const k of missingBio) {
-            const v = (mined as Record<string, string>)[k];
+            let v = (mined as Record<string, string>)[k];
             if (v && !/^unknown$/i.test(v.trim())) {
-              (bioData as Record<string, string>)[k] = v.trim();
-              filledByRegex.push(k);
+              v = selfFilterKey(k, v.trim());
+              if (v) {
+                (bioData as Record<string, string>)[k] = v;
+                filledByRegex.push(k);
+              }
             }
           }
 

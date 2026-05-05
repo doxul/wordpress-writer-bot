@@ -2284,10 +2284,18 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
                     const join = (ids: string[]) => ids.map(labelOf).filter(Boolean).join(', ');
                     if (refs.birthPlace.length) { const v = join(refs.birthPlace); if (v) out.birthPlace = v; }
                     if (refs.nationality.length) { const v = join(refs.nationality); if (v) out.nationality = v; }
-                    if (refs.spouse.length) { const v = join(refs.spouse); if (v) out.spouse = v; }
-                    if (refs.parents.length) { const v = join(refs.parents); if (v) out.parents = v; }
+                    if (refs.spouse.length) {
+                      const v = filterSelfFromList(join(refs.spouse), name);
+                      if (v) out.spouse = v;
+                      else if (refs.spouse.length) console.log(`Bio: rejected wikidata spouse (self-only) subject="${name}"`);
+                    }
+                    if (refs.parents.length) {
+                      const v = filterSelfFromList(join(refs.parents), name);
+                      if (v) out.parents = v;
+                    }
                     if (refs.children.length) {
-                      const names = refs.children.map(labelOf).filter(Boolean) as string[];
+                      const names = (refs.children.map(labelOf).filter(Boolean) as string[])
+                        .filter(n => !isSelfName(n, name));
                       if (names.length) out.children = names.length <= 3 ? names.join(', ') : `${names.length} (incl. ${names.slice(0, 2).join(', ')})`;
                     }
                     if (refs.profession.length) { const v = join(refs.profession); if (v) out.profession = v; }

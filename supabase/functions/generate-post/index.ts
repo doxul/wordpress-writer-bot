@@ -2855,27 +2855,38 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
             } catch { /* ignore */ }
           };
 
-          if (missingFacts.length > 0) {
-            const j = await fetchSearloWeb(name);
-            if (j) {
-              collectSnippets(j, `name:${name}`);
-              const kp = extractSearloKnowledge(j);
-              if (kp) merge(kp, 'searlo-kp');
-              const stillMissing = factKeys.filter(k => !merged[k]).length > 0;
-              if (stillMissing) {
-                const sn = extractSearloSnippets(j);
-                if (sn) merge(sn, 'searlo-snippets');
-              }
-              // Opportunistically harvest socials from the same response
-              if (missingSocials.length > 0) {
-                const so = extractSearloSocials(j);
-                if (so) merge(so, 'searlo-socials');
+          // Step 5a: Dedicated socials probe FIRST (Step 1 already used the bare-name call).
+          const initialMissingSocials = ['instagram','facebook','twitter','youtube','tiktok'].filter(k => !merged[k]);
+          if (initialMissingSocials.length >= 2 && searloCallCount < SEARLO_MAX_CALLS) {
+            const siteQuery = `${name} (site:instagram.com OR site:tiktok.com OR site:youtube.com OR site:x.com OR site:twitter.com OR site:facebook.com)`;
+            const j2 = await fetchSearloWeb(siteQuery, { timeoutMs: 12000, retries: 1 });
+            if (j2) {
+              collectSnippets(j2, 'socials');
+              const so = extractSearloSocials(j2);
+              if (so) {
+                merge(so, 'searlo-socials');
+                console.log(`searlo-socials probe: filled [${Object.keys(so).join(', ')}]`);
               }
             }
           }
 
-          // Targeted, per-field Searlo probes (mimic how a human would search).
-          // Run BEFORE the dedicated socials probe so bio fields get priority on the call cap.
+          // Step 5b: Combined socials+bio probe — often returns Google's people-also-search card cluster
+          if (searloCallCount < SEARLO_MAX_CALLS) {
+            const stillMissingAny = ['instagram','facebook','twitter','youtube','tiktok','birthDate','height','spouse']
+              .some(k => !merged[k]);
+            if (stillMissingAny) {
+              const j3 = await fetchSearloWeb(`"${name}" official instagram facebook twitter youtube tiktok`, { timeoutMs: 10000, retries: 1 });
+              if (j3) {
+                collectSnippets(j3, 'official-socials');
+                const so = extractSearloSocials(j3);
+                if (so) merge(so, 'searlo-socials-card');
+                const sn = extractSearloSnippets(j3);
+                if (sn) merge(sn, 'searlo-card');
+              }
+            }
+          }
+
+          // Step 5c: Targeted, per-field Searlo probes for any remaining bio gaps.
           const probes: Array<{ keys: string[]; query: string }> = [
             { keys: ['fullName'],                              query: `${name} real name full name` },
             { keys: ['birthDate','birthPlace','nationality'],  query: `${name} date of birth and birthplace` },
@@ -2895,18 +2906,6 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
             collectSnippets(j, probe.keys.join(','));
             const sn = extractSearloSnippets(j);
             if (sn) merge(sn, `searlo-bio:${probe.keys[0]}`);
-          }
-
-          // Dedicated socials query — only if 2+ handles are still missing
-          // (some socials usually come back from the initial name call).
-          const stillMissingSocials = ['instagram','facebook','twitter','youtube','tiktok'].filter(k => !merged[k]);
-          if (stillMissingSocials.length >= 2 && searloCallCount < SEARLO_MAX_CALLS) {
-            const siteQuery = `${name} (site:instagram.com OR site:tiktok.com OR site:youtube.com OR site:x.com OR site:twitter.com OR site:facebook.com)`;
-            const j2 = await fetchSearloWeb(siteQuery, { timeoutMs: 12000, retries: 1 });
-            if (j2) {
-              const so = extractSearloSocials(j2);
-              if (so) merge(so, 'searlo-socials');
-            }
           }
 
           // LLM extraction pass over the accumulated Searlo snippets — recovers

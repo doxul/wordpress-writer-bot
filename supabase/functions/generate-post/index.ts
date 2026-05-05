@@ -2447,7 +2447,7 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
       // ========== 5. SEARLO.TECH (gated by SEARLO_API_KEY) ==========
       const SEARLO_API_KEY = Deno.env.get('SEARLO_API_KEY');
       let searloCallCount = 0;
-      const SEARLO_MAX_CALLS = 8;
+      const SEARLO_MAX_CALLS = 10;
 
       // Normalize Searlo response into a common items[] shape, regardless of which
       // key the API uses (items / results / organic / data.results / web.results / etc).
@@ -2798,16 +2798,26 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
           }
         };
 
-        // Step 1: Google first
-        const google = await fetchGoogleKnowledgePanel(name);
-        merge(google, 'google');
+        // Step 1: Searlo (Google KP via Searlo API) — primary source
+        if (SEARLO_API_KEY) {
+          const j = await fetchSearloWeb(name);
+          if (j) {
+            const kp = extractSearloKnowledge(j);
+            if (kp) merge(kp, 'searlo-primary');
+            const sn = extractSearloSnippets(j);
+            if (sn) merge(sn, 'searlo-primary');
+            const so = extractSearloSocials(j);
+            if (so) merge(so, 'searlo-primary');
+            console.log(`searlo-primary: filled [${Object.keys(merged).join(', ')}]`);
+          }
+        }
 
-        // If Google gave us 3+ key fields AND at least one social, skip the rest (latency win)
+        // If Searlo gave us 3+ key fields AND at least one social, skip the rest (latency win)
         const keyFieldCount = ['birthDate', 'birthPlace', 'nationality', 'spouse', 'children', 'parents', 'height']
           .filter(k => merged[k]).length;
         const hasAnySocial = ['instagram','facebook','twitter','youtube','tiktok'].some(k => merged[k]);
         if (keyFieldCount >= 3 && hasAnySocial) {
-          console.log(`Bio cascade: Google sufficient (${keyFieldCount} key fields + socials), skipping Bing/DDG/Wiki`);
+          console.log(`Bio cascade: searlo-primary sufficient (${keyFieldCount} key fields + socials), skipping Bing/DDG/Wiki`);
           return { data: merged, sources };
         }
 
@@ -2845,27 +2855,38 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
             } catch { /* ignore */ }
           };
 
-          if (missingFacts.length > 0) {
-            const j = await fetchSearloWeb(name);
-            if (j) {
-              collectSnippets(j, `name:${name}`);
-              const kp = extractSearloKnowledge(j);
-              if (kp) merge(kp, 'searlo-kp');
-              const stillMissing = factKeys.filter(k => !merged[k]).length > 0;
-              if (stillMissing) {
-                const sn = extractSearloSnippets(j);
-                if (sn) merge(sn, 'searlo-snippets');
-              }
-              // Opportunistically harvest socials from the same response
-              if (missingSocials.length > 0) {
-                const so = extractSearloSocials(j);
-                if (so) merge(so, 'searlo-socials');
+          // Step 5a: Dedicated socials probe FIRST (Step 1 already used the bare-name call).
+          const initialMissingSocials = ['instagram','facebook','twitter','youtube','tiktok'].filter(k => !merged[k]);
+          if (initialMissingSocials.length >= 2 && searloCallCount < SEARLO_MAX_CALLS) {
+            const siteQuery = `${name} (site:instagram.com OR site:tiktok.com OR site:youtube.com OR site:x.com OR site:twitter.com OR site:facebook.com)`;
+            const j2 = await fetchSearloWeb(siteQuery, { timeoutMs: 12000, retries: 1 });
+            if (j2) {
+              collectSnippets(j2, 'socials');
+              const so = extractSearloSocials(j2);
+              if (so) {
+                merge(so, 'searlo-socials');
+                console.log(`searlo-socials probe: filled [${Object.keys(so).join(', ')}]`);
               }
             }
           }
 
-          // Targeted, per-field Searlo probes (mimic how a human would search).
-          // Run BEFORE the dedicated socials probe so bio fields get priority on the call cap.
+          // Step 5b: Combined socials+bio probe — often returns Google's people-also-search card cluster
+          if (searloCallCount < SEARLO_MAX_CALLS) {
+            const stillMissingAny = ['instagram','facebook','twitter','youtube','tiktok','birthDate','height','spouse']
+              .some(k => !merged[k]);
+            if (stillMissingAny) {
+              const j3 = await fetchSearloWeb(`"${name}" official instagram facebook twitter youtube tiktok`, { timeoutMs: 10000, retries: 1 });
+              if (j3) {
+                collectSnippets(j3, 'official-socials');
+                const so = extractSearloSocials(j3);
+                if (so) merge(so, 'searlo-socials-card');
+                const sn = extractSearloSnippets(j3);
+                if (sn) merge(sn, 'searlo-card');
+              }
+            }
+          }
+
+          // Step 5c: Targeted, per-field Searlo probes for any remaining bio gaps.
           const probes: Array<{ keys: string[]; query: string }> = [
             { keys: ['fullName'],                              query: `${name} real name full name` },
             { keys: ['birthDate','birthPlace','nationality'],  query: `${name} date of birth and birthplace` },
@@ -2885,18 +2906,6 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
             collectSnippets(j, probe.keys.join(','));
             const sn = extractSearloSnippets(j);
             if (sn) merge(sn, `searlo-bio:${probe.keys[0]}`);
-          }
-
-          // Dedicated socials query — only if 2+ handles are still missing
-          // (some socials usually come back from the initial name call).
-          const stillMissingSocials = ['instagram','facebook','twitter','youtube','tiktok'].filter(k => !merged[k]);
-          if (stillMissingSocials.length >= 2 && searloCallCount < SEARLO_MAX_CALLS) {
-            const siteQuery = `${name} (site:instagram.com OR site:tiktok.com OR site:youtube.com OR site:x.com OR site:twitter.com OR site:facebook.com)`;
-            const j2 = await fetchSearloWeb(siteQuery, { timeoutMs: 12000, retries: 1 });
-            if (j2) {
-              const so = extractSearloSocials(j2);
-              if (so) merge(so, 'searlo-socials');
-            }
           }
 
           // LLM extraction pass over the accumulated Searlo snippets — recovers
@@ -3563,6 +3572,79 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         console.log('Added intro section content');
       }
       
+      // ========== Body-mining last-resort fallback ==========
+      // If glance fields are still empty/Unknown, mine the generated article body for them.
+      try {
+        const isMissingBio = (v?: string) => !v || /^unknown$/i.test(String(v).trim());
+        const bioFieldKeys = ['fullName','birthDate','birthPlace','nationality','height','profession','spouse','children','parents','gender'] as const;
+        const missingBio = bioFieldKeys.filter(k => isMissingBio((bioData as Record<string, string>)[k]));
+        if (missingBio.length > 0 && articleContent) {
+          const bodyText = articleContent
+            .replace(/<style[\s\S]*?<\/style>/gi, '')
+            .replace(/<script[\s\S]*?<\/script>/gi, '')
+            .replace(/<[^>]+>/g, ' ')
+            .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&#39;/g, "'").replace(/&quot;/g, '"')
+            .replace(/\s+/g, ' ')
+            .trim()
+            .slice(0, 12000);
+
+          // Reuse the existing snippet extractor by faking a Searlo response shape.
+          const fakeJson = { __items: [{ title: bioSearchName, snippet: bodyText }] };
+          const mined = extractSearloSnippets(fakeJson) || {};
+          const filledByRegex: string[] = [];
+          for (const k of missingBio) {
+            const v = (mined as Record<string, string>)[k];
+            if (v && !/^unknown$/i.test(v.trim())) {
+              (bioData as Record<string, string>)[k] = v.trim();
+              filledByRegex.push(k);
+            }
+          }
+
+          // If still missing, one Mistral pass over the body text.
+          const stillMissingBody = bioFieldKeys.filter(k => isMissingBio((bioData as Record<string, string>)[k]));
+          const MISTRAL_BODY_KEY = Deno.env.get('MISTRAL_API_KEY');
+          const filledByMistral: string[] = [];
+          if (stillMissingBody.length > 0 && MISTRAL_BODY_KEY) {
+            try {
+              const ctrl = new AbortController();
+              const to = setTimeout(() => ctrl.abort(), 8000);
+              const r = await fetch('https://api.mistral.ai/v1/chat/completions', {
+                method: 'POST',
+                signal: ctrl.signal,
+                headers: { 'Authorization': `Bearer ${MISTRAL_BODY_KEY}`, 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  model: 'mistral-large-2512',
+                  messages: [
+                    { role: 'system', content: `Extract biographical facts about the subject using ONLY the article text provided. Reply with ONLY a JSON object. Do not invent. Use "Unknown" if the article text does not state the fact.` },
+                    { role: 'user', content: `Subject: ${bioSearchName}\n\nReturn JSON with exactly these keys: ${stillMissingBody.join(', ')}.\n\nARTICLE:\n${bodyText}` },
+                  ],
+                  response_format: { type: 'json_object' },
+                }),
+              });
+              clearTimeout(to);
+              if (r.ok) {
+                const j = await r.json();
+                const parsed = JSON.parse(j?.choices?.[0]?.message?.content || '{}');
+                for (const k of stillMissingBody) {
+                  const v = parsed?.[k];
+                  if (typeof v === 'string' && v.trim() && !/^unknown$/i.test(v.trim())) {
+                    (bioData as Record<string, string>)[k] = v.trim();
+                    filledByMistral.push(k);
+                  }
+                }
+              }
+            } catch (e) {
+              console.log('body-mine: mistral error:', e instanceof Error ? e.message : e);
+            }
+          }
+
+          const stillUnknown = bioFieldKeys.filter(k => isMissingBio((bioData as Record<string, string>)[k]));
+          console.log(`body-mine: filled [${filledByRegex.join(',')}] via regex; [${filledByMistral.join(',')}] via mistral; still unknown: [${stillUnknown.join(',')}]`);
+        }
+      } catch (e) {
+        console.log('body-mine: error:', e instanceof Error ? e.message : e);
+      }
+
       // ========== "At a Glance" biographical section ==========
       const celebrityNameForGlance = topic
         .replace(/\b(net\s*worth|biography|bio|age|height|weight|wiki|salary|income|career|lifestyle)\b/gi, '')

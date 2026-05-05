@@ -2672,6 +2672,25 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
         return kept.join(', ');
       }
 
+      // Status-phrase guard: rejects descriptive values like "Legally Married to Another",
+      // "Currently Single", "Undisclosed", etc. that are not actual person names.
+      const STATUS_PHRASE_RE = /\b(married|another|separated|divorced|widowed|engaged|dating|single|unmarried|unknown|undisclosed|private|none|n\/a|legally|currently|reportedly|allegedly|relationship|partnered|status|not\s+disclosed|prefer(s)?\s+not)\b/i;
+      function looksLikeStatusPhrase(value: string): boolean {
+        if (!value) return false;
+        return STATUS_PHRASE_RE.test(value);
+      }
+      // Validates a value is one or more proper-noun person names (allows "(m. YYYY)" annotations).
+      function looksLikePersonName(value: string): boolean {
+        if (!value) return false;
+        const stripped = value.replace(/\s*\([^)]*\)\s*/g, ' ').trim();
+        if (!stripped) return false;
+        if (STATUS_PHRASE_RE.test(stripped)) return false;
+        const entries = stripped.split(/\s*(?:,|\band\b|\/|;)\s*/i).map(s => s.trim()).filter(Boolean);
+        if (entries.length === 0) return false;
+        const nameRe = /^[A-Z][A-Za-z'’\-.]+(?:\s+[A-Z][A-Za-z'’\-.]+){1,4}$/;
+        return entries.every(e => nameRe.test(e));
+      }
+
       function extractSearloSnippets(json: any, subject: string = ''): Record<string, string> | null {
         if (!json) return null;
         const items: any[] = (json as any).__items || pickSearloItems(json);
@@ -2957,7 +2976,7 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
           const MISTRAL_API_KEY = Deno.env.get('MISTRAL_API_KEY');
           if (stillMissingBio.length > 0 && searloRawSnippets.length > 0 && MISTRAL_API_KEY) {
             const blob = searloRawSnippets.join('\n\n').slice(0, 12000);
-            const sys = `You extract biographical facts about a public figure. Reply with ONLY a JSON object. For factual stats (birth date, birthplace, height, gender, full legal name, profession) only use what is explicitly stated in the snippets — do not guess. For family fields (spouse, children, parents) of clearly public figures (musicians, actors, athletes, politicians, well-known internet personalities), if the snippets don't say it but the information is widely-reported public knowledge, you may fill it in from your training. Use "Unknown" only if uncertain or if the person keeps that detail private. CRITICAL: "spouse", "children", and "parents" must NEVER equal or contain the subject's own name (e.g. for subject "Dreka Gates", spouse must NOT be "Dreka Gates"). If the only candidate for those fields is the subject themselves, return "Unknown".`;
+            const sys = `You extract biographical facts about a public figure. Reply with ONLY a JSON object. For factual stats (birth date, birthplace, height, gender, full legal name, profession) only use what is explicitly stated in the snippets — do not guess. For family fields (spouse, children, parents) of clearly public figures (musicians, actors, athletes, politicians, well-known internet personalities), if the snippets don't say it but the information is widely-reported public knowledge, you may fill it in from your training. Use "Unknown" only if uncertain or if the person keeps that detail private. CRITICAL: "spouse", "children", and "parents" must NEVER equal or contain the subject's own name (e.g. for subject "Dreka Gates", spouse must NOT be "Dreka Gates"). If the only candidate for those fields is the subject themselves, return "Unknown". CRITICAL: "spouse", "parents", and "children" must be PROPER-NOUN PERSON NAMES ONLY (e.g. "Kevin Gates"). NEVER return status descriptions like "Legally Married to Another", "Separated", "Currently Single", "Undisclosed", "Reportedly Married", "Not Disclosed", "Private". If you don't know the actual name(s), return "Unknown".`;
             const usr = `Subject: ${name}\n\nMissing fields: ${stillMissingBio.join(', ')}\n\nReturn JSON with exactly these keys (only the missing ones above):\n- fullName: legal/full name (snippets only)\n- birthDate: "Month DD, YYYY" (snippets only)\n- birthPlace: "City, Region/Country" (snippets only)\n- nationality: demonym (e.g. "American", "British"). If snippets state a country/region/state, infer the demonym. Use "Unknown" only if no country/region is mentioned.\n- height: "X'Y\\" (Z cm)" (snippets only)\n- profession: short comma list, lowercase (snippets only)\n- spouse: list ALL spouses (current + ex), comma-separated. Snippets first; for public figures, widely-reported public knowledge is allowed.\n- children: number or comma-separated names. Same rule as spouse.\n- parents: "Father Name, Mother Name". Same rule as spouse.\n- gender: "Male" or "Female" (snippets or obvious from context)\n\nSnippets:\n${blob}`;
             try {
               const ctrl = new AbortController();
@@ -3006,6 +3025,9 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
             if (sv && isSelfName(sv, name)) {
               console.log(`Bio: rejected self-as-spouse value="${sv}" subject="${name}" (step5)`);
               merged.spouse = ''; cleared.push('spouse');
+            } else if (sv && (looksLikeStatusPhrase(sv) || !looksLikePersonName(sv))) {
+              console.log(`Bio: rejected non-name spouse value="${sv}" subject="${name}" (step5)`);
+              merged.spouse = ''; cleared.push('spouse');
             } else if (sv && (/^(husband|wife|spouse|partner|boyfriend|girlfriend|ex|fiance|fiancee)$/i.test(sv) || !/[A-Z][a-z]+/.test(sv) || /\bunknown\b/i.test(sv))) {
               merged.spouse = ''; cleared.push('spouse');
             }
@@ -3034,7 +3056,8 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
               pv = filteredP;
               merged.parents = pv;
             }
-            if (pv && (proseWordsScrub.test(pv) || /\bunknown\b/i.test(pv) || !/^[A-Z]/.test(pv))) {
+            if (pv && (proseWordsScrub.test(pv) || /\bunknown\b/i.test(pv) || !/^[A-Z]/.test(pv) || looksLikeStatusPhrase(pv) || !looksLikePersonName(pv))) {
+              if (pv && (looksLikeStatusPhrase(pv) || !looksLikePersonName(pv))) console.log(`Bio: rejected non-name parents value="${pv}" subject="${name}" (step5)`);
               merged.parents = ''; cleared.push('parents');
             } else if (!pv && merged.parents === '') {
               cleared.push('parents');
@@ -3096,6 +3119,7 @@ Return JSON only.`;
                   if (!v) return true;
                   if (/\bunknown\b/i.test(v)) return true;
                   if ((k === 'parents' || k === 'spouse') && (proseWords.test(v) || !/^[A-Z]/.test(v))) return true;
+                  if ((k === 'parents' || k === 'spouse') && (looksLikeStatusPhrase(v) || !looksLikePersonName(v))) return true;
                   if (k === 'spouse' && /^(husband|wife|spouse|partner|boyfriend|girlfriend|ex|fiance|fiancee)$/i.test(v)) return true;
                   if (k === 'children') {
                     const okPureInt = /^\d+$/.test(v);
@@ -3206,7 +3230,7 @@ RULES:
 - birthPlace: Return the city, state, and/or country where the person was born OR grew up OR resides. Check for "born in", "from", "resides in", "lives in", "hometown", "based in" patterns. For example "resides in Wellington, FL" means birthPlace could be "Wellington, Florida".
 - nationality: Use the nationality explicitly stated or inferred from citizenship/country of origin.
 - height: Look for measurements in feet/inches (e.g. 5'7", 5 feet 7 inches, 5ft 7in) OR metric (170 cm, 1.70 m). Convert metric to feet and inches format like 5'7" (170 cm). Height is commonly listed on Google Knowledge Panels, Wikipedia infoboxes, and celebrity profile sites.
-- spouse: Full name(s) of spouse(s). If multiple/former spouses found, list them comma-separated and include marriage years if available, e.g. "Katie Holmes (m. 2006–2012), Nicole Kidman (m. 1990–2001)".
+- spouse: Full name(s) of spouse(s). If multiple/former spouses found, list them comma-separated and include marriage years if available, e.g. "Katie Holmes (m. 2006–2012), Nicole Kidman (m. 1990–2001)". MUST be a proper-noun person name. NEVER return status descriptions like "Legally Married to Another", "Separated", "Undisclosed", "Currently Single". If unknown, return "Unknown".
 - children: Comma-separated full names of children if found.
 - parents: Comma-separated names of parents (father, mother) if found.
 - instagram/facebook/twitter/youtube/tiktok: Return ONLY the FULL profile URL exactly as it appears in the evidence (e.g. "https://www.instagram.com/eyeofjackiechan/"). DO NOT return bare usernames, handles, or guess URLs from a name. If the evidence does not contain an explicit, full URL to the platform domain, return "Unknown". Better to return "Unknown" than guess.
@@ -3474,6 +3498,14 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         } else if (cleaned !== cur) {
           console.log(`Bio: stripped self from ${k} "${cur}" -> "${cleaned}" (final)`);
           (bioData as Record<string, string>)[k] = cleaned;
+        }
+        // Reject status-phrases / non-name values for spouse and parents.
+        if ((k === 'spouse' || k === 'parents')) {
+          const v = (bioData as Record<string, string>)[k];
+          if (v && !/^unknown$/i.test(v) && (looksLikeStatusPhrase(v) || !looksLikePersonName(v))) {
+            console.log(`Bio: rejected non-name ${k} value="${v}" subject="${bioSearchName}" (final)`);
+            (bioData as Record<string, string>)[k] = 'Unknown';
+          }
         }
       }
       bioData.instagram = sanitizeBioField(bioData.instagram);

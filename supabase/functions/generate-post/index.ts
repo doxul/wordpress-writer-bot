@@ -2672,6 +2672,25 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
         return kept.join(', ');
       }
 
+      // Status-phrase guard: rejects descriptive values like "Legally Married to Another",
+      // "Currently Single", "Undisclosed", etc. that are not actual person names.
+      const STATUS_PHRASE_RE = /\b(married|another|separated|divorced|widowed|engaged|dating|single|unmarried|unknown|undisclosed|private|none|n\/a|legally|currently|reportedly|allegedly|relationship|partnered|status|not\s+disclosed|prefer(s)?\s+not)\b/i;
+      function looksLikeStatusPhrase(value: string): boolean {
+        if (!value) return false;
+        return STATUS_PHRASE_RE.test(value);
+      }
+      // Validates a value is one or more proper-noun person names (allows "(m. YYYY)" annotations).
+      function looksLikePersonName(value: string): boolean {
+        if (!value) return false;
+        const stripped = value.replace(/\s*\([^)]*\)\s*/g, ' ').trim();
+        if (!stripped) return false;
+        if (STATUS_PHRASE_RE.test(stripped)) return false;
+        const entries = stripped.split(/\s*(?:,|\band\b|\/|;)\s*/i).map(s => s.trim()).filter(Boolean);
+        if (entries.length === 0) return false;
+        const nameRe = /^[A-Z][A-Za-z'’\-.]+(?:\s+[A-Z][A-Za-z'’\-.]+){1,4}$/;
+        return entries.every(e => nameRe.test(e));
+      }
+
       function extractSearloSnippets(json: any, subject: string = ''): Record<string, string> | null {
         if (!json) return null;
         const items: any[] = (json as any).__items || pickSearloItems(json);

@@ -2697,14 +2697,17 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
           text.match(/\b(?:father|mother)\s+of\s+([A-Z][A-Za-z'’\-]+(?:(?:,\s*|\s+and\s+)[A-Z][A-Za-z'’\-]+){0,4})/i) ||
           text.match(/\bhas\s+(\d+)\s+(?:children|kids|daughters?|sons?)\b/i);
         if (childrenM) {
-          const cv = childrenM[1].trim();
-          // Accept: pure integer, "N (Name1, Name2)", or comma list of capitalized names.
-          // Reject prose fragments like "two, an" or "3, the".
+          let cv = childrenM[1].trim();
           const pureInt = /^\d+$/.test(cv);
           const intWithNames = /^\d+\s*\([A-Z][^)]+\)$/.test(cv);
           const nameList = /^[A-Z][A-Za-z'’\-]+(?:(?:,\s*|\s+and\s+)[A-Z][A-Za-z'’\-]+){0,5}$/.test(cv);
           const intIncluding = /^\d+\s*,?\s*including\s+[A-Z]/i.test(cv);
-          if (pureInt || intWithNames || nameList || intIncluding) out.children = cv;
+          if (!pureInt) {
+            const filtered = filterSelfFromList(cv, subject);
+            if (filtered !== cv) console.log(`Bio: stripped self from children list "${cv}" -> "${filtered}" subject="${subject}"`);
+            cv = filtered;
+          }
+          if (cv && (pureInt || intWithNames || nameList || intIncluding)) out.children = cv;
         }
         // Parents
         const parents =

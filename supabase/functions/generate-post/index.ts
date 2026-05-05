@@ -2838,7 +2838,7 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
           if (j) {
             const kp = extractSearloKnowledge(j);
             if (kp) merge(kp, 'searlo-primary');
-            const sn = extractSearloSnippets(j);
+            const sn = extractSearloSnippets(j, name);
             if (sn) merge(sn, 'searlo-primary');
             const so = extractSearloSocials(j);
             if (so) merge(so, 'searlo-primary');
@@ -2914,7 +2914,7 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
                 collectSnippets(j3, 'official-socials');
                 const so = extractSearloSocials(j3);
                 if (so) merge(so, 'searlo-socials-card');
-                const sn = extractSearloSnippets(j3);
+                const sn = extractSearloSnippets(j3, name);
                 if (sn) merge(sn, 'searlo-card');
               }
             }
@@ -2938,7 +2938,7 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
             const j = await fetchSearloWeb(probe.query, { timeoutMs: 10000, retries: 1 });
             if (!j) continue;
             collectSnippets(j, probe.keys.join(','));
-            const sn = extractSearloSnippets(j);
+            const sn = extractSearloSnippets(j, name);
             if (sn) merge(sn, `searlo-bio:${probe.keys[0]}`);
           }
 
@@ -3624,7 +3624,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
 
           // Reuse the existing snippet extractor by faking a Searlo response shape.
           const fakeJson = { __items: [{ title: bioSearchName, snippet: bodyText }] };
-          const mined = extractSearloSnippets(fakeJson) || {};
+          const mined = extractSearloSnippets(fakeJson, bioSearchName) || {};
           const filledByRegex: string[] = [];
           for (const k of missingBio) {
             const v = (mined as Record<string, string>)[k];

@@ -1,71 +1,50 @@
-## Why Dreka Gates' table is empty (the real cause)
+## Fix: stop "self-as-spouse" (Dreka Gates → Spouse: Dreka Gates)
 
-You're right — Searlo is the Google scraper. Looking at the actual cascade in `generate-post/index.ts`:
+### Root cause
+Snippets/articles about a subject's relatives (e.g. Kevin Gates' Wikipedia infobox: `Spouse: Dreka Gates`) match the spouse/children/parents regexes in `extractSearloSnippets` and the body-mining fallback. The extracted name — the subject themselves — is written into `bioData.spouse`. No self-name guard exists anywhere in the cascade.
 
-1. **`fetchGoogleKnowledgePanel()`** (L1876) — direct unauthenticated `fetch("google.com/search")` from the edge function. Google blocks this almost every time (`"Google KP: blocked or empty"`) → returns `null`.
-2. **Bing / DDG / Wikipedia / Wikidata** — Dreka Gates has no Wikidata entity and no real Bing knowledge card → mostly empty.
-3. **Searlo** (L2828) only runs as a *gated fallback*: 
-   - The initial `fetchSearloWeb(name)` call only happens if `missingFacts.length > 0` (it is, so it runs).
-   - But **the dedicated socials probe only fires when 2+ socials are still missing AFTER the bio probes consume the call cap (`SEARLO_MAX_CALLS = 8`)**. With 8 bio probes ahead of it, the socials probe rarely runs.
-   - The first `extractSearloSocials` only scans the *first* response's JSON blob — which usually has 0–1 socials.
-4. The Mistral pass over Searlo snippets (L2907) only activates if `searloRawSnippets.length > 0` AND extracts conservatively.
+### Edits (single file: `supabase/functions/generate-post/index.ts`)
 
-So: Google KP scrape is dead weight, Searlo isn't being given the Google-KP-replacement role it should have, and socials are starved by the call budget.
+1. **Add helpers** after `extractSearloSnippets` declaration area (~L2540):
+   - `normalizeNameForSelf(s)` — NFD strip diacritics, lowercase, strip punct, collapse spaces.
+   - `isSelfName(value, subject)` — true if equal, contained (len ≥ 4), or ≥80% token overlap with ≥2 shared tokens.
+   - `filterSelfFromList(value, subject)` — split on `,` / `and`, drop self-name tokens, rejoin.
 
-## Fix (one file: `supabase/functions/generate-post/index.ts`)
+2. **`extractSearloSnippets`** (L2639) — accept `subject: string` parameter (default `''`):
+   - Spouse block (L2655–2661): `if (isSelfName(sv, subject)) { log + skip }`.
+   - Children block (L2669–2677): if pure int leave as-is; else apply `filterSelfFromList`; drop field if empty.
+   - Parents block (L2684–2700): apply `filterSelfFromList`; drop if empty after filter.
+   - Update all 5 call-sites (L2807, L2883, L2907, L3593) to pass `name` / `bioSearchName`.
 
-### 1. Make Searlo the primary Google source, drop the direct-fetch Google scrape
+3. **Wikidata merge** (L2270–2297) — after resolving `refs.spouse / .parents / .children` names, run `filterSelfFromList(joined, name)` before assigning.
 
-- **Delete** the `fetchGoogleKnowledgePanel()` direct-fetch path and its call site in the cascade. It's blocked >95% of the time and pollutes logs.
-- **Replace it with `fetchSearloKnowledgePanel(name)`** that runs FIRST in the cascade (before Bing/DDG/Wikipedia). This call:
-  - Hits `https://api.searlo.tech/api/v1/search/web?q=<name>&limit=10` (the existing `fetchSearloWeb` helper).
-  - Runs `extractSearloKnowledge` (KP block) + `extractSearloSnippets` (regex over snippets) + `extractSearloSocials` on the SAME response — no extra calls, no cap impact.
-  - Merges with source tag `searlo-primary`.
-- The remaining Searlo "Step 5" code becomes a true *gap-filler*, not the only Searlo entry point.
+4. **Searlo Step-5 scrub** (L2960–2980) — extend the existing `cleared`-block:
+   - If `isSelfName(merged.spouse, name)` → clear.
+   - `merged.children = filterSelfFromList(merged.children, name)` (then re-validate); clear if empty.
+   - Same for `merged.parents`.
 
-### 2. Reorder Searlo probes so socials get fair share of the call budget
+5. **Mistral prompts** — add one rule line to both:
+   - L2918 system prompt
+   - L3618 system prompt
+   > `Rule: "spouse", "children", and "parents" must NEVER equal or contain the subject's own name. If the only candidate is the subject themselves, return "Unknown".`
 
-Current order (8 probes for bio, then socials only if budget left):
-- fullName → birthDate → height → profession → spouse → children → parents → gender → [socials probe]
+6. **Body-mining pass** (L3593–3634):
+   - After regex mine, apply self-filter to spouse/children/parents before assigning.
+   - After Mistral parse (L3628), same filter.
 
-New order:
-- **Always run dedicated socials probe FIRST when socials still missing**, with `site:` operators (the existing `siteQuery`).
-- Then run bio probes only for fields still missing after the primary call + targeted socials.
-- Bump `SEARLO_MAX_CALLS` from 8 to 10 to give socials breathing room.
+7. **Final safety net** in sanitize block (~L3401–3403) — for spouse/children/parents:
+   ```ts
+   const cleaned = filterSelfFromList(bioData.X || '', bioSearchName);
+   if (!cleaned || isSelfName(cleaned, bioSearchName)) {
+     console.log(`Bio: rejected self-as-X value="${bioData.X}" subject="${bioSearchName}"`);
+     bioData.X = 'Unknown';
+   } else bioData.X = cleaned;
+   ```
 
-### 3. Add a Searlo "Knowledge Graph" probe specifically for socials + DOB + height
+8. **Logging** — every reject logs `Bio: rejected self-as-<field> value="..." subject="..."`.
 
-Single Searlo query: `"<name>" official instagram facebook twitter youtube tiktok` 
-- This usually triggers Google's "People also search for" + social card cluster, which Searlo serializes into the items[] / KB block.
-- Run `extractSearloSocials` AND `extractSearloSnippets` on it.
+### Out of scope
+Templates, prompts beyond the two added rule lines, DB schema, UI, other edge functions, Searlo cascade order.
 
-### 4. Body-mining last-resort fallback (still keep this, as previously approved)
-
-After `articleContent` is built (~L3113) and BEFORE the glance render (~L3573):
-- If any glance field is still empty/"Unknown", strip the article HTML to plain text (max 12k chars).
-- Run the existing Searlo-style snippet regexes (L2647–2697) on it for spouse / children / parents / fullName / birthDate / birthPlace / height / nationality / profession / gender. Apply the same validators (common-noun rejection, capitalized-name requirement).
-- If still missing, ONE Mistral call (8s timeout, single attempt, try/catch): "Extract these fields about `<name>` using ONLY the article text below. JSON only. Use Unknown if not stated. Don't invent." — re-run sanitizers.
-- Log: `body-mine: filled [...] via regex; [...] via mistral; still unknown: [...]`.
-
-This guarantees that if "Personal Life" / "Family" sections of the generated article mention spouse/children/parents, they reach the table.
-
-### 5. Logging
-
-Replace the noisy `Google KP: blocked or empty` logs with:
-- `searlo-primary: filled [fullName, birthDate, height, spouse, instagram, facebook, ...]`
-- `searlo-socials probe: filled [youtube, tiktok]`
-- `body-mine: filled [parents] via regex`
-
-## Out of scope
-
-- Templates, prompts, DB schema, UI: untouched.
-- No Firecrawl. No new connectors. No new secrets — Searlo is already wired.
-- Other templates (Listicle, Recipe, Info List): untouched.
-
-## Validation
-
-After deploy, regenerate Dreka Gates with `skip_duplicate_check=true`. Expected logs:
-- `searlo-primary: filled [fullName, birthDate, height, spouse, ...]`
-- `searlo-socials probe: filled [instagram, facebook, twitter, youtube, tiktok]`
-- Glance table populated, Profiles row shows real social links.
-- Spot-check Piper Rockelle, Ron Paul, Chuck D — no regression (they previously got data via Searlo too; now they get it on probe #1 instead of #5).
+### Validation
+Regenerate Dreka Gates with `skip_duplicate_check=true`. Expect logs containing `Bio: rejected self-as-spouse value="Dreka Gates"` and Spouse row showing `Kevin Gates` or `Unknown`. Spot-check Kevin Gates / Tom Cruise / Piper Rockelle for no regression.

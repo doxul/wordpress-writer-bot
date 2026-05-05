@@ -1979,6 +1979,46 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
         }
 
         // --- Strategy 3: JSON-LD Person schema ---
+        // toStr safely unwraps schema.org / JSON-LD nested objects (e.g. {"@value":"2007-08-21"})
+        // so we never end up with the literal string "[object Object]".
+        const toStr = (v: unknown): string => {
+          if (v == null) return '';
+          if (typeof v === 'string') return v.trim();
+          if (typeof v === 'number' || typeof v === 'boolean') return String(v);
+          if (Array.isArray(v)) return v.map(toStr).filter(Boolean).join(', ');
+          if (typeof v === 'object') {
+            const o = v as Record<string, unknown>;
+            const candidate = o['@value'] ?? o.value ?? o.name ?? o.text
+              ?? o.addressLocality ?? o.address ?? o.identifier;
+            if (candidate != null) {
+              const s = toStr(candidate);
+              if (s) console.log(`JSON-LD: unwrapped value from object`);
+              return s;
+            }
+            return '';
+          }
+          return '';
+        };
+        const normBirthDate = (raw: string): string => {
+          if (!raw) return '';
+          // Convert ISO YYYY-MM-DD to Month DD, YYYY
+          const iso = raw.match(/^(\d{4})-(\d{2})-(\d{2})/);
+          if (iso) {
+            const months = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+            const y = +iso[1], m = +iso[2], d = +iso[3];
+            if (m >= 1 && m <= 12 && d >= 1 && d <= 31) return `${months[m-1]} ${d}, ${y}`;
+          }
+          const ym = raw.match(/^(\d{4})-(\d{2})$/);
+          if (ym) {
+            const months = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+            const m = +ym[2];
+            if (m >= 1 && m <= 12) return `${months[m-1]} ${ym[1]}`;
+          }
+          const y4 = raw.match(/^(\d{4})$/);
+          if (y4) return y4[1];
+          const dm = raw.match(/^([A-Z][a-z]+\s+\d{1,2},\s*\d{4}|[A-Z][a-z]+\s+\d{4}|\d{4})/);
+          return dm ? dm[1] : raw;
+        };
         const ldMatches = html.matchAll(/<script[^>]+type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi);
         for (const lm of ldMatches) {
           try {
@@ -1986,21 +2026,12 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
             const items = Array.isArray(parsed) ? parsed : [parsed];
             for (const item of items) {
               if (item['@type'] === 'Person' || (Array.isArray(item['@type']) && item['@type'].includes('Person'))) {
-                if (!out.fullName && item.name) { out.fullName = String(item.name); jsonLdFields.push('fullName'); }
-                if (!out.birthDate && item.birthDate) { out.birthDate = String(item.birthDate); jsonLdFields.push('birthDate'); }
-                if (!out.birthPlace && item.birthPlace) {
-                  const bp = typeof item.birthPlace === 'string' ? item.birthPlace : item.birthPlace?.name || item.birthPlace?.address?.addressLocality;
-                  if (bp) { out.birthPlace = String(bp); jsonLdFields.push('birthPlace'); }
-                }
-                if (!out.nationality && item.nationality) {
-                  const n = typeof item.nationality === 'string' ? item.nationality : item.nationality?.name;
-                  if (n) { out.nationality = String(n); jsonLdFields.push('nationality'); }
-                }
-                if (!out.height && item.height) { out.height = normalizeHeight(String(item.height)); jsonLdFields.push('height'); }
-                if (!out.profession && item.jobTitle) {
-                  const j = Array.isArray(item.jobTitle) ? item.jobTitle.join(', ') : String(item.jobTitle);
-                  out.profession = j; jsonLdFields.push('profession');
-                }
+                if (!out.fullName) { const v = toStr(item.name); if (v) { out.fullName = v; jsonLdFields.push('fullName'); } }
+                if (!out.birthDate) { const v = normBirthDate(toStr(item.birthDate)); if (v) { out.birthDate = v; jsonLdFields.push('birthDate'); } }
+                if (!out.birthPlace) { const v = toStr(item.birthPlace); if (v) { out.birthPlace = v; jsonLdFields.push('birthPlace'); } }
+                if (!out.nationality) { const v = toStr(item.nationality); if (v) { out.nationality = v; jsonLdFields.push('nationality'); } }
+                if (!out.height) { const v = toStr(item.height); if (v) { out.height = normalizeHeight(v); jsonLdFields.push('height'); } }
+                if (!out.profession) { const v = toStr(item.jobTitle); if (v) { out.profession = v; jsonLdFields.push('profession'); } }
               }
             }
           } catch { /* ignore malformed JSON-LD */ }
@@ -3348,6 +3379,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       // Sanitize bio data: replace any "N/A", "n/a", empty, or whitespace-only values with "Unknown"
       const sanitizeBioField = (val: string | undefined): string => {
         if (!val || val.trim() === '' || /^n\/?a$/i.test(val.trim())) return 'Unknown';
+        if (/\[object\s+object\]/i.test(val)) return 'Unknown';
         return val;
       };
       bioData.fullName = sanitizeBioField(bioData.fullName);
@@ -3554,7 +3586,8 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       
       const glanceRowsHtml = glanceRows.map((row, i) => {
         const bgColor = i % 2 === 0 ? `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.05)` : 'transparent';
-        return `<tr style="background: ${bgColor};"><td style="padding: 10px 14px; font-weight: 600; color: #4a5568; white-space: nowrap; width: 140px; border-bottom: 1px solid rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.1);">${row.label}</td><td style="padding: 10px 14px; color: #1a202c; border-bottom: 1px solid rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.1);">${row.value}</td></tr>`;
+        const safeValue = (!row.value || /\[object\s+object\]/i.test(String(row.value))) ? 'Unknown' : row.value;
+        return `<tr style="background: ${bgColor};"><td style="padding: 10px 14px; font-weight: 600; color: #4a5568; white-space: nowrap; width: 140px; border-bottom: 1px solid rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.1);">${row.label}</td><td style="padding: 10px 14px; color: #1a202c; border-bottom: 1px solid rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.1);">${safeValue}</td></tr>`;
       }).join('');
       
       fullContent += `<div style="border: 1px solid rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.25); border-radius: 12px; overflow: hidden; margin: 0 0 30px 0;">` +

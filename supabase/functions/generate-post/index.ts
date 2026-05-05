@@ -2636,7 +2636,35 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
         return Object.keys(out).length > 0 ? out : null;
       }
 
-      function extractSearloSnippets(json: any): Record<string, string> | null {
+      // ===== Self-name guards (prevent "Spouse: Dreka Gates" when subject IS Dreka Gates) =====
+      function normalizeNameForSelf(s: string): string {
+        return String(s || '')
+          .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+          .toLowerCase()
+          .replace(/[^a-z0-9\s]/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim();
+      }
+      function isSelfName(value: string, subject: string): boolean {
+        const v = normalizeNameForSelf(value);
+        const s = normalizeNameForSelf(subject);
+        if (!v || !s) return false;
+        if (v === s) return true;
+        if (v.length >= 4 && (s === v || s.split(' ').join('') === v.split(' ').join(''))) return true;
+        const vt = v.split(' ').filter(Boolean);
+        const st = new Set(s.split(' ').filter(Boolean));
+        if (vt.length === 0 || st.size === 0) return false;
+        const overlap = vt.filter(t => st.has(t)).length;
+        return overlap >= 2 && overlap / vt.length >= 0.8;
+      }
+      function filterSelfFromList(value: string, subject: string): string {
+        if (!value) return value;
+        const parts = value.split(/\s*(?:,|\band\b)\s*/i).map(p => p.trim()).filter(Boolean);
+        const kept = parts.filter(p => !isSelfName(p, subject));
+        return kept.join(', ');
+      }
+
+      function extractSearloSnippets(json: any, subject: string = ''): Record<string, string> | null {
         if (!json) return null;
         const items: any[] = (json as any).__items || pickSearloItems(json);
         if (!Array.isArray(items) || items.length === 0) return null;

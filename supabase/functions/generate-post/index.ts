@@ -2284,10 +2284,18 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
                     const join = (ids: string[]) => ids.map(labelOf).filter(Boolean).join(', ');
                     if (refs.birthPlace.length) { const v = join(refs.birthPlace); if (v) out.birthPlace = v; }
                     if (refs.nationality.length) { const v = join(refs.nationality); if (v) out.nationality = v; }
-                    if (refs.spouse.length) { const v = join(refs.spouse); if (v) out.spouse = v; }
-                    if (refs.parents.length) { const v = join(refs.parents); if (v) out.parents = v; }
+                    if (refs.spouse.length) {
+                      const v = filterSelfFromList(join(refs.spouse), name);
+                      if (v) out.spouse = v;
+                      else if (refs.spouse.length) console.log(`Bio: rejected wikidata spouse (self-only) subject="${name}"`);
+                    }
+                    if (refs.parents.length) {
+                      const v = filterSelfFromList(join(refs.parents), name);
+                      if (v) out.parents = v;
+                    }
                     if (refs.children.length) {
-                      const names = refs.children.map(labelOf).filter(Boolean) as string[];
+                      const names = (refs.children.map(labelOf).filter(Boolean) as string[])
+                        .filter(n => !isSelfName(n, name));
                       if (names.length) out.children = names.length <= 3 ? names.join(', ') : `${names.length} (incl. ${names.slice(0, 2).join(', ')})`;
                     }
                     if (refs.profession.length) { const v = join(refs.profession); if (v) out.profession = v; }
@@ -2636,7 +2644,35 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
         return Object.keys(out).length > 0 ? out : null;
       }
 
-      function extractSearloSnippets(json: any): Record<string, string> | null {
+      // ===== Self-name guards (prevent "Spouse: Dreka Gates" when subject IS Dreka Gates) =====
+      function normalizeNameForSelf(s: string): string {
+        return String(s || '')
+          .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+          .toLowerCase()
+          .replace(/[^a-z0-9\s]/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim();
+      }
+      function isSelfName(value: string, subject: string): boolean {
+        const v = normalizeNameForSelf(value);
+        const s = normalizeNameForSelf(subject);
+        if (!v || !s) return false;
+        if (v === s) return true;
+        if (v.length >= 4 && (s === v || s.split(' ').join('') === v.split(' ').join(''))) return true;
+        const vt = v.split(' ').filter(Boolean);
+        const st = new Set(s.split(' ').filter(Boolean));
+        if (vt.length === 0 || st.size === 0) return false;
+        const overlap = vt.filter(t => st.has(t)).length;
+        return overlap >= 2 && overlap / vt.length >= 0.8;
+      }
+      function filterSelfFromList(value: string, subject: string): string {
+        if (!value) return value;
+        const parts = value.split(/\s*(?:,|\band\b)\s*/i).map(p => p.trim()).filter(Boolean);
+        const kept = parts.filter(p => !isSelfName(p, subject));
+        return kept.join(', ');
+      }
+
+      function extractSearloSnippets(json: any, subject: string = ''): Record<string, string> | null {
         if (!json) return null;
         const items: any[] = (json as any).__items || pickSearloItems(json);
         if (!Array.isArray(items) || items.length === 0) return null;
@@ -2653,12 +2689,14 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
           text.match(/\bmarried\s+(?:to\s+)?([A-Z][A-Za-z'’\-.]+(?:\s+[A-Z][A-Za-z'’\-.]+){1,3})/i) ||
           text.match(/([A-Z][A-Za-z'’\-.]+(?:\s+[A-Z][A-Za-z'’\-.]+){1,3})\s*\(m\.\s*\d{4}\)/);
         if (spouseMatch && !spouseStop.test(spouseMatch[1])) {
-          // Strip stray leading connector words ("to Carol" -> "Carol")
           let sv = spouseMatch[1].trim().replace(/^(?:to|the|a|an|his|her)\s+/i, '').trim();
-          // Reject if just a common noun like "husband" / "wife" or no capitalized name token
           const commonNoun = /^(husband|wife|spouse|partner|boyfriend|girlfriend|ex|fiance|fiancee)$/i;
           const hasCapName = /\b[A-Z][a-z]+\b/.test(sv);
-          if (sv && !commonNoun.test(sv) && hasCapName) out.spouse = sv;
+          if (sv && isSelfName(sv, subject)) {
+            console.log(`Bio: rejected self-as-spouse value="${sv}" subject="${subject}" (snippets)`);
+          } else if (sv && !commonNoun.test(sv) && hasCapName) {
+            out.spouse = sv;
+          }
         }
         // Children
         const childrenM =
@@ -2667,14 +2705,17 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
           text.match(/\b(?:father|mother)\s+of\s+([A-Z][A-Za-z'’\-]+(?:(?:,\s*|\s+and\s+)[A-Z][A-Za-z'’\-]+){0,4})/i) ||
           text.match(/\bhas\s+(\d+)\s+(?:children|kids|daughters?|sons?)\b/i);
         if (childrenM) {
-          const cv = childrenM[1].trim();
-          // Accept: pure integer, "N (Name1, Name2)", or comma list of capitalized names.
-          // Reject prose fragments like "two, an" or "3, the".
+          let cv = childrenM[1].trim();
           const pureInt = /^\d+$/.test(cv);
           const intWithNames = /^\d+\s*\([A-Z][^)]+\)$/.test(cv);
           const nameList = /^[A-Z][A-Za-z'’\-]+(?:(?:,\s*|\s+and\s+)[A-Z][A-Za-z'’\-]+){0,5}$/.test(cv);
           const intIncluding = /^\d+\s*,?\s*including\s+[A-Z]/i.test(cv);
-          if (pureInt || intWithNames || nameList || intIncluding) out.children = cv;
+          if (!pureInt) {
+            const filtered = filterSelfFromList(cv, subject);
+            if (filtered !== cv) console.log(`Bio: stripped self from children list "${cv}" -> "${filtered}" subject="${subject}"`);
+            cv = filtered;
+          }
+          if (cv && (pureInt || intWithNames || nameList || intIncluding)) out.children = cv;
         }
         // Parents
         const parents =
@@ -2683,16 +2724,17 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
           text.match(/\b(?:son|daughter)\s+of\s+([A-Z][A-Za-z'’\-.]+(?:\s+[A-Z][A-Za-z'’\-.]+)?(?:\s+and\s+[A-Z][A-Za-z'’\-.]+(?:\s+[A-Z][A-Za-z'’\-.]+)?)?)/i);
         if (parents) {
           let pv = parents[1].trim().replace(/\s+/g, ' ');
-          // Reject truncated fragments ending in a connector or stop-word.
+          const filteredP = filterSelfFromList(pv, subject);
+          if (filteredP !== pv) console.log(`Bio: stripped self from parents "${pv}" -> "${filteredP}" subject="${subject}"`);
+          pv = filteredP;
           const proseWords = /\b(both|highly|political|activists?|professors?|teachers?|was|were|is|are|became|raised|known|famous|prominent|popular)\b/i;
           const startsCapital = /^[A-Z]/.test(pv);
           const hasUnknown = /\bunknown\b/i.test(pv);
           if (pv.length >= 6 && startsCapital && !proseWords.test(pv) && !hasUnknown && !/\b(and|or|the|of|with|but|for)$/i.test(pv)) {
-            // If "and" appears, require ≥ 2 words on each side (full names).
-            if (/\sand\s/i.test(pv)) {
-              const [a, b] = pv.split(/\sand\s/i, 2);
+            if (/\sand\s/i.test(pv) || /,/.test(pv)) {
+              const segs = pv.split(/\sand\s|,/i).map(s => s.trim()).filter(Boolean);
               const ok = (s: string) => s && s.trim().split(/\s+/).length >= 2;
-              if (ok(a) && ok(b)) out.parents = pv;
+              if (segs.every(ok)) out.parents = pv;
             } else {
               out.parents = pv;
             }
@@ -2804,7 +2846,7 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
           if (j) {
             const kp = extractSearloKnowledge(j);
             if (kp) merge(kp, 'searlo-primary');
-            const sn = extractSearloSnippets(j);
+            const sn = extractSearloSnippets(j, name);
             if (sn) merge(sn, 'searlo-primary');
             const so = extractSearloSocials(j);
             if (so) merge(so, 'searlo-primary');
@@ -2880,7 +2922,7 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
                 collectSnippets(j3, 'official-socials');
                 const so = extractSearloSocials(j3);
                 if (so) merge(so, 'searlo-socials-card');
-                const sn = extractSearloSnippets(j3);
+                const sn = extractSearloSnippets(j3, name);
                 if (sn) merge(sn, 'searlo-card');
               }
             }
@@ -2904,7 +2946,7 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
             const j = await fetchSearloWeb(probe.query, { timeoutMs: 10000, retries: 1 });
             if (!j) continue;
             collectSnippets(j, probe.keys.join(','));
-            const sn = extractSearloSnippets(j);
+            const sn = extractSearloSnippets(j, name);
             if (sn) merge(sn, `searlo-bio:${probe.keys[0]}`);
           }
 
@@ -2915,7 +2957,7 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
           const MISTRAL_API_KEY = Deno.env.get('MISTRAL_API_KEY');
           if (stillMissingBio.length > 0 && searloRawSnippets.length > 0 && MISTRAL_API_KEY) {
             const blob = searloRawSnippets.join('\n\n').slice(0, 12000);
-            const sys = `You extract biographical facts about a public figure. Reply with ONLY a JSON object. For factual stats (birth date, birthplace, height, gender, full legal name, profession) only use what is explicitly stated in the snippets — do not guess. For family fields (spouse, children, parents) of clearly public figures (musicians, actors, athletes, politicians, well-known internet personalities), if the snippets don't say it but the information is widely-reported public knowledge, you may fill it in from your training. Use "Unknown" only if uncertain or if the person keeps that detail private.`;
+            const sys = `You extract biographical facts about a public figure. Reply with ONLY a JSON object. For factual stats (birth date, birthplace, height, gender, full legal name, profession) only use what is explicitly stated in the snippets — do not guess. For family fields (spouse, children, parents) of clearly public figures (musicians, actors, athletes, politicians, well-known internet personalities), if the snippets don't say it but the information is widely-reported public knowledge, you may fill it in from your training. Use "Unknown" only if uncertain or if the person keeps that detail private. CRITICAL: "spouse", "children", and "parents" must NEVER equal or contain the subject's own name (e.g. for subject "Dreka Gates", spouse must NOT be "Dreka Gates"). If the only candidate for those fields is the subject themselves, return "Unknown".`;
             const usr = `Subject: ${name}\n\nMissing fields: ${stillMissingBio.join(', ')}\n\nReturn JSON with exactly these keys (only the missing ones above):\n- fullName: legal/full name (snippets only)\n- birthDate: "Month DD, YYYY" (snippets only)\n- birthPlace: "City, Region/Country" (snippets only)\n- nationality: demonym (e.g. "American", "British"). If snippets state a country/region/state, infer the demonym. Use "Unknown" only if no country/region is mentioned.\n- height: "X'Y\\" (Z cm)" (snippets only)\n- profession: short comma list, lowercase (snippets only)\n- spouse: list ALL spouses (current + ex), comma-separated. Snippets first; for public figures, widely-reported public knowledge is allowed.\n- children: number or comma-separated names. Same rule as spouse.\n- parents: "Father Name, Mother Name". Same rule as spouse.\n- gender: "Male" or "Female" (snippets or obvious from context)\n\nSnippets:\n${blob}`;
             try {
               const ctrl = new AbortController();
@@ -2961,10 +3003,19 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
             const proseWordsScrub = /\b(both|highly|political|activists?|professors?|teachers?|was|were|became|raised|known|famous|prominent|popular)\b/i;
             const cleared: string[] = [];
             const sv = (merged.spouse || '').trim();
-            if (sv && (/^(husband|wife|spouse|partner|boyfriend|girlfriend|ex|fiance|fiancee)$/i.test(sv) || !/[A-Z][a-z]+/.test(sv) || /\bunknown\b/i.test(sv))) {
+            if (sv && isSelfName(sv, name)) {
+              console.log(`Bio: rejected self-as-spouse value="${sv}" subject="${name}" (step5)`);
+              merged.spouse = ''; cleared.push('spouse');
+            } else if (sv && (/^(husband|wife|spouse|partner|boyfriend|girlfriend|ex|fiance|fiancee)$/i.test(sv) || !/[A-Z][a-z]+/.test(sv) || /\bunknown\b/i.test(sv))) {
               merged.spouse = ''; cleared.push('spouse');
             }
-            const cv = (merged.children || '').trim();
+            let cv = (merged.children || '').trim();
+            if (cv && !/^\d+$/.test(cv)) {
+              const filtered = filterSelfFromList(cv, name);
+              if (filtered !== cv) console.log(`Bio: stripped self from children "${cv}" -> "${filtered}" subject="${name}" (step5)`);
+              cv = filtered;
+              merged.children = cv;
+            }
             if (cv) {
               const okPureInt = /^\d+$/.test(cv);
               const okIntNames = /^\d+\s*\([A-Z][^)]+\)$/.test(cv);
@@ -2973,10 +3024,20 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
               if (!(okPureInt || okIntNames || okIntIncl || okNameList) || /\bunknown\b/i.test(cv)) {
                 merged.children = ''; cleared.push('children');
               }
+            } else if (merged.children !== undefined && merged.children === '') {
+              cleared.push('children');
             }
-            const pv = (merged.parents || '').trim();
+            let pv = (merged.parents || '').trim();
+            if (pv) {
+              const filteredP = filterSelfFromList(pv, name);
+              if (filteredP !== pv) console.log(`Bio: stripped self from parents "${pv}" -> "${filteredP}" subject="${name}" (step5)`);
+              pv = filteredP;
+              merged.parents = pv;
+            }
             if (pv && (proseWordsScrub.test(pv) || /\bunknown\b/i.test(pv) || !/^[A-Z]/.test(pv))) {
               merged.parents = ''; cleared.push('parents');
+            } else if (!pv && merged.parents === '') {
+              cleared.push('parents');
             }
             if (cleared.length) console.log('Bio scrub: cleared', cleared.join(','));
           }
@@ -3401,6 +3462,20 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       bioData.spouse = sanitizeBioField(bioData.spouse);
       bioData.children = sanitizeBioField(bioData.children);
       bioData.parents = sanitizeBioField(bioData.parents);
+      // Final safety net: reject subject's own name appearing as spouse/children/parents.
+      for (const k of ['spouse', 'children', 'parents'] as const) {
+        const cur = (bioData as Record<string, string>)[k];
+        if (!cur || /^unknown$/i.test(cur)) continue;
+        if (k === 'children' && /^\d+$/.test(cur.trim())) continue;
+        const cleaned = filterSelfFromList(cur, bioSearchName);
+        if (!cleaned || isSelfName(cleaned, bioSearchName)) {
+          console.log(`Bio: rejected self-as-${k} value="${cur}" subject="${bioSearchName}" (final)`);
+          (bioData as Record<string, string>)[k] = 'Unknown';
+        } else if (cleaned !== cur) {
+          console.log(`Bio: stripped self from ${k} "${cur}" -> "${cleaned}" (final)`);
+          (bioData as Record<string, string>)[k] = cleaned;
+        }
+      }
       bioData.instagram = sanitizeBioField(bioData.instagram);
       bioData.facebook = sanitizeBioField(bioData.facebook);
       bioData.twitter = sanitizeBioField(bioData.twitter);
@@ -3590,13 +3665,25 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
 
           // Reuse the existing snippet extractor by faking a Searlo response shape.
           const fakeJson = { __items: [{ title: bioSearchName, snippet: bodyText }] };
-          const mined = extractSearloSnippets(fakeJson) || {};
+          const mined = extractSearloSnippets(fakeJson, bioSearchName) || {};
           const filledByRegex: string[] = [];
+          const selfFilterKey = (k: string, v: string): string => {
+            if (k === 'spouse' || k === 'children' || k === 'parents') {
+              if (k === 'children' && /^\d+$/.test(v.trim())) return v;
+              const filtered = filterSelfFromList(v, bioSearchName);
+              if (filtered !== v) console.log(`Bio: stripped self from ${k} "${v}" -> "${filtered}" subject="${bioSearchName}" (body-mine)`);
+              return filtered;
+            }
+            return v;
+          };
           for (const k of missingBio) {
-            const v = (mined as Record<string, string>)[k];
+            let v = (mined as Record<string, string>)[k];
             if (v && !/^unknown$/i.test(v.trim())) {
-              (bioData as Record<string, string>)[k] = v.trim();
-              filledByRegex.push(k);
+              v = selfFilterKey(k, v.trim());
+              if (v) {
+                (bioData as Record<string, string>)[k] = v;
+                filledByRegex.push(k);
+              }
             }
           }
 
@@ -3615,7 +3702,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
                 body: JSON.stringify({
                   model: 'mistral-large-2512',
                   messages: [
-                    { role: 'system', content: `Extract biographical facts about the subject using ONLY the article text provided. Reply with ONLY a JSON object. Do not invent. Use "Unknown" if the article text does not state the fact.` },
+                    { role: 'system', content: `Extract biographical facts about the subject using ONLY the article text provided. Reply with ONLY a JSON object. Do not invent. Use "Unknown" if the article text does not state the fact. CRITICAL: "spouse", "children", and "parents" must NEVER equal or contain the subject's own name. If the only candidate is the subject themselves, return "Unknown".` },
                     { role: 'user', content: `Subject: ${bioSearchName}\n\nReturn JSON with exactly these keys: ${stillMissingBody.join(', ')}.\n\nARTICLE:\n${bodyText}` },
                   ],
                   response_format: { type: 'json_object' },
@@ -3626,10 +3713,13 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
                 const j = await r.json();
                 const parsed = JSON.parse(j?.choices?.[0]?.message?.content || '{}');
                 for (const k of stillMissingBody) {
-                  const v = parsed?.[k];
+                  let v = parsed?.[k];
                   if (typeof v === 'string' && v.trim() && !/^unknown$/i.test(v.trim())) {
-                    (bioData as Record<string, string>)[k] = v.trim();
-                    filledByMistral.push(k);
+                    v = selfFilterKey(k, v.trim());
+                    if (v) {
+                      (bioData as Record<string, string>)[k] = v;
+                      filledByMistral.push(k);
+                    }
                   }
                 }
               }

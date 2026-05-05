@@ -3056,7 +3056,8 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
               pv = filteredP;
               merged.parents = pv;
             }
-            if (pv && (proseWordsScrub.test(pv) || /\bunknown\b/i.test(pv) || !/^[A-Z]/.test(pv))) {
+            if (pv && (proseWordsScrub.test(pv) || /\bunknown\b/i.test(pv) || !/^[A-Z]/.test(pv) || looksLikeStatusPhrase(pv) || !looksLikePersonName(pv))) {
+              if (pv && (looksLikeStatusPhrase(pv) || !looksLikePersonName(pv))) console.log(`Bio: rejected non-name parents value="${pv}" subject="${name}" (step5)`);
               merged.parents = ''; cleared.push('parents');
             } else if (!pv && merged.parents === '') {
               cleared.push('parents');

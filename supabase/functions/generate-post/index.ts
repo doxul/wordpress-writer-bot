@@ -2716,16 +2716,17 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
           text.match(/\b(?:son|daughter)\s+of\s+([A-Z][A-Za-z'’\-.]+(?:\s+[A-Z][A-Za-z'’\-.]+)?(?:\s+and\s+[A-Z][A-Za-z'’\-.]+(?:\s+[A-Z][A-Za-z'’\-.]+)?)?)/i);
         if (parents) {
           let pv = parents[1].trim().replace(/\s+/g, ' ');
-          // Reject truncated fragments ending in a connector or stop-word.
+          const filteredP = filterSelfFromList(pv, subject);
+          if (filteredP !== pv) console.log(`Bio: stripped self from parents "${pv}" -> "${filteredP}" subject="${subject}"`);
+          pv = filteredP;
           const proseWords = /\b(both|highly|political|activists?|professors?|teachers?|was|were|is|are|became|raised|known|famous|prominent|popular)\b/i;
           const startsCapital = /^[A-Z]/.test(pv);
           const hasUnknown = /\bunknown\b/i.test(pv);
           if (pv.length >= 6 && startsCapital && !proseWords.test(pv) && !hasUnknown && !/\b(and|or|the|of|with|but|for)$/i.test(pv)) {
-            // If "and" appears, require ≥ 2 words on each side (full names).
-            if (/\sand\s/i.test(pv)) {
-              const [a, b] = pv.split(/\sand\s/i, 2);
+            if (/\sand\s/i.test(pv) || /,/.test(pv)) {
+              const segs = pv.split(/\sand\s|,/i).map(s => s.trim()).filter(Boolean);
               const ok = (s: string) => s && s.trim().split(/\s+/).length >= 2;
-              if (ok(a) && ok(b)) out.parents = pv;
+              if (segs.every(ok)) out.parents = pv;
             } else {
               out.parents = pv;
             }

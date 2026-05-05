@@ -3119,6 +3119,7 @@ Return JSON only.`;
                   if (!v) return true;
                   if (/\bunknown\b/i.test(v)) return true;
                   if ((k === 'parents' || k === 'spouse') && (proseWords.test(v) || !/^[A-Z]/.test(v))) return true;
+                  if ((k === 'parents' || k === 'spouse') && (looksLikeStatusPhrase(v) || !looksLikePersonName(v))) return true;
                   if (k === 'spouse' && /^(husband|wife|spouse|partner|boyfriend|girlfriend|ex|fiance|fiancee)$/i.test(v)) return true;
                   if (k === 'children') {
                     const okPureInt = /^\d+$/.test(v);

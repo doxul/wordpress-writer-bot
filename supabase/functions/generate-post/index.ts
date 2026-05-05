@@ -3499,6 +3499,14 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
           console.log(`Bio: stripped self from ${k} "${cur}" -> "${cleaned}" (final)`);
           (bioData as Record<string, string>)[k] = cleaned;
         }
+        // Reject status-phrases / non-name values for spouse and parents.
+        if ((k === 'spouse' || k === 'parents')) {
+          const v = (bioData as Record<string, string>)[k];
+          if (v && !/^unknown$/i.test(v) && (looksLikeStatusPhrase(v) || !looksLikePersonName(v))) {
+            console.log(`Bio: rejected non-name ${k} value="${v}" subject="${bioSearchName}" (final)`);
+            (bioData as Record<string, string>)[k] = 'Unknown';
+          }
+        }
       }
       bioData.instagram = sanitizeBioField(bioData.instagram);
       bioData.facebook = sanitizeBioField(bioData.facebook);

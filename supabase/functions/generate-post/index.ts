@@ -3572,6 +3572,79 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         console.log('Added intro section content');
       }
       
+      // ========== Body-mining last-resort fallback ==========
+      // If glance fields are still empty/Unknown, mine the generated article body for them.
+      try {
+        const isMissingBio = (v?: string) => !v || /^unknown$/i.test(String(v).trim());
+        const bioFieldKeys = ['fullName','birthDate','birthPlace','nationality','height','profession','spouse','children','parents','gender'] as const;
+        const missingBio = bioFieldKeys.filter(k => isMissingBio((bioData as Record<string, string>)[k]));
+        if (missingBio.length > 0 && articleContent) {
+          const bodyText = articleContent
+            .replace(/<style[\s\S]*?<\/style>/gi, '')
+            .replace(/<script[\s\S]*?<\/script>/gi, '')
+            .replace(/<[^>]+>/g, ' ')
+            .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&#39;/g, "'").replace(/&quot;/g, '"')
+            .replace(/\s+/g, ' ')
+            .trim()
+            .slice(0, 12000);
+
+          // Reuse the existing snippet extractor by faking a Searlo response shape.
+          const fakeJson = { __items: [{ title: bioSearchName, snippet: bodyText }] };
+          const mined = extractSearloSnippets(fakeJson) || {};
+          const filledByRegex: string[] = [];
+          for (const k of missingBio) {
+            const v = (mined as Record<string, string>)[k];
+            if (v && !/^unknown$/i.test(v.trim())) {
+              (bioData as Record<string, string>)[k] = v.trim();
+              filledByRegex.push(k);
+            }
+          }
+
+          // If still missing, one Mistral pass over the body text.
+          const stillMissingBody = bioFieldKeys.filter(k => isMissingBio((bioData as Record<string, string>)[k]));
+          const MISTRAL_BODY_KEY = Deno.env.get('MISTRAL_API_KEY');
+          const filledByMistral: string[] = [];
+          if (stillMissingBody.length > 0 && MISTRAL_BODY_KEY) {
+            try {
+              const ctrl = new AbortController();
+              const to = setTimeout(() => ctrl.abort(), 8000);
+              const r = await fetch('https://api.mistral.ai/v1/chat/completions', {
+                method: 'POST',
+                signal: ctrl.signal,
+                headers: { 'Authorization': `Bearer ${MISTRAL_BODY_KEY}`, 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  model: 'mistral-large-2512',
+                  messages: [
+                    { role: 'system', content: `Extract biographical facts about the subject using ONLY the article text provided. Reply with ONLY a JSON object. Do not invent. Use "Unknown" if the article text does not state the fact.` },
+                    { role: 'user', content: `Subject: ${bioSearchName}\n\nReturn JSON with exactly these keys: ${stillMissingBody.join(', ')}.\n\nARTICLE:\n${bodyText}` },
+                  ],
+                  response_format: { type: 'json_object' },
+                }),
+              });
+              clearTimeout(to);
+              if (r.ok) {
+                const j = await r.json();
+                const parsed = JSON.parse(j?.choices?.[0]?.message?.content || '{}');
+                for (const k of stillMissingBody) {
+                  const v = parsed?.[k];
+                  if (typeof v === 'string' && v.trim() && !/^unknown$/i.test(v.trim())) {
+                    (bioData as Record<string, string>)[k] = v.trim();
+                    filledByMistral.push(k);
+                  }
+                }
+              }
+            } catch (e) {
+              console.log('body-mine: mistral error:', e instanceof Error ? e.message : e);
+            }
+          }
+
+          const stillUnknown = bioFieldKeys.filter(k => isMissingBio((bioData as Record<string, string>)[k]));
+          console.log(`body-mine: filled [${filledByRegex.join(',')}] via regex; [${filledByMistral.join(',')}] via mistral; still unknown: [${stillUnknown.join(',')}]`);
+        }
+      } catch (e) {
+        console.log('body-mine: error:', e instanceof Error ? e.message : e);
+      }
+
       // ========== "At a Glance" biographical section ==========
       const celebrityNameForGlance = topic
         .replace(/\b(net\s*worth|biography|bio|age|height|weight|wiki|salary|income|career|lifestyle)\b/gi, '')

@@ -3462,6 +3462,20 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       bioData.spouse = sanitizeBioField(bioData.spouse);
       bioData.children = sanitizeBioField(bioData.children);
       bioData.parents = sanitizeBioField(bioData.parents);
+      // Final safety net: reject subject's own name appearing as spouse/children/parents.
+      for (const k of ['spouse', 'children', 'parents'] as const) {
+        const cur = (bioData as Record<string, string>)[k];
+        if (!cur || /^unknown$/i.test(cur)) continue;
+        if (k === 'children' && /^\d+$/.test(cur.trim())) continue;
+        const cleaned = filterSelfFromList(cur, bioSearchName);
+        if (!cleaned || isSelfName(cleaned, bioSearchName)) {
+          console.log(`Bio: rejected self-as-${k} value="${cur}" subject="${bioSearchName}" (final)`);
+          (bioData as Record<string, string>)[k] = 'Unknown';
+        } else if (cleaned !== cur) {
+          console.log(`Bio: stripped self from ${k} "${cur}" -> "${cleaned}" (final)`);
+          (bioData as Record<string, string>)[k] = cleaned;
+        }
+      }
       bioData.instagram = sanitizeBioField(bioData.instagram);
       bioData.facebook = sanitizeBioField(bioData.facebook);
       bioData.twitter = sanitizeBioField(bioData.twitter);

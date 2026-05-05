@@ -1,57 +1,104 @@
-## Why Darcy Donavan still showed garbage
+## Root cause
 
-From the edge function logs for that generation:
+The "Date of Birth" cell renders the literal text `[object Object]` because somewhere upstream a JavaScript object is being coerced to a string via `String(obj)` instead of having its inner value extracted.
 
+In `supabase/functions/generate-post/index.ts`, the Google Knowledge Panel cascade has a JSON-LD `Person` parser (around lines 1981-2007) that does:
+
+```ts
+if (!out.birthDate && item.birthDate) { out.birthDate = String(item.birthDate); ... }
+if (!out.height && item.height)       { out.height = normalizeHeight(String(item.height)); ... }
+if (!out.fullName && item.name)       { out.fullName = String(item.name); ... }
 ```
-spouse:  "husband"            (source: searlo-bio:spouse)
-children:"two, an"            (source: searlo-bio:children)
-parents: "Unknown, Unknown"   (source: searlo-mistral)
+
+Schema.org sometimes nests these as objects, e.g.:
+
+```json
+"birthDate": { "@type": "Date", "@value": "2007-08-21" }
+"height":    { "@type": "QuantitativeValue", "value": "152", "unitCode": "CMT" }
+"name":      { "@language": "en", "@value": "Piper Rockelle" }
 ```
 
-Three separate bugs in `supabase/functions/generate-post/index.ts` let this through:
+`String({...})` on those produces the literal `"[object Object]"`. That value then:
+1. Survives `sanitizeBioField` (it's a non-empty string, not `n/a`).
+2. Beats Perplexity's value in the priority merge (line 3149-3157), which just trims the cascade value and overrides.
+3. Ends up rendered into the "At a Glance" table verbatim at line 3544 / 3557.
 
-1. **Snippet regexes accept common nouns.** The spouse regex (`text.match(/\bSpouse(?:\(s\))?\s*[:\-]\s*(...)/...`) and the "married to" / "wife is" patterns happily capture single words like `husband` or `wife` because the snippet text often reads "...her husband..." with no real name. Same for children — the fallback `\bhas\s+(\d+)\s+(?:children|kids|...)/i` returns `"two"`, and a sibling pattern produced `"two, an"` from prose like "two, an actress and...".
-2. **`isInvalid()` in the Mistral refinement pass only checks `parents` and `spouse`** — `children` is never validated, and even for spouse it only rejects lowercase / prose-word strings. `"husband"` starts lowercase so it WOULD be replaced — but the Mistral call returned `"Unknown"` for spouse (Darcy's marriage isn't widely reported), and the loop skips Unknown responses, leaving the garbage in place.
-3. **`"Unknown, Unknown"` is treated as a valid value.** The refinement only treats `oldV` as invalid via `isInvalid`, which doesn't catch the literal string `Unknown, Unknown` (starts capital, no prose words). So Mistral's fresh `"Unknown"` reply gets discarded as "shorter than current" and the bogus pair sticks.
+This explains why Piper Rockelle's row shows `[object Object]` for Date of Birth — her JSON-LD on a profile site exposes `birthDate` as an object rather than a plain ISO string. The same risk exists for `height`, `birthPlace`, `nationality`, `fullName`, and `profession` on any source page that uses nested schema objects.
 
-## Fix (single file: `supabase/functions/generate-post/index.ts`)
+The DuckDuckGo / Bing / Wikipedia branches already coerce with `String(...)` too, so they have the same latent bug if the upstream payload ever returns an object.
 
-### A. Tighten snippet extraction (around L2615-2645)
+## Fix (one file: `supabase/functions/generate-post/index.ts`)
 
-- Spouse: after capturing `sv`, reject if the result (after stripping leading `to/the/his/her`) is just a common noun (`husband|wife|spouse|partner|boyfriend|girlfriend|ex`) or a single lowercase token. Require ≥2 capitalized name tokens for the broader patterns (already partly true — extend to all branches).
-- Children: reject captures that are just bare counts followed by junk (`"two, an"`, `"3, the"`, `"5, and"`). Accept either a pure integer (`"3"`) or a list of capitalized names; otherwise drop. When result is a bare number, normalize to the digit only.
-- Parents: in addition to existing `proseWords` filter, reject the literal string `Unknown` or anything that contains `Unknown` after split (so `"Unknown, Unknown"` is dropped here too).
+### A. Add a single helper near the top of `runBioCascade` (or just above the JSON-LD block, ~line 1980)
 
-### B. Add a pre-refinement sanitizer (just before L2906)
+```ts
+const toStr = (v: unknown): string => {
+  if (v == null) return '';
+  if (typeof v === 'string') return v.trim();
+  if (typeof v === 'number' || typeof v === 'boolean') return String(v);
+  if (Array.isArray(v)) {
+    return v.map(toStr).filter(Boolean).join(', ');
+  }
+  if (typeof v === 'object') {
+    const o = v as Record<string, unknown>;
+    // schema.org / JSON-LD common shapes
+    const candidate = o['@value'] ?? o.value ?? o.name ?? o.text
+      ?? o.addressLocality ?? o.address ?? o.identifier;
+    if (candidate != null) return toStr(candidate);
+    return '';
+  }
+  return '';
+};
+```
 
-Run a small `scrubInvalid(merged)` step that nulls out:
-- `spouse` if value matches `/^(husband|wife|spouse|partner|ex)$/i` or has no capitalized token.
-- `children` if value isn't `^\d+$`, `^\d+\s*\(.+\)$`, or a comma list of `^[A-Z]\w+`.
-- `parents` if value contains `Unknown` or matches the existing prose filter.
+### B. Replace every unsafe `String(item.X)` in the JSON-LD branch (~lines 1989-2003) with `toStr(...)`
 
-Wiping these to empty means the Mistral refinement pass treats the field as missing and will fill it from public knowledge (which works for figures like Ron Paul / Chuck D) instead of trying to "lengthen" the existing garbage.
+Apply the same to:
+- `out.fullName = toStr(item.name)`
+- `out.birthDate = toStr(item.birthDate)` — then run the existing date regex normalizer to keep only `Month DD, YYYY` / `YYYY` shape, so an ISO `2007-08-21` becomes `2007` rather than the raw ISO.
+- `out.birthPlace = toStr(item.birthPlace)`
+- `out.nationality = toStr(item.nationality)`
+- `out.height = normalizeHeight(toStr(item.height))`
+- `out.profession = toStr(item.jobTitle)`
 
-### C. Extend `isInvalid()` in the refinement loop (L2956)
+Skip assignment if the resulting string is empty.
 
-- Add `children` to the validated keys with the same shape rules as in B.
-- For all three family fields, also flag any value containing the substring `Unknown` (case-insensitive) as invalid.
-- Allow the loop to overwrite invalid `oldV` even when the new value is a clean `"Unknown"` (i.e., explicitly clear bad data when Mistral can't confirm). Today the early `if (/^unknown$/i.test(newV)) continue;` blocks this — change it so that when `oldV` is invalid AND `newV === 'Unknown'`, we set `merged[k] = ''` and source to `searlo-mistral-refine:cleared`. The downstream UI already renders empty as `Unknown`.
+### C. Also harden the Bing, DDG, Wikipedia, and Perplexity merge paths
 
-### D. Logging
+- In `fetchBingKnowledge` and `fetchDuckDuckGo`, run any extracted `value`/`label` through `toStr` before regex matching.
+- After Perplexity returns `bioData = JSON.parse(jsonMatch[0])` (~line 3139), normalize each field with `toStr` so that a Perplexity hallucination returning a nested object can't slip through either.
 
-Add one log line `Bio scrub: cleared <keys>` so we can see in the function logs which fields were thrown away before refinement. Keep the existing `Bio refinement (...) upgraded` / `no upgrades applied` lines.
+### D. Last-line defense in the at-a-glance renderer (~line 3541-3553)
+
+Wrap each row with a final guard so even an unforeseen object can't render as `[object Object]`:
+
+```ts
+const safe = (v: unknown) => {
+  const s = toStr(v);
+  return s && s !== '[object Object]' ? s : 'Unknown';
+};
+const glanceRows = [
+  { label: 'Net Worth', value: safe(headingFigure) },
+  { label: 'Date of Birth', value: safe(bioData.birthDate) },
+  // ...all other rows
+];
+```
+
+Plus extend `sanitizeBioField` to also treat the literal string `"[object Object]"` (case-insensitive) as `Unknown`, so any already-coerced legacy values get scrubbed too.
+
+### E. Logging
+
+Add one log line when the JSON-LD branch encounters an object value: `JSON-LD: unwrapped <field> from object` so we can confirm the fix in production.
 
 ## Out of scope
 
-- No template, prompt, DB, RLS, or UI changes.
-- Other LLM providers and routing untouched.
-- No new dependencies; pure logic edits inside the existing `runBioCascade` function.
+- No template, prompt, DB, or UI changes outside the in-function HTML render.
+- No changes to refinement (Mistral) prompt — invalid object inputs are now neutralized before reaching it.
+- No new dependencies.
 
 ## Validation
 
-After deploy, regenerate **Darcy Donavan** (`skip_duplicate_check=true`). Expected log output:
-- `Bio scrub: cleared spouse,children,parents`
-- `Bio refinement (mistral-large-2512) upgraded:` lists whatever Mistral could confirm, or `no upgrades applied` if it couldn't.
-- Final bio shows clean `Unknown` (not `"husband"` / `"two, an"` / `"Unknown, Unknown"`) for any field Mistral declined.
-
-Spot-check **Ron Paul** and **Chuck D** to confirm the public-figure path still produces full names + parents.
+After deploy, regenerate Piper Rockelle (`skip_duplicate_check=true`) and one or two more posts where DOB previously showed `[object Object]`. Expected:
+- Logs show `JSON-LD: unwrapped birthDate from object` for affected sources.
+- "Date of Birth" cell renders an actual date (e.g. `August 21, 2007`) or `Unknown`, never `[object Object]`.
+- Spot-check a few existing-format figures (Ron Paul, Chuck D) to confirm no regression.

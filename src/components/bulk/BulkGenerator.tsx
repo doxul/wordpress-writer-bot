@@ -192,7 +192,7 @@ export function BulkGenerator() {
     setProvider(newProvider);
     if (newProvider === 'mistral') setModel(aiSettings.defaultMistralModel);
     else if (newProvider === 'deepseek') setModel(aiSettings.defaultDeepSeekModel);
-    else if (newProvider === 'lovable-ai') setModel('google/gemini-3-flash-preview');
+    else if (newProvider === 'lovable-ai') setModel('google/gemini-3.1-pro-preview');
     else if (newProvider === 'perplexity') setModel(aiSettings.defaultPerplexityModel);
     else setModel(aiSettings.defaultClaudeModel);
   };

@@ -1207,6 +1207,14 @@ serve(async (req) => {
     currentProvider = request.aiProvider || "mistral";
     currentModel = request.aiModel || "mistral-large-2512";
     console.log(`Using AI provider: ${currentProvider}, model: ${currentModel}`);
+
+    // Reset + kick off web-grounded research brief (only when provider+model+key all match).
+    researchBriefPromise = null;
+    researchBriefTopic = "";
+    if (shouldGroundWithSearch()) {
+      console.log('Grounding: enabled — building research brief in parallel for', topic);
+      ensureResearchBrief(topic);
+    }
     
     // Use provided prompts or fall back to sensible defaults
     const introPrompt = request.introPrompt?.trim() || 

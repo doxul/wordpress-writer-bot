@@ -3939,27 +3939,29 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
           for (let j = 0; j < i; j++) {
             const higher = order[j];
             const hv = ((bioData as Record<string, string>)[higher] || '').trim();
-            if (!hv || /^unknown$/i.test(hv)) continue;
-            // Tokenize both and check for any name overlap
             const splitNames = (s: string) => s.replace(/\(.*?\)/g, '').split(/\s*(?:,|\band\b|\/|;)\s*/i).map(t => t.trim()).filter(Boolean);
+            // Compare against the higher-role current value AND any known aliases for that role.
+            const higherSources = [hv, ...(familyAliases[higher] || [])].filter(s => s && !/^unknown$/i.test(s));
             const vs = splitNames(v);
-            const hvs = splitNames(hv);
-            const collide = vs.some(a => hvs.some(b => isSelfName(a, b) || isSelfName(b, a)));
+            let collide = false;
+            for (const hs of higherSources) {
+              const hvs = splitNames(hs);
+              if (vs.some(a => hvs.some(b => isSelfName(a, b) || isSelfName(b, a)))) { collide = true; break; }
+            }
             if (collide) {
-              console.log(`Bio final: cleared ${k}="${v}" because it overlaps with ${higher}="${hv}" subject="${bioSearchName}"`);
+              console.log(`Bio final: cleared ${k}="${v}" because it overlaps with ${higher}=[${higherSources.join(' | ')}] subject="${bioSearchName}"`);
               (bioData as Record<string, string>)[k] = 'Unknown';
               break;
             }
           }
         }
-        // Children format: accept "N", "N (names...)", "N including ...", "Name1, Name2"
+        // Children format: accept many human-written formats. Reject only if it doesn't contain any name-like token.
         const cv = ((bioData as Record<string, string>).children || '').trim();
         if (cv && !/^unknown$/i.test(cv)) {
           const okPureInt = /^\d+$/.test(cv);
-          const okIntNames = /^\d+\s*\([A-Z][^)]+\)$/.test(cv);
-          const okIntIncl  = /^\d+\s*,?\s*including\s+[A-Z]/i.test(cv);
-          const okNameList = /^[A-Z][A-Za-z'’\-.]+(?:\s+[A-Z][A-Za-z'’\-.]+){0,4}(?:(?:,\s*|\s+and\s+)[A-Z][A-Za-z'’\-.]+(?:\s+[A-Z][A-Za-z'’\-.]+){0,4}){0,5}$/.test(cv);
-          if (!(okPureInt || okIntNames || okIntIncl || okNameList)) {
+          const okIntNames = /^\d+\s*[\(\-–—:,]?\s*(?:children|kids|including)?\s*[:\-–—,]?\s*\(?[A-Z][^)]*\)?$/i.test(cv);
+          const okNameList = /[A-Z][a-z]+(?:\s+[A-Z][a-z]+)+/.test(cv) && !looksLikeStatusPhrase(cv);
+          if (!(okPureInt || okIntNames || okNameList)) {
             console.log(`Bio final: rejected children format value="${cv}"`);
             (bioData as Record<string, string>).children = 'Unknown';
           }

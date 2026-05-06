@@ -3775,7 +3775,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
                 body: JSON.stringify({
                   model: 'mistral-large-2512',
                   messages: [
-                    { role: 'system', content: `Extract biographical facts about the subject using ONLY the article text provided. Reply with ONLY a JSON object. Do not invent. Use "Unknown" if the article text does not state the fact. CRITICAL: "spouse", "children", and "parents" must NEVER equal or contain the subject's own name. If the only candidate is the subject themselves, return "Unknown".` },
+                    { role: 'system', content: `Extract biographical facts about the subject using ONLY the article text provided. Reply with ONLY a JSON object. Do not invent. Use "Unknown" if the article text does not state the fact. CRITICAL: "spouse", "children", and "parents" must NEVER equal or contain the subject's own name. "parents" must be the subject's mother/father, NEVER their spouse, partner, or child. "children" must be the subject's son/daughter, NEVER their spouse or parent. If the only candidate is the subject themselves, or if the article does not explicitly identify a parent's name (e.g. "son of X", "born to X and Y"), return "Unknown".` },
                     { role: 'user', content: `Subject: ${bioSearchName}\n\nReturn JSON with exactly these keys: ${stillMissingBody.join(', ')}.\n\nARTICLE:\n${bodyText}` },
                   ],
                   response_format: { type: 'json_object' },
@@ -3789,6 +3789,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
                   let v = parsed?.[k];
                   if (typeof v === 'string' && v.trim() && !/^unknown$/i.test(v.trim())) {
                     v = selfFilterKey(k, v.trim());
+                    if (v) v = validateMined(k, v) || '';
                     if (v) {
                       (bioData as Record<string, string>)[k] = v;
                       filledByMistral.push(k);

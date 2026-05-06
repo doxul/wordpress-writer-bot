@@ -3186,7 +3186,15 @@ Return JSON only.`;
                     const newLow = newV.toLowerCase();
                     const containsOld = newLow.includes(oldLow);
                     const addsToken = newV.includes(',') || newV.split(/\s+/).length > oldV.split(/\s+/).length;
-                    if (containsOld || addsToken) upgrades[k] = newV;
+                    // For spouse/parents, NEVER swap to a different name even if it's "more complete" — likely
+                    // the legal/birth name (e.g. "Kevin Gates" -> "Kentrell DeSean Gaulden") which is correct
+                    // but breaks reader expectations. Require token overlap with the existing public name.
+                    if (k === 'spouse' || k === 'parents') {
+                      if (containsOld) upgrades[k] = newV;
+                      else console.log(`Bio refine: kept public ${k}="${oldV}", rejected legal-name swap to "${newV}"`);
+                    } else if (containsOld || addsToken) {
+                      upgrades[k] = newV;
+                    }
                   }
                 }
                 if (Object.keys(upgrades).length > 0) {

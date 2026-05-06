@@ -1,60 +1,52 @@
-## Why parents = "Kevin Gates" on the Dreka Gates post
+I checked the live Dreka Gates post, the generated database record, and the current `generate-post` biography extraction code.
 
-Sequence of events in `supabase/functions/generate-post/index.ts`:
+What is happening:
+- The current live article was regenerated after the previous fixes, so the old “Legally Married to Another” value is gone.
+- Spouse is now showing `Kentrell DeSean Gaulden` because the system refined Kevin Gates into his legal name. That is technically the same person, but for article readability it should display the stage/public name `Kevin Gates` when the source query/person is commonly known that way.
+- Parents is still showing `Kevin Gates` because the cross-field validator only runs after the article body-mining fallback. The incorrect parent value is entering earlier through the cascade/refinement merge, and the earlier final safety pass only checks “is this a person name?” — it does not yet check “is this already the spouse/children value?”
+- Children is `Unknown` because the stricter validation only accepts simple numbers or simple name lists. It rejects valid formats like `2 (Islah Koren Gates, Khaza Kamil Gates)` in some paths, and the source query is also too Kevin-centric (`father of/mother of`) rather than Dreka-centric (`Dreka Gates kids/children`).
 
-1. **Step-5 / refinement** (lines ~3050–3140) correctly fills `spouse = "Kevin Gates"` and validates `parents` with `looksLikePersonName` + status-phrase guards. At this point parents is `Unknown`.
-2. **Final safety net** (lines 3489–3510) re-checks spouse/parents/children against the subject's name and against status phrases. Still clean.
-3. **Body-mining last-resort fallback** (lines 3682–3768) runs **AFTER** the safety net. Because `parents` is still "Unknown", it:
-   - Strips HTML from the article body (which mentions "Kevin Gates" repeatedly — he's the husband and the article's main other character).
-   - Runs `extractSearloSnippets` regexes on that body. The parents regex `\b(?:son|daughter)\s+of\s+([A-Z][...])` or `\bparents?\s+(?:are|were|include)\s+...` matches a sentence like *"daughter of [random person] and Kevin Gates' wife..."* or similar, and returns `Kevin Gates`.
-   - Calls `filterSelfFromList` (which only strips the **subject** "Dreka Gates"), so "Kevin Gates" passes through.
-   - Writes it to `bioData.parents`. **No status-phrase / person-name / cross-field validation runs after body-mining.**
+Plan to fix it:
 
-Children stays `Unknown` because the article never states a child's name in a regex-matchable shape, and Mistral correctly returns `Unknown` (they have a son, but the article body apparently doesn't mention his name).
+1. Add one shared family-field sanitizer used everywhere before the At-a-Glance table is rendered
+   - Validate `spouse`, `parents`, and `children` in one final pass after all sources, refinement, regex fallback, socials, and body-mining are complete.
+   - Prevent overlap across roles, including alias overlap such as `Kevin Gates` vs `Kentrell DeSean Gaulden` where possible.
+   - If the same person appears as both spouse and parents, keep spouse and clear parents.
+   - If a parent/child value contains spouse terminology or the spouse name, clear it.
 
-## Fix (single file: `supabase/functions/generate-post/index.ts`)
+2. Fix spouse display-name handling
+   - Prefer the public/stage name from snippets/search evidence when the legal name is only a refinement of the same person.
+   - For Dreka Gates specifically this means displaying `Kevin Gates`, not `Kentrell DeSean Gaulden`, when both refer to the spouse.
+   - More generally, avoid replacing a known/public spouse name with a legal name unless the legal name is the only sourced value.
 
-1. **Add a `crossContaminates(field, value, bioData)` helper** that returns true when:
-   - `field === 'parents'` and the proposed value matches (case-insensitive token overlap ≥ 80%, reusing `isSelfName` logic) any of: `bioData.spouse`, `bioData.children`.
-   - `field === 'children'` and the value matches `bioData.spouse` or `bioData.parents`.
-   - `field === 'spouse'` and the value matches `bioData.parents` or `bioData.children`.
+3. Fix children validation and extraction
+   - Accept children formats like:
+     - `2`
+     - `2 (Islah Koren Gates, Khaza Kamil Gates)`
+     - `Islah Koren Gates, Khaza Kamil Gates`
+   - Update targeted children search to include `kids`, `children names`, and spouse/family wording, not only `father of OR mother of`.
+   - Add validation so children are not cleared just because names are inside parentheses.
 
-2. **Re-apply all three validators after every body-mining write** (loops at ~3711–3720 regex pass and ~3747–3756 Mistral pass). Wrap the assignment in a check:
-   ```ts
-   if (
-     looksLikeStatusPhrase(v) ||
-     ((k === 'spouse' || k === 'parents') && !looksLikePersonName(v)) ||
-     crossContaminates(k, v, bioData)
-   ) {
-     console.log(`Bio: rejected body-mined ${k} value="${v}" reason=invalid/cross-contam subject="${bioSearchName}"`);
-     continue;
-   }
-   ```
+4. Add cross-field validation earlier in the merge/refinement pipeline
+   - Apply the family sanitizer immediately after:
+     - Google/Bing/DDG/Wiki/Searlo cascade merge
+     - Mistral snippet fill
+     - Mistral refinement
+     - Perplexity structured extraction merge
+   - This prevents bad values from becoming “locked in” before later fallbacks run.
 
-3. **Tighten the parents regexes in `extractSearloSnippets`** (~lines 2740–2760) so they don't match when the body is the article body (which uses possessive/spouse phrasing). Specifically:
-   - Require the captured value to be ≥ 2 tokens AND not a single capitalised pair already known as the spouse. Easiest: pass an optional `knownSpouse` arg (or, after extraction, do the cross-field check from step 1).
-   - Reject matches where the surrounding context (±40 chars) contains `wife|husband|spouse|married|partner` — that's almost certainly the spouse, not a parent.
+5. Add targeted debug logging
+   - Log source labels for spouse/children/parents and any field cleared due to cross-role contamination.
+   - This will make future issues obvious: e.g. `parents=Kevin Gates rejected because matches spouse alias`.
 
-4. **Strengthen the body-mining Mistral system prompt** (line 3737): append the same rule already used elsewhere — *"`parents` must be the subject's mother/father, never their spouse, partner, or child. `children` must be the subject's son/daughter, never their spouse or parent. If the article does not explicitly identify a parent's name (e.g. 'son of X', 'born to X and Y'), return `\"Unknown\"`."*
+6. Deploy and verify
+   - Deploy the updated `generate-post` backend function.
+   - Regenerate the Dreka Gates article with duplicate skipping enabled.
+   - Expected result:
+     - Spouse: `Kevin Gates`
+     - Children: `2 (Islah Koren Gates, Khaza Kamil Gates)` or at minimum `Islah Koren Gates, Khaza Kamil Gates`
+     - Parents: `Unknown` unless a reliable source explicitly gives Dreka’s actual parents.
 
-5. **Move the existing final safety net (3489–3510) to run AFTER body-mining**, OR duplicate it. Cleanest: extract it into a `validateFamilyFields(bioData, subject)` function and call it (a) after the existing pre-body-mine spot and (b) once more right after the body-mining block exits.
-
-6. **Logging**: every reject in body-mining logs `Bio: rejected body-mined <field> value="..." reason=<status|non-name|cross-contam:<otherField>>`.
-
-## Expected behaviour after the fix
-
-For Dreka Gates:
-- Body-mining proposes `parents = "Kevin Gates"`.
-- `crossContaminates('parents', 'Kevin Gates', bioData)` returns true because `bioData.spouse === "Kevin Gates"`.
-- Value is rejected, log line emitted, `parents` stays `Unknown`.
-- `children` remains `Unknown` (no fix can invent a name; this is correct behaviour given the article body).
-
-No regression for posts where parents and spouse are genuinely different people, since the cross-field check only fires on actual name overlap.
-
-## Out of scope
-Templates, UI, DB schema, other edge functions, attempting to source the child's name from new APIs.
-
-## Validation
-Regenerate Dreka Gates with `skip_duplicate_check=true`. Expect log:
-`Bio: rejected body-mined parents value="Kevin Gates" reason=cross-contam:spouse subject="dreka gates"`
-and the rendered Parents row showing `Unknown`. Spot-check Kevin Gates / Tom Cruise / a profile with known parents (e.g. Bill Gates → William H. Gates Sr., Mary Maxwell Gates) to confirm no regression.
+Files expected to change:
+- `supabase/functions/generate-post/index.ts`
+- `.lovable/plan.md` if the project plan file is being kept in sync

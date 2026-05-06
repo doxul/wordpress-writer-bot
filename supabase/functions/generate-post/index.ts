@@ -3853,9 +3853,60 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       }
 
 
+      // ========== Alias resolution (legal name -> public/stage name) ==========
+      // For public-figure spouses, search returns the legal name (e.g. "Kentrell DeSean Gaulden")
+      // even when the well-known public name is "Kevin Gates". Resolve via Mistral, then store
+      // the alias so the cross-role sanitizer below can detect contamination across name forms.
+      const familyAliases: Record<'spouse' | 'parents' | 'children', string[]> = { spouse: [], parents: [], children: [] };
+      try {
+        const MISTRAL_ALIAS_KEY = Deno.env.get('MISTRAL_API_KEY');
+        const spouseRaw = ((bioData as Record<string, string>).spouse || '').trim();
+        if (MISTRAL_ALIAS_KEY && spouseRaw && !/^unknown$/i.test(spouseRaw) && looksLikePersonName(spouseRaw)) {
+          const ctrl = new AbortController();
+          const to = setTimeout(() => ctrl.abort(), 6000);
+          const r = await fetch('https://api.mistral.ai/v1/chat/completions', {
+            method: 'POST',
+            signal: ctrl.signal,
+            headers: { 'Authorization': `Bearer ${MISTRAL_ALIAS_KEY}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              model: 'mistral-large-2512',
+              messages: [
+                { role: 'system', content: `You normalize person names. If the given name is the LEGAL/birth name of a public figure who is much better known by a stage/public name (e.g. "Kentrell DeSean Gaulden" -> "Kevin Gates", "Sean Combs" -> "Diddy" only if Diddy is more common), return the public name. Otherwise return the input unchanged. Reply with ONLY JSON: {"publicName":"...","isAlias":true|false}` },
+                { role: 'user', content: `Name: ${spouseRaw}\nContext: spouse of ${bioSearchName}` },
+              ],
+              response_format: { type: 'json_object' },
+            }),
+          });
+          clearTimeout(to);
+          if (r.ok) {
+            const j = await r.json();
+            const parsed = JSON.parse(j?.choices?.[0]?.message?.content || '{}');
+            const publicName = typeof parsed?.publicName === 'string' ? parsed.publicName.trim() : '';
+            const isAlias = parsed?.isAlias === true;
+            if (publicName && isAlias && publicName.toLowerCase() !== spouseRaw.toLowerCase() && looksLikePersonName(publicName)) {
+              console.log(`Bio alias: spouse "${spouseRaw}" -> public "${publicName}"`);
+              (bioData as Record<string, string>).spouse = publicName;
+              familyAliases.spouse.push(spouseRaw, publicName);
+            } else {
+              familyAliases.spouse.push(spouseRaw);
+            }
+          } else {
+            familyAliases.spouse.push(spouseRaw);
+          }
+        } else if (spouseRaw) {
+          familyAliases.spouse.push(spouseRaw);
+        }
+        const parentsRaw = ((bioData as Record<string, string>).parents || '').trim();
+        if (parentsRaw && !/^unknown$/i.test(parentsRaw)) familyAliases.parents.push(parentsRaw);
+        const childrenRaw = ((bioData as Record<string, string>).children || '').trim();
+        if (childrenRaw && !/^unknown$/i.test(childrenRaw)) familyAliases.children.push(childrenRaw);
+      } catch (e) {
+        console.log('Bio alias resolution error:', e instanceof Error ? e.message : e);
+      }
+
       // ========== FINAL pre-glance family sanitizer ==========
       // Authoritative role: spouse > children > parents.
-      // If the same person name appears across roles, keep the higher-priority role and clear the others.
+      // If the same person name appears across roles (or aliases), keep the higher-priority role and clear the others.
       // Also re-checks status-phrase / non-name junk one last time.
       try {
         const order: Array<'spouse' | 'children' | 'parents'> = ['spouse', 'children', 'parents'];
@@ -3888,27 +3939,29 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
           for (let j = 0; j < i; j++) {
             const higher = order[j];
             const hv = ((bioData as Record<string, string>)[higher] || '').trim();
-            if (!hv || /^unknown$/i.test(hv)) continue;
-            // Tokenize both and check for any name overlap
             const splitNames = (s: string) => s.replace(/\(.*?\)/g, '').split(/\s*(?:,|\band\b|\/|;)\s*/i).map(t => t.trim()).filter(Boolean);
+            // Compare against the higher-role current value AND any known aliases for that role.
+            const higherSources = [hv, ...(familyAliases[higher] || [])].filter(s => s && !/^unknown$/i.test(s));
             const vs = splitNames(v);
-            const hvs = splitNames(hv);
-            const collide = vs.some(a => hvs.some(b => isSelfName(a, b) || isSelfName(b, a)));
+            let collide = false;
+            for (const hs of higherSources) {
+              const hvs = splitNames(hs);
+              if (vs.some(a => hvs.some(b => isSelfName(a, b) || isSelfName(b, a)))) { collide = true; break; }
+            }
             if (collide) {
-              console.log(`Bio final: cleared ${k}="${v}" because it overlaps with ${higher}="${hv}" subject="${bioSearchName}"`);
+              console.log(`Bio final: cleared ${k}="${v}" because it overlaps with ${higher}=[${higherSources.join(' | ')}] subject="${bioSearchName}"`);
               (bioData as Record<string, string>)[k] = 'Unknown';
               break;
             }
           }
         }
-        // Children format: accept "N", "N (names...)", "N including ...", "Name1, Name2"
+        // Children format: accept many human-written formats. Reject only if it doesn't contain any name-like token.
         const cv = ((bioData as Record<string, string>).children || '').trim();
         if (cv && !/^unknown$/i.test(cv)) {
           const okPureInt = /^\d+$/.test(cv);
-          const okIntNames = /^\d+\s*\([A-Z][^)]+\)$/.test(cv);
-          const okIntIncl  = /^\d+\s*,?\s*including\s+[A-Z]/i.test(cv);
-          const okNameList = /^[A-Z][A-Za-z'’\-.]+(?:\s+[A-Z][A-Za-z'’\-.]+){0,4}(?:(?:,\s*|\s+and\s+)[A-Z][A-Za-z'’\-.]+(?:\s+[A-Z][A-Za-z'’\-.]+){0,4}){0,5}$/.test(cv);
-          if (!(okPureInt || okIntNames || okIntIncl || okNameList)) {
+          const okIntNames = /^\d+\s*[\(\-–—:,]?\s*(?:children|kids|including)?\s*[:\-–—,]?\s*\(?[A-Z][^)]*\)?$/i.test(cv);
+          const okNameList = /[A-Z][a-z]+(?:\s+[A-Z][a-z]+)+/.test(cv) && !looksLikeStatusPhrase(cv);
+          if (!(okPureInt || okIntNames || okNameList)) {
             console.log(`Bio final: rejected children format value="${cv}"`);
             (bioData as Record<string, string>).children = 'Unknown';
           }

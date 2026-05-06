@@ -3730,10 +3730,29 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
             }
             return v;
           };
+          const validateMined = (k: string, v: string): string | null => {
+            if (k === 'spouse' || k === 'parents') {
+              if (looksLikeStatusPhrase(v) || !looksLikePersonName(v)) {
+                console.log(`Bio: rejected body-mined ${k} value="${v}" reason=invalid-name subject="${bioSearchName}"`);
+                return null;
+              }
+            }
+            if (k === 'spouse' || k === 'parents' || k === 'children') {
+              if (!(k === 'children' && /^\d+$/.test(v.trim()))) {
+                const collide = crossContaminates(k as any, v, bioData as Record<string, string>);
+                if (collide) {
+                  console.log(`Bio: rejected body-mined ${k} value="${v}" reason=cross-contam:${collide} subject="${bioSearchName}"`);
+                  return null;
+                }
+              }
+            }
+            return v;
+          };
           for (const k of missingBio) {
             let v = (mined as Record<string, string>)[k];
             if (v && !/^unknown$/i.test(v.trim())) {
               v = selfFilterKey(k, v.trim());
+              if (v) v = validateMined(k, v) || '';
               if (v) {
                 (bioData as Record<string, string>)[k] = v;
                 filledByRegex.push(k);

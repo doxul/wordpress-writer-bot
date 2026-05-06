@@ -2679,6 +2679,28 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
         if (!value) return false;
         return STATUS_PHRASE_RE.test(value);
       }
+      // Cross-field contamination guard: returns true if the value for `field` matches
+      // (by isSelfName-style overlap) any value already stored in another family field.
+      function crossContaminates(field: 'spouse' | 'parents' | 'children', value: string, bio: Record<string, string>): string | null {
+        if (!value) return null;
+        const others: Array<'spouse' | 'parents' | 'children'> =
+          field === 'parents' ? ['spouse', 'children'] :
+          field === 'children' ? ['spouse', 'parents'] :
+          ['parents', 'children'];
+        const parts = value.split(/\s*(?:,|\band\b|\/|;)\s*/i).map(s => s.trim()).filter(Boolean);
+        for (const o of others) {
+          const otherVal = (bio?.[o] || '').trim();
+          if (!otherVal || /^unknown$/i.test(otherVal)) continue;
+          const otherParts = otherVal.split(/\s*(?:,|\band\b|\/|;)\s*/i).map(s => s.trim()).filter(Boolean);
+          for (const p of parts) {
+            for (const op of otherParts) {
+              if (isSelfName(p, op) || isSelfName(op, p)) return o;
+            }
+          }
+        }
+        return null;
+      }
+
       // Validates a value is one or more proper-noun person names (allows "(m. YYYY)" annotations).
       function looksLikePersonName(value: string): boolean {
         if (!value) return false;
@@ -2743,6 +2765,16 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
           text.match(/\b(?:son|daughter)\s+of\s+([A-Z][A-Za-z'’\-.]+(?:\s+[A-Z][A-Za-z'’\-.]+)?(?:\s+and\s+[A-Z][A-Za-z'’\-.]+(?:\s+[A-Z][A-Za-z'’\-.]+)?)?)/i);
         if (parents) {
           let pv = parents[1].trim().replace(/\s+/g, ' ');
+          // Reject if surrounding context (±50 chars) suggests spouse/marriage rather than parentage.
+          const idx = parents.index ?? -1;
+          if (idx >= 0) {
+            const ctx = text.slice(Math.max(0, idx - 50), idx + (parents[0]?.length || 0) + 50);
+            if (/\b(wife|husband|spouse|married|partner|fianc[eé]e?)\b/i.test(ctx) && !/\b(son|daughter|born to|child of|parents?\s*[:\-])/i.test(parents[0] || '')) {
+              console.log(`Bio: rejected parents from-context "${pv}" subject="${subject}" (spouse-context)`);
+              pv = '';
+            }
+          }
+          if (pv) {
           const filteredP = filterSelfFromList(pv, subject);
           if (filteredP !== pv) console.log(`Bio: stripped self from parents "${pv}" -> "${filteredP}" subject="${subject}"`);
           pv = filteredP;
@@ -2757,6 +2789,7 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
             } else {
               out.parents = pv;
             }
+          }
           }
         }
         // Height
@@ -3708,10 +3741,29 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
             }
             return v;
           };
+          const validateMined = (k: string, v: string): string | null => {
+            if (k === 'spouse' || k === 'parents') {
+              if (looksLikeStatusPhrase(v) || !looksLikePersonName(v)) {
+                console.log(`Bio: rejected body-mined ${k} value="${v}" reason=invalid-name subject="${bioSearchName}"`);
+                return null;
+              }
+            }
+            if (k === 'spouse' || k === 'parents' || k === 'children') {
+              if (!(k === 'children' && /^\d+$/.test(v.trim()))) {
+                const collide = crossContaminates(k as any, v, bioData as Record<string, string>);
+                if (collide) {
+                  console.log(`Bio: rejected body-mined ${k} value="${v}" reason=cross-contam:${collide} subject="${bioSearchName}"`);
+                  return null;
+                }
+              }
+            }
+            return v;
+          };
           for (const k of missingBio) {
             let v = (mined as Record<string, string>)[k];
             if (v && !/^unknown$/i.test(v.trim())) {
               v = selfFilterKey(k, v.trim());
+              if (v) v = validateMined(k, v) || '';
               if (v) {
                 (bioData as Record<string, string>)[k] = v;
                 filledByRegex.push(k);
@@ -3734,7 +3786,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
                 body: JSON.stringify({
                   model: 'mistral-large-2512',
                   messages: [
-                    { role: 'system', content: `Extract biographical facts about the subject using ONLY the article text provided. Reply with ONLY a JSON object. Do not invent. Use "Unknown" if the article text does not state the fact. CRITICAL: "spouse", "children", and "parents" must NEVER equal or contain the subject's own name. If the only candidate is the subject themselves, return "Unknown".` },
+                    { role: 'system', content: `Extract biographical facts about the subject using ONLY the article text provided. Reply with ONLY a JSON object. Do not invent. Use "Unknown" if the article text does not state the fact. CRITICAL: "spouse", "children", and "parents" must NEVER equal or contain the subject's own name. "parents" must be the subject's mother/father, NEVER their spouse, partner, or child. "children" must be the subject's son/daughter, NEVER their spouse or parent. If the only candidate is the subject themselves, or if the article does not explicitly identify a parent's name (e.g. "son of X", "born to X and Y"), return "Unknown".` },
                     { role: 'user', content: `Subject: ${bioSearchName}\n\nReturn JSON with exactly these keys: ${stillMissingBody.join(', ')}.\n\nARTICLE:\n${bodyText}` },
                   ],
                   response_format: { type: 'json_object' },
@@ -3748,6 +3800,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
                   let v = parsed?.[k];
                   if (typeof v === 'string' && v.trim() && !/^unknown$/i.test(v.trim())) {
                     v = selfFilterKey(k, v.trim());
+                    if (v) v = validateMined(k, v) || '';
                     if (v) {
                       (bioData as Record<string, string>)[k] = v;
                       filledByMistral.push(k);
@@ -3757,6 +3810,30 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
               }
             } catch (e) {
               console.log('body-mine: mistral error:', e instanceof Error ? e.message : e);
+            }
+          }
+
+          // Final safety net AFTER body-mining: re-validate family fields once more.
+          for (const k of ['spouse', 'parents', 'children'] as const) {
+            const cur = (bioData as Record<string, string>)[k];
+            if (!cur || /^unknown$/i.test(cur)) continue;
+            if (k === 'children' && /^\d+$/.test(cur.trim())) continue;
+            const cleaned = filterSelfFromList(cur, bioSearchName);
+            if (!cleaned || isSelfName(cleaned, bioSearchName)) {
+              console.log(`Bio: rejected self-as-${k} value="${cur}" subject="${bioSearchName}" (post-body-mine)`);
+              (bioData as Record<string, string>)[k] = 'Unknown';
+              continue;
+            }
+            (bioData as Record<string, string>)[k] = cleaned;
+            if ((k === 'spouse' || k === 'parents') && (looksLikeStatusPhrase(cleaned) || !looksLikePersonName(cleaned))) {
+              console.log(`Bio: rejected non-name ${k} value="${cleaned}" subject="${bioSearchName}" (post-body-mine)`);
+              (bioData as Record<string, string>)[k] = 'Unknown';
+              continue;
+            }
+            const collide = crossContaminates(k, cleaned, bioData as Record<string, string>);
+            if (collide) {
+              console.log(`Bio: rejected ${k} value="${cleaned}" reason=cross-contam:${collide} subject="${bioSearchName}" (post-body-mine)`);
+              (bioData as Record<string, string>)[k] = 'Unknown';
             }
           }
 

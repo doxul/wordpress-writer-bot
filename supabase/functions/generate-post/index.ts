@@ -906,8 +906,119 @@ async function searchYouTube(query: string): Promise<string> {
 let currentProvider = "mistral";
 let currentModel = "mistral-large-2512";
 
+// ===== Web-grounding (Searlo + Gemini 3.1 Pro) =====
+// Per-request research brief. Built once when provider=lovable-ai AND model contains gemini-3.1-pro.
+// Prepended as a context preamble to every generateWithAI call so locked template prompts stay byte-identical.
+let researchBriefPromise: Promise<string> | null = null;
+let researchBriefTopic: string = "";
+
+function shouldGroundWithSearch(): boolean {
+  return (
+    currentProvider === "lovable-ai" &&
+    typeof currentModel === "string" &&
+    currentModel.toLowerCase().includes("gemini-3.1-pro") &&
+    !!Deno.env.get("SEARLO_API_KEY") &&
+    !!Deno.env.get("LOVABLE_API_KEY")
+  );
+}
+
+async function fetchSearloSnippetsForGrounding(topic: string): Promise<string> {
+  const SEARLO_API_KEY = Deno.env.get("SEARLO_API_KEY");
+  if (!SEARLO_API_KEY) return "";
+  const queries = [
+    topic,
+    `${topic} latest 2026`,
+    `${topic} facts overview`,
+  ];
+  const fetchOne = async (q: string): Promise<string> => {
+    try {
+      const url = `https://api.searlo.tech/api/v1/search/web?q=${encodeURIComponent(q)}&limit=8&gl=us&safe=off`;
+      const ctrl = new AbortController();
+      const t = setTimeout(() => ctrl.abort(), 8000);
+      const resp = await fetch(url, {
+        headers: { 'x-api-key': SEARLO_API_KEY, 'Accept': 'application/json' },
+        signal: ctrl.signal,
+      });
+      clearTimeout(t);
+      if (!resp.ok) return "";
+      const j: any = await resp.json();
+      const candidates = [j?.organic, j?.results, j?.data?.organic, j?.data?.results, j?.web?.results];
+      let raw: any[] | null = null;
+      for (const c of candidates) if (Array.isArray(c) && c.length) { raw = c; break; }
+      if (!raw) return "";
+      const lines: string[] = [];
+      for (const r of raw.slice(0, 8)) {
+        const title = String(r?.title || r?.name || '').trim();
+        const link = String(r?.link || r?.url || r?.href || '').trim();
+        const snippet = String(r?.snippet || r?.description || r?.text || '').trim();
+        if (!title && !snippet) continue;
+        lines.push(`- ${title}${link ? ` (${link})` : ''}\n  ${snippet}`);
+      }
+      return lines.length ? `### Query: ${q}\n${lines.join('\n')}` : '';
+    } catch (_e) {
+      return "";
+    }
+  };
+  const blocks = await Promise.all(queries.map(fetchOne));
+  return blocks.filter(Boolean).join('\n\n').slice(0, 6000);
+}
+
+async function buildResearchBrief(topic: string): Promise<string> {
+  try {
+    if (!topic || !shouldGroundWithSearch()) return "";
+    const snippets = await fetchSearloSnippetsForGrounding(topic);
+    if (!snippets) {
+      console.log('Grounding: no Searlo snippets for topic', topic);
+      return "";
+    }
+    const apiKey = Deno.env.get("LOVABLE_API_KEY");
+    if (!apiKey) return "";
+    const distillPrompt = `You are a research assistant. From the web search snippets below about "${topic}", extract a concise factual brief.\n\nReturn ONLY the brief, formatted as:\n- 8-15 bullet points of verified, specific, up-to-date facts (dates, numbers, names, recent events).\n- Then a "Sources:" section listing the most relevant URLs.\n\nDo NOT invent facts. If snippets disagree, prefer the most recent. Keep total length under 1500 tokens.\n\nSNIPPETS:\n${snippets}`;
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 25000);
+    const resp = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: "google/gemini-3.1-pro-preview",
+        messages: [{ role: "user", content: distillPrompt }],
+        temperature: 0.2,
+      }),
+      signal: ctrl.signal,
+    });
+    clearTimeout(t);
+    if (!resp.ok) {
+      console.log('Grounding: distill failed', resp.status);
+      return "";
+    }
+    const data = await resp.json();
+    const brief = data.choices?.[0]?.message?.content || "";
+    if (brief) console.log(`Grounding: brief built (${brief.length} chars) for "${topic}"`);
+    return brief.trim();
+  } catch (e) {
+    console.log('Grounding: buildResearchBrief error', e instanceof Error ? e.message : e);
+    return "";
+  }
+}
+
+function ensureResearchBrief(topic: string): Promise<string> {
+  if (!shouldGroundWithSearch() || !topic) return Promise.resolve("");
+  if (researchBriefPromise && researchBriefTopic === topic) return researchBriefPromise;
+  researchBriefTopic = topic;
+  researchBriefPromise = buildResearchBrief(topic);
+  return researchBriefPromise;
+}
+
 async function generateWithAI(prompt: string, strictUserPrompt: boolean = false): Promise<string> {
-  const messages = [{ role: "user", content: prompt }];
+  // Prepend research brief context for grounded generations (locked prompts unchanged below).
+  let finalPrompt = prompt;
+  if (shouldGroundWithSearch() && researchBriefPromise) {
+    const brief = await researchBriefPromise.catch(() => "");
+    if (brief) {
+      finalPrompt = `RESEARCH CONTEXT (verified web facts — use these as the source of truth; do not contradict; weave in naturally without listing sources unless the original instructions ask for them):\n\n${brief}\n\n---\n\n${prompt}`;
+    }
+  }
+  const messages = [{ role: "user", content: finalPrompt }];
   const temperature = strictUserPrompt ? 0.3 : 0.7;
 
   if (currentProvider === "lovable-ai") {

@@ -2679,6 +2679,28 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
         if (!value) return false;
         return STATUS_PHRASE_RE.test(value);
       }
+      // Cross-field contamination guard: returns true if the value for `field` matches
+      // (by isSelfName-style overlap) any value already stored in another family field.
+      function crossContaminates(field: 'spouse' | 'parents' | 'children', value: string, bio: Record<string, string>): string | null {
+        if (!value) return null;
+        const others: Array<'spouse' | 'parents' | 'children'> =
+          field === 'parents' ? ['spouse', 'children'] :
+          field === 'children' ? ['spouse', 'parents'] :
+          ['parents', 'children'];
+        const parts = value.split(/\s*(?:,|\band\b|\/|;)\s*/i).map(s => s.trim()).filter(Boolean);
+        for (const o of others) {
+          const otherVal = (bio?.[o] || '').trim();
+          if (!otherVal || /^unknown$/i.test(otherVal)) continue;
+          const otherParts = otherVal.split(/\s*(?:,|\band\b|\/|;)\s*/i).map(s => s.trim()).filter(Boolean);
+          for (const p of parts) {
+            for (const op of otherParts) {
+              if (isSelfName(p, op) || isSelfName(op, p)) return o;
+            }
+          }
+        }
+        return null;
+      }
+
       // Validates a value is one or more proper-noun person names (allows "(m. YYYY)" annotations).
       function looksLikePersonName(value: string): boolean {
         if (!value) return false;

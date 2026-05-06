@@ -3852,8 +3852,75 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         console.log('body-mine: error:', e instanceof Error ? e.message : e);
       }
 
+
+      // ========== FINAL pre-glance family sanitizer ==========
+      // Authoritative role: spouse > children > parents.
+      // If the same person name appears across roles, keep the higher-priority role and clear the others.
+      // Also re-checks status-phrase / non-name junk one last time.
+      try {
+        const order: Array<'spouse' | 'children' | 'parents'> = ['spouse', 'children', 'parents'];
+        for (let i = 0; i < order.length; i++) {
+          const k = order[i];
+          const cur = ((bioData as Record<string, string>)[k] || '').trim();
+          if (!cur || /^unknown$/i.test(cur)) continue;
+          // Strip self
+          if (!(k === 'children' && /^\d+$/.test(cur))) {
+            const cleaned = filterSelfFromList(cur, bioSearchName);
+            if (!cleaned || isSelfName(cleaned, bioSearchName)) {
+              console.log(`Bio final: rejected self-as-${k} value="${cur}" subject="${bioSearchName}"`);
+              (bioData as Record<string, string>)[k] = 'Unknown';
+              continue;
+            }
+            (bioData as Record<string, string>)[k] = cleaned;
+          }
+          // For spouse + parents, must look like a person name
+          if ((k === 'spouse' || k === 'parents')) {
+            const v = (bioData as Record<string, string>)[k];
+            if (looksLikeStatusPhrase(v) || !looksLikePersonName(v)) {
+              console.log(`Bio final: rejected non-name ${k}="${v}" subject="${bioSearchName}"`);
+              (bioData as Record<string, string>)[k] = 'Unknown';
+              continue;
+            }
+          }
+          // Cross-role: clear THIS field if it overlaps with a higher-priority role already set.
+          const v = (bioData as Record<string, string>)[k];
+          if (!v || /^unknown$/i.test(v)) continue;
+          for (let j = 0; j < i; j++) {
+            const higher = order[j];
+            const hv = ((bioData as Record<string, string>)[higher] || '').trim();
+            if (!hv || /^unknown$/i.test(hv)) continue;
+            // Tokenize both and check for any name overlap
+            const splitNames = (s: string) => s.replace(/\(.*?\)/g, '').split(/\s*(?:,|\band\b|\/|;)\s*/i).map(t => t.trim()).filter(Boolean);
+            const vs = splitNames(v);
+            const hvs = splitNames(hv);
+            const collide = vs.some(a => hvs.some(b => isSelfName(a, b) || isSelfName(b, a)));
+            if (collide) {
+              console.log(`Bio final: cleared ${k}="${v}" because it overlaps with ${higher}="${hv}" subject="${bioSearchName}"`);
+              (bioData as Record<string, string>)[k] = 'Unknown';
+              break;
+            }
+          }
+        }
+        // Children format: accept "N", "N (names...)", "N including ...", "Name1, Name2"
+        const cv = ((bioData as Record<string, string>).children || '').trim();
+        if (cv && !/^unknown$/i.test(cv)) {
+          const okPureInt = /^\d+$/.test(cv);
+          const okIntNames = /^\d+\s*\([A-Z][^)]+\)$/.test(cv);
+          const okIntIncl  = /^\d+\s*,?\s*including\s+[A-Z]/i.test(cv);
+          const okNameList = /^[A-Z][A-Za-z'’\-.]+(?:\s+[A-Z][A-Za-z'’\-.]+){0,4}(?:(?:,\s*|\s+and\s+)[A-Z][A-Za-z'’\-.]+(?:\s+[A-Z][A-Za-z'’\-.]+){0,4}){0,5}$/.test(cv);
+          if (!(okPureInt || okIntNames || okIntIncl || okNameList)) {
+            console.log(`Bio final: rejected children format value="${cv}"`);
+            (bioData as Record<string, string>).children = 'Unknown';
+          }
+        }
+        console.log(`Bio final family: spouse="${bioData.spouse}" children="${bioData.children}" parents="${bioData.parents}"`);
+      } catch (e) {
+        console.log('Bio final family sanitize error:', e instanceof Error ? e.message : e);
+      }
+
       // ========== "At a Glance" biographical section ==========
       const celebrityNameForGlance = topic
+
         .replace(/\b(net\s*worth|biography|bio|age|height|weight|wiki|salary|income|career|lifestyle)\b/gi, '')
         .replace(/\s+/g, ' ')
         .trim();

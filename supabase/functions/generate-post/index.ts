@@ -2765,6 +2765,16 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
           text.match(/\b(?:son|daughter)\s+of\s+([A-Z][A-Za-z'’\-.]+(?:\s+[A-Z][A-Za-z'’\-.]+)?(?:\s+and\s+[A-Z][A-Za-z'’\-.]+(?:\s+[A-Z][A-Za-z'’\-.]+)?)?)/i);
         if (parents) {
           let pv = parents[1].trim().replace(/\s+/g, ' ');
+          // Reject if surrounding context (±50 chars) suggests spouse/marriage rather than parentage.
+          const idx = parents.index ?? -1;
+          if (idx >= 0) {
+            const ctx = text.slice(Math.max(0, idx - 50), idx + (parents[0]?.length || 0) + 50);
+            if (/\b(wife|husband|spouse|married|partner|fianc[eé]e?)\b/i.test(ctx) && !/\b(son|daughter|born to|child of|parents?\s*[:\-])/i.test(parents[0] || '')) {
+              console.log(`Bio: rejected parents from-context "${pv}" subject="${subject}" (spouse-context)`);
+              pv = '';
+            }
+          }
+          if (pv) {
           const filteredP = filterSelfFromList(pv, subject);
           if (filteredP !== pv) console.log(`Bio: stripped self from parents "${pv}" -> "${filteredP}" subject="${subject}"`);
           pv = filteredP;
@@ -2779,6 +2789,7 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
             } else {
               out.parents = pv;
             }
+          }
           }
         }
         // Height

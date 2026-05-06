@@ -3813,6 +3813,30 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
             }
           }
 
+          // Final safety net AFTER body-mining: re-validate family fields once more.
+          for (const k of ['spouse', 'parents', 'children'] as const) {
+            const cur = (bioData as Record<string, string>)[k];
+            if (!cur || /^unknown$/i.test(cur)) continue;
+            if (k === 'children' && /^\d+$/.test(cur.trim())) continue;
+            const cleaned = filterSelfFromList(cur, bioSearchName);
+            if (!cleaned || isSelfName(cleaned, bioSearchName)) {
+              console.log(`Bio: rejected self-as-${k} value="${cur}" subject="${bioSearchName}" (post-body-mine)`);
+              (bioData as Record<string, string>)[k] = 'Unknown';
+              continue;
+            }
+            (bioData as Record<string, string>)[k] = cleaned;
+            if ((k === 'spouse' || k === 'parents') && (looksLikeStatusPhrase(cleaned) || !looksLikePersonName(cleaned))) {
+              console.log(`Bio: rejected non-name ${k} value="${cleaned}" subject="${bioSearchName}" (post-body-mine)`);
+              (bioData as Record<string, string>)[k] = 'Unknown';
+              continue;
+            }
+            const collide = crossContaminates(k, cleaned, bioData as Record<string, string>);
+            if (collide) {
+              console.log(`Bio: rejected ${k} value="${cleaned}" reason=cross-contam:${collide} subject="${bioSearchName}" (post-body-mine)`);
+              (bioData as Record<string, string>)[k] = 'Unknown';
+            }
+          }
+
           const stillUnknown = bioFieldKeys.filter(k => isMissingBio((bioData as Record<string, string>)[k]));
           console.log(`body-mine: filled [${filledByRegex.join(',')}] via regex; [${filledByMistral.join(',')}] via mistral; still unknown: [${stillUnknown.join(',')}]`);
         }

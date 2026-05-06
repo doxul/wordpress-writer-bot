@@ -90,7 +90,7 @@ export function BulkGenerator() {
   const [model, setModel] = useState<string>(
     provider === 'mistral' ? aiSettings.defaultMistralModel :
     provider === 'deepseek' ? aiSettings.defaultDeepSeekModel :
-    provider === 'lovable-ai' ? 'google/gemini-3-flash-preview' :
+    provider === 'lovable-ai' ? 'google/gemini-3.1-pro-preview' :
     provider === 'perplexity' ? aiSettings.defaultPerplexityModel :
     aiSettings.defaultClaudeModel
   );

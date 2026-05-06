@@ -1,52 +1,59 @@
-I checked the live Dreka Gates post, the generated database record, and the current `generate-post` biography extraction code.
+## What's actually wrong on the live Dreka Gates page
 
-What is happening:
-- The current live article was regenerated after the previous fixes, so the old “Legally Married to Another” value is gone.
-- Spouse is now showing `Kentrell DeSean Gaulden` because the system refined Kevin Gates into his legal name. That is technically the same person, but for article readability it should display the stage/public name `Kevin Gates` when the source query/person is commonly known that way.
-- Parents is still showing `Kevin Gates` because the cross-field validator only runs after the article body-mining fallback. The incorrect parent value is entering earlier through the cascade/refinement merge, and the earlier final safety pass only checks “is this a person name?” — it does not yet check “is this already the spouse/children value?”
-- Children is `Unknown` because the stricter validation only accepts simple numbers or simple name lists. It rejects valid formats like `2 (Islah Koren Gates, Khaza Kamil Gates)` in some paths, and the source query is also too Kevin-centric (`father of/mother of`) rather than Dreka-centric (`Dreka Gates kids/children`).
+Live At-a-Glance shows:
+- Spouse: `Kentrell DeSean Gaulden` (should be `Kevin Gates`)
+- Children: `Unknown` (should be `Islah Koren Gates, Khaza Kamil Gates`)
+- Parents: `Kevin Gates` (should be `Unknown`)
 
-Plan to fix it:
+## Why each one is happening (verified in `supabase/functions/generate-post/index.ts`)
 
-1. Add one shared family-field sanitizer used everywhere before the At-a-Glance table is rendered
-   - Validate `spouse`, `parents`, and `children` in one final pass after all sources, refinement, regex fallback, socials, and body-mining are complete.
-   - Prevent overlap across roles, including alias overlap such as `Kevin Gates` vs `Kentrell DeSean Gaulden` where possible.
-   - If the same person appears as both spouse and parents, keep spouse and clear parents.
-   - If a parent/child value contains spouse terminology or the spouse name, clear it.
+1. **Spouse is the legal name, not the stage name.** The previous fix at line 3192 only blocks the *upgrade* swap (`Kevin Gates → Kentrell DeSean Gaulden`). For Dreka Gates the cascade itself returned the legal name first, so there was nothing to "swap from" — the guard never triggers.
 
-2. Fix spouse display-name handling
-   - Prefer the public/stage name from snippets/search evidence when the legal name is only a refinement of the same person.
-   - For Dreka Gates specifically this means displaying `Kevin Gates`, not `Kentrell DeSean Gaulden`, when both refer to the spouse.
-   - More generally, avoid replacing a known/public spouse name with a legal name unless the legal name is the only sourced value.
+2. **Parents = Kevin Gates is not detected as a collision.** The final cross-role sanitizer at lines 3886–3902 uses `isSelfName` token overlap. `"Kentrell DeSean Gaulden"` and `"Kevin Gates"` share zero tokens, so the overlap check passes and parents survives.
 
-3. Fix children validation and extraction
-   - Accept children formats like:
-     - `2`
-     - `2 (Islah Koren Gates, Khaza Kamil Gates)`
-     - `Islah Koren Gates, Khaza Kamil Gates`
-   - Update targeted children search to include `kids`, `children names`, and spouse/family wording, not only `father of OR mother of`.
-   - Add validation so children are not cleared just because names are inside parentheses.
+3. **Children = Unknown.** Either the Mistral/Searlo fill returned a format the new validator at line 3910 still rejects (e.g. `"2 — Islah and Khaza Gates"`, `"2 children: Islah Koren Gates and Khaza Kamil Gates"`), or it returned `"Unknown"` because the targeted query is still too narrow.
 
-4. Add cross-field validation earlier in the merge/refinement pipeline
-   - Apply the family sanitizer immediately after:
-     - Google/Bing/DDG/Wiki/Searlo cascade merge
-     - Mistral snippet fill
-     - Mistral refinement
-     - Perplexity structured extraction merge
-   - This prevents bad values from becoming “locked in” before later fallbacks run.
+## Fix plan
 
-5. Add targeted debug logging
-   - Log source labels for spouse/children/parents and any field cleared due to cross-role contamination.
-   - This will make future issues obvious: e.g. `parents=Kevin Gates rejected because matches spouse alias`.
+### A. Alias-aware spouse normalization (new)
+Add one lightweight Mistral call right after the cascade+refinement merge, only when `spouse` is set and `looksLikePersonName`:
+- Prompt: "Public/stage name of `<spouse value>` if they are a public figure; otherwise return the same name." Reply JSON `{ "publicName": "..." }`.
+- If `publicName` differs and is shorter / more well-known, replace `spouse` with it.
+- Cache the original legal name in `bioData.spouseLegalName` for debug logging only (not rendered).
 
-6. Deploy and verify
-   - Deploy the updated `generate-post` backend function.
-   - Regenerate the Dreka Gates article with duplicate skipping enabled.
-   - Expected result:
-     - Spouse: `Kevin Gates`
-     - Children: `2 (Islah Koren Gates, Khaza Kamil Gates)` or at minimum `Islah Koren Gates, Khaza Kamil Gates`
-     - Parents: `Unknown` unless a reliable source explicitly gives Dreka’s actual parents.
+This converts `Kentrell DeSean Gaulden → Kevin Gates`, after which the existing cross-role overlap check at 3896 will correctly clear `parents = Kevin Gates`.
 
-Files expected to change:
-- `supabase/functions/generate-post/index.ts`
-- `.lovable/plan.md` if the project plan file is being kept in sync
+### B. Strengthen cross-role overlap to handle aliases
+In `crossContaminates` (line 2684) and the final sanitizer (3886–3902), also compare against a small alias set built during this run:
+- `{ spouse: [spouseValue, spouseLegalName], ... }`
+- Any token-level match against any alias of a higher-priority role triggers clearing.
+
+This is the safety net if step A's alias call fails or is skipped.
+
+### C. Parents extraction guard
+Before accepting any `parents` value from cascade/refinement/body-mining, reject it if the candidate string equals or is fuzzy-equal to the current `spouse` value OR its alias. Also reject parent candidates whose surrounding snippet contained `wife|husband|married|partner|spouse|girlfriend|boyfriend` within ~40 chars (already partially in the code — extend it to the cascade merge path, not just body-mining).
+
+### D. Children: broaden queries and accept more formats
+1. Add an extra targeted Searlo/Mistral query: `"<subject> kids names daughter son list"` and `"<subject> children full names"`.
+2. Loosen the children format validator at line 3910 to also accept:
+   - `N – Name1, Name2` / `N — Name1 and Name2` / `N: Name1, Name2`
+   - `N children: Name1, Name2`
+   - `N (Name1 and Name2)`
+   - Plain count with trailing names separated by `and`
+3. If the Mistral refine returns a clean name list but the count is missing, keep the names (don't reject for missing count).
+
+### E. Logging
+- Log alias resolution: `Bio alias: spouse "<legal>" → public "<stage>"`.
+- Log every cross-role clear with both values.
+- Log children rejection reason (which regex branch failed) to make future regressions obvious.
+
+### F. Deploy + verify
+- Deploy `generate-post`.
+- Regenerate `dreka gates net worth` with `skip_duplicate_check=true`.
+- Expected: Spouse `Kevin Gates`, Children populated with at least the two known names, Parents `Unknown`.
+
+## Files to change
+- `supabase/functions/generate-post/index.ts` (only file with logic changes)
+- `.lovable/plan.md` (kept in sync)
+
+No DB or schema changes. No new secrets — uses existing `MISTRAL_API_KEY` for the alias resolution.

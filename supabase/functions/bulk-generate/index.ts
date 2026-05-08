@@ -1333,11 +1333,11 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           return;
         }
       }
-    }
 
-    // Cooldown between generation batches to give the AI Gateway rate-limit window time to recover.
-    if (INTER_BATCH_DELAY > 0) {
-      await new Promise(r => setTimeout(r, INTER_BATCH_DELAY));
+      // Cooldown between generation batches to give the AI Gateway rate-limit window time to recover.
+      if (INTER_BATCH_DELAY > 0 && genStart + PARALLEL_BATCH_SIZE < nonDuplicateTopics.length) {
+        await new Promise(r => setTimeout(r, INTER_BATCH_DELAY));
+      }
     }
 
     // Update progress after processing the full scan batch

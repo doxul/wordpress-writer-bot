@@ -1282,23 +1282,43 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           const cp = saveResult.completedPost;
           if (cp.published === true || cp.scheduled === true) {
             consecutiveFailures = 0;
+            consecutiveRateLimitFailures = 0;
             // Track highest absolute index that was successfully published, so a mid-batch
             // timeout resumes after this topic instead of re-publishing it.
             lastCompletedIndex = Math.max(lastCompletedIndex, saveResult.topicIndex);
           } else if (cp.error) {
             consecutiveFailures++;
+            if (isRateLimitError(cp.error)) consecutiveRateLimitFailures++;
+            else consecutiveRateLimitFailures = 0;
           }
         }
         if (saveResult.failedPost) {
           failedPosts.push(saveResult.failedPost);
           consecutiveFailures++;
+          if (isRateLimitError(saveResult.failedPost.error)) consecutiveRateLimitFailures++;
+          else consecutiveRateLimitFailures = 0;
         }
         
         topicsProcessedThisRun++;
 
         if (consecutiveFailures >= 5) {
+          // If all recent failures are rate-limit and we haven't used the cooldown reset yet,
+          // wait it out and resume instead of pausing the job.
+          if (consecutiveRateLimitFailures >= 5 && !rateLimitCooldownUsed) {
+            rateLimitCooldownUsed = true;
+            console.log(`5 consecutive rate-limit failures — cooling down ${RATE_LIMIT_COOLDOWN/1000}s before resuming (one-time per run)...`);
+            await new Promise(r => setTimeout(r, RATE_LIMIT_COOLDOWN));
+            consecutiveFailures = 0;
+            consecutiveRateLimitFailures = 0;
+            continue;
+          }
+
+          const allRateLimit = consecutiveRateLimitFailures >= 5;
           const pauseIndex = saveResult.topicIndex + 1;
-          console.log(`Auto-pausing job ${jobId}: ${consecutiveFailures} consecutive failures detected at index ${pauseIndex}`);
+          const pauseMsg = allRateLimit
+            ? 'Paused: AI Gateway rate limits exceeded repeatedly. Wait a few minutes and click Restart.'
+            : 'Paused: 5 consecutive non-rate-limit failures. Check API credentials, WordPress, or template.';
+          console.log(`Auto-pausing job ${jobId}: ${consecutiveFailures} consecutive failures (rateLimit=${consecutiveRateLimitFailures}) at index ${pauseIndex}`);
           await supabase
             .from('bulk_generation_jobs')
             .update({
@@ -1306,13 +1326,18 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
               current_index: pauseIndex,
               completed_posts: completedPosts,
               failed_posts: failedPosts,
-              error: 'Paused due to posts failing via the API. Please check API credentials, rate limits, or WAF settings.',
+              error: pauseMsg,
               updated_at: new Date().toISOString(),
             })
             .eq('id', jobId);
           return;
         }
       }
+    }
+
+    // Cooldown between generation batches to give the AI Gateway rate-limit window time to recover.
+    if (INTER_BATCH_DELAY > 0) {
+      await new Promise(r => setTimeout(r, INTER_BATCH_DELAY));
     }
 
     // Update progress after processing the full scan batch

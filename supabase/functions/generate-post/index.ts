@@ -3006,7 +3006,50 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
           }
         };
 
-        // Step 1: Searlo (Google KP via Searlo API) — primary source
+        // Step 1: Wikipedia (Wikidata + REST summary + Infobox) — PRIMARY authoritative source
+        const [wiki, wikiInfo] = await Promise.allSettled([
+          fetchWikipedia(name),
+          fetchWikipediaInfobox(name),
+        ]);
+        if (wiki.status === 'fulfilled') merge(wiki.value, 'wikidata');
+        if (wikiInfo.status === 'fulfilled') merge(wikiInfo.value, 'wiki-infobox');
+        const wikiKeyCount = ['birthDate','birthPlace','spouse','children','parents','height']
+          .filter(k => merged[k]).length;
+        console.log(`[${name}] Bio source wikipedia: filled=[${Object.keys(merged).join(',')}] keyFields=${wikiKeyCount}`);
+
+        // Step 2: IMDb bio — secondary
+        const imdbNeeded = ['fullName','birthDate','birthPlace','height','spouse','children','parents']
+          .some(k => !merged[k]);
+        if (imdbNeeded) {
+          const imdb = await fetchImdbBio(name);
+          if (imdb) {
+            const before = Object.keys(merged).length;
+            merge(imdb, 'imdb');
+            console.log(`[${name}] Bio source imdb: added=${Object.keys(merged).length - before} fields`);
+          }
+        }
+
+        // Step 3: FamousBirthdays — tertiary
+        const fbNeeded = ['birthDate','birthPlace','spouse','children','parents','height']
+          .some(k => !merged[k]);
+        if (fbNeeded) {
+          const fb = await fetchFamousBirthdays(name);
+          if (fb) {
+            const before = Object.keys(merged).length;
+            merge(fb, 'famousbirthdays');
+            console.log(`[${name}] Bio source famousbirthdays: added=${Object.keys(merged).length - before} fields`);
+          }
+        }
+
+        // Sufficiency short-circuit: if we have core facts + at least 2 socials, skip Google/Searlo/Bing
+        const coreOk = !!merged.birthDate && !!merged.birthPlace && (!!merged.spouse || !!merged.partner);
+        const socialsCount = ['instagram','facebook','twitter','youtube','tiktok'].filter(k => merged[k]).length;
+        if (coreOk && socialsCount >= 2) {
+          console.log(`[${name}] Bio cascade: wiki+imdb+fb sufficient (core+${socialsCount} socials), skipping Google/Bing/Searlo`);
+          return { data: merged, sources };
+        }
+
+        // Step 4: Google KP via Searlo (gap-fill primary call)
         if (SEARLO_API_KEY) {
           const j = await fetchSearloWeb(name);
           if (j) {
@@ -3016,31 +3059,17 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
             if (sn) merge(sn, 'searlo-primary');
             const so = extractSearloSocials(j);
             if (so) merge(so, 'searlo-primary');
-            console.log(`searlo-primary: filled [${Object.keys(merged).join(', ')}]`);
+            console.log(`[${name}] searlo-primary (gap-fill): filled [${Object.keys(merged).join(', ')}]`);
           }
         }
 
-        // If Searlo gave us 3+ key fields AND at least one social, skip the rest (latency win)
-        const keyFieldCount = ['birthDate', 'birthPlace', 'nationality', 'spouse', 'children', 'parents', 'height']
-          .filter(k => merged[k]).length;
-        const hasAnySocial = ['instagram','facebook','twitter','youtube','tiktok'].some(k => merged[k]);
-        if (keyFieldCount >= 3 && hasAnySocial) {
-          console.log(`Bio cascade: searlo-primary sufficient (${keyFieldCount} key fields + socials), skipping Bing/DDG/Wiki`);
-          return { data: merged, sources };
-        }
-
-        // Step 2-4: run Bing, DDG, Wikipedia (entity + infobox) in parallel
-        console.log(`Bio cascade: Google had ${keyFieldCount} key fields — querying Bing+DDG+Wiki(+infobox)`);
-        const [bing, ddg, wiki, wikiInfo] = await Promise.allSettled([
+        // Step 5: Bing + DDG (gap-fill in parallel)
+        const [bing, ddg] = await Promise.allSettled([
           fetchBingKnowledge(name),
           fetchDuckDuckGo(name),
-          fetchWikipedia(name),
-          fetchWikipediaInfobox(name),
         ]);
         if (bing.status === 'fulfilled') merge(bing.value, 'bing');
         if (ddg.status === 'fulfilled') merge(ddg.value, 'ddg');
-        if (wiki.status === 'fulfilled') merge(wiki.value, 'wikidata');
-        if (wikiInfo.status === 'fulfilled') merge(wikiInfo.value, 'wiki-infobox');
 
         // Step 5: Searlo fallback (gated). Only call if key bio facts or socials are still missing.
         if (SEARLO_API_KEY) {

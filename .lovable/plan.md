@@ -1,59 +1,80 @@
-## What's actually wrong on the live Dreka Gates page
+## Goal
 
-Live At-a-Glance shows:
-- Spouse: `Kentrell DeSean Gaulden` (should be `Kevin Gates`)
-- Children: `Unknown` (should be `Islah Koren Gates, Khaza Kamil Gates`)
-- Parents: `Kevin Gates` (should be `Unknown`)
+Restructure the At-a-Glance bio source cascade so that authoritative biographical sites are tried in this strict priority order, and Searlo/Google is only used to fill remaining gaps:
 
-## Why each one is happening (verified in `supabase/functions/generate-post/index.ts`)
+```
+1. Wikipedia (Wikidata + REST summary + Infobox)   ← primary
+2. IMDb bio page                                    ← new
+3. FamousBirthdays                                  ← new
+4. Google / Bing / Searlo snippets + KP             ← gap-fill only
+```
 
-1. **Spouse is the legal name, not the stage name.** The previous fix at line 3192 only blocks the *upgrade* swap (`Kevin Gates → Kentrell DeSean Gaulden`). For Dreka Gates the cascade itself returned the legal name first, so there was nothing to "swap from" — the guard never triggers.
+This keeps the existing template/prompt logic untouched and only changes how `bioData` is sourced inside `supabase/functions/generate-post/index.ts`.
 
-2. **Parents = Kevin Gates is not detected as a collision.** The final cross-role sanitizer at lines 3886–3902 uses `isSelfName` token overlap. `"Kentrell DeSean Gaulden"` and `"Kevin Gates"` share zero tokens, so the overlap check passes and parents survives.
+## Changes
 
-3. **Children = Unknown.** Either the Mistral/Searlo fill returned a format the new validator at line 3910 still rejects (e.g. `"2 — Islah and Khaza Gates"`, `"2 children: Islah Koren Gates and Khaza Kamil Gates"`), or it returned `"Unknown"` because the targeted query is still too narrow.
+### 1. Reorder cascade in the bio-fetch block (~lines 2890–3010)
 
-## Fix plan
+Replace the current "Searlo first, then Bing/DDG/Wiki in parallel, then Searlo gap-fill" order with:
 
-### A. Alias-aware spouse normalization (new)
-Add one lightweight Mistral call right after the cascade+refinement merge, only when `spouse` is set and `looksLikePersonName`:
-- Prompt: "Public/stage name of `<spouse value>` if they are a public figure; otherwise return the same name." Reply JSON `{ "publicName": "..." }`.
-- If `publicName` differs and is shorter / more well-known, replace `spouse` with it.
-- Cache the original legal name in `bioData.spouseLegalName` for debug logging only (not rendered).
+```text
+fetchWikipedia(name) + fetchWikipediaInfobox(name)   // parallel
+  → if missing fields: fetchImdbBio(name)
+  → if still missing : fetchFamousBirthdays(name)
+  → if still missing : Searlo KP + snippets + Bing
+```
 
-This converts `Kentrell DeSean Gaulden → Kevin Gates`, after which the existing cross-role overlap check at 3896 will correctly clear `parents = Kevin Gates`.
+The `merge(..., source)` helper already supports source-priority labels — Wikipedia merges first so its values win; later sources only fill empty keys.
 
-### B. Strengthen cross-role overlap to handle aliases
-In `crossContaminates` (line 2684) and the final sanitizer (3886–3902), also compare against a small alias set built during this run:
-- `{ spouse: [spouseValue, spouseLegalName], ... }`
-- Any token-level match against any alias of a higher-priority role triggers clearing.
+### 2. New source: `fetchImdbBio(name)`
 
-This is the safety net if step A's alias call fails or is skipped.
+- Step A — find the IMDb name id via Searlo (`"<name>" site:imdb.com/name`) OR via a direct Google query through Searlo, extracting the first `imdb.com/name/nm\d+` URL.
+- Step B — fetch `https://www.imdb.com/name/<nmId>/bio/` with a real User-Agent.
+- Step C — parse with simple regex/cheerio-style string scans for:
+  - Born / Birth date / Birth place
+  - Height
+  - Spouse(s) — including `<...>` block listing children count
+  - Children
+  - Parents (sometimes in "Family" / "Trivia")
+  - Nicknames / Trade Mark
+  - Net worth (rare)
+- Returns `Record<string,string>` in the same shape as `fetchWikipedia`.
 
-### C. Parents extraction guard
-Before accepting any `parents` value from cascade/refinement/body-mining, reject it if the candidate string equals or is fuzzy-equal to the current `spouse` value OR its alias. Also reject parent candidates whose surrounding snippet contained `wife|husband|married|partner|spouse|girlfriend|boyfriend` within ~40 chars (already partially in the code — extend it to the cascade merge path, not just body-mining).
+### 3. New source: `fetchFamousBirthdays(name)`
 
-### D. Children: broaden queries and accept more formats
-1. Add an extra targeted Searlo/Mistral query: `"<subject> kids names daughter son list"` and `"<subject> children full names"`.
-2. Loosen the children format validator at line 3910 to also accept:
-   - `N – Name1, Name2` / `N — Name1 and Name2` / `N: Name1, Name2`
-   - `N children: Name1, Name2`
-   - `N (Name1 and Name2)`
-   - Plain count with trailing names separated by `and`
-3. If the Mistral refine returns a clean name list but the count is missing, keep the names (don't reject for missing count).
+- Build slug: `name.toLowerCase().replace(/[^a-z0-9]+/g,'-')`.
+- Fetch `https://www.famousbirthdays.com/people/<slug>.html`.
+- If 404, do one Searlo lookup `"<name>" site:famousbirthdays.com` to find the actual slug, then fetch.
+- Parse the "Family Life", "Birthday", "Birthplace", "Age", "Height" blocks — these are in stable `<p>` / `<span class="...">` patterns.
+- Specifically extract spouse, children, parents, siblings from the "Family Life" paragraph using simple keyword anchors (`married`, `son`, `daughter`, `parents`, `mother`, `father`).
 
-### E. Logging
-- Log alias resolution: `Bio alias: spouse "<legal>" → public "<stage>"`.
-- Log every cross-role clear with both values.
-- Log children rejection reason (which regex branch failed) to make future regressions obvious.
+### 4. Keep alias / collision logic from the previous plan
 
-### F. Deploy + verify
+Steps A–E from the existing `.lovable/plan.md` (alias-aware spouse normalization via Mistral, alias-aware cross-role sanitizer, parents guard, looser children validator, logging) still apply and run AFTER the new cascade.
+
+### 5. Sufficiency short-circuit
+
+Skip later sources once `bioData` has all of: `birthDate`, `birthPlace`, `spouse OR partner`, and at least 2 socials. This preserves the latency win that the current code gets from `searlo-primary`.
+
+### 6. Logging
+
+For each source, log: `Bio source <name>: filled=[k1,k2,...] missing=[...]`. Makes regressions like the Dreka Gates case obvious in edge logs.
+
+### 7. Deploy + verify
+
 - Deploy `generate-post`.
 - Regenerate `dreka gates net worth` with `skip_duplicate_check=true`.
-- Expected: Spouse `Kevin Gates`, Children populated with at least the two known names, Parents `Unknown`.
+- Expected: Wikipedia wins on spouse → `Kevin Gates`; IMDb / FamousBirthdays fill children → `Islah Koren Gates, Khaza Kamil Gates`; parents stays `Unknown` (no contamination from spouse field).
 
-## Files to change
-- `supabase/functions/generate-post/index.ts` (only file with logic changes)
-- `.lovable/plan.md` (kept in sync)
+## Files
 
-No DB or schema changes. No new secrets — uses existing `MISTRAL_API_KEY` for the alias resolution.
+- `supabase/functions/generate-post/index.ts` (only logic change)
+- `.lovable/plan.md` (updated to reflect new cascade)
+
+No DB, schema, or new secrets required — `MISTRAL_API_KEY` and `SEARLO_API_KEY` are already configured. IMDb and FamousBirthdays are fetched with public HTTP, no auth.
+
+## Risk / notes
+
+- IMDb pages are heavy HTML and rate-limit aggressive scraping. Mitigation: 1 request per generation, 8s timeout, polite UA, fail-soft (return null on any error so the cascade continues).
+- FamousBirthdays slug guessing fails on some names; the Searlo fallback for the canonical URL handles that.
+- Both sources are fail-soft: if either throws or times out, the cascade falls through to Google/Searlo exactly as today.

@@ -525,8 +525,10 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       // Retry loop - try up to MAX_RETRIES + 1 times
       for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
         if (attempt > 0) {
-          console.log(`Retrying topic "${topic.name}" (attempt ${attempt + 1}/${MAX_RETRIES + 1})...`);
-          await new Promise(resolve => setTimeout(resolve, 3000));
+          const wasRateLimit = isRateLimitError(lastError?.message);
+          const waitMs = wasRateLimit ? RATE_LIMIT_RETRY_DELAY : 3000;
+          console.log(`Retrying topic "${topic.name}" (attempt ${attempt + 1}/${MAX_RETRIES + 1})${wasRateLimit ? ` after ${waitMs/1000}s rate-limit cooldown` : ''}...`);
+          await new Promise(resolve => setTimeout(resolve, waitMs));
         }
         
         try {

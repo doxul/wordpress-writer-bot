@@ -2877,6 +2877,120 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
         return Object.keys(out).length > 0 ? out : null;
       }
 
+      // ========== IMDb BIO PAGE ==========
+      async function fetchImdbBio(name: string): Promise<Record<string, string> | null> {
+        try {
+          // Step A: locate name id (nm\d+) via Searlo
+          let nmId: string | null = null;
+          if (SEARLO_API_KEY && searloCallCount < SEARLO_MAX_CALLS) {
+            const j = await fetchSearloWeb(`"${name}" site:imdb.com/name`, { timeoutMs: 8000, retries: 0 });
+            const items = (j as any)?.__items || pickSearloItems(j || {});
+            for (const it of items) {
+              const link: string = it?.link || it?.url || '';
+              const m = link.match(/imdb\.com\/name\/(nm\d+)/i);
+              if (m) { nmId = m[1]; break; }
+            }
+          }
+          if (!nmId) { console.log(`[${name}] IMDb: no nmId found`); return null; }
+
+          const url = `https://www.imdb.com/name/${nmId}/bio/`;
+          const resp = await timedFetch(url, 9000, { 'Accept-Language': 'en-US,en;q=0.9' });
+          if (!resp || !resp.ok) { console.log(`[${name}] IMDb: status=${resp?.status ?? 'fail'}`); return null; }
+          const html = await resp.text();
+          if (html.length < 2000) { console.log(`[${name}] IMDb: empty body`); return null; }
+
+          const out: Record<string, string> = {};
+          const text = stripHtml(html);
+
+          // Born: "Born July 31, 1986 in Baton Rouge, Louisiana, USA"
+          const bornM = text.match(/Born\s+([A-Z][a-z]+\s+\d{1,2},\s*\d{4})(?:\s+in\s+([A-Z][^.\n]{3,120}?))?(?=\s{2,}|\n|\.|Died|Birth)/);
+          if (bornM) {
+            out.birthDate = bornM[1].trim();
+            if (bornM[2]) out.birthPlace = bornM[2].replace(/\s+/g, ' ').trim();
+          }
+          // Birth Name
+          const fullM = text.match(/Birth Name\s+([A-Z][A-Za-z'’\-]+(?:\s+[A-Z][A-Za-z'’\-]+){1,4})/);
+          if (fullM) out.fullName = fullM[1].trim();
+          // Height: "Height 5′ 5″ (1.65 m)"
+          const heightM = text.match(/Height\s+([0-9'′\"\u2032\u2033\.\s]+(?:\(([\d.]+)\s*m\))?)/);
+          if (heightM) out.height = normalizeHeight(heightM[1]);
+          // Spouse: extract first spouse name (block can list multiple with dates)
+          const spouseM = text.match(/Spouse(?:\s*\(\d+\))?\s+([A-Z][A-Za-z'’\-]+(?:\s+[A-Z][A-Za-z'’\-]+){0,3})(?:\s*\(|\s+\d{1,2}\s+[A-Z])/);
+          if (spouseM) out.spouse = spouseM[1].trim();
+          // Children: try "Children" label, or "X children" mention
+          const childM = text.match(/Children\s+([A-Z][A-Za-z'’\-]+(?:[,\s]+(?:and\s+)?[A-Z][A-Za-z'’\-]+){0,4})/)
+            || text.match(/(?:has|have)\s+(\d+)\s+children?/i);
+          if (childM) out.children = childM[1].trim();
+          // Parents: rare but sometimes present
+          const parentsM = text.match(/Parents?\s+([A-Z][A-Za-z'’\-]+(?:\s+[A-Z][A-Za-z'’\-]+)*(?:\s*,\s*[A-Z][A-Za-z'’\-]+(?:\s+[A-Z][A-Za-z'’\-]+)*)?)/);
+          if (parentsM) out.parents = parentsM[1].trim();
+          // Nicknames
+          const nickM = text.match(/Nicknames?\s+([A-Z][^\n]{1,60})/);
+          if (nickM && !out.fullName) {/* ignore */}
+
+          console.log(`[${name}] IMDb (${nmId}): parsedFields=[${Object.keys(out).join(',')}]`);
+          return Object.keys(out).length > 0 ? out : null;
+        } catch (e) {
+          console.log(`[${name}] IMDb error:`, e instanceof Error ? e.message : e);
+          return null;
+        }
+      }
+
+      // ========== FAMOUSBIRTHDAYS ==========
+      async function fetchFamousBirthdays(name: string): Promise<Record<string, string> | null> {
+        try {
+          const slug = name.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+          let url = `https://www.famousbirthdays.com/people/${slug}.html`;
+          let resp = await timedFetch(url, 8000);
+
+          // Fallback: locate canonical URL via Searlo
+          if ((!resp || resp.status === 404) && SEARLO_API_KEY && searloCallCount < SEARLO_MAX_CALLS) {
+            const j = await fetchSearloWeb(`"${name}" site:famousbirthdays.com`, { timeoutMs: 8000, retries: 0 });
+            const items = (j as any)?.__items || pickSearloItems(j || {});
+            for (const it of items) {
+              const link: string = it?.link || it?.url || '';
+              const m = link.match(/famousbirthdays\.com\/people\/[a-z0-9\-]+\.html/i);
+              if (m) { url = `https://www.${m[0]}`; resp = await timedFetch(url, 8000); break; }
+            }
+          }
+          if (!resp || !resp.ok) { console.log(`[${name}] FamousBirthdays: status=${resp?.status ?? 'fail'}`); return null; }
+          const html = await resp.text();
+          if (html.length < 2000) return null;
+          const out: Record<string, string> = {};
+
+          // Birthday block
+          const birthM = html.match(/<a[^>]+href=["'][^"']*\/(?:january|february|march|april|may|june|july|august|september|october|november|december)\d+\.html["'][^>]*>([^<]+)<\/a>[^<]*<a[^>]+>(\d{4})<\/a>/i);
+          if (birthM) out.birthDate = `${birthM[1].trim()}, ${birthM[2]}`;
+
+          // Birthplace
+          const bpM = html.match(/Birthplace[\s\S]{0,200}?<a[^>]*>([^<]+)<\/a>/i);
+          if (bpM) out.birthPlace = bpM[1].trim();
+
+          // About / Family Life paragraph
+          const familyBlockM = html.match(/Family Life[\s\S]{0,1500}?<\/p>/i)
+            || html.match(/<div[^>]+class=["'][^"']*bio[^"']*["'][\s\S]{0,3000}?<\/div>/i);
+          const familyText = familyBlockM ? stripHtml(familyBlockM[0]) : '';
+          if (familyText) {
+            const sM = familyText.match(/married\s+(?:to\s+)?([A-Z][A-Za-z'’\-]+(?:\s+[A-Z][A-Za-z'’\-]+){0,2})/i);
+            if (sM) out.spouse = sM[1].trim();
+            const kidsM = familyText.match(/(?:has|have)\s+(?:a\s+)?(?:son|daughter|child|kids?|children)s?\s+(?:named\s+)?([A-Z][A-Za-z'’\-]+(?:[,\s]+(?:and\s+)?[A-Z][A-Za-z'’\-]+){0,4})/i)
+              || familyText.match(/(?:son|daughter)s?\s+named\s+([A-Z][A-Za-z'’\-]+(?:[,\s]+(?:and\s+)?[A-Z][A-Za-z'’\-]+){0,4})/i);
+            if (kidsM) out.children = kidsM[1].trim();
+            const fM = familyText.match(/(?:father|dad)(?:'s name)?(?:\s+is)?\s+([A-Z][A-Za-z'’\-]+(?:\s+[A-Z][A-Za-z'’\-]+)?)/i);
+            const mM = familyText.match(/(?:mother|mom)(?:'s name)?(?:\s+is)?\s+([A-Z][A-Za-z'’\-]+(?:\s+[A-Z][A-Za-z'’\-]+)?)/i);
+            if (fM && mM) out.parents = `${fM[1].trim()}, ${mM[1].trim()}`;
+            else if (fM) out.parents = fM[1].trim();
+            else if (mM) out.parents = mM[1].trim();
+          }
+
+          console.log(`[${name}] FamousBirthdays: parsedFields=[${Object.keys(out).join(',')}]`);
+          return Object.keys(out).length > 0 ? out : null;
+        } catch (e) {
+          console.log(`[${name}] FamousBirthdays error:`, e instanceof Error ? e.message : e);
+          return null;
+        }
+      }
+
       // ========== Cascade runner ==========
       async function runBioCascade(name: string): Promise<{ data: Record<string, string>; sources: Record<string, string> }> {
         const sources: Record<string, string> = {};

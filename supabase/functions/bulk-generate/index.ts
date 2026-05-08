@@ -1025,6 +1025,9 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
   // Two-phase processing loop
   let scanIndex = currentIndex;
   let consecutiveFailures = 0;
+  let consecutiveRateLimitFailures = 0;
+  let rateLimitCooldownUsed = false;
+  console.log(`Pacing config: PARALLEL_BATCH_SIZE=${PARALLEL_BATCH_SIZE}, INTER_TOPIC_DELAY=${INTER_TOPIC_DELAY}ms, INTER_BATCH_DELAY=${INTER_BATCH_DELAY}ms, MAX_RETRIES=${MAX_RETRIES}`);
   let lastCompletedIndex = currentIndex - 1; // tracks highest absolute index successfully published
 
   while (scanIndex < topics.length) {

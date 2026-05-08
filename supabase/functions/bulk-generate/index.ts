@@ -16,14 +16,27 @@ const MAX_EXECUTION_TIME = 50000;
 const MAX_TOPICS_PER_RUN = 18;
 // Timeout for generate-post calls (5 minutes = 300000ms)
 const GENERATE_POST_TIMEOUT = 300000;
-// Maximum retries per topic
-const MAX_RETRIES = 1;
+// Maximum retries per topic (one immediate + one delayed for rate limits)
+const MAX_RETRIES = 2;
 // Number of topics to process per batch (parallel with stagger)
-const PARALLEL_BATCH_SIZE = 3;
+const PARALLEL_BATCH_SIZE = 2;
 // Delay between parallel topics in a batch (ms) to stagger API calls
-const INTER_TOPIC_DELAY = 500;
+const INTER_TOPIC_DELAY = 1500;
+// Cooldown between generation batches to let AI Gateway rate-limit window recover (ms)
+const INTER_BATCH_DELAY = 4000;
+// Wait before retrying a topic that hit an AI Gateway rate limit (ms)
+const RATE_LIMIT_RETRY_DELAY = 15000;
+// Wait before resuming after 5 consecutive rate-limit failures (ms). One reset allowed per run.
+const RATE_LIMIT_COOLDOWN = 60000;
 // Number of topics to check for duplicates in one burst (decoupled from generation batch size)
 const DUPLICATE_CHECK_BATCH_SIZE = 15;
+
+// Helper: detect AI Gateway rate-limit errors from error message strings
+function isRateLimitError(msg: string | undefined | null): boolean {
+  if (!msg) return false;
+  const m = msg.toLowerCase();
+  return m.includes('rate limits exceeded') || m.includes('rate limit') || m.includes(' 429') || m.includes(':429') || m.includes('"429"');
+}
 
 interface BulkGenerateRequest {
   jobId: string;
@@ -512,8 +525,10 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       // Retry loop - try up to MAX_RETRIES + 1 times
       for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
         if (attempt > 0) {
-          console.log(`Retrying topic "${topic.name}" (attempt ${attempt + 1}/${MAX_RETRIES + 1})...`);
-          await new Promise(resolve => setTimeout(resolve, 3000));
+          const wasRateLimit = isRateLimitError(lastError?.message);
+          const waitMs = wasRateLimit ? RATE_LIMIT_RETRY_DELAY : 3000;
+          console.log(`Retrying topic "${topic.name}" (attempt ${attempt + 1}/${MAX_RETRIES + 1})${wasRateLimit ? ` after ${waitMs/1000}s rate-limit cooldown` : ''}...`);
+          await new Promise(resolve => setTimeout(resolve, waitMs));
         }
         
         try {
@@ -1010,6 +1025,9 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
   // Two-phase processing loop
   let scanIndex = currentIndex;
   let consecutiveFailures = 0;
+  let consecutiveRateLimitFailures = 0;
+  let rateLimitCooldownUsed = false;
+  console.log(`Pacing config: PARALLEL_BATCH_SIZE=${PARALLEL_BATCH_SIZE}, INTER_TOPIC_DELAY=${INTER_TOPIC_DELAY}ms, INTER_BATCH_DELAY=${INTER_BATCH_DELAY}ms, MAX_RETRIES=${MAX_RETRIES}`);
   let lastCompletedIndex = currentIndex - 1; // tracks highest absolute index successfully published
 
   while (scanIndex < topics.length) {
@@ -1264,23 +1282,43 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           const cp = saveResult.completedPost;
           if (cp.published === true || cp.scheduled === true) {
             consecutiveFailures = 0;
+            consecutiveRateLimitFailures = 0;
             // Track highest absolute index that was successfully published, so a mid-batch
             // timeout resumes after this topic instead of re-publishing it.
             lastCompletedIndex = Math.max(lastCompletedIndex, saveResult.topicIndex);
           } else if (cp.error) {
             consecutiveFailures++;
+            if (isRateLimitError(cp.error)) consecutiveRateLimitFailures++;
+            else consecutiveRateLimitFailures = 0;
           }
         }
         if (saveResult.failedPost) {
           failedPosts.push(saveResult.failedPost);
           consecutiveFailures++;
+          if (isRateLimitError(saveResult.failedPost.error)) consecutiveRateLimitFailures++;
+          else consecutiveRateLimitFailures = 0;
         }
         
         topicsProcessedThisRun++;
 
         if (consecutiveFailures >= 5) {
+          // If all recent failures are rate-limit and we haven't used the cooldown reset yet,
+          // wait it out and resume instead of pausing the job.
+          if (consecutiveRateLimitFailures >= 5 && !rateLimitCooldownUsed) {
+            rateLimitCooldownUsed = true;
+            console.log(`5 consecutive rate-limit failures — cooling down ${RATE_LIMIT_COOLDOWN/1000}s before resuming (one-time per run)...`);
+            await new Promise(r => setTimeout(r, RATE_LIMIT_COOLDOWN));
+            consecutiveFailures = 0;
+            consecutiveRateLimitFailures = 0;
+            continue;
+          }
+
+          const allRateLimit = consecutiveRateLimitFailures >= 5;
           const pauseIndex = saveResult.topicIndex + 1;
-          console.log(`Auto-pausing job ${jobId}: ${consecutiveFailures} consecutive failures detected at index ${pauseIndex}`);
+          const pauseMsg = allRateLimit
+            ? 'Paused: AI Gateway rate limits exceeded repeatedly. Wait a few minutes and click Restart.'
+            : 'Paused: 5 consecutive non-rate-limit failures. Check API credentials, WordPress, or template.';
+          console.log(`Auto-pausing job ${jobId}: ${consecutiveFailures} consecutive failures (rateLimit=${consecutiveRateLimitFailures}) at index ${pauseIndex}`);
           await supabase
             .from('bulk_generation_jobs')
             .update({
@@ -1288,12 +1326,17 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
               current_index: pauseIndex,
               completed_posts: completedPosts,
               failed_posts: failedPosts,
-              error: 'Paused due to posts failing via the API. Please check API credentials, rate limits, or WAF settings.',
+              error: pauseMsg,
               updated_at: new Date().toISOString(),
             })
             .eq('id', jobId);
           return;
         }
+      }
+
+      // Cooldown between generation batches to give the AI Gateway rate-limit window time to recover.
+      if (INTER_BATCH_DELAY > 0 && genStart + PARALLEL_BATCH_SIZE < nonDuplicateTopics.length) {
+        await new Promise(r => setTimeout(r, INTER_BATCH_DELAY));
       }
     }
 

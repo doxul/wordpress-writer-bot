@@ -184,7 +184,7 @@ serve(async (req) => {
     const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
     const supabase = createClient(supabaseUrl, serviceRoleKey);
 
-    const { postIds, siteId, jobId }: { postIds: string[]; siteId: string; jobId: string } = await req.json();
+    const { postIds, siteId, jobId, fontFamily }: { postIds: string[]; siteId: string; jobId: string; fontFamily?: string } = await req.json();
 
     if (!postIds?.length || !siteId || !jobId) {
       return new Response(

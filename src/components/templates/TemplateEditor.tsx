@@ -190,6 +190,7 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
       themeColor: (isRecipeType || isArticleType) && useCustomThemeColor ? themeColor : undefined,
       fontFamily: (isRecipeType || isArticleType) ? fontFamily : undefined,
       customTopImageUrl: isInfolistType && useCustomTopImage ? customTopImageUrl : undefined,
+      jokePrompt: isJokeType ? jokePrompt.trim() : undefined,
     });
   };
 

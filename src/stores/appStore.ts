@@ -313,6 +313,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
         theme_color: template.themeColor || null,
            font_family: template.fontFamily || null,
            custom_top_image_url: template.customTopImageUrl || null,
+           joke_prompt: template.jokePrompt ?? null,
        } as any)
       .select()
       .single();

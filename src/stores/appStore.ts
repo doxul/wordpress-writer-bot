@@ -445,6 +445,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
     if (updates.themeColor !== undefined) dbUpdates.theme_color = updates.themeColor;
     if (updates.fontFamily !== undefined) dbUpdates.font_family = updates.fontFamily;
     if (updates.customTopImageUrl !== undefined) dbUpdates.custom_top_image_url = updates.customTopImageUrl;
+    if (updates.jokePrompt !== undefined) dbUpdates.joke_prompt = updates.jokePrompt;
 
     const { error } = await supabase
       .from('content_templates')

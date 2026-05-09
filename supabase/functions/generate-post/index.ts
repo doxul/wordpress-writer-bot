@@ -1109,35 +1109,48 @@ function escapeHtml(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
-function normalizeJoke(s: string): string {
+type JokeItem = { setup: string; punchline?: string };
+
+function normalizeJokeStr(s: string): string {
   return s.toLowerCase().replace(/[^a-z0-9 ]+/g, '').replace(/\s+/g, ' ').trim();
 }
 
-function parseJokesResponse(raw: string): string[] | 'DONE' | null {
+function normalizeJoke(j: JokeItem | string): string {
+  if (typeof j === 'string') return normalizeJokeStr(j);
+  return normalizeJokeStr(j.setup) + '|' + normalizeJokeStr(j.punchline || '');
+}
+
+function parseJokesResponse(raw: string): JokeItem[] | 'DONE' | null {
   if (!raw) return null;
   const cleaned = raw.replace(/```json|```/gi, '').trim();
-  // Check DONE
   if (/^"?DONE"?$/i.test(cleaned)) return 'DONE';
   if (cleaned.toUpperCase().includes('"DONE"') && !cleaned.startsWith('[')) return 'DONE';
-  // Try to extract a JSON array
   const arrMatch = cleaned.match(/\[[\s\S]*\]/);
   if (!arrMatch) return null;
   try {
     const parsed = JSON.parse(arrMatch[0]);
     if (!Array.isArray(parsed)) return null;
-    const jokes = parsed
-      .filter((j: any) => typeof j === 'string')
-      .map((j: string) => j.trim())
-      .filter((j: string) => j.length > 5 && j.length <= 500);
+    const jokes: JokeItem[] = [];
+    for (const item of parsed) {
+      if (typeof item === 'string') {
+        const s = item.trim();
+        if (s.length > 5 && s.length <= 500) jokes.push({ setup: s });
+      } else if (item && typeof item === 'object') {
+        const setup = typeof item.setup === 'string' ? item.setup.trim() : '';
+        const punchline = typeof item.punchline === 'string' ? item.punchline.trim() : '';
+        if (setup.length > 2 && (setup.length + punchline.length) <= 500) {
+          jokes.push(punchline ? { setup, punchline } : { setup });
+        }
+      }
+    }
     return jokes;
   } catch {
     return null;
   }
 }
 
-function renderJokesHtml(topic: string, jokes: string[], fontFamily?: string): string {
-  const slug = normalizeJoke(topic).replace(/\s+/g, '-').slice(0, 60) || 'joke';
-  const COLORS = ['#E53935', '#1E40AF', '#F59E0B']; // red, blue, orange — Joke Factory brand
+function renderJokesHtml(topic: string, jokes: JokeItem[], fontFamily?: string): string {
+  const slug = normalizeJokeStr(topic).replace(/\s+/g, '-').slice(0, 60) || 'joke';
   const UP_PATH = 'M14 9V5a3 3 0 0 0-3-3l-4 9v11h11.28a2 2 0 0 0 2-1.7l1.38-9A2 2 0 0 0 19.72 9H14zM7 22H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3';
   const DN_PATH = 'M10 15v4a3 3 0 0 0 3 3l4-9V2H5.72a2 2 0 0 0-2 1.7l-1.38 9A2 2 0 0 0 4.28 15H10z';
   const font = (fontFamily || '').trim();
@@ -1148,24 +1161,29 @@ function renderJokesHtml(topic: string, jokes: string[], fontFamily?: string): s
     ? `<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=${encodeURIComponent(font)}:wght@400;600;700&display=swap">`
     : '';
 
-  const cards = jokes.map((joke, idx) => {
-    const safe = escapeHtml(joke);
-    const accent = COLORS[idx % COLORS.length];
-    return `<article class="jf-card" data-jf-key="${slug}-${idx}" style="display:flex;background:#ffffff;border:1px solid #e5e7eb;border-left:6px solid ${accent};border-radius:12px;padding:20px 24px;margin:0 0 14px 0;box-shadow:0 1px 3px rgba(0,0,0,0.05);font-family:${fontStack};">
-      <div class="jf-vote" style="display:flex;flex-direction:column;align-items:center;justify-content:center;width:56px;flex-shrink:0;margin-right:16px;gap:4px;">
-        <button type="button" data-jf-vote="up" aria-label="Upvote" style="background:none;border:0;padding:4px;cursor:pointer;color:#9ca3af;line-height:0;"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="${UP_PATH}"/></svg></button>
-        <span data-jf-score style="font-weight:700;font-size:1.05rem;color:#111827;line-height:1;">0</span>
-        <button type="button" data-jf-vote="down" aria-label="Downvote" style="background:none;border:0;padding:4px;cursor:pointer;color:#9ca3af;line-height:0;"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="${DN_PATH}"/></svg></button>
+  const cards = jokes.map((j, idx) => {
+    const setupSafe = escapeHtml(j.setup);
+    const punchSafe = j.punchline ? escapeHtml(j.punchline) : '';
+    const body = j.punchline
+      ? `<p style="margin:0 0 14px 0;font-size:1.05rem;line-height:1.5;color:#111827;">${setupSafe}</p>
+         <button type="button" data-jf-reveal style="background:#2D7FF9;color:#ffffff;border:0;padding:10px 18px;border-radius:4px;font-weight:700;font-size:0.85rem;letter-spacing:0.5px;text-transform:uppercase;cursor:pointer;font-family:inherit;">Reveal Punchline</button>
+         <div data-jf-punchline hidden style="margin-top:4px;background:#EAF2FE;color:#2D7FF9;padding:12px 16px;border-radius:6px;font-size:1rem;line-height:1.5;">${punchSafe}</div>`
+      : `<p style="margin:0;font-size:1.05rem;line-height:1.5;color:#111827;">${setupSafe}</p>`;
+    return `<article class="jf-card" data-jf-key="${slug}-${idx}" style="display:flex;background:#ffffff;border-radius:8px;padding:18px 24px;margin:0 0 16px 0;box-shadow:0 2px 8px rgba(0,0,0,0.08);font-family:${fontStack};">
+      <div class="jf-vote" style="display:flex;flex-direction:column;align-items:center;width:44px;flex-shrink:0;margin-right:16px;gap:6px;padding-top:2px;">
+        <button type="button" data-jf-vote="up" aria-label="Upvote" style="background:none;border:0;padding:2px;cursor:pointer;color:#2D7FF9;line-height:0;"><svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="${UP_PATH}"/></svg></button>
+        <span data-jf-score style="font-weight:600;font-size:0.95rem;color:#2D7FF9;line-height:1;">0</span>
+        <button type="button" data-jf-vote="down" aria-label="Downvote" style="background:none;border:0;padding:2px;cursor:pointer;color:#F47C7C;line-height:0;"><svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="${DN_PATH}"/></svg></button>
       </div>
-      <div class="jf-body" style="flex:1;display:flex;align-items:center;">
-        <p style="margin:0;font-size:1.1rem;line-height:1.5;font-weight:600;color:#111827;">${safe}</p>
+      <div class="jf-body" style="flex:1;min-width:0;padding-top:2px;">
+        ${body}
       </div>
     </article>`;
   }).join('\n');
 
   const script = `<script>(function(){
     var ls=window.localStorage;
-    var UP='#E53935',DN='#1E40AF',NEU='#9ca3af';
+    var UP='#2D7FF9',DN='#F47C7C',UP_DIM='#9DC4FB',DN_DIM='#FBC4C4';
     function seed(s){var h=2166136261;for(var i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,16777619);}return Math.abs(h)%26;}
     document.querySelectorAll('.jf-card').forEach(function(card){
       var key='jf-'+(card.getAttribute('data-jf-key')||'');
@@ -1179,17 +1197,20 @@ function renderJokesHtml(topic: string, jokes: string[], fontFamily?: string): s
       function paint(){
         var delta=vote==='up'?1:vote==='down'?-1:0;
         scoreEl.textContent=base+delta;
-        btnUp.style.color=vote==='up'?UP:NEU;
-        btnDn.style.color=vote==='down'?DN:NEU;
+        btnUp.style.color=vote==='down'?UP_DIM:UP;
+        btnDn.style.color=vote==='up'?DN_DIM:DN;
       }
       paint();
       function set(v){vote=(vote===v?null:v);if(vote)ls.setItem(key+'-vote',vote);else ls.removeItem(key+'-vote');paint();}
       btnUp.addEventListener('click',function(){set('up');});
       btnDn.addEventListener('click',function(){set('down');});
+      var reveal=card.querySelector('[data-jf-reveal]');
+      var punch=card.querySelector('[data-jf-punchline]');
+      if(reveal&&punch){reveal.addEventListener('click',function(){punch.hidden=false;reveal.style.display='none';});}
     });
   })();</script>`;
 
-  return `${fontLink}<div class="jf-jokes-container" style="max-width:760px;margin:0 auto;padding:24px 16px;font-family:${fontStack};">
+  return `${fontLink}<div class="jf-jokes-container" style="max-width:760px;margin:0 auto;padding:24px 16px;font-family:${fontStack};background:#f8fafc;">
     ${cards}
   </div>
   ${script}`;
@@ -1523,15 +1544,15 @@ serve(async (req) => {
     if (templateType === 'joke') {
       console.log('Generating joke post with continuation loop...');
       const jokePromptRaw = (request.jokePrompt || '').trim() ||
-        `Write exactly 50 ORIGINAL short jokes about {{TOPIC}}. Output ONLY a JSON array of strings, no markdown. If you have no more original jokes, return "DONE".`;
+        `Write exactly 50 ORIGINAL short jokes about {{TOPIC}}. Output ONLY a JSON array — no markdown, no commentary. Each item is EITHER a plain string (for one-liners) OR an object {"setup":"...","punchline":"..."} when the joke has a clear question/setup and a separate punchline answer. Prefer the {setup, punchline} shape for Q&A or setup-then-twist jokes. Keep each joke under 280 chars total. Do not repeat any joke from earlier in this conversation. If you genuinely cannot produce 50 more unique jokes, return the JSON literal "DONE" instead.`;
       const filledPrompt = jokePromptRaw.replace(/\{\{TOPIC\}\}/g, topic).replace(/\{topic\}/g, topic);
 
       const messages: Array<{ role: string; content: string }> = [
-        { role: 'system', content: `You are a joke writer. Always respond with EITHER a JSON array of joke strings, OR the literal text "DONE". Never include explanations, markdown, or numbering.` },
+        { role: 'system', content: `You are a joke writer. Always respond with EITHER a JSON array (where each item is a string OR an object {"setup":"...","punchline":"..."}) OR the literal text "DONE". Never include explanations, markdown, or numbering.` },
         { role: 'user', content: filledPrompt },
       ];
 
-      const allJokes: string[] = [];
+      const allJokes: JokeItem[] = [];
       const seen = new Set<string>();
       const startMs = Date.now();
       const MAX_ROUNDS = 10;
@@ -1555,7 +1576,7 @@ serve(async (req) => {
           parseFailures++;
           if (parseFailures >= 2) { stopReason = 'parse-failures'; break; }
           messages.push({ role: 'assistant', content: raw });
-          messages.push({ role: 'user', content: 'That response could not be parsed. Reply with ONLY a JSON array of joke strings, or "DONE" if you have no more.' });
+          messages.push({ role: 'user', content: 'That response could not be parsed. Reply with ONLY a JSON array (strings or {setup, punchline} objects), or "DONE" if you have no more.' });
           continue;
         }
         parseFailures = 0;
@@ -1570,7 +1591,7 @@ serve(async (req) => {
         console.log(`Joke round ${round}: got ${parsed.length}, added ${added} unique (total ${allJokes.length})`);
         if (added < 5 && round > 1) { stopReason = 'low-yield'; break; }
         messages.push({ role: 'assistant', content: raw });
-        messages.push({ role: 'user', content: `Write 50 MORE original jokes about ${topic}. Do not repeat any from earlier rounds. Same JSON array of strings format. If you genuinely have no more, return "DONE".` });
+        messages.push({ role: 'user', content: `Write 50 MORE original jokes about ${topic}. Do not repeat any from earlier rounds. Same JSON array format (strings or {setup, punchline} objects). If you genuinely have no more, return "DONE".` });
       }
 
       console.log(`Joke generation finished. ${allJokes.length} jokes. Stop reason: ${stopReason}`);

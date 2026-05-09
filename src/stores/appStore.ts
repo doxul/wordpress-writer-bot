@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { supabase } from '@/integrations/supabase/client';
 import type { GeneratedPost, WordPressConfig, WordPressSite, AISettings, ContentTemplate, Topic } from '@/types';
+import { toast } from '@/hooks/use-toast';
 
 interface AppState {
   // Posts

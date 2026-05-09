@@ -1134,12 +1134,12 @@ function parseJokesResponse(raw: string): JokeItem[] | 'DONE' | null {
     for (const item of parsed) {
       if (typeof item === 'string') {
         const s = item.trim();
-        if (s.length > 5 && s.length <= 500) jokes.push({ setup: s });
+        if (s.length > 5 && s.length <= 500) jokes.push({ setup: 'Click to reveal the punchline', punchline: s });
       } else if (item && typeof item === 'object') {
         const setup = typeof item.setup === 'string' ? item.setup.trim() : '';
         const punchline = typeof item.punchline === 'string' ? item.punchline.trim() : '';
         if (setup.length > 2 && (setup.length + punchline.length) <= 500) {
-          jokes.push(punchline ? { setup, punchline } : { setup });
+          jokes.push({ setup, punchline: punchline || setup });
         }
       }
     }

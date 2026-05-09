@@ -1,46 +1,46 @@
-## Goal
+# Match dadjokes.org card design + "Reveal Punchline" button
 
-Make your custom joke prompt actually persist and get used during generation. **Joke template only.** No other template (listicle, article, recipe, infolist) is touched, no generation logic, no rendering, no fonts, no card design, no AI/provider behavior.
+Joke template only. No other templates, generation logic, or prompts changed beyond what's required for the punchline split.
 
-## Root cause
+## What changes visually (renderJokesHtml in `supabase/functions/generate-post/index.ts`)
 
-- "Joke Article" is a hardcoded local seed with id `default-joke`. It's never in the database until you save it.
-- On save it tries to insert a new DB row, but errors are only `console.error`'d — the toast still says "Template updated", so a silent failure looks like a successful save. On reload the seed reappears with the original prompt.
-- Even if save succeeded, `bulk-generate/index.ts` (line 509) overrides any `template_id` starting with `default-` with hardcoded prompts, ignoring your saved version.
+Match the reference exactly:
 
-## Fix — joke-only
+- Card: white background, `border-radius: 8px`, **no left accent border**, soft drop shadow `0 2px 8px rgba(0,0,0,0.08)`, ~18px 24px padding, 16px gap between cards.
+- Vote column on the left:
+  - Filled blue thumbs-up icon (top), filled red/pink thumbs-down icon (bottom), score number between them in small blue text.
+  - Idle colors: blue `#2D7FF9` up, pink `#F47C7C` down (filled, not outline).
+  - On click: keep filled, score updates (existing localStorage logic preserved).
+- Body:
+  - **One-liner jokes** (no Q/A split): show the joke text inline, no button.
+  - **Q&A jokes** (has a punchline): show the setup as the question, then a blue **`REVEAL PUNCHLINE`** button (`#2D7FF9` bg, white uppercase bold text, ~10px 18px, rounded 4px). Click → button is replaced by a light-blue panel (`#EAF2FE` bg, blue text `#2D7FF9`, padded, rounded) containing the punchline. Pure inline JS, no framework.
+- Keep the existing localStorage vote persistence and the per-card seeded base score.
+- Remove the red/blue/orange left-border rotation (dadjokes uses subtle/none — matches the screenshot).
 
-### 1. `src/stores/appStore.ts` — joke save path only
-- In `updateTemplate`, **only when `id === 'default-joke'`**, change the upsert behavior:
-  - Look up an existing row in `content_templates` where `type = 'joke'` AND `is_default = true` for the user.
-  - If found → UPDATE that row with the new joke prompt / font / name.
-  - If not found → INSERT a new row with `is_default = true` and `type = 'joke'`.
-  - On error, surface a `toast.destructive` so silent failures stop happening.
-- All other `default-*` templates keep their current behavior — untouched.
+## What changes in the prompt (joke seed only)
 
-### 2. `src/hooks/useCloudSync.ts` — joke-only merge
-- When loading templates from DB, if a row has `type = 'joke'` AND `is_default = true`, merge its values onto the local `default-joke` seed (so the UI keeps showing one "Joke Article" with your saved prompt).
-- All other template loading logic — untouched.
+To support Reveal Punchline we need the AI to mark which jokes have a punchline. Minimal change to the locked seed:
 
-### 3. `supabase/functions/bulk-generate/index.ts` — joke-only override lookup
-- In the existing `default-*` branch, **only when `job.template_id === 'default-joke'`**, first query `content_templates` for `type = 'joke'` AND `is_default = true` for the job's user.
-- If a row exists, use it. Otherwise fall back to the existing hardcoded `default-joke` seed (current behavior preserved).
-- All other defaults (`default-listicle`, `default-article`, etc.) — untouched, same code path as today.
+- Updated default `joke_prompt` (and the inline fallback at line 1525): ask for a JSON array where each item is **either** a plain string (one-liner) **or** `{ "setup": "...", "punchline": "..." }` (Q&A). Keep all other constraints (50 per round, no repeats, "DONE" sentinel, no markdown, ≤280 chars total).
+- `parseJokesResponse` accepts both shapes and normalizes to `{ setup: string, punchline?: string }`.
+- `normalizeJoke` dedup key uses `setup + '|' + (punchline||'')`.
+- `renderJokesHtml` switches layout per item based on whether `punchline` exists.
 
-### 4. `mem://features/joke-template.md`
-- Add one line: "User's custom `jokePrompt` is persisted as a `is_default = true` row of `type = 'joke'` and overrides the seed in the editor and in bulk generation."
+User-saved custom joke prompts are NOT touched — if the user has overridden the prompt, their version is used as-is (current override path stays). Only the built-in default seed string changes.
 
-## What does NOT change
+## Files
 
-- Joke continuation loop, dedup, stop conditions, AI provider routing.
-- HTML / card / vote / font rendering.
-- Any other template type (listicle, article, recipe, infolist) — code paths and behavior identical.
-- Database schema — `is_default` already exists, just starts being used for the joke override.
-- WordPress publishing, scheduling, bulk job recovery — all untouched.
+- `supabase/functions/generate-post/index.ts` — `renderJokesHtml`, `parseJokesResponse`, `normalizeJoke`, default `joke_prompt` text, inline fallback prompt at line 1525.
+- `supabase/functions/bulk-generate/index.ts` — same updated default `joke_prompt` string in the `default-joke` seed (line 505).
+- `mem://features/joke-template.md` — document the new card design + setup/punchline shape.
 
-## Files touched
+## Out of scope
 
-- `src/stores/appStore.ts` — small joke-only branch in `updateTemplate` + error toast.
-- `src/hooks/useCloudSync.ts` — small joke-only merge when loading.
-- `supabase/functions/bulk-generate/index.ts` — small joke-only DB lookup before the existing fallback.
-- `mem://features/joke-template.md` — one-line note.
+- Other templates (listicle/article/recipe/infolist) — untouched.
+- Joke continuation loop, dedup count, time budget, AI provider routing — untouched.
+- Font selection feature — untouched, still applied to the new cards.
+- DB schema, WordPress publishing, scheduling — untouched.
+
+## Note on locked content
+
+The joke template + prompt are flagged as LOCKED in project memory. This plan modifies the default joke prompt to add the optional `{setup, punchline}` shape — needed to deliver the "Reveal Punchline" button. Approving this plan counts as the explicit approval to update the locked default joke prompt.

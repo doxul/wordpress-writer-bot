@@ -1217,7 +1217,8 @@ function renderJokesHtml(topic: string, jokes: JokeItem[], fontFamily?: string):
     });
   })();</script>`;
 
-  return `${fontLink}${styleBlock}<div class="jf-jokes-container" style="max-width:760px;margin:0 auto;padding:24px 16px;font-family:${fontStack};">${cards}</div>${script}`;
+  const fontAttr = font ? ` data-jf-font="${escapeHtml(font)}"` : '';
+  return `${fontLink}${styleBlock}<div class="jf-jokes-container"${fontAttr} style="max-width:760px;margin:0 auto;padding:24px 16px;font-family:${fontStack};">${cards}</div>${script}`;
 }
 
 async function generateFeatureImage(topic: string): Promise<string | null> {

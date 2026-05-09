@@ -1388,26 +1388,12 @@ async function fetchSearloJokes(topic: string): Promise<RawJoke[]> {
     `top ${topic} reddit`,
   ];
   const headers = { 'x-api-key': SEARLO_API_KEY, 'Accept': 'application/json' };
-  // Run sequentially with a 1.2s gap to avoid 429s, with up to 2 retries on 429
+  // Run sequentially with a 1.2s gap. Single attempt per query — repeated 429s
+  // mean the Searlo key is rate-limited and retrying just burns the time budget.
   const allUrls: string[] = [];
   for (const q of queries) {
     const url = `https://api.searlo.tech/api/v1/search/web?q=${encodeURIComponent(q)}&limit=10&gl=us&safe=off`;
-    let j: any = null;
-    for (let attempt = 0; attempt < 3; attempt++) {
-      if (attempt > 0) await new Promise(r => setTimeout(r, 2500 * attempt));
-      const ctrl = new AbortController();
-      const t = setTimeout(() => ctrl.abort(), 8000 + attempt * 3000);
-      try {
-        const r = await fetch(url, { headers, signal: ctrl.signal });
-        if (r.ok) { j = await r.json(); clearTimeout(t); break; }
-        try { await r.text(); } catch {}
-        if (r.status === 429) { console.log(`Searlo: 429 retry ${attempt + 1}/3 q="${q}"`); clearTimeout(t); continue; }
-        console.log(`Searlo: status=${r.status} q="${q}"`); clearTimeout(t); break;
-      } catch (e) {
-        console.log(`Searlo: error=${(e as Error).message} q="${q}" (attempt ${attempt + 1}/3)`);
-        clearTimeout(t);
-      }
-    }
+    const j = await timedFetchJSON(url, 8000, headers, 'Searlo');
     if (!j) { await new Promise(r => setTimeout(r, 1200)); continue; }
     const items = pickSearloItemsModule(j);
     if (items.length === 0) {

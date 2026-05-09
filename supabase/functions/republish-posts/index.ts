@@ -64,9 +64,14 @@ function extractJokesFromHtml(html: string): { topic: string; jokes: JokeItem[] 
     const dash = key.lastIndexOf('-');
     if (dash > 0) topicSlug = key.slice(0, dash);
     const body = m[2];
-    // Prefer existing setup/punchline split if present (new format)
+    // Prefer existing setup/punchline split if present (new format with <div data-jf-punchline>)
     const punchMatch = body.match(/data-jf-punchline[^>]*>([\s\S]*?)<\/div>/);
-    const setupMatch = body.match(/<p[^>]*>([\s\S]*?)<\/p>/);
+    // Strip out the punchline div and the reveal-button wrapper before locating setup,
+    // so the setup match is robust to either <p>...</p> or <div>...</div> wrappers.
+    const cleaned = body
+      .replace(/<div[^>]*data-jf-punchline[\s\S]*?<\/div>/g, '')
+      .replace(/<(?:p|div)[^>]*>\s*<button[^>]*data-jf-reveal[\s\S]*?<\/(?:p|div)>/g, '');
+    const setupMatch = cleaned.match(/<(?:p|div)[^>]*>([\s\S]*?)<\/(?:p|div)>/);
     if (setupMatch && punchMatch) {
       const setup = decodeHtml(stripTags(setupMatch[1]));
       const punchline = decodeHtml(stripTags(punchMatch[1]));

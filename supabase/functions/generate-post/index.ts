@@ -1170,7 +1170,7 @@ function renderJokesHtml(topic: string, jokes: JokeItem[], fontFamily?: string):
 
   const styleBlock = `<style>
     .jf-jokes-container{background:transparent !important;}
-    .jf-jokes-container .jf-card{background:#ffffff !important;border:0 !important;border-left:0 !important;border-radius:8px !important;box-shadow:0 10px 28px -4px rgba(15,23,42,0.22), 0 4px 10px -2px rgba(15,23,42,0.14) !important;}
+    .jf-jokes-container .jf-card{background:#ffffff !important;border:0 !important;border-left:4px solid #2D7FF9 !important;border-radius:8px !important;box-shadow:0 10px 28px -4px rgba(15,23,42,0.22), 0 4px 10px -2px rgba(15,23,42,0.14) !important;}
     .jf-jokes-container .jf-card svg{display:inline-block;}
     .jf-jokes-container .jf-vote button{background:transparent !important;border:0 !important;padding:0 !important;}
     .jf-jokes-container .jf-vote br{display:none !important;}

@@ -344,6 +344,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
          themeColor: (data as any).theme_color ?? undefined,
          fontFamily: (data as any).font_family ?? undefined,
          customTopImageUrl: (data as any).custom_top_image_url ?? undefined,
+         jokePrompt: (data as any).joke_prompt ?? undefined,
        };
        set((state) => ({ templates: [...state.templates, newTemplate] }));
     }

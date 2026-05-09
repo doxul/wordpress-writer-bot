@@ -34,6 +34,7 @@ interface GenerateRequest {
   aiProvider?: string; // 'mistral' | 'claude' | 'deepseek'
   aiModel?: string;
   customTopImageUrl?: string; // Custom top image for infolist template
+  jokePrompt?: string; // For joke type - looped joke generation prompt
 }
 
 function normalizeProductTitle(title: string): string {

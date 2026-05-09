@@ -1302,22 +1302,33 @@ function splitSetupPunchline(text: string): { setup: string; punchline?: string 
 }
 
 async function fetchRedditJokes(topic: string): Promise<RawJoke[]> {
-  const ua = 'thejokefactory/1.0 (joke harvester)';
-  const headers = { 'User-Agent': ua, 'Accept': 'application/json' };
-  const slug = topic.toLowerCase().replace(/\s+/g, '');
+  // old.reddit.com is friendlier to non-OAuth scraping than www.reddit.com
+  const headers = {
+    'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36',
+    'Accept': 'application/json,text/plain,*/*',
+    'Accept-Language': 'en-US,en;q=0.9',
+  };
+  const slug = topic.toLowerCase().replace(/[^a-z0-9]+/g, '');
   const q = encodeURIComponent(topic);
   const urls = [
-    `https://www.reddit.com/r/Jokes/search.json?q=${q}&restrict_sr=1&sort=top&limit=100`,
-    `https://www.reddit.com/r/cleanjokes/search.json?q=${q}&restrict_sr=1&sort=top&limit=100`,
-    `https://www.reddit.com/r/dadjokes/search.json?q=${q}&restrict_sr=1&sort=top&limit=100`,
-    `https://www.reddit.com/r/${slug}jokes/top.json?limit=100&t=all`,
-    `https://www.reddit.com/r/Jokes/top.json?t=year&limit=50`,
+    `https://old.reddit.com/r/Jokes/search.json?q=${q}&restrict_sr=1&sort=top&limit=100`,
+    `https://old.reddit.com/r/cleanjokes/search.json?q=${q}&restrict_sr=1&sort=top&limit=100`,
+    `https://old.reddit.com/r/dadjokes/search.json?q=${q}&restrict_sr=1&sort=top&limit=100`,
+    `https://old.reddit.com/r/${slug}jokes/top.json?limit=100&t=all`,
+    `https://old.reddit.com/r/Jokes/top.json?t=year&limit=100`,
+    `https://old.reddit.com/r/dadjokes/hot.json?limit=100`,
   ];
-  const results = await Promise.all(urls.map(u => timedFetchJSON(u, 8000, headers)));
+  const results = await Promise.all(urls.map(u => timedFetchJSON(u, 8000, headers, 'Reddit')));
   const out: RawJoke[] = [];
+  let urlIdx = 0;
   for (const j of results) {
+    const url = urls[urlIdx++];
     const children = j?.data?.children;
-    if (!Array.isArray(children)) continue;
+    if (!Array.isArray(children)) {
+      console.log(`Reddit: no children for ${url} (j=${j ? Object.keys(j).join(',') : 'null'})`);
+      continue;
+    }
+    let added = 0;
     for (const c of children) {
       const d = c?.data;
       if (!d || d.over_18) continue;
@@ -1326,11 +1337,14 @@ async function fetchRedditJokes(topic: string): Promise<RawJoke[]> {
       if (!setup) continue;
       if (punchline && punchline.length < 500 && jokeTextLooksValid(setup + ' ' + punchline)) {
         out.push({ setup, punchline, src: 'reddit' });
+        added++;
       } else if (jokeTextLooksValid(setup)) {
         const sp = splitSetupPunchline(setup);
         out.push({ ...sp, src: 'reddit' });
+        added++;
       }
     }
+    console.log(`Reddit: +${added} from ${url}`);
   }
   console.log(`Reddit harvest: ${out.length} candidates for "${topic}"`);
   return out;
@@ -1373,19 +1387,32 @@ async function fetchSearloJokes(topic: string): Promise<RawJoke[]> {
     `${topic} short`,
     `top ${topic} reddit`,
   ];
-  const searchResults = await Promise.all(queries.map(async (q) => {
+  const headers = { 'x-api-key': SEARLO_API_KEY, 'Accept': 'application/json' };
+  // Run sequentially with a 600ms gap to avoid 429s (matches main fetchSearloWeb behavior)
+  const allUrls: string[] = [];
+  for (const q of queries) {
     const url = `https://api.searlo.tech/api/v1/search/web?q=${encodeURIComponent(q)}&limit=10&gl=us&safe=off`;
-    const j = await timedFetchJSON(url, 8000, { 'x-api-key': SEARLO_API_KEY, 'Accept': 'application/json' });
-    if (!j) return [] as string[];
-    const items: any[] = j.organic || j.results || j.data || j.items || [];
-    return items.map(it => String(it.link || it.url || '')).filter(u => /^https?:\/\//.test(u));
-  }));
-  const urls = Array.from(new Set(searchResults.flat())).slice(0, 20);
+    const j = await timedFetchJSON(url, 8000, headers, 'Searlo');
+    if (!j) { await new Promise(r => setTimeout(r, 600)); continue; }
+    const items = pickSearloItemsModule(j);
+    if (items.length === 0) {
+      const keys = j && typeof j === 'object' ? Object.keys(j).join(',') : typeof j;
+      const preview = JSON.stringify(j).slice(0, 200);
+      console.log(`Searlo: items=0 for query="${q}" topKeys=[${keys}] preview=${preview}`);
+    } else {
+      console.log(`Searlo: items=${items.length} for query="${q}"`);
+    }
+    for (const it of items) {
+      if (it.link && /^https?:\/\//.test(it.link)) allUrls.push(it.link);
+    }
+    await new Promise(r => setTimeout(r, 600));
+  }
+  const urls = Array.from(new Set(allUrls)).slice(0, 20);
   console.log(`Searlo: ${urls.length} unique URLs to scrape for "${topic}"`);
   const pages = await Promise.all(urls.map(u => timedFetchText(u, 6000, {
     'User-Agent': 'Mozilla/5.0 (compatible; thejokefactory/1.0)',
     'Accept': 'text/html,application/xhtml+xml',
-  })));
+  }, 'Searlo-page')));
   const out: RawJoke[] = [];
   for (const html of pages) {
     if (!html) continue;

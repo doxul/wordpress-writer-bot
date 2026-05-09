@@ -1217,6 +1217,267 @@ function renderJokesHtml(topic: string, jokes: JokeItem[], fontFamily?: string):
   return `${fontLink}${styleBlock}<div class="jf-jokes-container"${fontAttr} style="max-width:760px;margin:0 auto;padding:24px 16px;font-family:${fontStack};">${cards}</div>${script}`;
 }
 
+// ============================================================
+// JOKE HARVESTER — Searlo (Google) + Reddit, AI dedupe pass
+// ============================================================
+
+type RawJoke = { setup: string; punchline?: string; src: string };
+
+async function timedFetchJSON(url: string, timeoutMs: number, headers: Record<string, string> = {}): Promise<any | null> {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const r = await fetch(url, { headers, signal: ctrl.signal });
+    if (!r.ok) return null;
+    return await r.json();
+  } catch { return null; }
+  finally { clearTimeout(t); }
+}
+
+async function timedFetchText(url: string, timeoutMs: number, headers: Record<string, string> = {}): Promise<string | null> {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const r = await fetch(url, { headers, signal: ctrl.signal, redirect: 'follow' });
+    if (!r.ok) return null;
+    return await r.text();
+  } catch { return null; }
+  finally { clearTimeout(t); }
+}
+
+function jokeTextLooksValid(s: string): boolean {
+  const t = s.trim();
+  if (t.length < 12 || t.length > 600) return false;
+  // require at least one space and some letters
+  if (!/\s/.test(t)) return false;
+  if (!/[a-zA-Z]/.test(t)) return false;
+  // reject obvious noise
+  if (/^(http|www\.)/i.test(t)) return false;
+  if (/cookie|subscribe|privacy policy|advertisement|read more|click here|sign up/i.test(t)) return false;
+  return true;
+}
+
+function splitSetupPunchline(text: string): { setup: string; punchline?: string } {
+  const t = text.trim().replace(/\s+/g, ' ');
+  // Q: ... A: ...
+  const qa = t.match(/^Q:?\s*(.+?)\s*A:?\s*(.+)$/i);
+  if (qa) return { setup: qa[1].trim(), punchline: qa[2].trim() };
+  // Question? Answer
+  const qm = t.match(/^(.+\?)\s+(.+)$/);
+  if (qm && qm[1].length < 240 && qm[2].length < 360) return { setup: qm[1].trim(), punchline: qm[2].trim() };
+  return { setup: t };
+}
+
+async function fetchRedditJokes(topic: string): Promise<RawJoke[]> {
+  const ua = 'thejokefactory/1.0 (joke harvester)';
+  const headers = { 'User-Agent': ua, 'Accept': 'application/json' };
+  const slug = topic.toLowerCase().replace(/\s+/g, '');
+  const q = encodeURIComponent(topic);
+  const urls = [
+    `https://www.reddit.com/r/Jokes/search.json?q=${q}&restrict_sr=1&sort=top&limit=100`,
+    `https://www.reddit.com/r/cleanjokes/search.json?q=${q}&restrict_sr=1&sort=top&limit=100`,
+    `https://www.reddit.com/r/dadjokes/search.json?q=${q}&restrict_sr=1&sort=top&limit=100`,
+    `https://www.reddit.com/r/${slug}jokes/top.json?limit=100&t=all`,
+    `https://www.reddit.com/r/Jokes/top.json?t=year&limit=50`,
+  ];
+  const results = await Promise.all(urls.map(u => timedFetchJSON(u, 8000, headers)));
+  const out: RawJoke[] = [];
+  for (const j of results) {
+    const children = j?.data?.children;
+    if (!Array.isArray(children)) continue;
+    for (const c of children) {
+      const d = c?.data;
+      if (!d || d.over_18) continue;
+      const setup = String(d.title || '').trim();
+      const punchline = String(d.selftext || '').trim();
+      if (!setup) continue;
+      if (punchline && punchline.length < 500 && jokeTextLooksValid(setup + ' ' + punchline)) {
+        out.push({ setup, punchline, src: 'reddit' });
+      } else if (jokeTextLooksValid(setup)) {
+        const sp = splitSetupPunchline(setup);
+        out.push({ ...sp, src: 'reddit' });
+      }
+    }
+  }
+  console.log(`Reddit harvest: ${out.length} candidates for "${topic}"`);
+  return out;
+}
+
+function extractJokesFromHtml(html: string): RawJoke[] {
+  // Strip scripts/styles
+  let h = html.replace(/<script[\s\S]*?<\/script>/gi, ' ')
+              .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+              .replace(/<noscript[\s\S]*?<\/noscript>/gi, ' ');
+  const out: RawJoke[] = [];
+  // Pull content from <li>, <p>, <blockquote>
+  const blockRe = /<(li|p|blockquote)[^>]*>([\s\S]*?)<\/\1>/gi;
+  let m: RegExpExecArray | null;
+  while ((m = blockRe.exec(h)) !== null) {
+    let t = m[2].replace(/<br\s*\/?>/gi, ' ').replace(/<[^>]+>/g, ' ');
+    t = t.replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>');
+    t = t.replace(/\s+/g, ' ').trim();
+    // strip leading numbering "12. " or "12) "
+    t = t.replace(/^\d{1,3}[.)]\s+/, '');
+    if (jokeTextLooksValid(t)) {
+      const sp = splitSetupPunchline(t);
+      out.push({ ...sp, src: 'web' });
+    }
+    if (out.length > 80) break;
+  }
+  return out;
+}
+
+async function fetchSearloJokes(topic: string): Promise<RawJoke[]> {
+  const SEARLO_API_KEY = Deno.env.get('SEARLO_API_KEY');
+  if (!SEARLO_API_KEY) {
+    console.log('Searlo: SEARLO_API_KEY missing, skipping web harvest');
+    return [];
+  }
+  const queries = [
+    `best ${topic}`,
+    `funny ${topic}`,
+    `${topic} one liners`,
+    `${topic} short`,
+    `top ${topic} reddit`,
+  ];
+  const searchResults = await Promise.all(queries.map(async (q) => {
+    const url = `https://api.searlo.tech/api/v1/search/web?q=${encodeURIComponent(q)}&limit=10&gl=us&safe=off`;
+    const j = await timedFetchJSON(url, 8000, { 'x-api-key': SEARLO_API_KEY, 'Accept': 'application/json' });
+    if (!j) return [] as string[];
+    const items: any[] = j.organic || j.results || j.data || j.items || [];
+    return items.map(it => String(it.link || it.url || '')).filter(u => /^https?:\/\//.test(u));
+  }));
+  const urls = Array.from(new Set(searchResults.flat())).slice(0, 20);
+  console.log(`Searlo: ${urls.length} unique URLs to scrape for "${topic}"`);
+  const pages = await Promise.all(urls.map(u => timedFetchText(u, 6000, {
+    'User-Agent': 'Mozilla/5.0 (compatible; thejokefactory/1.0)',
+    'Accept': 'text/html,application/xhtml+xml',
+  })));
+  const out: RawJoke[] = [];
+  for (const html of pages) {
+    if (!html) continue;
+    out.push(...extractJokesFromHtml(html));
+  }
+  console.log(`Searlo harvest: ${out.length} candidates for "${topic}"`);
+  return out;
+}
+
+function preDedupeJokes(raw: RawJoke[]): RawJoke[] {
+  const seen = new Set<string>();
+  const out: RawJoke[] = [];
+  for (const j of raw) {
+    const key = (j.setup + '|' + (j.punchline || '')).toLowerCase().replace(/[^a-z0-9 ]+/g, '').replace(/\s+/g, ' ').trim();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push(j);
+  }
+  return out;
+}
+
+async function dedupeJokesWithAI(raw: RawJoke[], topic: string): Promise<JokeItem[]> {
+  const LOVABLE_API_KEY = Deno.env.get('LOVABLE_API_KEY');
+  if (!LOVABLE_API_KEY) {
+    console.log('LOVABLE_API_KEY missing, returning pre-deduped jokes as-is');
+    return raw.map(r => ({ setup: r.setup, punchline: r.punchline }));
+  }
+
+  // Chunk if too large (~30k char budget per call)
+  const CHUNK_BUDGET = 28000;
+  const chunks: RawJoke[][] = [];
+  let cur: RawJoke[] = [];
+  let curSize = 0;
+  for (const r of raw) {
+    const sz = r.setup.length + (r.punchline?.length || 0) + 20;
+    if (curSize + sz > CHUNK_BUDGET && cur.length) {
+      chunks.push(cur); cur = []; curSize = 0;
+    }
+    cur.push(r); curSize += sz;
+  }
+  if (cur.length) chunks.push(cur);
+  console.log(`AI dedupe: ${raw.length} raw jokes in ${chunks.length} chunk(s)`);
+
+  const callAI = async (jokes: RawJoke[], pass: string): Promise<JokeItem[]> => {
+    const list = jokes.map((j, i) => `${i + 1}. ${j.setup}${j.punchline ? ' || ' + j.punchline : ''}`).join('\n');
+    const sys = `You are a joke editor. You receive raw scraped joke candidates and return a clean, deduplicated JSON array. Rules:
+- Remove EXACT and SEMANTIC duplicates (same joke, different wording).
+- Drop broken fragments, ads, navigation text, URLs, usernames, off-topic items.
+- Drop NSFW, racist, or genuinely offensive jokes. Keep light/edgy humor.
+- For each remaining joke output {"setup":"...","punchline":"..."}. If a joke is a one-liner, split it into a short teaser setup and the rest as the punchline. BOTH fields required.
+- Keep ALL quality jokes about the topic — do NOT cap the count.
+- Order best/funniest first.
+- Output ONLY a JSON array. No prose, no markdown, no code fences.`;
+    const usr = `Topic: ${topic}\nPass: ${pass}\n\nCandidates (one per line, "setup || punchline"):\n${list}\n\nReturn the cleaned JSON array now.`;
+    const r = await fetch('https://ai.gateway.lovable.dev/v1/chat/completions', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${LOVABLE_API_KEY}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: 'google/gemini-2.5-flash',
+        messages: [{ role: 'system', content: sys }, { role: 'user', content: usr }],
+        temperature: 0.3,
+        response_format: { type: 'json_object' },
+      }),
+    });
+    if (!r.ok) {
+      console.log(`AI dedupe call failed: ${r.status} ${await r.text().catch(() => '')}`);
+      return [];
+    }
+    const j = await r.json();
+    let raw = j.choices?.[0]?.message?.content || '';
+    // model may wrap array in object {jokes:[...]} since we asked for json_object
+    raw = raw.trim().replace(/^```(?:json)?/i, '').replace(/```$/, '').trim();
+    let parsed: any;
+    try { parsed = JSON.parse(raw); } catch { return []; }
+    const arr: any[] = Array.isArray(parsed) ? parsed : (parsed.jokes || parsed.data || parsed.items || []);
+    const out: JokeItem[] = [];
+    for (const it of arr) {
+      if (!it) continue;
+      const setup = String(it.setup || '').trim();
+      const punchline = String(it.punchline || '').trim();
+      if (setup.length < 3) continue;
+      out.push({ setup, punchline: punchline || setup });
+    }
+    return out;
+  };
+
+  // Run chunks in parallel, then dedupe their union one more time if >1 chunk
+  const chunkResults = await Promise.all(chunks.map((c, i) => callAI(c, `chunk ${i + 1}/${chunks.length}`)));
+  let merged = chunkResults.flat();
+  // local pre-dedup before optional final pass
+  const seen = new Set<string>();
+  merged = merged.filter(j => {
+    const k = (j.setup + '|' + (j.punchline || '')).toLowerCase().replace(/[^a-z0-9 ]+/g, '').replace(/\s+/g, ' ').trim();
+    if (!k || seen.has(k)) return false;
+    seen.add(k); return true;
+  });
+  // If multiple chunks, run a final cross-chunk semantic dedupe
+  if (chunks.length > 1 && merged.length > 0) {
+    const finalRaw: RawJoke[] = merged.map(j => ({ setup: j.setup, punchline: j.punchline, src: 'merged' }));
+    if (finalRaw.length > 0 && finalRaw.length <= 400) {
+      const finalPass = await callAI(finalRaw, 'final cross-chunk dedupe');
+      if (finalPass.length > 0) merged = finalPass;
+    }
+  }
+  console.log(`AI dedupe: returning ${merged.length} clean jokes`);
+  return merged;
+}
+
+async function harvestAndCleanJokes(topic: string, budgetMs: number): Promise<JokeItem[]> {
+  const start = Date.now();
+  const [redditJokes, searloJokes] = await Promise.all([
+    fetchRedditJokes(topic),
+    fetchSearloJokes(topic),
+  ]);
+  const combined = preDedupeJokes([...redditJokes, ...searloJokes]);
+  console.log(`Harvest: ${redditJokes.length} reddit + ${searloJokes.length} web = ${combined.length} after pre-dedupe (${Date.now() - start}ms)`);
+  if (combined.length === 0) return [];
+  const remaining = budgetMs - (Date.now() - start);
+  if (remaining < 5000) {
+    console.log(`Harvest: out of time budget, skipping AI dedupe and returning raw`);
+    return combined.map(r => ({ setup: r.setup, punchline: r.punchline }));
+  }
+  return await dedupeJokesWithAI(combined, topic);
+}
+
 async function generateFeatureImage(topic: string): Promise<string | null> {
   const LOVABLE_API_KEY = Deno.env.get("LOVABLE_API_KEY");
   if (!LOVABLE_API_KEY) {
@@ -1543,61 +1804,48 @@ serve(async (req) => {
 
     // Check if this is a joke template
     if (templateType === 'joke') {
-      console.log('Generating joke post with continuation loop...');
-      const jokePromptRaw = (request.jokePrompt || '').trim() ||
-        `Write exactly 50 ORIGINAL short jokes about {{TOPIC}}. Output ONLY a JSON array — no markdown, no commentary. EVERY item MUST be an object of the form {"setup":"...","punchline":"..."} with BOTH fields filled. The "setup" is the question or premise; the "punchline" is the answer or twist. For one-liner style jokes, split them into a short setup teaser and the rest as the punchline. Keep each joke under 280 chars total. Do not repeat any joke from earlier in this conversation. If you genuinely cannot produce 50 more unique jokes, return the JSON literal "DONE" instead.`;
-      const filledPrompt = jokePromptRaw.replace(/\{\{TOPIC\}\}/g, topic).replace(/\{topic\}/g, topic);
-
-      const messages: Array<{ role: string; content: string }> = [
-        { role: 'system', content: `You are a joke writer. Always respond with EITHER a JSON array where every item is an object {"setup":"...","punchline":"..."} (both fields required), OR the literal text "DONE". Never include explanations, markdown, numbering, or plain strings.` },
-        { role: 'user', content: filledPrompt },
-      ];
-
-      const allJokes: JokeItem[] = [];
-      const seen = new Set<string>();
-      const startMs = Date.now();
-      const MAX_ROUNDS = 10;
-      const TIME_BUDGET_MS = 45000;
-      let parseFailures = 0;
-      let stopReason = 'max-rounds';
-
-      for (let round = 1; round <= MAX_ROUNDS; round++) {
-        if (Date.now() - startMs > TIME_BUDGET_MS) { stopReason = 'time-budget'; break; }
-        let raw = '';
-        try {
-          raw = await generateWithAIMessages(messages);
-        } catch (e) {
-          console.error(`Joke round ${round} failed:`, (e as Error).message);
-          stopReason = 'ai-error';
-          break;
-        }
-        const parsed = parseJokesResponse(raw);
-        if (parsed === 'DONE') { stopReason = 'done'; break; }
-        if (parsed === null) {
-          parseFailures++;
-          if (parseFailures >= 2) { stopReason = 'parse-failures'; break; }
-          messages.push({ role: 'assistant', content: raw });
-          messages.push({ role: 'user', content: 'That response could not be parsed. Reply with ONLY a JSON array where every item is {"setup":"...","punchline":"..."} (both required), or "DONE" if you have no more.' });
-          continue;
-        }
-        parseFailures = 0;
-        let added = 0;
-        for (const j of parsed) {
-          const norm = normalizeJoke(j);
-          if (!norm || seen.has(norm)) continue;
-          seen.add(norm);
-          allJokes.push(j);
-          added++;
-        }
-        console.log(`Joke round ${round}: got ${parsed.length}, added ${added} unique (total ${allJokes.length})`);
-        if (added < 5 && round > 1) { stopReason = 'low-yield'; break; }
-        messages.push({ role: 'assistant', content: raw });
-        messages.push({ role: 'user', content: `Write 50 MORE original jokes about ${topic}. Do not repeat any from earlier rounds. Same JSON array format where every item is {"setup":"...","punchline":"..."} with both fields. If you genuinely have no more, return "DONE".` });
+      console.log(`Generating joke post for "${topic}" via Searlo + Reddit harvester...`);
+      const HARVEST_BUDGET_MS = 35000;
+      let allJokes: JokeItem[] = [];
+      try {
+        allJokes = await harvestAndCleanJokes(topic, HARVEST_BUDGET_MS);
+      } catch (e) {
+        console.error('Joke harvest failed:', (e as Error).message);
       }
 
-      console.log(`Joke generation finished. ${allJokes.length} jokes. Stop reason: ${stopReason}`);
+      // Fallback: if harvester returned nothing, fall back to AI-only generation
       if (allJokes.length === 0) {
-        return new Response(JSON.stringify({ success: false, error: 'AI returned no usable jokes.' }),
+        console.log('Harvester returned 0 jokes, falling back to AI generation loop');
+        const jokePromptRaw = (request.jokePrompt || '').trim() ||
+          `Write exactly 50 ORIGINAL short jokes about {{TOPIC}}. Output ONLY a JSON array — no markdown, no commentary. EVERY item MUST be an object of the form {"setup":"...","punchline":"..."} with BOTH fields filled. Keep each joke under 280 chars total. Do not repeat any joke from earlier in this conversation. If you genuinely cannot produce 50 more unique jokes, return the JSON literal "DONE" instead.`;
+        const filledPrompt = jokePromptRaw.replace(/\{\{TOPIC\}\}/g, topic).replace(/\{topic\}/g, topic);
+        const messages: Array<{ role: string; content: string }> = [
+          { role: 'system', content: `You are a joke writer. Always respond with EITHER a JSON array where every item is an object {"setup":"...","punchline":"..."} (both fields required), OR the literal text "DONE".` },
+          { role: 'user', content: filledPrompt },
+        ];
+        const seen = new Set<string>();
+        const startMs = Date.now();
+        for (let round = 1; round <= 5; round++) {
+          if (Date.now() - startMs > 12000) break;
+          let raw = '';
+          try { raw = await generateWithAIMessages(messages); } catch { break; }
+          const parsed = parseJokesResponse(raw);
+          if (parsed === 'DONE' || parsed === null) break;
+          let added = 0;
+          for (const j of parsed) {
+            const norm = normalizeJoke(j);
+            if (!norm || seen.has(norm)) continue;
+            seen.add(norm); allJokes.push(j); added++;
+          }
+          if (added < 5 && round > 1) break;
+          messages.push({ role: 'assistant', content: raw });
+          messages.push({ role: 'user', content: `Write 50 MORE original jokes about ${topic}. Same JSON array format. If no more, return "DONE".` });
+        }
+      }
+
+      console.log(`Joke generation finished. Total jokes: ${allJokes.length}`);
+      if (allJokes.length === 0) {
+        return new Response(JSON.stringify({ success: false, error: 'No jokes could be harvested or generated for this topic.' }),
           { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
       }
 

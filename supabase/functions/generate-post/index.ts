@@ -1589,7 +1589,7 @@ serve(async (req) => {
         console.log(`Joke round ${round}: got ${parsed.length}, added ${added} unique (total ${allJokes.length})`);
         if (added < 5 && round > 1) { stopReason = 'low-yield'; break; }
         messages.push({ role: 'assistant', content: raw });
-        messages.push({ role: 'user', content: `Write 50 MORE original jokes about ${topic}. Do not repeat any from earlier rounds. Same JSON array format (strings or {setup, punchline} objects). If you genuinely have no more, return "DONE".` });
+        messages.push({ role: 'user', content: `Write 50 MORE original jokes about ${topic}. Do not repeat any from earlier rounds. Same JSON array format where every item is {"setup":"...","punchline":"..."} with both fields. If you genuinely have no more, return "DONE".` });
       }
 
       console.log(`Joke generation finished. ${allJokes.length} jokes. Stop reason: ${stopReason}`);

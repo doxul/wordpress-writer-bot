@@ -364,6 +364,58 @@ export const useAppStore = create<AppState>()((set, get) => ({
     const userId = await getUserId();
     if (!userId) return;
 
+    // Joke-template-only edit-in-place: upsert a single is_default=true row of type='joke'
+    if (id === 'default-joke') {
+      const currentTemplate = get().templates.find(t => t.id === id);
+      if (!currentTemplate) return;
+      const merged = { ...currentTemplate, ...updates };
+
+      // Look for existing joke override row
+      const { data: existing, error: lookupError } = await supabase
+        .from('content_templates')
+        .select('id')
+        .eq('user_id', userId)
+        .eq('type', 'joke')
+        .eq('is_default', true)
+        .maybeSingle();
+
+      if (lookupError) {
+        console.error('Failed to look up joke override:', lookupError);
+        toast({ title: 'Could not save joke template', description: lookupError.message, variant: 'destructive' });
+        return;
+      }
+
+      const payload: any = {
+        user_id: userId,
+        name: merged.name,
+        type: 'joke',
+        is_default: true,
+        item_count: merged.itemCount ?? 0,
+        include_images: false,
+        include_affiliate_links: false,
+        tone: merged.tone,
+        description: merged.description,
+        font_family: merged.fontFamily || null,
+        joke_prompt: merged.jokePrompt ?? null,
+      };
+
+      const { error: writeError } = existing
+        ? await supabase.from('content_templates').update(payload).eq('id', existing.id)
+        : await supabase.from('content_templates').insert(payload);
+
+      if (writeError) {
+        console.error('Failed to save joke template:', writeError);
+        toast({ title: 'Could not save joke template', description: writeError.message, variant: 'destructive' });
+        return;
+      }
+
+      // Keep id as 'default-joke' locally so the seed stays visible as a single entry
+      set((state) => ({
+        templates: state.templates.map((t) => (t.id === id ? { ...t, ...updates } : t)),
+      }));
+      return;
+    }
+
     // If it's a default template, save as NEW template to database
     if (id.startsWith('default-')) {
       const currentTemplate = get().templates.find(t => t.id === id);

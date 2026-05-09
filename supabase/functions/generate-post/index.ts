@@ -1542,11 +1542,11 @@ serve(async (req) => {
     if (templateType === 'joke') {
       console.log('Generating joke post with continuation loop...');
       const jokePromptRaw = (request.jokePrompt || '').trim() ||
-        `Write exactly 50 ORIGINAL short jokes about {{TOPIC}}. Output ONLY a JSON array — no markdown, no commentary. Each item is EITHER a plain string (for one-liners) OR an object {"setup":"...","punchline":"..."} when the joke has a clear question/setup and a separate punchline answer. Prefer the {setup, punchline} shape for Q&A or setup-then-twist jokes. Keep each joke under 280 chars total. Do not repeat any joke from earlier in this conversation. If you genuinely cannot produce 50 more unique jokes, return the JSON literal "DONE" instead.`;
+        `Write exactly 50 ORIGINAL short jokes about {{TOPIC}}. Output ONLY a JSON array — no markdown, no commentary. EVERY item MUST be an object of the form {"setup":"...","punchline":"..."} with BOTH fields filled. The "setup" is the question or premise; the "punchline" is the answer or twist. For one-liner style jokes, split them into a short setup teaser and the rest as the punchline. Keep each joke under 280 chars total. Do not repeat any joke from earlier in this conversation. If you genuinely cannot produce 50 more unique jokes, return the JSON literal "DONE" instead.`;
       const filledPrompt = jokePromptRaw.replace(/\{\{TOPIC\}\}/g, topic).replace(/\{topic\}/g, topic);
 
       const messages: Array<{ role: string; content: string }> = [
-        { role: 'system', content: `You are a joke writer. Always respond with EITHER a JSON array (where each item is a string OR an object {"setup":"...","punchline":"..."}) OR the literal text "DONE". Never include explanations, markdown, or numbering.` },
+        { role: 'system', content: `You are a joke writer. Always respond with EITHER a JSON array where every item is an object {"setup":"...","punchline":"..."} (both fields required), OR the literal text "DONE". Never include explanations, markdown, numbering, or plain strings.` },
         { role: 'user', content: filledPrompt },
       ];
 

@@ -6,6 +6,157 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-supabase-client-platform, x-supabase-client-platform-version, x-supabase-client-runtime, x-supabase-client-runtime-version',
 };
 
+// ----- Joke HTML normalizer (kept in sync with generate-post renderJokesHtml) -----
+
+function escapeHtml(s: string): string {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+function decodeHtml(s: string): string {
+  return s
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&rsquo;/g, '\u2019')
+    .replace(/&lsquo;/g, '\u2018')
+    .replace(/&rdquo;/g, '\u201D')
+    .replace(/&ldquo;/g, '\u201C')
+    .replace(/&hellip;/g, '\u2026');
+}
+
+function stripTags(s: string): string {
+  return s.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+}
+
+type JokeItem = { setup: string; punchline?: string };
+
+function splitJoke(text: string): JokeItem {
+  const t = text.trim();
+  // Question/answer style: take through first "?" as setup, rest as punchline.
+  const qIdx = t.indexOf('?');
+  if (qIdx > 0 && qIdx < t.length - 2) {
+    const setup = t.slice(0, qIdx + 1).trim();
+    const punchline = t.slice(qIdx + 1).trim();
+    if (setup && punchline) return { setup, punchline };
+  }
+  // Knock knock / multi-sentence: try splitting on last sentence boundary
+  const m = t.match(/^(.*[\.\?\!])\s+([^\.\?\!]+[\.\?\!]?)$/);
+  if (m && m[1].length > 8 && m[2].length > 4) {
+    return { setup: m[1].trim(), punchline: m[2].trim() };
+  }
+  // Fallback: hide the whole joke behind reveal
+  return { setup: 'Click to reveal the punchline', punchline: t };
+}
+
+function extractJokesFromHtml(html: string): { topic: string; jokes: JokeItem[] } | null {
+  if (!/jf-jokes-container|jf-card/.test(html)) return null;
+  const jokes: JokeItem[] = [];
+  // Each card: pull data-jf-key for slug + first <p>...</p> inside .jf-body
+  const cardRegex = /<article[^>]*class="jf-card"[^>]*data-jf-key="([^"]+)"[\s\S]*?<div class="jf-body"[^>]*>([\s\S]*?)<\/div>\s*<\/article>/g;
+  let topicSlug = 'jokes';
+  let m: RegExpExecArray | null;
+  while ((m = cardRegex.exec(html)) !== null) {
+    const key = m[1];
+    // key format: "<slug>-<idx>"; capture slug from first match
+    const dash = key.lastIndexOf('-');
+    if (dash > 0) topicSlug = key.slice(0, dash);
+    const body = m[2];
+    // Prefer existing setup/punchline split if present (new format)
+    const punchMatch = body.match(/data-jf-punchline[^>]*>([\s\S]*?)<\/div>/);
+    const setupMatch = body.match(/<p[^>]*>([\s\S]*?)<\/p>/);
+    if (setupMatch && punchMatch) {
+      const setup = decodeHtml(stripTags(setupMatch[1]));
+      const punchline = decodeHtml(stripTags(punchMatch[1]));
+      if (setup) jokes.push({ setup, punchline: punchline || setup });
+      continue;
+    }
+    if (setupMatch) {
+      const text = decodeHtml(stripTags(setupMatch[1]));
+      if (text) jokes.push(splitJoke(text));
+    }
+  }
+  if (!jokes.length) return null;
+  return { topic: topicSlug, jokes };
+}
+
+function renderJokesHtml(slugInput: string, jokes: JokeItem[]): string {
+  const slug = (slugInput || 'joke').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60) || 'joke';
+  const UP_PATH = 'M14 9V5a3 3 0 0 0-3-3l-4 9v11h11.28a2 2 0 0 0 2-1.7l1.38-9A2 2 0 0 0 19.72 9H14zM7 22H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3';
+  const DN_PATH = 'M10 15v4a3 3 0 0 0 3 3l4-9V2H5.72a2 2 0 0 0-2 1.7l-1.38 9A2 2 0 0 0 4.28 15H10z';
+  const fontStack = `-apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif`;
+
+  const cards = jokes.map((j, idx) => {
+    const setupSafe = escapeHtml(j.setup);
+    const punchSafe = escapeHtml(j.punchline || j.setup);
+    const body = `<p style="margin:0 0 14px 0;font-size:1.05rem;line-height:1.5;color:#111827;">${setupSafe}</p>
+         <button type="button" data-jf-reveal style="background:#2D7FF9;color:#ffffff;border:0;padding:10px 18px;border-radius:4px;font-weight:700;font-size:0.85rem;letter-spacing:0.5px;text-transform:uppercase;cursor:pointer;font-family:inherit;">Reveal Punchline</button>
+         <div data-jf-punchline hidden style="margin-top:4px;background:#EAF2FE;color:#2D7FF9;padding:12px 16px;border-radius:6px;font-size:1rem;line-height:1.5;">${punchSafe}</div>`;
+    return `<article class="jf-card" data-jf-key="${slug}-${idx}" style="display:flex;background:#ffffff;border:0;border-radius:8px;padding:18px 24px;margin:0 0 16px 0;box-shadow:0 2px 8px rgba(0,0,0,0.08);font-family:${fontStack};">
+      <div class="jf-vote" style="display:flex;flex-direction:column;align-items:center;width:36px;flex-shrink:0;margin-right:14px;gap:0;padding-top:0;">
+        <button type="button" data-jf-vote="up" aria-label="Upvote" style="background:none;border:0;padding:0;margin:0;cursor:pointer;line-height:0;"><svg width="22" height="22" viewBox="0 0 24 24" fill="#2D7FF9" aria-hidden="true"><path fill="#2D7FF9" d="${UP_PATH}"/></svg></button>
+        <span data-jf-score style="font-weight:700;font-size:0.95rem;color:#111827;line-height:1;margin:2px 0;">0</span>
+        <button type="button" data-jf-vote="down" aria-label="Downvote" style="background:none;border:0;padding:0;margin:0;cursor:pointer;line-height:0;"><svg width="22" height="22" viewBox="0 0 24 24" fill="#F47C7C" aria-hidden="true"><path fill="#F47C7C" d="${DN_PATH}"/></svg></button>
+      </div>
+      <div class="jf-body" style="flex:1;min-width:0;padding-top:2px;">
+        ${body}
+      </div>
+    </article>`;
+  }).join('\n');
+
+  const styleBlock = `<style>
+    .jf-jokes-container .jf-card{background:#ffffff !important;border:0 !important;border-left:0 !important;border-radius:8px !important;box-shadow:0 2px 8px rgba(0,0,0,0.08) !important;}
+    .jf-jokes-container .jf-card svg{display:inline-block;}
+    .jf-jokes-container .jf-vote button{background:transparent !important;border:0 !important;padding:0 !important;}
+  </style>`;
+
+  const script = `<script>(function(){
+    var ls=window.localStorage;
+    var UP='#2D7FF9',DN='#F47C7C',UP_DIM='#9DC4FB',DN_DIM='#FBC4C4';
+    function seed(s){var h=2166136261;for(var i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,16777619);}return Math.abs(h)%26;}
+    function setFill(btn,color){var s=btn.querySelector('svg');if(s){s.setAttribute('fill',color);var p=s.querySelector('path');if(p)p.setAttribute('fill',color);}}
+    document.querySelectorAll('.jf-card').forEach(function(card){
+      var key='jf-'+(card.getAttribute('data-jf-key')||'');
+      var baseStr=ls.getItem(key+'-base');
+      var base=baseStr!==null?parseInt(baseStr,10):seed(key);
+      if(baseStr===null)ls.setItem(key+'-base',base);
+      var vote=ls.getItem(key+'-vote');
+      var scoreEl=card.querySelector('[data-jf-score]');
+      var btnUp=card.querySelector('[data-jf-vote="up"]');
+      var btnDn=card.querySelector('[data-jf-vote="down"]');
+      function paint(){
+        var delta=vote==='up'?1:vote==='down'?-1:0;
+        scoreEl.textContent=base+delta;
+        setFill(btnUp,vote==='down'?UP_DIM:UP);
+        setFill(btnDn,vote==='up'?DN_DIM:DN);
+      }
+      paint();
+      function set(v){vote=(vote===v?null:v);if(vote)ls.setItem(key+'-vote',vote);else ls.removeItem(key+'-vote');paint();}
+      btnUp.addEventListener('click',function(){set('up');});
+      btnDn.addEventListener('click',function(){set('down');});
+      var reveal=card.querySelector('[data-jf-reveal]');
+      var punch=card.querySelector('[data-jf-punchline]');
+      if(reveal&&punch){reveal.addEventListener('click',function(){punch.hidden=false;reveal.style.display='none';});}
+    });
+  })();</script>`;
+
+  return `${styleBlock}<div class="jf-jokes-container" style="max-width:760px;margin:0 auto;padding:24px 16px;font-family:${fontStack};background:#f8fafc;">
+    ${cards}
+  </div>
+  ${script}`;
+}
+
+function maybeRewriteJokeContent(content: string | null | undefined): string {
+  if (!content) return content || '';
+  const extracted = extractJokesFromHtml(content);
+  if (!extracted) return content;
+  return renderJokesHtml(extracted.topic, extracted.jokes);
+}
+
+// ---------------------------------------------------------------------------
+
 serve(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
@@ -27,7 +178,6 @@ serve(async (req) => {
 
     console.log(`Republishing ${postIds.length} posts to site ${siteId} for job ${jobId}`);
 
-    // Fetch WordPress site credentials
     const { data: site, error: siteError } = await supabase
       .from('wordpress_sites')
       .select('*')
@@ -41,16 +191,12 @@ serve(async (req) => {
       );
     }
 
-    // Build WordPress API URL
     let wpUrl = site.site_url.trim();
-    if (!wpUrl.startsWith('http://') && !wpUrl.startsWith('https://')) {
-      wpUrl = 'https://' + wpUrl;
-    }
+    if (!wpUrl.startsWith('http://') && !wpUrl.startsWith('https://')) wpUrl = 'https://' + wpUrl;
     if (!wpUrl.endsWith('/')) wpUrl += '/';
-    const wpApiUrl = `${wpUrl}wp-json/wp/v2/posts`;
+    const wpApiBase = `${wpUrl}wp-json/wp/v2/posts`;
     const credentials = btoa(`${site.username}:${site.application_password}`);
 
-    // Fetch editors for round-robin assignment
     let editorIds: number[] = [];
     try {
       const editorsResponse = await fetch(`${wpUrl}wp-json/wp/v2/users?roles=editor&per_page=100`, {
@@ -58,15 +204,12 @@ serve(async (req) => {
       });
       if (editorsResponse.ok) {
         const editors = await editorsResponse.json();
-        if (Array.isArray(editors)) {
-          editorIds = editors.map((e: any) => e.id);
-        }
+        if (Array.isArray(editors)) editorIds = editors.map((e: any) => e.id);
       }
     } catch (e) {
       console.error('Error fetching editors:', e);
     }
 
-    // Fetch all posts to republish
     const { data: posts, error: postsError } = await supabase
       .from('posts')
       .select('*')
@@ -79,7 +222,6 @@ serve(async (req) => {
       );
     }
 
-    // Fetch current job to update completed_posts
     const { data: job } = await supabase
       .from('bulk_generation_jobs')
       .select('completed_posts')
@@ -87,28 +229,32 @@ serve(async (req) => {
       .single();
 
     const completedPosts: any[] = Array.isArray(job?.completed_posts) ? [...job.completed_posts] : [];
-    const results: { postId: string; success: boolean; error?: string }[] = [];
+    const results: { postId: string; success: boolean; updated?: boolean; error?: string }[] = [];
 
     for (let i = 0; i < posts.length; i++) {
       const post = posts[i];
-      console.log(`Republishing [${i + 1}/${posts.length}]: "${post.title}"`);
+      const isUpdate = !!post.wordpress_post_id;
+      console.log(`Republishing [${i + 1}/${posts.length}]: "${post.title}" (${isUpdate ? `update WP id ${post.wordpress_post_id}` : 'new post'})`);
 
-      // Upload featured image to WordPress media library
+      // Re-render joke HTML if applicable, otherwise leave content untouched.
+      const renderedContent = maybeRewriteJokeContent(post.content);
+      // Persist the updated content back so future actions show the new HTML.
+      if (renderedContent !== post.content) {
+        await supabase.from('posts').update({ content: renderedContent }).eq('id', post.id);
+      }
+
+      // Featured image upload only when creating a new WP post (avoid re-uploading on updates).
       let wpMediaId: number | null = null;
-      if (post.featured_image_url) {
+      if (!isUpdate && post.featured_image_url) {
         try {
           let imgBlob: Blob;
-          
           if (post.featured_image_url.startsWith('data:')) {
             const matches = post.featured_image_url.match(/^data:([^;]+);base64,(.+)$/);
             if (matches) {
               const mimeType = matches[1];
-              const base64Data = matches[2];
-              const binaryString = atob(base64Data);
+              const binaryString = atob(matches[2]);
               const bytes = new Uint8Array(binaryString.length);
-              for (let i = 0; i < binaryString.length; i++) {
-                bytes[i] = binaryString.charCodeAt(i);
-              }
+              for (let j = 0; j < binaryString.length; j++) bytes[j] = binaryString.charCodeAt(j);
               imgBlob = new Blob([bytes], { type: mimeType });
             } else {
               throw new Error('Invalid data URL format');
@@ -118,7 +264,6 @@ serve(async (req) => {
             if (!imgResp.ok) throw new Error(`Failed to fetch image: ${imgResp.status}`);
             imgBlob = await imgResp.blob();
           }
-          
           const slug = post.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
           const mediaResp = await fetch(`${wpUrl}wp-json/wp/v2/media`, {
             method: 'POST',
@@ -132,7 +277,6 @@ serve(async (req) => {
           if (mediaResp.ok) {
             const media = await mediaResp.json();
             wpMediaId = media.id;
-            console.log(`Uploaded featured image as WP media ID: ${wpMediaId}`);
           }
         } catch (imgErr) {
           console.error('Error uploading featured image:', imgErr);
@@ -141,20 +285,15 @@ serve(async (req) => {
 
       const wpPostData: any = {
         title: post.title,
-        content: post.content || '',
+        content: renderedContent || '',
         excerpt: post.excerpt || '',
         status: 'publish',
       };
-      
-      if (wpMediaId) {
-        wpPostData.featured_media = wpMediaId;
-      }
+      if (wpMediaId) wpPostData.featured_media = wpMediaId;
+      if (!isUpdate && editorIds.length > 0) wpPostData.author = editorIds[i % editorIds.length];
 
-      if (editorIds.length > 0) {
-        wpPostData.author = editorIds[i % editorIds.length];
-      }
+      const targetUrl = isUpdate ? `${wpApiBase}/${post.wordpress_post_id}` : wpApiBase;
 
-      // Retry logic (up to 2 retries)
       const WP_MAX_RETRIES = 2;
       let wpResponse: Response | null = null;
       let wpResponseText = '';
@@ -162,11 +301,8 @@ serve(async (req) => {
 
       for (let attempt = 0; attempt <= WP_MAX_RETRIES; attempt++) {
         try {
-          if (attempt > 0) {
-            console.log(`Retry ${attempt}/${WP_MAX_RETRIES} for "${post.title}"...`);
-            await new Promise(r => setTimeout(r, 3000));
-          }
-          wpResponse = await fetch(wpApiUrl, {
+          if (attempt > 0) await new Promise(r => setTimeout(r, 3000));
+          wpResponse = await fetch(targetUrl, {
             method: 'POST',
             headers: {
               'Authorization': `Basic ${credentials}`,
@@ -179,27 +315,21 @@ serve(async (req) => {
           break;
         } catch (fetchError) {
           wpLastError = fetchError instanceof Error ? fetchError : new Error('WP fetch failed');
-          console.error(`Attempt ${attempt + 1} failed:`, wpLastError.message);
         }
       }
 
       if (wpLastError || !wpResponse) {
-        const errorMsg = wpLastError?.message || 'WordPress publish failed after retries';
-        results.push({ postId: post.id, success: false, error: errorMsg });
+        results.push({ postId: post.id, success: false, error: wpLastError?.message || 'WordPress publish failed' });
         continue;
       }
 
       if (wpResponse.ok) {
-        // HTML response check
         if (wpResponseText.trimStart().startsWith('<')) {
-          const errorMsg = 'WordPress returned HTML instead of JSON — check security plugins or WAF settings';
-          console.error(errorMsg);
-          results.push({ postId: post.id, success: false, error: errorMsg });
+          results.push({ postId: post.id, success: false, error: 'WordPress returned HTML instead of JSON' });
           continue;
         }
-
         const wpResult = JSON.parse(wpResponseText);
-        console.log(`Published "${post.title}" as WP post ${wpResult.id}`);
+        console.log(`${isUpdate ? 'Updated' : 'Published'} "${post.title}" — WP id ${wpResult.id}`);
 
         await supabase
           .from('posts')
@@ -212,7 +342,6 @@ serve(async (req) => {
           })
           .eq('id', post.id);
 
-        // Update job's completed_posts entry
         const entryIndex = completedPosts.findIndex((p: any) => p.postId === post.id);
         if (entryIndex !== -1) {
           completedPosts[entryIndex] = {
@@ -223,20 +352,14 @@ serve(async (req) => {
           };
         }
 
-        results.push({ postId: post.id, success: true });
+        results.push({ postId: post.id, success: true, updated: isUpdate });
       } else {
-        const errorMsg = `WordPress error: ${wpResponse.status}`;
-        console.error(`${errorMsg} — ${wpResponseText}`);
-        results.push({ postId: post.id, success: false, error: errorMsg });
+        results.push({ postId: post.id, success: false, error: `WordPress error: ${wpResponse.status} — ${wpResponseText.slice(0, 200)}` });
       }
 
-      // Small delay between posts
-      if (i < posts.length - 1) {
-        await new Promise(r => setTimeout(r, 500));
-      }
+      if (i < posts.length - 1) await new Promise(r => setTimeout(r, 500));
     }
 
-    // Update job's completed_posts in database
     await supabase
       .from('bulk_generation_jobs')
       .update({ completed_posts: completedPosts })
@@ -244,10 +367,11 @@ serve(async (req) => {
 
     const successCount = results.filter(r => r.success).length;
     const failCount = results.filter(r => !r.success).length;
-    console.log(`Republish complete: ${successCount} succeeded, ${failCount} failed`);
+    const updatedCount = results.filter(r => r.updated).length;
+    console.log(`Republish complete: ${successCount} succeeded (${updatedCount} updated existing), ${failCount} failed`);
 
     return new Response(
-      JSON.stringify({ success: true, results, successCount, failCount }),
+      JSON.stringify({ success: true, results, successCount, failCount, updatedCount }),
       { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
   } catch (error) {

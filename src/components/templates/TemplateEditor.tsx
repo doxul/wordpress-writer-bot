@@ -114,11 +114,13 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
   const [useCustomTopImage, setUseCustomTopImage] = useState(false);
   const [customTopImageUrl, setCustomTopImageUrl] = useState('');
   const [isUploadingImage, setIsUploadingImage] = useState(false);
+  const [jokePrompt, setJokePrompt] = useState(defaultJokePrompt);
 
   const isArticleType = type === 'article';
   const isRecipeType = type === 'recipe';
   const isInfolistType = type === 'infolist';
-  const isNonProductType = isArticleType || isRecipeType || isInfolistType;
+  const isJokeType = type === 'joke';
+  const isNonProductType = isArticleType || isRecipeType || isInfolistType || isJokeType;
 
   useEffect(() => {
     if (template) {

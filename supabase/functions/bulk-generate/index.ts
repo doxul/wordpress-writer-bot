@@ -1103,8 +1103,41 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
 
     // === PHASE 1: DUPLICATE SCAN (up to DUPLICATE_CHECK_BATCH_SIZE topics) ===
     const scanEnd = Math.min(scanIndex + DUPLICATE_CHECK_BATCH_SIZE, topics.length);
-    const scanBatch = topics.slice(scanIndex, scanEnd);
+    const rawScanBatch = topics.slice(scanIndex, scanEnd);
+
+    // RESUME-SAFE FILTER: drop topics already handled in a prior pass of this job
+    // (published/scheduled/skipped/errored). Prevents re-checking WP and prevents
+    // appending duplicate completed_posts entries when the job resumes from an earlier index.
+    const handledTopicNames = new Set(
+      completedPosts
+        .filter((cp: any) =>
+          cp && typeof cp.topic === 'string' &&
+          (cp.published === true || cp.scheduled === true || cp.skipped === true || cp.wordpressPostId || cp.error)
+        )
+        .map((cp: any) => cp.topic as string)
+    );
+    const scanBatch = rawScanBatch.filter((t) => !handledTopicNames.has(t.name));
+    const preHandledCount = rawScanBatch.length - scanBatch.length;
+    if (preHandledCount > 0) {
+      console.log(`Skipping ${preHandledCount} already-handled topic(s) in scan batch (resume-safe filter)`);
+    }
     let nonDuplicateTopics: TopicItem[] = scanBatch;
+
+    // If every topic in this scan window was already handled, advance index and loop
+    if (scanBatch.length === 0) {
+      scanIndex = scanEnd;
+      topicsProcessedThisRun += rawScanBatch.length;
+      await supabase
+        .from('bulk_generation_jobs')
+        .update({
+          current_index: scanEnd,
+          completed_posts: completedPosts,
+          failed_posts: failedPosts,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', jobId);
+      continue;
+    }
 
     if (shouldCheckDuplicates) {
       console.log(`\n=== Duplicate scan: topics ${scanIndex + 1}-${scanEnd}/${topics.length} (${scanBatch.length} checks in parallel) ===`);

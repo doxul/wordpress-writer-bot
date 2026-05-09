@@ -507,7 +507,18 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
   };
   
   if (!template && job.template_id.startsWith('default-')) {
-    template = defaultTemplates[job.template_id];
+    // Joke-only override: prefer the user's saved is_default joke template if it exists
+    if (job.template_id === 'default-joke') {
+      const jokeOverride = templates?.find(
+        (t) => t.user_id === job.user_id && t.type === 'joke' && (t as any).is_default === true
+      );
+      if (jokeOverride) {
+        template = jokeOverride;
+      }
+    }
+    if (!template) {
+      template = defaultTemplates[job.template_id];
+    }
   }
   
   if (!template) {

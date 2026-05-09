@@ -51,7 +51,13 @@ export function useCloudSync(user: User | null) {
           .order('created_at', { ascending: true });
 
         if (cloudTemplates && cloudTemplates.length > 0) {
-          const mappedTemplates: ContentTemplate[] = cloudTemplates.map((t) => ({
+          // Joke-only override: a row of type='joke' with is_default=true is merged onto the local default-joke seed
+          const jokeOverride = cloudTemplates.find(
+            (t) => t.type === 'joke' && (t as any).is_default === true
+          );
+          const regularRows = cloudTemplates.filter((t) => t !== jokeOverride);
+
+          const mappedTemplates: ContentTemplate[] = regularRows.map((t) => ({
             id: t.id,
             name: t.name,
             type: t.type as ContentTemplate['type'],
@@ -73,12 +79,25 @@ export function useCloudSync(user: User | null) {
             customTopImageUrl: (t as any).custom_top_image_url ?? undefined,
             jokePrompt: (t as any).joke_prompt ?? undefined,
           }));
-          // Keep default templates that don't have a cloud counterpart (by type)
+          // Keep default templates that don't have a cloud counterpart (by type),
+          // and ALWAYS keep the default-joke seed (merging joke override values into it).
           const cloudTypes = new Set(mappedTemplates.map(t => t.type));
           const { templates: currentTemplates } = useAppStore.getState();
-          const defaultsToKeep = currentTemplates.filter(
-            t => t.id.startsWith('default-') && !cloudTypes.has(t.type)
-          );
+          const defaultsToKeep = currentTemplates
+            .filter((t) => t.id.startsWith('default-') && (t.id === 'default-joke' || !cloudTypes.has(t.type)))
+            .map((t) => {
+              if (t.id === 'default-joke' && jokeOverride) {
+                return {
+                  ...t,
+                  name: jokeOverride.name ?? t.name,
+                  tone: ((jokeOverride.tone ?? t.tone) as ContentTemplate['tone']),
+                  description: jokeOverride.description ?? t.description,
+                  fontFamily: (jokeOverride as any).font_family ?? t.fontFamily,
+                  jokePrompt: (jokeOverride as any).joke_prompt ?? t.jokePrompt,
+                };
+              }
+              return t;
+            });
           setTemplates([...mappedTemplates, ...defaultsToKeep]);
         }
 

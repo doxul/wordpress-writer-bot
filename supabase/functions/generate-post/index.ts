@@ -1151,7 +1151,7 @@ function renderJokesHtml(topic: string, jokes: string[], fontFamily?: string): s
   const cards = jokes.map((joke, idx) => {
     const safe = escapeHtml(joke);
     const accent = COLORS[idx % COLORS.length];
-    return `<article class="jf-card" data-jf-key="${slug}-${idx}" style="display:flex;background:#ffffff;border:1px solid #e5e7eb;border-left:6px solid ${accent};border-radius:12px;padding:20px 24px;margin:0 0 14px 0;box-shadow:0 1px 3px rgba(0,0,0,0.05);font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;">
+    return `<article class="jf-card" data-jf-key="${slug}-${idx}" style="display:flex;background:#ffffff;border:1px solid #e5e7eb;border-left:6px solid ${accent};border-radius:12px;padding:20px 24px;margin:0 0 14px 0;box-shadow:0 1px 3px rgba(0,0,0,0.05);font-family:${fontStack};">
       <div class="jf-vote" style="display:flex;flex-direction:column;align-items:center;justify-content:center;width:56px;flex-shrink:0;margin-right:16px;gap:4px;">
         <button type="button" data-jf-vote="up" aria-label="Upvote" style="background:none;border:0;padding:4px;cursor:pointer;color:#9ca3af;line-height:0;"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="${UP_PATH}"/></svg></button>
         <span data-jf-score style="font-weight:700;font-size:1.05rem;color:#111827;line-height:1;">0</span>
@@ -1189,7 +1189,7 @@ function renderJokesHtml(topic: string, jokes: string[], fontFamily?: string): s
     });
   })();</script>`;
 
-  return `<div class="jf-jokes-container" style="max-width:760px;margin:0 auto;padding:24px 16px;">
+  return `${fontLink}<div class="jf-jokes-container" style="max-width:760px;margin:0 auto;padding:24px 16px;font-family:${fontStack};">
     ${cards}
   </div>
   ${script}`;

@@ -80,7 +80,7 @@ export interface AISettings {
 export interface ContentTemplate {
   id: string;
   name: string;
-  type: 'listicle' | 'howto' | 'review' | 'comparison' | 'article' | 'recipe' | 'infolist';
+  type: 'listicle' | 'howto' | 'review' | 'comparison' | 'article' | 'recipe' | 'infolist' | 'joke';
   itemCount: number;
   includeImages: boolean;
   includeAffiliateLinks: boolean;
@@ -97,6 +97,7 @@ export interface ContentTemplate {
   themeColor?: string;
   fontFamily?: string;
   customTopImageUrl?: string;
+  jokePrompt?: string;
 }
 
 export interface Topic {

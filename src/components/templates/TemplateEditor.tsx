@@ -89,6 +89,8 @@ const defaultRecipePrompt = `Generate a complete recipe for {{TOPIC}} and return
   "notes": "Tips: You can substitute whole wheat flour for a healthier option."
 }`;
 
+const defaultJokePrompt = `Write exactly 50 ORIGINAL short jokes about {{TOPIC}}. Output ONLY a JSON array of strings, no setup numbering, no markdown code fences, no commentary. Each string is one complete joke (setup + punchline together, max 280 chars). If you have already given me jokes earlier in this conversation, do NOT repeat any of them and do NOT rephrase them. If you genuinely cannot produce 50 more unique high-quality jokes about {{TOPIC}}, return the JSON literal "DONE" instead of an array.`;
+
 export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorProps) {
   const { toast } = useToast();
   const [name, setName] = useState('');
@@ -112,11 +114,13 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
   const [useCustomTopImage, setUseCustomTopImage] = useState(false);
   const [customTopImageUrl, setCustomTopImageUrl] = useState('');
   const [isUploadingImage, setIsUploadingImage] = useState(false);
+  const [jokePrompt, setJokePrompt] = useState(defaultJokePrompt);
 
   const isArticleType = type === 'article';
   const isRecipeType = type === 'recipe';
   const isInfolistType = type === 'infolist';
-  const isNonProductType = isArticleType || isRecipeType || isInfolistType;
+  const isJokeType = type === 'joke';
+  const isNonProductType = isArticleType || isRecipeType || isInfolistType || isJokeType;
 
   useEffect(() => {
     if (template) {
@@ -140,12 +144,17 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
       setFontFamily(template.fontFamily || 'Delius');
       setCustomTopImageUrl(template.customTopImageUrl || '');
       setUseCustomTopImage(!!template.customTopImageUrl);
+      setJokePrompt(template.jokePrompt || defaultJokePrompt);
     }
   }, [template]);
 
   // Reset settings when switching to non-product type
   useEffect(() => {
-    if (isNonProductType && !isInfolistType) {
+    if (isJokeType) {
+      setItemCount(0);
+      setIncludeImages(false);
+      setIncludeAffiliateLinks(false);
+    } else if (isNonProductType && !isInfolistType) {
       setItemCount(0);
       setIncludeImages(false);
       setIncludeAffiliateLinks(false);
@@ -154,7 +163,7 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
       setIncludeImages(false);
       setIncludeAffiliateLinks(false);
     }
-  }, [isNonProductType, isInfolistType]);
+  }, [isNonProductType, isInfolistType, isJokeType]);
 
   const handleSave = () => {
     if (!name.trim()) {
@@ -181,6 +190,7 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
       themeColor: (isRecipeType || isArticleType) && useCustomThemeColor ? themeColor : undefined,
       fontFamily: (isRecipeType || isArticleType) ? fontFamily : undefined,
       customTopImageUrl: isInfolistType && useCustomTopImage ? customTopImageUrl : undefined,
+      jokePrompt: isJokeType ? jokePrompt.trim() : undefined,
     });
   };
 
@@ -220,6 +230,7 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
                     <SelectItem value="article">Simple Info Article</SelectItem>
                     <SelectItem value="recipe">Recipe</SelectItem>
                     <SelectItem value="infolist">Info List Article</SelectItem>
+                    <SelectItem value="joke">Joke Article</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
@@ -466,6 +477,19 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
                     <li>Conclusion</li>
                   </ul>
                 </li>
+              </ol>
+            ) : isJokeType ? (
+              <ol className="text-sm text-muted-foreground space-y-2 list-decimal list-inside">
+                <li><strong>Title</strong> — Picked from your saved Topics (the keyword)</li>
+                <li><strong>Joke Cards</strong> — AI keeps writing 50 jokes per round until it has none left</li>
+                <li><strong>Per-card UI</strong>:
+                  <ul className="ml-6 mt-1 space-y-1 list-disc">
+                    <li>Joke text (centered, large)</li>
+                    <li>Upvote button (red) and downvote button (blue)</li>
+                    <li>Counter pill (orange) — stored per-visitor in their browser</li>
+                  </ul>
+                </li>
+                <li><strong>Theme</strong> — Joke Factory red / blue / orange, no external CSS</li>
               </ol>
             ) : isInfolistType ? (
               <ol className="text-sm text-muted-foreground space-y-2 list-decimal list-inside">
@@ -727,6 +751,38 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
                 onChange={(e) => setConclusionPrompt(e.target.value)}
                 placeholder="Enter a prompt for generating a conclusion paragraph about this recipe..."
                 className="min-h-[180px] font-mono text-sm"
+              />
+            </CardContent>
+          </Card>
+        )}
+
+        {/* Joke Prompt (for joke type only) */}
+        {isJokeType && (
+          <Card className="animate-fade-in" style={{ animationDelay: '100ms' }}>
+            <CardHeader>
+              <div className="flex items-center justify-between">
+                <div>
+                  <CardTitle>Joke Generation Prompt</CardTitle>
+                  <CardDescription>
+                    The AI is re-prompted with this until it returns "DONE" — it will write up to ~500 jokes per topic.
+                  </CardDescription>
+                </div>
+                <Tooltip>
+                  <TooltipTrigger>
+                    <Info className="w-4 h-4 text-muted-foreground" />
+                  </TooltipTrigger>
+                  <TooltipContent className="max-w-xs">
+                    <p>Use <code className="bg-muted px-1 rounded">{'{{TOPIC}}'}</code> as a placeholder. The prompt MUST instruct the AI to return a JSON array of strings (one joke per string) and to return the literal <code className="bg-muted px-1 rounded">"DONE"</code> when it has no more jokes.</p>
+                  </TooltipContent>
+                </Tooltip>
+              </div>
+            </CardHeader>
+            <CardContent>
+              <Textarea
+                value={jokePrompt}
+                onChange={(e) => setJokePrompt(e.target.value)}
+                placeholder="Enter the prompt for generating jokes..."
+                className="min-h-[220px] font-mono text-sm"
               />
             </CardContent>
           </Card>

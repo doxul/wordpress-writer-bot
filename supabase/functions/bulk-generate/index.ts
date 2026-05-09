@@ -496,6 +496,14 @@ Before writing the article, please compose an outline that includes at least 10 
 When producing content, please consider complexity and burstiness, striving to achieve high levels of both without sacrificing specificity or context. Use paragraphs that fully engage the reader, and write in a conversational style that is human-like. This means employing an informal tone, utilizing personal pronouns, keeping it simple, engaging the reader, utilizing the active voice, keeping it brief, asking rhetorical questions, and incorporating analogies and metaphors. Please end the article with a conclusion paragraph and 5 unique FAQs after the conclusion. Additionally, remember to bold the title and all headings of the article and use appropriate headings for H tags.
 Now, please write an article on {{TOPIC}} and out put the text with complete HTML with h1,h2 etc tags ready to be published to a website. Give the headings h2 tags and subheadings h3 tags and so forth. Do not output table one with outline just out put table two with proper html.`,
     },
+    'default-joke': {
+      type: 'joke',
+      item_count: 0,
+      include_images: false,
+      include_affiliate_links: false,
+      tone: 'casual',
+      joke_prompt: `Write exactly 50 ORIGINAL short jokes about {{TOPIC}}. Output ONLY a JSON array of strings, no setup numbering, no markdown code fences, no commentary. Each string is one complete joke (setup + punchline together, max 280 chars). If you have already given me jokes earlier in this conversation, do NOT repeat any of them and do NOT rephrase them. If you genuinely cannot produce 50 more unique high-quality jokes about {{TOPIC}}, return the JSON literal "DONE" instead of an array.`,
+    },
   };
   
   if (!template && job.template_id.startsWith('default-')) {
@@ -565,6 +573,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
                 includeAffiliateLinks: template.include_affiliate_links ?? true,
                 amazonAffiliateTag: siteInfo?.amazon_affiliate_tag || '',
                 customTopImageUrl: (template as any).custom_top_image_url || '',
+                jokePrompt: (template as any).joke_prompt || '',
                 aiProvider: job.ai_provider || 'mistral',
                 aiModel: job.ai_model || 'mistral-large-2512',
               }),

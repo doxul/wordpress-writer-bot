@@ -145,6 +145,7 @@ export type Database = {
           intro_prompt: string | null
           is_default: boolean | null
           item_count: number | null
+          joke_prompt: string | null
           name: string
           product_prompt: string | null
           recipe_prompt: string | null
@@ -170,6 +171,7 @@ export type Database = {
           intro_prompt?: string | null
           is_default?: boolean | null
           item_count?: number | null
+          joke_prompt?: string | null
           name: string
           product_prompt?: string | null
           recipe_prompt?: string | null
@@ -195,6 +197,7 @@ export type Database = {
           intro_prompt?: string | null
           is_default?: boolean | null
           item_count?: number | null
+          joke_prompt?: string | null
           name?: string
           product_prompt?: string | null
           recipe_prompt?: string | null

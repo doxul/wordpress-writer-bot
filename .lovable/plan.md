@@ -1,41 +1,71 @@
-## Fix double-counted skip records in bulk jobs
+## Joke Template
 
-### Problem recap
-On long bulk jobs that pause/resume, `bulk-generate` re-walks topics from a lower index and re-runs the WordPress duplicate check. For topics it had already published in an earlier pass, it now finds the post on WP and appends a second `{ skipped: true }` entry. Result: history shows inflated skip counts (job `b5d84e26…` shows 735 pub + 858 skip on a 990-topic job, when reality is 735 pub + 255 actual skips).
+A new `joke` template type. Title comes from the keyword (like other templates). User supplies one custom prompt (e.g. *"write 50 jokes about {topic}"*). The AI is re-prompted in a loop ("write 50 more, no repeats") until it signals it's out of fresh jokes. The post body is a vertical stack of dadjokes.org-style cards with localStorage up/down vote buttons, themed in the Joke Factory red / blue / orange.
 
-### Fix 1 — `bulk-generate/index.ts`: don't re-process already-completed topics on resume
+### What gets built
 
-In the topic-iteration loop, before the WP duplicate check + generation runs for a topic, check whether that topic already exists in `job.completed_posts` with a successful outcome (`published`, `scheduled`, `skipped`, or even a drafted entry). If so, skip the topic entirely — no WP call, no new completed-post record, just advance `current_index`.
+1. **New template type `joke`** wired through:
+   - `src/types/index.ts` — add `'joke'` to the type union, add `jokePrompt?: string` field.
+   - `supabase/functions/bulk-generate/index.ts` — pass `jokePrompt` and `templateType: 'joke'` to generate-post.
+   - `src/components/templates/TemplateEditor.tsx` — new `Joke Article` option in the type select; a single editable prompt field (default below); locked layout/preview block matching the other locked templates.
+   - `src/components/generate/GenerateForm.tsx` — `templateType === 'joke'` branch (no item count, no images).
+   - `src/stores/appStore.ts` — persist `joke_prompt` column to `content_templates`.
 
-- Build a `Set<string>` of already-handled topic names from `completed_posts` once at job start (and refresh after each batch update).
-- In the per-topic body, `if (handledTopics.has(topicName)) { advance index; continue; }` — placed BEFORE the duplicate-check fetch.
-- This also dramatically cuts WP API load on resumes.
+2. **Default joke prompt** (user-editable):
+   > Write exactly 50 ORIGINAL short jokes about {topic}. Output ONLY a JSON array of strings, no setup numbering, no markdown, no commentary. Each string is one complete joke (setup + punchline together, max 280 chars). If you have already given me jokes earlier in this conversation, do NOT repeat any of them and do NOT rephrase them. If you genuinely cannot produce 50 more unique high-quality jokes about {topic}, return the JSON literal `"DONE"` instead of an array.
 
-### Fix 2 — `BulkJobHistory.tsx`: dedupe metrics by topic
+3. **Auto-continuation loop in `generate-post`** (joke branch):
+   - Maintain `allJokes: string[]` and a normalized `seen: Set<string>` (lowercased, punctuation stripped).
+   - Round 1 prompt: the user's joke prompt with `{topic}` filled in.
+   - Round N>1 prompt: append assistant history + a user turn `"Write 50 MORE original jokes about {topic}. Do not repeat any from earlier rounds. Same JSON-array format. Return \"DONE\" if you have no more."`
+   - After each round: parse JSON array, dedupe against `seen`, push uniques into `allJokes`.
+   - **Stop when** any of: AI returns `"DONE"`, JSON parse fails twice in a row, a round adds < 5 new uniques, or 10 rounds reached (hard cap, ~500 jokes — safety only).
+   - Use the existing AI provider routing (Mistral / DeepSeek / Claude / Gemini) — same client the recipe/infolist branches use. Conversation history is sent as proper role-tagged messages so each provider sees prior rounds.
+   - Within the 50s edge-function limit: each round is a single AI call, awaited sequentially (must be sequential — each round depends on the previous). Typical: 3–5 rounds × ~6–10s each. If we approach 45s wall-clock, stop early and return what we have.
 
-Update `parseJobMetrics` so badges reflect reality, not raw array length:
-- Group `completed_posts` by `topic` (fall back to `postId` or array index if topic missing — legacy entries).
-- For each topic, choose ONE canonical outcome with this priority:
-  1. `published` or `scheduled` → counts as `published`
-  2. has `error` and not skipped → `publishErrors`
-  3. `skipped` → `skipped`
-  4. otherwise → `drafted`
-- Sum these per-topic outcomes for the badge counts.
-- `failed` count stays as `failed_posts.length` (already topic-deduped).
+4. **HTML output (locked layout)** — dadjokes.org-style stacked cards, themed:
+   ```text
+   ┌──────────────────────────────────────┐
+   │  Joke text, large, centered          │
+   │                                      │
+   │   [▲ 0]   [▼ 0]    #1 / 187          │
+   └──────────────────────────────────────┘
+   ```
+   - Container: `max-width: 720px; margin: 0 auto;`
+   - Each joke = its own card: white bg, soft border, 16px radius, generous padding, subtle shadow.
+   - Up button: red `#E53935` outline, fills on click. Down button: blue `#1E40AF` outline. Counter pill: orange `#F59E0B` background.
+   - Vote counts/state stored in `localStorage` keyed by `jf-vote-{post-slug}-{joke-index}` (value: `up` | `down` | absent) and `jf-count-{...}` for the displayed tally (seeded random 0–50 so cards don't all show 0). One inline `<script>` block at the bottom of the post wires all buttons via event delegation.
+   - No external CSS or fonts — all inline so it survives any WordPress theme.
+   - H1 title at top: the topic/keyword (matches other templates).
 
-Result for the example job: `735 pub · 0 draft · 255 skip · 0 pub-err · 0 fail` (totals to 990 ✅).
+5. **No featured image** for joke posts (mirror the article template — `includeImages: false` enforced for type `joke`).
 
-### Fix 3 — One-time data cleanup for existing jobs
+### Database migration
 
-For existing jobs with duplicate completion records, run a SQL UPDATE that rewrites each job's `completed_posts` to keep only one entry per topic (using the same priority rules as Fix 2). This makes historical jobs display correctly even before they're touched again.
+Add one nullable column to `content_templates`:
+- `joke_prompt text` — user's editable joke prompt template.
 
-- Done via a single SQL migration-style update using `jsonb_agg` + `DISTINCT ON (topic)` ordered by outcome priority.
-- Affects only `bulk_generation_jobs` rows where `jsonb_array_length(completed_posts) > total_count`.
+No new tables. No constraint changes (`posts.ai_provider` is unaffected — joke posts use the existing providers).
 
 ### Files touched
-- `supabase/functions/bulk-generate/index.ts` — add handled-topics short-circuit at top of per-topic loop
-- `src/components/history/BulkJobHistory.tsx` — rewrite `parseJobMetrics` to dedupe by topic
-- One DB data update (via insert tool) to clean existing job records
 
-### Out of scope
-No template/prompt changes. No schema changes. No changes to retry/pacing logic from the previous round.
+- `src/types/index.ts` — type union + new field.
+- `src/stores/appStore.ts` — map `joke_prompt` ⇄ `jokePrompt`.
+- `src/hooks/useCloudSync.ts` — load `joke_prompt`.
+- `src/components/templates/TemplateEditor.tsx` — UI + locked preview block.
+- `src/components/templates/Templates.tsx` — type label/icon for "Joke Article".
+- `src/components/generate/GenerateForm.tsx` — joke branch (hide item count, hide image options).
+- `src/components/bulk/BulkGenerator.tsx` — pass-through (verify, likely no change needed).
+- `supabase/functions/bulk-generate/index.ts` — forward `jokePrompt` to generate-post; default-template entry for `default-joke`.
+- `supabase/functions/generate-post/index.ts` — new `templateType === 'joke'` branch with the continuation loop and HTML renderer.
+- DB migration (one column add).
+
+### Locking
+
+Once approved, the joke template's layout, default prompt, color tokens (`#E53935` / `#1E40AF` / `#F59E0B`), continuation loop logic, and vote-button HTML/JS will be added to project memory as LOCKED, same as the other templates. The user's edited `jokePrompt` text remains protected from any future AI rewrites.
+
+### Out of scope (call out now so it's not a surprise)
+
+- **Real, persistent vote counts.** localStorage means each visitor sees their own tally only — there is no global "1.2k upvotes" leaderboard like dadjokes.org has. That would need a backend endpoint on thejokefactory.org (a WordPress plugin or a Supabase function the WP page calls). Happy to add as a follow-up.
+- **Sorting/filtering jokes by votes** on the published page (would also need a backend).
+- **Importing the actual logo hex codes.** Using approximate red/blue/orange from the logo screenshot. If you want exact values, paste the three hex codes after approval and I'll swap them in.

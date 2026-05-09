@@ -80,6 +80,16 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
     section1Prompt: '',
     section2Prompt: '',
   },
+  {
+    id: 'default-joke',
+    name: 'Joke Article',
+    type: 'joke',
+    itemCount: 0,
+    includeImages: false,
+    includeAffiliateLinks: false,
+    tone: 'casual',
+    jokePrompt: `Write exactly 50 ORIGINAL short jokes about {{TOPIC}}. Output ONLY a JSON array of strings, no setup numbering, no markdown code fences, no commentary. Each string is one complete joke (setup + punchline together, max 280 chars). If you have already given me jokes earlier in this conversation, do NOT repeat any of them and do NOT rephrase them. If you genuinely cannot produce 50 more unique high-quality jokes about {{TOPIC}}, return the JSON literal "DONE" instead of an array.`,
+  },
 ];
 
 const defaultAISettings: AISettings = {
@@ -313,6 +323,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
         theme_color: template.themeColor || null,
            font_family: template.fontFamily || null,
            custom_top_image_url: template.customTopImageUrl || null,
+           joke_prompt: template.jokePrompt ?? null,
        } as any)
       .select()
       .single();
@@ -343,6 +354,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
          themeColor: (data as any).theme_color ?? undefined,
          fontFamily: (data as any).font_family ?? undefined,
          customTopImageUrl: (data as any).custom_top_image_url ?? undefined,
+         jokePrompt: (data as any).joke_prompt ?? undefined,
        };
        set((state) => ({ templates: [...state.templates, newTemplate] }));
     }
@@ -381,6 +393,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
           theme_color: mergedTemplate.themeColor || null,
           font_family: mergedTemplate.fontFamily || null,
           custom_top_image_url: mergedTemplate.customTopImageUrl || null,
+          joke_prompt: mergedTemplate.jokePrompt ?? null,
         } as any)
         .select()
         .single();
@@ -411,6 +424,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
            themeColor: (data as any).theme_color ?? undefined,
            fontFamily: (data as any).font_family ?? undefined,
            customTopImageUrl: (data as any).custom_top_image_url ?? undefined,
+           jokePrompt: (data as any).joke_prompt ?? undefined,
          };
          // Replace the default template with the new database-backed one
         set((state) => ({
@@ -441,6 +455,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
     if (updates.themeColor !== undefined) dbUpdates.theme_color = updates.themeColor;
     if (updates.fontFamily !== undefined) dbUpdates.font_family = updates.fontFamily;
     if (updates.customTopImageUrl !== undefined) dbUpdates.custom_top_image_url = updates.customTopImageUrl;
+    if (updates.jokePrompt !== undefined) dbUpdates.joke_prompt = updates.jokePrompt;
 
     const { error } = await supabase
       .from('content_templates')

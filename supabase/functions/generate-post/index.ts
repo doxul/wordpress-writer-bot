@@ -1223,26 +1223,59 @@ function renderJokesHtml(topic: string, jokes: JokeItem[], fontFamily?: string):
 
 type RawJoke = { setup: string; punchline?: string; src: string };
 
-async function timedFetchJSON(url: string, timeoutMs: number, headers: Record<string, string> = {}): Promise<any | null> {
+async function timedFetchJSON(url: string, timeoutMs: number, headers: Record<string, string> = {}, label = ''): Promise<any | null> {
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
     const r = await fetch(url, { headers, signal: ctrl.signal });
-    if (!r.ok) return null;
+    if (!r.ok) {
+      console.log(`${label || 'fetch'}: status=${r.status} url=${url}`);
+      try { await r.text(); } catch {}
+      return null;
+    }
     return await r.json();
-  } catch { return null; }
+  } catch (e) {
+    console.log(`${label || 'fetch'}: error=${(e as Error).message} url=${url}`);
+    return null;
+  }
   finally { clearTimeout(t); }
 }
 
-async function timedFetchText(url: string, timeoutMs: number, headers: Record<string, string> = {}): Promise<string | null> {
+async function timedFetchText(url: string, timeoutMs: number, headers: Record<string, string> = {}, label = ''): Promise<string | null> {
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
     const r = await fetch(url, { headers, signal: ctrl.signal, redirect: 'follow' });
-    if (!r.ok) return null;
+    if (!r.ok) {
+      console.log(`${label || 'fetch'}: status=${r.status} url=${url}`);
+      try { await r.text(); } catch {}
+      return null;
+    }
     return await r.text();
-  } catch { return null; }
+  } catch (e) {
+    console.log(`${label || 'fetch'}: error=${(e as Error).message} url=${url}`);
+    return null;
+  }
   finally { clearTimeout(t); }
+}
+
+function pickSearloItemsModule(j: any): Array<{ title: string; link: string; snippet: string }> {
+  if (!j || typeof j !== 'object') return [];
+  const candidates: any[] = [
+    j.items, j.results, j.organic, j.organic_results,
+    j?.data?.items, j?.data?.results, j?.data?.organic,
+    j?.web?.results, j?.web?.items, j?.search?.results,
+  ];
+  let raw: any[] | null = null;
+  for (const c of candidates) {
+    if (Array.isArray(c) && c.length > 0) { raw = c; break; }
+  }
+  if (!raw) return [];
+  return raw.map((r: any) => ({
+    title: String(r?.title || r?.name || r?.heading || ''),
+    link: String(r?.link || r?.url || r?.href || r?.displayed_link || ''),
+    snippet: String(r?.snippet || r?.description || r?.text || r?.excerpt || ''),
+  })).filter(r => r.link || r.snippet || r.title);
 }
 
 function jokeTextLooksValid(s: string): boolean {

@@ -230,6 +230,7 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
                     <SelectItem value="article">Simple Info Article</SelectItem>
                     <SelectItem value="recipe">Recipe</SelectItem>
                     <SelectItem value="infolist">Info List Article</SelectItem>
+                    <SelectItem value="joke">Joke Article</SelectItem>
                   </SelectContent>
                 </Select>
               </div>

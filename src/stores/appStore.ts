@@ -383,6 +383,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
           theme_color: mergedTemplate.themeColor || null,
           font_family: mergedTemplate.fontFamily || null,
           custom_top_image_url: mergedTemplate.customTopImageUrl || null,
+          joke_prompt: mergedTemplate.jokePrompt ?? null,
         } as any)
         .select()
         .single();

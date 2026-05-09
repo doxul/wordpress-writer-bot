@@ -478,6 +478,19 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
                   </ul>
                 </li>
               </ol>
+            ) : isJokeType ? (
+              <ol className="text-sm text-muted-foreground space-y-2 list-decimal list-inside">
+                <li><strong>Title</strong> — Picked from your saved Topics (the keyword)</li>
+                <li><strong>Joke Cards</strong> — AI keeps writing 50 jokes per round until it has none left</li>
+                <li><strong>Per-card UI</strong>:
+                  <ul className="ml-6 mt-1 space-y-1 list-disc">
+                    <li>Joke text (centered, large)</li>
+                    <li>Upvote button (red) and downvote button (blue)</li>
+                    <li>Counter pill (orange) — stored per-visitor in their browser</li>
+                  </ul>
+                </li>
+                <li><strong>Theme</strong> — Joke Factory red / blue / orange, no external CSS</li>
+              </ol>
             ) : isInfolistType ? (
               <ol className="text-sm text-muted-foreground space-y-2 list-decimal list-inside">
                 <li><strong>Title</strong> — Picked from your saved Topics</li>

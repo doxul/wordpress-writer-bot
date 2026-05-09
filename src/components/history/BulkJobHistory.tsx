@@ -45,10 +45,41 @@ function getStatusConfig(status: string) {
 function parseJobMetrics(job: BulkJob) {
   const completed = Array.isArray(job.completed_posts) ? job.completed_posts : [];
   const failed = Array.isArray(job.failed_posts) ? job.failed_posts : [];
-  const published = completed.filter((p: any) => p.published === true || p.scheduled === true).length;
-  const publishErrors = completed.filter((p: any) => !p.skipped && !p.published && !p.scheduled && p.error).length;
-  const skipped = completed.filter((p: any) => p.skipped).length;
-  const drafted = completed.filter((p: any) => !p.skipped && !p.published && !p.scheduled && !p.error).length;
+
+  // Dedupe by topic — long-running jobs that resumed may have multiple entries
+  // per topic (e.g. a published entry plus a later "skipped: already exists on WP"
+  // entry recorded when the resume re-checked WordPress).
+  // Priority per topic: published/scheduled > publish-error > skipped > drafted.
+  type Outcome = 'published' | 'publishErrors' | 'skipped' | 'drafted';
+  const outcomePriority: Record<Outcome, number> = { published: 4, publishErrors: 3, skipped: 2, drafted: 1 };
+
+  const classify = (p: any): Outcome => {
+    if (p?.published === true || p?.scheduled === true) return 'published';
+    if (p?.skipped === true) return 'skipped';
+    if (p?.error) return 'publishErrors';
+    return 'drafted';
+  };
+
+  const bestByTopic = new Map<string, Outcome>();
+  completed.forEach((p: any, idx: number) => {
+    const key = (typeof p?.topic === 'string' && p.topic) ? p.topic
+      : p?.postId ? `pid:${p.postId}`
+      : `idx:${idx}`;
+    const next = classify(p);
+    const prev = bestByTopic.get(key);
+    if (!prev || outcomePriority[next] > outcomePriority[prev]) {
+      bestByTopic.set(key, next);
+    }
+  });
+
+  let published = 0, publishErrors = 0, skipped = 0, drafted = 0;
+  bestByTopic.forEach((o) => {
+    if (o === 'published') published++;
+    else if (o === 'publishErrors') publishErrors++;
+    else if (o === 'skipped') skipped++;
+    else drafted++;
+  });
+
   return { published, publishErrors, skipped, drafted, failed: failed.length };
 }
 

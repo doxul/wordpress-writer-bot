@@ -1904,6 +1904,31 @@ serve(async (req) => {
       }
 
       console.log(`Joke generation finished. Total jokes: ${allJokes.length}`);
+
+      // Last-ditch retry with a simpler prompt before hard-failing the topic
+      if (allJokes.length === 0) {
+        console.log('Last-ditch AI retry with simplified prompt...');
+        try {
+          const simpleMessages = [
+            { role: 'system', content: 'You write short clean jokes. Always return a JSON array of {"setup":"...","punchline":"..."} objects. No prose, no markdown.' },
+            { role: 'user', content: `Write 40 short jokes about ${topic}. JSON array only.` },
+          ];
+          const raw = await generateWithAIMessages(simpleMessages);
+          const parsed = parseJokesResponse(raw);
+          if (parsed && parsed !== 'DONE' && Array.isArray(parsed)) {
+            const seen = new Set<string>();
+            for (const j of parsed) {
+              const norm = normalizeJoke(j);
+              if (!norm || seen.has(norm)) continue;
+              seen.add(norm); allJokes.push(j);
+            }
+          }
+          console.log(`Last-ditch retry produced ${allJokes.length} jokes`);
+        } catch (e) {
+          console.error('Last-ditch retry failed:', (e as Error).message);
+        }
+      }
+
       if (allJokes.length === 0) {
         return new Response(JSON.stringify({ success: false, error: 'No jokes could be harvested or generated for this topic.' }),
           { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });

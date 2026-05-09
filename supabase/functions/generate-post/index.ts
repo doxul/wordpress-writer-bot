@@ -1031,6 +1031,165 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false)
   return data.choices?.[0]?.message?.content || "";
 }
 
+// Multi-turn AI call (used by joke template's continuation loop).
+// Sends a full message history so each provider sees prior rounds.
+async function generateWithAIMessages(messages: Array<{ role: string; content: string }>): Promise<string> {
+  const temperature = 0.9;
+
+  if (currentProvider === "lovable-ai") {
+    const apiKey = Deno.env.get("LOVABLE_API_KEY");
+    if (!apiKey) throw new Error("LOVABLE_API_KEY is not configured");
+    const r = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ model: currentModel || "google/gemini-3-flash-preview", messages, temperature }),
+    });
+    if (!r.ok) throw new Error(`Lovable AI failed: ${await r.text()}`);
+    return (await r.json()).choices?.[0]?.message?.content || "";
+  }
+
+  if (currentProvider === "perplexity") {
+    const apiKey = Deno.env.get("PERPLEXITY_API_KEY");
+    if (!apiKey) throw new Error("PERPLEXITY_API_KEY is not configured");
+    const r = await fetch("https://api.perplexity.ai/chat/completions", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ model: currentModel || "sonar", messages, temperature }),
+    });
+    if (!r.ok) throw new Error(`Perplexity failed: ${await r.text()}`);
+    return (await r.json()).choices?.[0]?.message?.content || "";
+  }
+
+  if (currentProvider === "deepseek") {
+    const apiKey = Deno.env.get("DEEPSEEK_API_KEY");
+    if (!apiKey) throw new Error("DEEPSEEK_API_KEY is not configured");
+    const r = await fetch("https://api.deepseek.com/v1/chat/completions", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ model: currentModel, messages, temperature }),
+    });
+    if (!r.ok) throw new Error(`DeepSeek failed: ${await r.text()}`);
+    return (await r.json()).choices?.[0]?.message?.content || "";
+  }
+
+  if (currentProvider === "claude") {
+    const apiKey = Deno.env.get("CLAUDE_API_KEY");
+    if (!apiKey) throw new Error("CLAUDE_API_KEY is not configured");
+    // Claude uses user/assistant alternation only (no system in messages array)
+    const claudeMessages = messages
+      .filter(m => m.role === 'user' || m.role === 'assistant')
+      .map(m => ({ role: m.role, content: m.content }));
+    const r = await fetch("https://api.anthropic.com/v1/messages", {
+      method: "POST",
+      headers: { "x-api-key": apiKey, "anthropic-version": "2023-06-01", "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: currentModel || "claude-sonnet-4-20250514",
+        max_tokens: 8192,
+        messages: claudeMessages,
+        temperature,
+      }),
+    });
+    if (!r.ok) throw new Error(`Claude failed: ${await r.text()}`);
+    return (await r.json()).content?.[0]?.text || "";
+  }
+
+  // Default: Mistral
+  const apiKey = Deno.env.get("MISTRAL_API_KEY");
+  if (!apiKey) throw new Error("MISTRAL_API_KEY is not configured");
+  const r = await fetch("https://api.mistral.ai/v1/chat/completions", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ model: currentModel || "mistral-large-2512", messages, temperature }),
+  });
+  if (!r.ok) throw new Error(`Mistral failed: ${await r.text()}`);
+  return (await r.json()).choices?.[0]?.message?.content || "";
+}
+
+function escapeHtml(s: string): string {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+function normalizeJoke(s: string): string {
+  return s.toLowerCase().replace(/[^a-z0-9 ]+/g, '').replace(/\s+/g, ' ').trim();
+}
+
+function parseJokesResponse(raw: string): string[] | 'DONE' | null {
+  if (!raw) return null;
+  const cleaned = raw.replace(/```json|```/gi, '').trim();
+  // Check DONE
+  if (/^"?DONE"?$/i.test(cleaned)) return 'DONE';
+  if (cleaned.toUpperCase().includes('"DONE"') && !cleaned.startsWith('[')) return 'DONE';
+  // Try to extract a JSON array
+  const arrMatch = cleaned.match(/\[[\s\S]*\]/);
+  if (!arrMatch) return null;
+  try {
+    const parsed = JSON.parse(arrMatch[0]);
+    if (!Array.isArray(parsed)) return null;
+    const jokes = parsed
+      .filter((j: any) => typeof j === 'string')
+      .map((j: string) => j.trim())
+      .filter((j: string) => j.length > 5 && j.length <= 500);
+    return jokes;
+  } catch {
+    return null;
+  }
+}
+
+function renderJokesHtml(topic: string, jokes: string[]): string {
+  const slug = normalizeJoke(topic).replace(/\s+/g, '-').slice(0, 60) || 'joke';
+  const RED = '#E53935';
+  const BLUE = '#1E40AF';
+  const ORANGE = '#F59E0B';
+  const total = jokes.length;
+
+  const cards = jokes.map((joke, idx) => {
+    const safe = escapeHtml(joke);
+    return `<div class="jf-card" data-jf-key="${slug}-${idx}" style="background:#ffffff;border:1px solid #e5e7eb;border-radius:16px;padding:28px 24px;margin:0 0 18px 0;box-shadow:0 2px 6px rgba(0,0,0,0.04);">
+      <p style="margin:0 0 20px 0;font-size:1.15rem;line-height:1.55;color:#111827;text-align:center;font-family:-apple-system,Segoe UI,Roboto,sans-serif;">${safe}</p>
+      <div style="display:flex;align-items:center;justify-content:center;gap:12px;flex-wrap:wrap;">
+        <button type="button" data-jf-vote="up" style="display:inline-flex;align-items:center;gap:6px;background:#fff;color:${RED};border:2px solid ${RED};border-radius:9999px;padding:6px 14px;font-weight:700;cursor:pointer;font-family:inherit;font-size:0.95rem;">▲ <span data-jf-up>0</span></button>
+        <button type="button" data-jf-vote="down" style="display:inline-flex;align-items:center;gap:6px;background:#fff;color:${BLUE};border:2px solid ${BLUE};border-radius:9999px;padding:6px 14px;font-weight:700;cursor:pointer;font-family:inherit;font-size:0.95rem;">▼ <span data-jf-down>0</span></button>
+        <span style="background:${ORANGE};color:#fff;border-radius:9999px;padding:4px 12px;font-weight:700;font-size:0.8rem;font-family:inherit;">#${idx + 1} / ${total}</span>
+      </div>
+    </div>`;
+  }).join('\n');
+
+  const script = `<script>(function(){
+    var ls = window.localStorage;
+    function rnd(seed){var x=Math.sin(seed)*10000;return Math.floor((x-Math.floor(x))*50);}
+    document.querySelectorAll('.jf-card').forEach(function(card,i){
+      var key='jf-'+(card.dataset.jfKey||i);
+      var upEl=card.querySelector('[data-jf-up]');
+      var dnEl=card.querySelector('[data-jf-down]');
+      var seedUp=parseInt(ls.getItem(key+'-up-base')||'',10);
+      var seedDn=parseInt(ls.getItem(key+'-dn-base')||'',10);
+      if(isNaN(seedUp)){seedUp=rnd(i*7+3);ls.setItem(key+'-up-base',seedUp);}
+      if(isNaN(seedDn)){seedDn=rnd(i*11+1);ls.setItem(key+'-dn-base',seedDn);}
+      var voted=ls.getItem(key+'-vote');
+      function paint(){
+        var up=seedUp+(voted==='up'?1:0);
+        var dn=seedDn+(voted==='down'?1:0);
+        upEl.textContent=up;dnEl.textContent=dn;
+      }
+      paint();
+      card.querySelectorAll('[data-jf-vote]').forEach(function(btn){
+        btn.addEventListener('click',function(){
+          var v=btn.getAttribute('data-jf-vote');
+          voted=(voted===v?null:v);
+          if(voted)ls.setItem(key+'-vote',voted);else ls.removeItem(key+'-vote');
+          paint();
+        });
+      });
+    });
+  })();</script>`;
+
+  return `<div class="jf-jokes-container" style="max-width:720px;margin:0 auto;padding:24px 16px;font-family:-apple-system,Segoe UI,Roboto,sans-serif;">
+    <p style="text-align:center;color:#6b7280;margin:0 0 24px 0;font-size:0.95rem;">${total} jokes about ${escapeHtml(topic)} — vote your favorites below</p>
+    ${cards}
+  </div>
+  ${script}`;
+}
+
 async function generateFeatureImage(topic: string): Promise<string | null> {
   const LOVABLE_API_KEY = Deno.env.get("LOVABLE_API_KEY");
   if (!LOVABLE_API_KEY) {

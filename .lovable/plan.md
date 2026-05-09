@@ -1,88 +1,41 @@
-## Goal
+## Fix double-counted skip records in bulk jobs
 
-Stop the bulk job from tripping the Lovable AI Gateway rate limit (the cause of the 5-consecutive-failure auto-pause). Keep `gemini-2.5-flash` (or whichever model the user selected) so article quality is unchanged — only change pacing and retry behavior in `supabase/functions/bulk-generate/index.ts`.
+### Problem recap
+On long bulk jobs that pause/resume, `bulk-generate` re-walks topics from a lower index and re-runs the WordPress duplicate check. For topics it had already published in an earlier pass, it now finds the post on WP and appends a second `{ skipped: true }` entry. Result: history shows inflated skip counts (job `b5d84e26…` shows 735 pub + 858 skip on a 990-topic job, when reality is 735 pub + 255 actual skips).
 
-## Root cause recap
+### Fix 1 — `bulk-generate/index.ts`: don't re-process already-completed topics on resume
 
-Current pacing in `bulk-generate/index.ts`:
+In the topic-iteration loop, before the WP duplicate check + generation runs for a topic, check whether that topic already exists in `job.completed_posts` with a successful outcome (`published`, `scheduled`, `skipped`, or even a drafted entry). If so, skip the topic entirely — no WP call, no new completed-post record, just advance `current_index`.
 
-```
-PARALLEL_BATCH_SIZE   = 3      // 3 topics generated concurrently
-INTER_TOPIC_DELAY     = 500ms  // stagger inside a batch
-(no delay between batches)
-MAX_RETRIES           = 1      // immediate retry on any failure
-```
+- Build a `Set<string>` of already-handled topic names from `completed_posts` once at job start (and refresh after each batch update).
+- In the per-topic body, `if (handledTopics.has(topicName)) { advance index; continue; }` — placed BEFORE the duplicate-check fetch.
+- This also dramatically cuts WP API load on resumes.
 
-Each topic calls `generate-post`, which internally fans out to the LLM many times (bio extraction, alias resolution, main article, etc.). 3 topics × many calls = bursty traffic that hits the gateway 429 ceiling, all 3 fail, retry fires immediately into the same throttled window, all retries fail → 5-in-a-row → job auto-pauses.
+### Fix 2 — `BulkJobHistory.tsx`: dedupe metrics by topic
 
-## Changes (all in `supabase/functions/bulk-generate/index.ts`)
+Update `parseJobMetrics` so badges reflect reality, not raw array length:
+- Group `completed_posts` by `topic` (fall back to `postId` or array index if topic missing — legacy entries).
+- For each topic, choose ONE canonical outcome with this priority:
+  1. `published` or `scheduled` → counts as `published`
+  2. has `error` and not skipped → `publishErrors`
+  3. `skipped` → `skipped`
+  4. otherwise → `drafted`
+- Sum these per-topic outcomes for the badge counts.
+- `failed` count stays as `failed_posts.length` (already topic-deduped).
 
-### 1. Reduce burst concurrency
+Result for the example job: `735 pub · 0 draft · 255 skip · 0 pub-err · 0 fail` (totals to 990 ✅).
 
-```
-PARALLEL_BATCH_SIZE: 3 → 2
-INTER_TOPIC_DELAY:   500ms → 1500ms
-```
+### Fix 3 — One-time data cleanup for existing jobs
 
-Cuts peak in-flight LLM calls by ~33% and spreads them over 3s instead of 1s.
+For existing jobs with duplicate completion records, run a SQL UPDATE that rewrites each job's `completed_posts` to keep only one entry per topic (using the same priority rules as Fix 2). This makes historical jobs display correctly even before they're touched again.
 
-### 2. Add a cooldown between generation batches
+- Done via a single SQL migration-style update using `jsonb_agg` + `DISTINCT ON (topic)` ordered by outcome priority.
+- Affects only `bulk_generation_jobs` rows where `jsonb_array_length(completed_posts) > total_count`.
 
-New constant `INTER_BATCH_DELAY = 4000` (ms). After each `Promise.all(pipelinePromises)` resolves (around line 1246), `await new Promise(r => setTimeout(r, INTER_BATCH_DELAY))` before the next batch. Lets the gateway's per-minute window recover.
+### Files touched
+- `supabase/functions/bulk-generate/index.ts` — add handled-topics short-circuit at top of per-topic loop
+- `src/components/history/BulkJobHistory.tsx` — rewrite `parseJobMetrics` to dedupe by topic
+- One DB data update (via insert tool) to clean existing job records
 
-### 3. Smarter retry with backoff on rate-limit errors
-
-Currently `MAX_RETRIES = 1` and the retry fires immediately. Change retry logic to:
-
-- Detect rate-limit errors by checking the error string for `Rate limits exceeded`, `429`, or `rate limit`.
-- On a rate-limit error, wait **15s** before the retry (instead of immediate).
-- On other errors, keep the existing immediate retry.
-- Bump `MAX_RETRIES` to **2** so a topic gets one immediate retry plus one delayed retry — only for rate-limit cases.
-
-### 4. Looser auto-pause threshold for rate-limit failures
-
-Today: 5 consecutive failures → pause.
-
-Change to:
-- If the last 5 consecutive failures are **all** rate-limit errors, wait 60s, then resume the same batch automatically (one "cooldown reset" per run).
-- Only auto-pause if the consecutive failures include non-rate-limit errors, or if the cooldown reset has already fired once this run.
-
-This means a transient gateway throttle no longer requires the user to manually click Restart.
-
-### 5. Surface what happened in the job error message
-
-When auto-pause does fire, set `error` to one of:
-
-- `"Paused: AI Gateway rate limits exceeded repeatedly. Wait a few minutes and click Restart."` (rate-limit case)
-- `"Paused: 5 consecutive non-rate-limit failures. Check API credentials, WordPress, or template."` (current generic message)
-
-So the history table tells the user whether to wait or to investigate.
-
-### 6. (Optional, no UI changes) Log the new pacing on each batch
-
-`console.log` shows current `PARALLEL_BATCH_SIZE`, `INTER_TOPIC_DELAY`, `INTER_BATCH_DELAY` once at job start so future log reviews are unambiguous.
-
-## Throughput impact
-
-Rough math on a 990-topic queue:
-
-- Current best case (no failures): ~3 topics / 500ms stagger ≈ ~12s/batch of 3 → ~66 min for 990.
-- New best case: 2 topics / 1.5s stagger + 4s cooldown ≈ ~16s/batch of 2 → ~132 min for 990.
-
-So ~2× slower per run, but each run actually finishes instead of pausing at index ~222. Net throughput goes **up** because the user no longer has to babysit and restart.
-
-## Out of scope
-
-- No model switch — `gemini-2.5-flash` (or whichever the job was started with) stays. Article quality and bio cascade behavior are unchanged.
-- No DB schema, no UI changes, no frontend changes.
-- No template, prompt, or `generate-post` edits.
-
-## Files
-
-- `supabase/functions/bulk-generate/index.ts` (constants near line 15–26, retry block, generation-batch loop near line 1175–1300, auto-pause block near line 1281)
-
-## Deploy + verify
-
-1. Deploy `bulk-generate`.
-2. Click **Restart** on the currently paused job. It will resume at index 222 with the new pacing.
-3. Watch edge logs for: fewer `Rate limits exceeded` errors, presence of new `Cooling down 15s before retry…` / `Cooling down 60s before resume…` messages, and the job progressing past the previous failure cluster.
+### Out of scope
+No template/prompt changes. No schema changes. No changes to retry/pacing logic from the previous round.

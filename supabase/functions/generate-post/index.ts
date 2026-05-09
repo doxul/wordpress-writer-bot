@@ -1544,15 +1544,15 @@ serve(async (req) => {
     if (templateType === 'joke') {
       console.log('Generating joke post with continuation loop...');
       const jokePromptRaw = (request.jokePrompt || '').trim() ||
-        `Write exactly 50 ORIGINAL short jokes about {{TOPIC}}. Output ONLY a JSON array of strings, no markdown. If you have no more original jokes, return "DONE".`;
+        `Write exactly 50 ORIGINAL short jokes about {{TOPIC}}. Output ONLY a JSON array — no markdown, no commentary. Each item is EITHER a plain string (for one-liners) OR an object {"setup":"...","punchline":"..."} when the joke has a clear question/setup and a separate punchline answer. Prefer the {setup, punchline} shape for Q&A or setup-then-twist jokes. Keep each joke under 280 chars total. Do not repeat any joke from earlier in this conversation. If you genuinely cannot produce 50 more unique jokes, return the JSON literal "DONE" instead.`;
       const filledPrompt = jokePromptRaw.replace(/\{\{TOPIC\}\}/g, topic).replace(/\{topic\}/g, topic);
 
       const messages: Array<{ role: string; content: string }> = [
-        { role: 'system', content: `You are a joke writer. Always respond with EITHER a JSON array of joke strings, OR the literal text "DONE". Never include explanations, markdown, or numbering.` },
+        { role: 'system', content: `You are a joke writer. Always respond with EITHER a JSON array (where each item is a string OR an object {"setup":"...","punchline":"..."}) OR the literal text "DONE". Never include explanations, markdown, or numbering.` },
         { role: 'user', content: filledPrompt },
       ];
 
-      const allJokes: string[] = [];
+      const allJokes: JokeItem[] = [];
       const seen = new Set<string>();
       const startMs = Date.now();
       const MAX_ROUNDS = 10;
@@ -1576,7 +1576,7 @@ serve(async (req) => {
           parseFailures++;
           if (parseFailures >= 2) { stopReason = 'parse-failures'; break; }
           messages.push({ role: 'assistant', content: raw });
-          messages.push({ role: 'user', content: 'That response could not be parsed. Reply with ONLY a JSON array of joke strings, or "DONE" if you have no more.' });
+          messages.push({ role: 'user', content: 'That response could not be parsed. Reply with ONLY a JSON array (strings or {setup, punchline} objects), or "DONE" if you have no more.' });
           continue;
         }
         parseFailures = 0;
@@ -1591,7 +1591,7 @@ serve(async (req) => {
         console.log(`Joke round ${round}: got ${parsed.length}, added ${added} unique (total ${allJokes.length})`);
         if (added < 5 && round > 1) { stopReason = 'low-yield'; break; }
         messages.push({ role: 'assistant', content: raw });
-        messages.push({ role: 'user', content: `Write 50 MORE original jokes about ${topic}. Do not repeat any from earlier rounds. Same JSON array of strings format. If you genuinely have no more, return "DONE".` });
+        messages.push({ role: 'user', content: `Write 50 MORE original jokes about ${topic}. Do not repeat any from earlier rounds. Same JSON array format (strings or {setup, punchline} objects). If you genuinely have no more, return "DONE".` });
       }
 
       console.log(`Joke generation finished. ${allJokes.length} jokes. Stop reason: ${stopReason}`);

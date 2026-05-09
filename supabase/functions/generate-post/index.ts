@@ -1574,7 +1574,7 @@ serve(async (req) => {
           parseFailures++;
           if (parseFailures >= 2) { stopReason = 'parse-failures'; break; }
           messages.push({ role: 'assistant', content: raw });
-          messages.push({ role: 'user', content: 'That response could not be parsed. Reply with ONLY a JSON array (strings or {setup, punchline} objects), or "DONE" if you have no more.' });
+          messages.push({ role: 'user', content: 'That response could not be parsed. Reply with ONLY a JSON array where every item is {"setup":"...","punchline":"..."} (both required), or "DONE" if you have no more.' });
           continue;
         }
         parseFailures = 0;

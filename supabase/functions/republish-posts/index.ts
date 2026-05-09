@@ -54,16 +54,21 @@ function splitJoke(text: string): JokeItem {
 function extractJokesFromHtml(html: string): { topic: string; jokes: JokeItem[] } | null {
   if (!/jf-jokes-container|jf-card/.test(html)) return null;
   const jokes: JokeItem[] = [];
-  // Each card: pull data-jf-key for slug + first <p>...</p> inside .jf-body
-  const cardRegex = /<article[^>]*class="jf-card"[^>]*data-jf-key="([^"]+)"[\s\S]*?<div class="jf-body"[^>]*>([\s\S]*?)<\/div>\s*<\/article>/g;
+  // Split into individual cards first (tolerant of nested divs inside jf-body).
+  const cardRegex = /<article[^>]*class="jf-card"[^>]*data-jf-key="([^"]+)"[^>]*>([\s\S]*?)<\/article>/g;
+  const bodyOpenRegex = /<div[^>]*class="jf-body"[^>]*>/;
   let topicSlug = 'jokes';
   let m: RegExpExecArray | null;
   while ((m = cardRegex.exec(html)) !== null) {
     const key = m[1];
-    // key format: "<slug>-<idx>"; capture slug from first match
     const dash = key.lastIndexOf('-');
     if (dash > 0) topicSlug = key.slice(0, dash);
-    const body = m[2];
+    const cardInner = m[2];
+    const bodyOpen = cardInner.match(bodyOpenRegex);
+    if (!bodyOpen) continue;
+    let body = cardInner.slice((bodyOpen.index || 0) + bodyOpen[0].length);
+    // Trim trailing closing </div> for the jf-body wrapper.
+    body = body.replace(/<\/div>\s*$/, '');
     // Prefer existing setup/punchline split if present (new format with <div data-jf-punchline>)
     const punchMatch = body.match(/data-jf-punchline[^>]*>([\s\S]*?)<\/div>/);
     // Strip out the punchline div and the reveal-button wrapper before locating setup,

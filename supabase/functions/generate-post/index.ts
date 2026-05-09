@@ -1137,54 +1137,52 @@ function parseJokesResponse(raw: string): string[] | 'DONE' | null {
 
 function renderJokesHtml(topic: string, jokes: string[]): string {
   const slug = normalizeJoke(topic).replace(/\s+/g, '-').slice(0, 60) || 'joke';
-  const RED = '#E53935';
-  const BLUE = '#1E40AF';
-  const ORANGE = '#F59E0B';
-  const total = jokes.length;
+  const COLORS = ['#E53935', '#1E40AF', '#F59E0B']; // red, blue, orange — Joke Factory brand
+  const UP_PATH = 'M14 9V5a3 3 0 0 0-3-3l-4 9v11h11.28a2 2 0 0 0 2-1.7l1.38-9A2 2 0 0 0 19.72 9H14zM7 22H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3';
+  const DN_PATH = 'M10 15v4a3 3 0 0 0 3 3l4-9V2H5.72a2 2 0 0 0-2 1.7l-1.38 9A2 2 0 0 0 4.28 15H10z';
 
   const cards = jokes.map((joke, idx) => {
     const safe = escapeHtml(joke);
-    return `<div class="jf-card" data-jf-key="${slug}-${idx}" style="background:#ffffff;border:1px solid #e5e7eb;border-radius:16px;padding:28px 24px;margin:0 0 18px 0;box-shadow:0 2px 6px rgba(0,0,0,0.04);">
-      <p style="margin:0 0 20px 0;font-size:1.15rem;line-height:1.55;color:#111827;text-align:center;font-family:-apple-system,Segoe UI,Roboto,sans-serif;">${safe}</p>
-      <div style="display:flex;align-items:center;justify-content:center;gap:12px;flex-wrap:wrap;">
-        <button type="button" data-jf-vote="up" style="display:inline-flex;align-items:center;gap:6px;background:#fff;color:${RED};border:2px solid ${RED};border-radius:9999px;padding:6px 14px;font-weight:700;cursor:pointer;font-family:inherit;font-size:0.95rem;">▲ <span data-jf-up>0</span></button>
-        <button type="button" data-jf-vote="down" style="display:inline-flex;align-items:center;gap:6px;background:#fff;color:${BLUE};border:2px solid ${BLUE};border-radius:9999px;padding:6px 14px;font-weight:700;cursor:pointer;font-family:inherit;font-size:0.95rem;">▼ <span data-jf-down>0</span></button>
-        <span style="background:${ORANGE};color:#fff;border-radius:9999px;padding:4px 12px;font-weight:700;font-size:0.8rem;font-family:inherit;">#${idx + 1} / ${total}</span>
+    const accent = COLORS[idx % COLORS.length];
+    return `<article class="jf-card" data-jf-key="${slug}-${idx}" style="display:flex;background:#ffffff;border:1px solid #e5e7eb;border-left:6px solid ${accent};border-radius:12px;padding:20px 24px;margin:0 0 14px 0;box-shadow:0 1px 3px rgba(0,0,0,0.05);font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;">
+      <div class="jf-vote" style="display:flex;flex-direction:column;align-items:center;justify-content:center;width:56px;flex-shrink:0;margin-right:16px;gap:4px;">
+        <button type="button" data-jf-vote="up" aria-label="Upvote" style="background:none;border:0;padding:4px;cursor:pointer;color:#9ca3af;line-height:0;"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="${UP_PATH}"/></svg></button>
+        <span data-jf-score style="font-weight:700;font-size:1.05rem;color:#111827;line-height:1;">0</span>
+        <button type="button" data-jf-vote="down" aria-label="Downvote" style="background:none;border:0;padding:4px;cursor:pointer;color:#9ca3af;line-height:0;"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="${DN_PATH}"/></svg></button>
       </div>
-    </div>`;
+      <div class="jf-body" style="flex:1;display:flex;align-items:center;">
+        <p style="margin:0;font-size:1.1rem;line-height:1.5;font-weight:600;color:#111827;">${safe}</p>
+      </div>
+    </article>`;
   }).join('\n');
 
   const script = `<script>(function(){
-    var ls = window.localStorage;
-    function rnd(seed){var x=Math.sin(seed)*10000;return Math.floor((x-Math.floor(x))*50);}
-    document.querySelectorAll('.jf-card').forEach(function(card,i){
-      var key='jf-'+(card.dataset.jfKey||i);
-      var upEl=card.querySelector('[data-jf-up]');
-      var dnEl=card.querySelector('[data-jf-down]');
-      var seedUp=parseInt(ls.getItem(key+'-up-base')||'',10);
-      var seedDn=parseInt(ls.getItem(key+'-dn-base')||'',10);
-      if(isNaN(seedUp)){seedUp=rnd(i*7+3);ls.setItem(key+'-up-base',seedUp);}
-      if(isNaN(seedDn)){seedDn=rnd(i*11+1);ls.setItem(key+'-dn-base',seedDn);}
-      var voted=ls.getItem(key+'-vote');
+    var ls=window.localStorage;
+    var UP='#E53935',DN='#1E40AF',NEU='#9ca3af';
+    function seed(s){var h=2166136261;for(var i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,16777619);}return Math.abs(h)%26;}
+    document.querySelectorAll('.jf-card').forEach(function(card){
+      var key='jf-'+(card.getAttribute('data-jf-key')||'');
+      var baseStr=ls.getItem(key+'-base');
+      var base=baseStr!==null?parseInt(baseStr,10):seed(key);
+      if(baseStr===null)ls.setItem(key+'-base',base);
+      var vote=ls.getItem(key+'-vote');
+      var scoreEl=card.querySelector('[data-jf-score]');
+      var btnUp=card.querySelector('[data-jf-vote="up"]');
+      var btnDn=card.querySelector('[data-jf-vote="down"]');
       function paint(){
-        var up=seedUp+(voted==='up'?1:0);
-        var dn=seedDn+(voted==='down'?1:0);
-        upEl.textContent=up;dnEl.textContent=dn;
+        var delta=vote==='up'?1:vote==='down'?-1:0;
+        scoreEl.textContent=base+delta;
+        btnUp.style.color=vote==='up'?UP:NEU;
+        btnDn.style.color=vote==='down'?DN:NEU;
       }
       paint();
-      card.querySelectorAll('[data-jf-vote]').forEach(function(btn){
-        btn.addEventListener('click',function(){
-          var v=btn.getAttribute('data-jf-vote');
-          voted=(voted===v?null:v);
-          if(voted)ls.setItem(key+'-vote',voted);else ls.removeItem(key+'-vote');
-          paint();
-        });
-      });
+      function set(v){vote=(vote===v?null:v);if(vote)ls.setItem(key+'-vote',vote);else ls.removeItem(key+'-vote');paint();}
+      btnUp.addEventListener('click',function(){set('up');});
+      btnDn.addEventListener('click',function(){set('down');});
     });
   })();</script>`;
 
-  return `<div class="jf-jokes-container" style="max-width:720px;margin:0 auto;padding:24px 16px;font-family:-apple-system,Segoe UI,Roboto,sans-serif;">
-    <p style="text-align:center;color:#6b7280;margin:0 0 24px 0;font-size:0.95rem;">${total} jokes about ${escapeHtml(topic)} — vote your favorites below</p>
+  return `<div class="jf-jokes-container" style="max-width:760px;margin:0 auto;padding:24px 16px;">
     ${cards}
   </div>
   ${script}`;

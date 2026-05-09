@@ -1134,12 +1134,12 @@ function parseJokesResponse(raw: string): JokeItem[] | 'DONE' | null {
     for (const item of parsed) {
       if (typeof item === 'string') {
         const s = item.trim();
-        if (s.length > 5 && s.length <= 500) jokes.push({ setup: s });
+        if (s.length > 5 && s.length <= 500) jokes.push({ setup: 'Click to reveal the punchline', punchline: s });
       } else if (item && typeof item === 'object') {
         const setup = typeof item.setup === 'string' ? item.setup.trim() : '';
         const punchline = typeof item.punchline === 'string' ? item.punchline.trim() : '';
         if (setup.length > 2 && (setup.length + punchline.length) <= 500) {
-          jokes.push(punchline ? { setup, punchline } : { setup });
+          jokes.push({ setup, punchline: punchline || setup });
         }
       }
     }
@@ -1163,12 +1163,10 @@ function renderJokesHtml(topic: string, jokes: JokeItem[], fontFamily?: string):
 
   const cards = jokes.map((j, idx) => {
     const setupSafe = escapeHtml(j.setup);
-    const punchSafe = j.punchline ? escapeHtml(j.punchline) : '';
-    const body = j.punchline
-      ? `<p style="margin:0 0 14px 0;font-size:1.05rem;line-height:1.5;color:#111827;">${setupSafe}</p>
+    const punchSafe = escapeHtml(j.punchline || j.setup);
+    const body = `<p style="margin:0 0 14px 0;font-size:1.05rem;line-height:1.5;color:#111827;">${setupSafe}</p>
          <button type="button" data-jf-reveal style="background:#2D7FF9;color:#ffffff;border:0;padding:10px 18px;border-radius:4px;font-weight:700;font-size:0.85rem;letter-spacing:0.5px;text-transform:uppercase;cursor:pointer;font-family:inherit;">Reveal Punchline</button>
-         <div data-jf-punchline hidden style="margin-top:4px;background:#EAF2FE;color:#2D7FF9;padding:12px 16px;border-radius:6px;font-size:1rem;line-height:1.5;">${punchSafe}</div>`
-      : `<p style="margin:0;font-size:1.05rem;line-height:1.5;color:#111827;">${setupSafe}</p>`;
+         <div data-jf-punchline hidden style="margin-top:4px;background:#EAF2FE;color:#2D7FF9;padding:12px 16px;border-radius:6px;font-size:1rem;line-height:1.5;">${punchSafe}</div>`;
     return `<article class="jf-card" data-jf-key="${slug}-${idx}" style="display:flex;background:#ffffff;border-radius:8px;padding:18px 24px;margin:0 0 16px 0;box-shadow:0 2px 8px rgba(0,0,0,0.08);font-family:${fontStack};">
       <div class="jf-vote" style="display:flex;flex-direction:column;align-items:center;width:44px;flex-shrink:0;margin-right:16px;gap:6px;padding-top:2px;">
         <button type="button" data-jf-vote="up" aria-label="Upvote" style="background:none;border:0;padding:2px;cursor:pointer;color:#2D7FF9;line-height:0;"><svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="${UP_PATH}"/></svg></button>
@@ -1544,11 +1542,11 @@ serve(async (req) => {
     if (templateType === 'joke') {
       console.log('Generating joke post with continuation loop...');
       const jokePromptRaw = (request.jokePrompt || '').trim() ||
-        `Write exactly 50 ORIGINAL short jokes about {{TOPIC}}. Output ONLY a JSON array — no markdown, no commentary. Each item is EITHER a plain string (for one-liners) OR an object {"setup":"...","punchline":"..."} when the joke has a clear question/setup and a separate punchline answer. Prefer the {setup, punchline} shape for Q&A or setup-then-twist jokes. Keep each joke under 280 chars total. Do not repeat any joke from earlier in this conversation. If you genuinely cannot produce 50 more unique jokes, return the JSON literal "DONE" instead.`;
+        `Write exactly 50 ORIGINAL short jokes about {{TOPIC}}. Output ONLY a JSON array — no markdown, no commentary. EVERY item MUST be an object of the form {"setup":"...","punchline":"..."} with BOTH fields filled. The "setup" is the question or premise; the "punchline" is the answer or twist. For one-liner style jokes, split them into a short setup teaser and the rest as the punchline. Keep each joke under 280 chars total. Do not repeat any joke from earlier in this conversation. If you genuinely cannot produce 50 more unique jokes, return the JSON literal "DONE" instead.`;
       const filledPrompt = jokePromptRaw.replace(/\{\{TOPIC\}\}/g, topic).replace(/\{topic\}/g, topic);
 
       const messages: Array<{ role: string; content: string }> = [
-        { role: 'system', content: `You are a joke writer. Always respond with EITHER a JSON array (where each item is a string OR an object {"setup":"...","punchline":"..."}) OR the literal text "DONE". Never include explanations, markdown, or numbering.` },
+        { role: 'system', content: `You are a joke writer. Always respond with EITHER a JSON array where every item is an object {"setup":"...","punchline":"..."} (both fields required), OR the literal text "DONE". Never include explanations, markdown, numbering, or plain strings.` },
         { role: 'user', content: filledPrompt },
       ];
 
@@ -1576,7 +1574,7 @@ serve(async (req) => {
           parseFailures++;
           if (parseFailures >= 2) { stopReason = 'parse-failures'; break; }
           messages.push({ role: 'assistant', content: raw });
-          messages.push({ role: 'user', content: 'That response could not be parsed. Reply with ONLY a JSON array (strings or {setup, punchline} objects), or "DONE" if you have no more.' });
+          messages.push({ role: 'user', content: 'That response could not be parsed. Reply with ONLY a JSON array where every item is {"setup":"...","punchline":"..."} (both required), or "DONE" if you have no more.' });
           continue;
         }
         parseFailures = 0;
@@ -1591,7 +1589,7 @@ serve(async (req) => {
         console.log(`Joke round ${round}: got ${parsed.length}, added ${added} unique (total ${allJokes.length})`);
         if (added < 5 && round > 1) { stopReason = 'low-yield'; break; }
         messages.push({ role: 'assistant', content: raw });
-        messages.push({ role: 'user', content: `Write 50 MORE original jokes about ${topic}. Do not repeat any from earlier rounds. Same JSON array format (strings or {setup, punchline} objects). If you genuinely have no more, return "DONE".` });
+        messages.push({ role: 'user', content: `Write 50 MORE original jokes about ${topic}. Do not repeat any from earlier rounds. Same JSON array format where every item is {"setup":"...","punchline":"..."} with both fields. If you genuinely have no more, return "DONE".` });
       }
 
       console.log(`Joke generation finished. ${allJokes.length} jokes. Stop reason: ${stopReason}`);

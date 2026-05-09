@@ -1135,11 +1135,18 @@ function parseJokesResponse(raw: string): string[] | 'DONE' | null {
   }
 }
 
-function renderJokesHtml(topic: string, jokes: string[]): string {
+function renderJokesHtml(topic: string, jokes: string[], fontFamily?: string): string {
   const slug = normalizeJoke(topic).replace(/\s+/g, '-').slice(0, 60) || 'joke';
   const COLORS = ['#E53935', '#1E40AF', '#F59E0B']; // red, blue, orange — Joke Factory brand
   const UP_PATH = 'M14 9V5a3 3 0 0 0-3-3l-4 9v11h11.28a2 2 0 0 0 2-1.7l1.38-9A2 2 0 0 0 19.72 9H14zM7 22H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3';
   const DN_PATH = 'M10 15v4a3 3 0 0 0 3 3l4-9V2H5.72a2 2 0 0 0-2 1.7l-1.38 9A2 2 0 0 0 4.28 15H10z';
+  const font = (fontFamily || '').trim();
+  const fontStack = font
+    ? `'${font}', -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif`
+    : `-apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif`;
+  const fontLink = font
+    ? `<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=${encodeURIComponent(font)}:wght@400;600;700&display=swap">`
+    : '';
 
   const cards = jokes.map((joke, idx) => {
     const safe = escapeHtml(joke);

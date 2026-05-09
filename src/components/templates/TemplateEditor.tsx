@@ -188,7 +188,7 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
       recipePrompt: isRecipeType ? recipePrompt.trim() : undefined,
       conclusionPrompt: (isRecipeType || isInfolistType) ? conclusionPrompt.trim() : undefined,
       themeColor: (isRecipeType || isArticleType) && useCustomThemeColor ? themeColor : undefined,
-      fontFamily: (isRecipeType || isArticleType) ? fontFamily : undefined,
+      fontFamily: (isRecipeType || isArticleType || isJokeType) ? fontFamily : undefined,
       customTopImageUrl: isInfolistType && useCustomTopImage ? customTopImageUrl : undefined,
       jokePrompt: isJokeType ? jokePrompt.trim() : undefined,
     });
@@ -308,36 +308,38 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
             )}
 
             {/* Recipe Styling Options */}
-            {(isRecipeType || isArticleType) && (
+            {(isRecipeType || isArticleType || isJokeType) && (
               <div className="space-y-4 p-4 rounded-lg border border-border/50 bg-muted/30">
                 <h4 className="text-sm font-semibold">Template Styling</h4>
                 <div className="flex flex-col gap-4 md:flex-row md:items-end">
-                  {/* Theme Color Toggle */}
-                  <div className="space-y-2">
-                    <div className="flex items-center gap-2">
-                      <Switch
-                        id="useCustomThemeColor"
-                        checked={useCustomThemeColor}
-                        onCheckedChange={setUseCustomThemeColor}
-                      />
-                      <Label htmlFor="useCustomThemeColor">Custom Theme Color</Label>
-                    </div>
-                    {useCustomThemeColor && (
-                      <div className="flex items-center gap-2 mt-2">
-                        <div
-                          className="w-8 h-8 rounded border border-border"
-                          style={{ backgroundColor: themeColor }}
+                  {/* Theme Color Toggle - not shown for Joke (locked brand colors) */}
+                  {!isJokeType && (
+                    <div className="space-y-2">
+                      <div className="flex items-center gap-2">
+                        <Switch
+                          id="useCustomThemeColor"
+                          checked={useCustomThemeColor}
+                          onCheckedChange={setUseCustomThemeColor}
                         />
-                        <Input
-                          value={themeColor}
-                          onChange={(e) => setThemeColor(e.target.value)}
-                          placeholder="#6666AA"
-                          className="w-32 font-mono text-sm"
-                          maxLength={7}
-                        />
+                        <Label htmlFor="useCustomThemeColor">Custom Theme Color</Label>
                       </div>
-                    )}
-                  </div>
+                      {useCustomThemeColor && (
+                        <div className="flex items-center gap-2 mt-2">
+                          <div
+                            className="w-8 h-8 rounded border border-border"
+                            style={{ backgroundColor: themeColor }}
+                          />
+                          <Input
+                            value={themeColor}
+                            onChange={(e) => setThemeColor(e.target.value)}
+                            placeholder="#6666AA"
+                            className="w-32 font-mono text-sm"
+                            maxLength={7}
+                          />
+                        </div>
+                      )}
+                    </div>
+                  )}
 
                   {/* Font Family Dropdown */}
                   <div className="space-y-2">

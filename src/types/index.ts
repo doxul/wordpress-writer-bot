@@ -97,6 +97,7 @@ export interface ContentTemplate {
   themeColor?: string;
   fontFamily?: string;
   customTopImageUrl?: string;
+  jokePrompt?: string;
 }
 
 export interface Topic {

@@ -1579,7 +1579,7 @@ serve(async (req) => {
           { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
       }
 
-      const content = renderJokesHtml(topic, allJokes);
+      const content = renderJokesHtml(topic, allJokes, (request as any).fontFamily);
       const excerpt = `${allJokes.length} ${topic} jokes — vote your favorite!`;
 
       return new Response(JSON.stringify({

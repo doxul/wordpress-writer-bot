@@ -1,46 +1,29 @@
-# Match dadjokes.org card design + "Reveal Punchline" button
+# Show "Reveal Punchline" on every joke
 
-Joke template only. No other templates, generation logic, or prompts changed beyond what's required for the punchline split.
+## Why the button is missing on the last generated posts
 
-## What changes visually (renderJokesHtml in `supabase/functions/generate-post/index.ts`)
+`renderJokesHtml` only renders the **Reveal Punchline** button when an item has a `punchline` field. The current prompts allow the AI to return either a plain string (one-liner) **or** a `{setup, punchline}` object — and in the last run the model returned mostly plain strings, so those cards rendered as plain text with no button.
 
-Match the reference exactly:
+## Fix (joke template only — no other templates touched)
 
-- Card: white background, `border-radius: 8px`, **no left accent border**, soft drop shadow `0 2px 8px rgba(0,0,0,0.08)`, ~18px 24px padding, 16px gap between cards.
-- Vote column on the left:
-  - Filled blue thumbs-up icon (top), filled red/pink thumbs-down icon (bottom), score number between them in small blue text.
-  - Idle colors: blue `#2D7FF9` up, pink `#F47C7C` down (filled, not outline).
-  - On click: keep filled, score updates (existing localStorage logic preserved).
-- Body:
-  - **One-liner jokes** (no Q/A split): show the joke text inline, no button.
-  - **Q&A jokes** (has a punchline): show the setup as the question, then a blue **`REVEAL PUNCHLINE`** button (`#2D7FF9` bg, white uppercase bold text, ~10px 18px, rounded 4px). Click → button is replaced by a light-blue panel (`#EAF2FE` bg, blue text `#2D7FF9`, padded, rounded) containing the punchline. Pure inline JS, no framework.
-- Keep the existing localStorage vote persistence and the per-card seeded base score.
-- Remove the red/blue/orange left-border rotation (dadjokes uses subtle/none — matches the screenshot).
+### 1. `supabase/functions/generate-post/index.ts`
 
-## What changes in the prompt (joke seed only)
+- **Prompts** (lines ~1547 and ~1551): require **every** joke to be `{ "setup": "...", "punchline": "..." }`. Drop the "plain string OR object" wording. Update the system message to: every item must be an object with both fields. Update the retry/continuation messages (lines ~1579, ~1594) to match.
+- **`parseJokesResponse`**: keep the back-compat path for plain strings, but normalize them into `{ setup: "Click to reveal the punchline", punchline: <the string> }` so older/looser AI replies still produce a button.
+- **`renderJokesHtml`**: always render the **Reveal Punchline** button. Remove the `j.punchline ?` branch — every card has setup + button + hidden punchline panel. The reveal script (line ~1208) already handles every card uniformly.
 
-To support Reveal Punchline we need the AI to mark which jokes have a punchline. Minimal change to the locked seed:
+### 2. `supabase/functions/bulk-generate/index.ts`
 
-- Updated default `joke_prompt` (and the inline fallback at line 1525): ask for a JSON array where each item is **either** a plain string (one-liner) **or** `{ "setup": "...", "punchline": "..." }` (Q&A). Keep all other constraints (50 per round, no repeats, "DONE" sentinel, no markdown, ≤280 chars total).
-- `parseJokesResponse` accepts both shapes and normalizes to `{ setup: string, punchline?: string }`.
-- `normalizeJoke` dedup key uses `setup + '|' + (punchline||'')`.
-- `renderJokesHtml` switches layout per item based on whether `punchline` exists.
+- Update the default `joke_prompt` (line 505) the same way: every item must be `{setup, punchline}`. Strings are no longer acceptable from the AI.
 
-User-saved custom joke prompts are NOT touched — if the user has overridden the prompt, their version is used as-is (current override path stays). Only the built-in default seed string changes.
+### 3. `mem://features/joke-template.md`
 
-## Files
-
-- `supabase/functions/generate-post/index.ts` — `renderJokesHtml`, `parseJokesResponse`, `normalizeJoke`, default `joke_prompt` text, inline fallback prompt at line 1525.
-- `supabase/functions/bulk-generate/index.ts` — same updated default `joke_prompt` string in the `default-joke` seed (line 505).
-- `mem://features/joke-template.md` — document the new card design + setup/punchline shape.
+- Update the locked spec: every joke is `{setup, punchline}`; every card shows the Reveal Punchline button.
 
 ## Out of scope
 
-- Other templates (listicle/article/recipe/infolist) — untouched.
-- Joke continuation loop, dedup count, time budget, AI provider routing — untouched.
-- Font selection feature — untouched, still applied to the new cards.
-- DB schema, WordPress publishing, scheduling — untouched.
+Other templates, vote logic, fonts, dedup loop, AI provider routing, scheduling, DB schema. User-saved custom joke prompts are not modified.
 
 ## Note on locked content
 
-The joke template + prompt are flagged as LOCKED in project memory. This plan modifies the default joke prompt to add the optional `{setup, punchline}` shape — needed to deliver the "Reveal Punchline" button. Approving this plan counts as the explicit approval to update the locked default joke prompt.
+Joke template + prompt are LOCKED. Approving this plan counts as explicit approval to update the default joke prompt + render function.

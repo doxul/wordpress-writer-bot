@@ -1163,12 +1163,10 @@ function renderJokesHtml(topic: string, jokes: JokeItem[], fontFamily?: string):
 
   const cards = jokes.map((j, idx) => {
     const setupSafe = escapeHtml(j.setup);
-    const punchSafe = j.punchline ? escapeHtml(j.punchline) : '';
-    const body = j.punchline
-      ? `<p style="margin:0 0 14px 0;font-size:1.05rem;line-height:1.5;color:#111827;">${setupSafe}</p>
+    const punchSafe = escapeHtml(j.punchline || j.setup);
+    const body = `<p style="margin:0 0 14px 0;font-size:1.05rem;line-height:1.5;color:#111827;">${setupSafe}</p>
          <button type="button" data-jf-reveal style="background:#2D7FF9;color:#ffffff;border:0;padding:10px 18px;border-radius:4px;font-weight:700;font-size:0.85rem;letter-spacing:0.5px;text-transform:uppercase;cursor:pointer;font-family:inherit;">Reveal Punchline</button>
-         <div data-jf-punchline hidden style="margin-top:4px;background:#EAF2FE;color:#2D7FF9;padding:12px 16px;border-radius:6px;font-size:1rem;line-height:1.5;">${punchSafe}</div>`
-      : `<p style="margin:0;font-size:1.05rem;line-height:1.5;color:#111827;">${setupSafe}</p>`;
+         <div data-jf-punchline hidden style="margin-top:4px;background:#EAF2FE;color:#2D7FF9;padding:12px 16px;border-radius:6px;font-size:1rem;line-height:1.5;">${punchSafe}</div>`;
     return `<article class="jf-card" data-jf-key="${slug}-${idx}" style="display:flex;background:#ffffff;border-radius:8px;padding:18px 24px;margin:0 0 16px 0;box-shadow:0 2px 8px rgba(0,0,0,0.08);font-family:${fontStack};">
       <div class="jf-vote" style="display:flex;flex-direction:column;align-items:center;width:44px;flex-shrink:0;margin-right:16px;gap:6px;padding-top:2px;">
         <button type="button" data-jf-vote="up" aria-label="Upvote" style="background:none;border:0;padding:2px;cursor:pointer;color:#2D7FF9;line-height:0;"><svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="${UP_PATH}"/></svg></button>

@@ -756,6 +756,38 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
           </Card>
         )}
 
+        {/* Joke Prompt (for joke type only) */}
+        {isJokeType && (
+          <Card className="animate-fade-in" style={{ animationDelay: '100ms' }}>
+            <CardHeader>
+              <div className="flex items-center justify-between">
+                <div>
+                  <CardTitle>Joke Generation Prompt</CardTitle>
+                  <CardDescription>
+                    The AI is re-prompted with this until it returns "DONE" — it will write up to ~500 jokes per topic.
+                  </CardDescription>
+                </div>
+                <Tooltip>
+                  <TooltipTrigger>
+                    <Info className="w-4 h-4 text-muted-foreground" />
+                  </TooltipTrigger>
+                  <TooltipContent className="max-w-xs">
+                    <p>Use <code className="bg-muted px-1 rounded">{'{{TOPIC}}'}</code> as a placeholder. The prompt MUST instruct the AI to return a JSON array of strings (one joke per string) and to return the literal <code className="bg-muted px-1 rounded">"DONE"</code> when it has no more jokes.</p>
+                  </TooltipContent>
+                </Tooltip>
+              </div>
+            </CardHeader>
+            <CardContent>
+              <Textarea
+                value={jokePrompt}
+                onChange={(e) => setJokePrompt(e.target.value)}
+                placeholder="Enter the prompt for generating jokes..."
+                className="min-h-[220px] font-mono text-sm"
+              />
+            </CardContent>
+          </Card>
+        )}
+
         {/* Intro Prompt (for listicle types only) */}
         {!isNonProductType && (
           <Card className="animate-fade-in" style={{ animationDelay: '100ms' }}>

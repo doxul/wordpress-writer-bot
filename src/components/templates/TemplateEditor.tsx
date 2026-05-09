@@ -144,12 +144,17 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
       setFontFamily(template.fontFamily || 'Delius');
       setCustomTopImageUrl(template.customTopImageUrl || '');
       setUseCustomTopImage(!!template.customTopImageUrl);
+      setJokePrompt(template.jokePrompt || defaultJokePrompt);
     }
   }, [template]);
 
   // Reset settings when switching to non-product type
   useEffect(() => {
-    if (isNonProductType && !isInfolistType) {
+    if (isJokeType) {
+      setItemCount(0);
+      setIncludeImages(false);
+      setIncludeAffiliateLinks(false);
+    } else if (isNonProductType && !isInfolistType) {
       setItemCount(0);
       setIncludeImages(false);
       setIncludeAffiliateLinks(false);

@@ -1,40 +1,32 @@
-## Two changes
+## Diagnosis
 
-### 1. Cycle the left border through the 3 theme colors
+I curled the live page after your new bulk run:
 
-In `renderJokesHtml` (in both `supabase/functions/republish-posts/index.ts` and `supabase/functions/generate-post/index.ts`):
+```
+border-left:4px solid #2D7FF9   ← all cards same blue, no cycling
+font-family:-apple-system, …    ← still no Delius
+no data-jf-font on container
+```
 
-- Define `const ACCENTS = ['#2D7FF9', '#F47C7C', '#F5A623']` (blue / red / orange — already the joke theme palette).
-- For each card, pick an accent deterministically from the card key (`slug + idx`) using a small FNV-style hash, so the same card always gets the same color and re-renders are idempotent.
-- Use that color for `border-left: 4px solid <accent>` on the inline `<article>` style.
-- Remove `border-left:4px solid #2D7FF9 !important;` from the shared `.jf-jokes-container .jf-card` style block (the `!important` would otherwise overpower the per-card inline color). Keep the rest of the block (background, border, border-radius, box-shadow) intact.
+Two distinct causes:
 
-### 2. Fix the missing Delius font
+### 1. Cycling colors not in the rendered output
+The source code is correct (`generate-post/index.ts` has `ACCENTS = ['#2D7FF9','#F47C7C','#F5A623']` and `pickAccent`). The edge function gets redeployed automatically after agent edits, but your bulk job appears to have run against the previous deployment. Re-running bulk after this turn (which forces a fresh deploy) should produce cycling colors. We can additionally verify by force-deploying `generate-post` and `republish-posts` as part of this plan.
 
-Findings:
-- The joke template uses a synthetic `default-joke` id and saves to a Supabase row of `type='joke', is_default=true`. **There is no such row in the database** — meaning Delius was selected in the editor but **never saved** (or saved before the joke override path existed). So `bulk-generate` reads `template.font_family = null`, passes `fontFamily: ''` to `generate-post`, and the renderer falls back to the system font stack. The live HTML on `halloween-jokes` confirms this — joke cards render with `-apple-system, Segoe UI, Roboto…` instead of `Delius`.
-- `republish-posts` also strips the font: its `renderJokesHtml` has no `fontFamily` parameter at all, so even if the original post had Delius, re-rendering would lose it.
+### 2. Delius font not applied
+Root cause: the joke template uses a synthetic `default-joke` seed in `src/stores/appStore.ts` that has **no `fontFamily` field**, and there's still no joke override row in the database (`select … where type='joke'` returned 0 rows). So when bulk-generate reads `template.font_family`, it gets `null` and passes `fontFamily: ''` to generate-post, which falls back to the system stack.
 
-Fixes:
+Saving the template editor with Delius selected would create the DB row, but the seed itself should also default to Delius so it works out of the box and matches what the editor shows you.
 
-a) **Persist the font on the rendered HTML** so it survives any republish. In `generate-post` `renderJokesHtml`, add `data-jf-font="<font>"` to the `.jf-jokes-container` wrapper when a font is provided. Keep emitting the existing `<link rel="stylesheet">` Google Fonts tag and the inline `font-family` style.
+## Fix
 
-b) **Make republish font-aware**:
-   - Update `extractJokesFromHtml` to also capture `data-jf-font` from the container (regex on the wrapper div).
-   - Add a `fontFamily?: string` parameter to `republish-posts`'s `renderJokesHtml` (mirroring the generate-post version): emit the same Google Fonts `<link>` and inline `font-family` stack.
-   - Pass the extracted font through `maybeRewriteJokeContent → renderJokesHtml`.
+1. **`src/stores/appStore.ts`** — add `fontFamily: 'Delius'` to the `default-joke` seed (line 84-93 block) so the bulk request always carries Delius even before the DB override exists.
+2. **Force-deploy** `generate-post` and `republish-posts` so the cycling-color + `data-jf-font` + font-aware republish code is live.
+3. **You then**: start a fresh bulk run (new posts will have cycling colors + Delius baked in) **or** click Republish on existing joke posts — the republish function now accepts an optional `fontFamily` override, and if absent falls back to `data-jf-font` on the container.
 
-c) **Self-heal the existing live posts**: after deploy, the user re-saves the Delius selection in the joke template editor (so the DB row gets `font_family='Delius'`). For posts already published without the font, the republish path will accept an explicit override — extend `maybeRewriteJokeContent` (and the request body of `republish-posts`) to accept an optional `fontFamily` override, so a one-time republish with `{ fontFamily: 'Delius' }` re-bakes the font into both the stored content and the WordPress HTML. The frontend Republish button doesn't need UI changes for this round; if no override is sent, the function falls back to the `data-jf-font` value (or no font, current behavior).
-
-No other changes — vote column, score, reveal button, container layout, and the script remain identical.
-
-## Apply to live posts
-
-After deploy:
-1. Open the Joke template editor, confirm Delius is selected, click **Save**. (This writes `font_family='Delius'` to the joke override row so future generations include it.)
-2. Click **Republish** on existing joke posts. The renderer will now emit the Delius `<link>` + `font-family` and the cycling per-card border colors.
+No template prompts, layout, or schema change.
 
 ## Files
 
-- `supabase/functions/generate-post/index.ts` (renderJokesHtml: cycling colors + `data-jf-font` on container)
-- `supabase/functions/republish-posts/index.ts` (renderJokesHtml: cycling colors, accept fontFamily; extractor: capture `data-jf-font`; serve handler: optional `fontFamily` override on request body)
+- `src/stores/appStore.ts` (one-line addition to the joke seed)
+- Re-deploy: `supabase/functions/generate-post`, `supabase/functions/republish-posts`

@@ -163,7 +163,7 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
       setIncludeImages(false);
       setIncludeAffiliateLinks(false);
     }
-  }, [isNonProductType, isInfolistType]);
+  }, [isNonProductType, isInfolistType, isJokeType]);
 
   const handleSave = () => {
     if (!name.trim()) {

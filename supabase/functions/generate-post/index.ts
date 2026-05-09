@@ -1804,61 +1804,48 @@ serve(async (req) => {
 
     // Check if this is a joke template
     if (templateType === 'joke') {
-      console.log('Generating joke post with continuation loop...');
-      const jokePromptRaw = (request.jokePrompt || '').trim() ||
-        `Write exactly 50 ORIGINAL short jokes about {{TOPIC}}. Output ONLY a JSON array — no markdown, no commentary. EVERY item MUST be an object of the form {"setup":"...","punchline":"..."} with BOTH fields filled. The "setup" is the question or premise; the "punchline" is the answer or twist. For one-liner style jokes, split them into a short setup teaser and the rest as the punchline. Keep each joke under 280 chars total. Do not repeat any joke from earlier in this conversation. If you genuinely cannot produce 50 more unique jokes, return the JSON literal "DONE" instead.`;
-      const filledPrompt = jokePromptRaw.replace(/\{\{TOPIC\}\}/g, topic).replace(/\{topic\}/g, topic);
-
-      const messages: Array<{ role: string; content: string }> = [
-        { role: 'system', content: `You are a joke writer. Always respond with EITHER a JSON array where every item is an object {"setup":"...","punchline":"..."} (both fields required), OR the literal text "DONE". Never include explanations, markdown, numbering, or plain strings.` },
-        { role: 'user', content: filledPrompt },
-      ];
-
-      const allJokes: JokeItem[] = [];
-      const seen = new Set<string>();
-      const startMs = Date.now();
-      const MAX_ROUNDS = 10;
-      const TIME_BUDGET_MS = 45000;
-      let parseFailures = 0;
-      let stopReason = 'max-rounds';
-
-      for (let round = 1; round <= MAX_ROUNDS; round++) {
-        if (Date.now() - startMs > TIME_BUDGET_MS) { stopReason = 'time-budget'; break; }
-        let raw = '';
-        try {
-          raw = await generateWithAIMessages(messages);
-        } catch (e) {
-          console.error(`Joke round ${round} failed:`, (e as Error).message);
-          stopReason = 'ai-error';
-          break;
-        }
-        const parsed = parseJokesResponse(raw);
-        if (parsed === 'DONE') { stopReason = 'done'; break; }
-        if (parsed === null) {
-          parseFailures++;
-          if (parseFailures >= 2) { stopReason = 'parse-failures'; break; }
-          messages.push({ role: 'assistant', content: raw });
-          messages.push({ role: 'user', content: 'That response could not be parsed. Reply with ONLY a JSON array where every item is {"setup":"...","punchline":"..."} (both required), or "DONE" if you have no more.' });
-          continue;
-        }
-        parseFailures = 0;
-        let added = 0;
-        for (const j of parsed) {
-          const norm = normalizeJoke(j);
-          if (!norm || seen.has(norm)) continue;
-          seen.add(norm);
-          allJokes.push(j);
-          added++;
-        }
-        console.log(`Joke round ${round}: got ${parsed.length}, added ${added} unique (total ${allJokes.length})`);
-        if (added < 5 && round > 1) { stopReason = 'low-yield'; break; }
-        messages.push({ role: 'assistant', content: raw });
-        messages.push({ role: 'user', content: `Write 50 MORE original jokes about ${topic}. Do not repeat any from earlier rounds. Same JSON array format where every item is {"setup":"...","punchline":"..."} with both fields. If you genuinely have no more, return "DONE".` });
+      console.log(`Generating joke post for "${topic}" via Searlo + Reddit harvester...`);
+      const HARVEST_BUDGET_MS = 35000;
+      let allJokes: JokeItem[] = [];
+      try {
+        allJokes = await harvestAndCleanJokes(topic, HARVEST_BUDGET_MS);
+      } catch (e) {
+        console.error('Joke harvest failed:', (e as Error).message);
       }
 
-      console.log(`Joke generation finished. ${allJokes.length} jokes. Stop reason: ${stopReason}`);
+      // Fallback: if harvester returned nothing, fall back to AI-only generation
       if (allJokes.length === 0) {
-        return new Response(JSON.stringify({ success: false, error: 'AI returned no usable jokes.' }),
+        console.log('Harvester returned 0 jokes, falling back to AI generation loop');
+        const jokePromptRaw = (request.jokePrompt || '').trim() ||
+          `Write exactly 50 ORIGINAL short jokes about {{TOPIC}}. Output ONLY a JSON array — no markdown, no commentary. EVERY item MUST be an object of the form {"setup":"...","punchline":"..."} with BOTH fields filled. Keep each joke under 280 chars total. Do not repeat any joke from earlier in this conversation. If you genuinely cannot produce 50 more unique jokes, return the JSON literal "DONE" instead.`;
+        const filledPrompt = jokePromptRaw.replace(/\{\{TOPIC\}\}/g, topic).replace(/\{topic\}/g, topic);
+        const messages: Array<{ role: string; content: string }> = [
+          { role: 'system', content: `You are a joke writer. Always respond with EITHER a JSON array where every item is an object {"setup":"...","punchline":"..."} (both fields required), OR the literal text "DONE".` },
+          { role: 'user', content: filledPrompt },
+        ];
+        const seen = new Set<string>();
+        const startMs = Date.now();
+        for (let round = 1; round <= 5; round++) {
+          if (Date.now() - startMs > 12000) break;
+          let raw = '';
+          try { raw = await generateWithAIMessages(messages); } catch { break; }
+          const parsed = parseJokesResponse(raw);
+          if (parsed === 'DONE' || parsed === null) break;
+          let added = 0;
+          for (const j of parsed) {
+            const norm = normalizeJoke(j);
+            if (!norm || seen.has(norm)) continue;
+            seen.add(norm); allJokes.push(j); added++;
+          }
+          if (added < 5 && round > 1) break;
+          messages.push({ role: 'assistant', content: raw });
+          messages.push({ role: 'user', content: `Write 50 MORE original jokes about ${topic}. Same JSON array format. If no more, return "DONE".` });
+        }
+      }
+
+      console.log(`Joke generation finished. Total jokes: ${allJokes.length}`);
+      if (allJokes.length === 0) {
+        return new Response(JSON.stringify({ success: false, error: 'No jokes could be harvested or generated for this topic.' }),
           { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
       }
 

@@ -502,6 +502,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       include_images: false,
       include_affiliate_links: false,
       tone: 'casual',
+      font_family: 'Delius',
       joke_prompt: `Write exactly 50 ORIGINAL short jokes about {{TOPIC}}. Output ONLY a JSON array — no markdown code fences, no numbering, no commentary. EVERY item MUST be an object of the form {"setup":"...","punchline":"..."} with BOTH fields filled. The "setup" is the question or premise; the "punchline" is the answer or twist. For one-liner style jokes, split them into a short setup teaser and the rest as the punchline. Keep each joke under 280 chars total. If you have already given me jokes earlier in this conversation, do NOT repeat any of them and do NOT rephrase them. If you genuinely cannot produce 50 more unique high-quality jokes about {{TOPIC}}, return the JSON literal "DONE" instead of an array.`,
     },
   };

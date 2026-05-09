@@ -96,13 +96,9 @@ function renderJokesHtml(slugInput: string, jokes: JokeItem[], fontFamily?: stri
   const slug = (slugInput || 'joke').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60) || 'joke';
   const UP_PATH = 'M14 9V5a3 3 0 0 0-3-3l-4 9v11h11.28a2 2 0 0 0 2-1.7l1.38-9A2 2 0 0 0 19.72 9H14zM7 22H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3';
   const DN_PATH = 'M10 15v4a3 3 0 0 0 3 3l4-9V2H5.72a2 2 0 0 0-2 1.7l-1.38 9A2 2 0 0 0 4.28 15H10z';
-  const font = (fontFamily || '').trim();
-  const fontStack = font
-    ? `'${font}', -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif`
-    : `-apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif`;
-  const fontLink = font
-    ? `<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=${encodeURIComponent(font)}:wght@400;600;700&display=swap">`
-    : '';
+  const font = ((fontFamily || '').trim()) || 'Delius';
+  const fontStack = `'${font}', -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif`;
+  const fontLink = `<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=${encodeURIComponent(font)}:wght@400;600;700&display=swap">`;
 
   const ACCENTS = ['#2D7FF9', '#F47C7C', '#F5A623'];
   function pickAccent(k: string): string {
@@ -121,7 +117,7 @@ function renderJokesHtml(slugInput: string, jokes: JokeItem[], fontFamily?: stri
 
   const styleBlock = `<style>
     .jf-jokes-container{background:transparent !important;}
-    .jf-jokes-container .jf-card{background:#ffffff !important;border:0 !important;border-radius:8px !important;box-shadow:0 10px 28px -4px rgba(15,23,42,0.22), 0 4px 10px -2px rgba(15,23,42,0.14) !important;}
+    .jf-jokes-container .jf-card{background:#ffffff !important;border-top:0 !important;border-right:0 !important;border-bottom:0 !important;border-radius:8px !important;box-shadow:0 10px 28px -4px rgba(15,23,42,0.22), 0 4px 10px -2px rgba(15,23,42,0.14) !important;}
     .jf-jokes-container .jf-card svg{display:inline-block;}
     .jf-jokes-container .jf-vote button{background:transparent !important;border:0 !important;padding:0 !important;}
     .jf-jokes-container .jf-vote br{display:none !important;}

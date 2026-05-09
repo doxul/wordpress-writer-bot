@@ -51,9 +51,13 @@ function splitJoke(text: string): JokeItem {
   return { setup: 'Click to reveal the punchline', punchline: t };
 }
 
-function extractJokesFromHtml(html: string): { topic: string; jokes: JokeItem[] } | null {
+function extractJokesFromHtml(html: string): { topic: string; jokes: JokeItem[]; fontFamily?: string } | null {
   if (!/jf-jokes-container|jf-card/.test(html)) return null;
   const jokes: JokeItem[] = [];
+  // Capture font from container if present
+  let fontFamily: string | undefined;
+  const containerFontMatch = html.match(/<div[^>]*class="jf-jokes-container"[^>]*data-jf-font="([^"]+)"/);
+  if (containerFontMatch) fontFamily = decodeHtml(containerFontMatch[1]);
   // Split into individual cards first (tolerant of nested divs inside jf-body).
   const cardRegex = /<article[^>]*class="jf-card"[^>]*data-jf-key="([^"]+)"[^>]*>([\s\S]*?)<\/article>/g;
   const bodyOpenRegex = /<div[^>]*class="jf-body"[^>]*>/;
@@ -67,12 +71,8 @@ function extractJokesFromHtml(html: string): { topic: string; jokes: JokeItem[] 
     const bodyOpen = cardInner.match(bodyOpenRegex);
     if (!bodyOpen) continue;
     let body = cardInner.slice((bodyOpen.index || 0) + bodyOpen[0].length);
-    // Trim trailing closing </div> for the jf-body wrapper.
     body = body.replace(/<\/div>\s*$/, '');
-    // Prefer existing setup/punchline split if present (new format with <div data-jf-punchline>)
     const punchMatch = body.match(/data-jf-punchline[^>]*>([\s\S]*?)<\/div>/);
-    // Strip out the punchline div and the reveal-button wrapper before locating setup,
-    // so the setup match is robust to either <p>...</p> or <div>...</div> wrappers.
     const cleaned = body
       .replace(/<div[^>]*data-jf-punchline[\s\S]*?<\/div>/g, '')
       .replace(/<(?:p|div)[^>]*>\s*<button[^>]*data-jf-reveal[\s\S]*?<\/(?:p|div)>/g, '');
@@ -89,25 +89,39 @@ function extractJokesFromHtml(html: string): { topic: string; jokes: JokeItem[] 
     }
   }
   if (!jokes.length) return null;
-  return { topic: topicSlug, jokes };
+  return { topic: topicSlug, jokes, fontFamily };
 }
 
-function renderJokesHtml(slugInput: string, jokes: JokeItem[]): string {
+function renderJokesHtml(slugInput: string, jokes: JokeItem[], fontFamily?: string): string {
   const slug = (slugInput || 'joke').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60) || 'joke';
   const UP_PATH = 'M14 9V5a3 3 0 0 0-3-3l-4 9v11h11.28a2 2 0 0 0 2-1.7l1.38-9A2 2 0 0 0 19.72 9H14zM7 22H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3';
   const DN_PATH = 'M10 15v4a3 3 0 0 0 3 3l4-9V2H5.72a2 2 0 0 0-2 1.7l-1.38 9A2 2 0 0 0 4.28 15H10z';
-  const fontStack = `-apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif`;
+  const font = (fontFamily || '').trim();
+  const fontStack = font
+    ? `'${font}', -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif`
+    : `-apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif`;
+  const fontLink = font
+    ? `<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=${encodeURIComponent(font)}:wght@400;600;700&display=swap">`
+    : '';
+
+  const ACCENTS = ['#2D7FF9', '#F47C7C', '#F5A623'];
+  function pickAccent(k: string): string {
+    let h = 2166136261;
+    for (let i = 0; i < k.length; i++) { h ^= k.charCodeAt(i); h = Math.imul(h, 16777619); }
+    return ACCENTS[Math.abs(h) % ACCENTS.length];
+  }
 
   const cards = jokes.map((j, idx) => {
     const setupSafe = escapeHtml(j.setup);
     const punchSafe = escapeHtml(j.punchline || j.setup);
+    const accent = pickAccent(`${slug}-${idx}`);
     const body = `<div style="margin:0 0 14px 0;font-size:1.05rem;line-height:1.5;color:#111827;">${setupSafe}</div><div><button type="button" data-jf-reveal style="background:#2D7FF9;color:#ffffff;border:0;padding:10px 18px;border-radius:4px;font-weight:700;font-size:0.85rem;letter-spacing:0.5px;text-transform:uppercase;cursor:pointer;font-family:inherit;">Reveal Punchline</button></div><div data-jf-punchline hidden style="margin-top:8px;background:#EAF2FE;color:#2D7FF9;padding:12px 16px;border-radius:6px;font-size:1rem;line-height:1.5;">${punchSafe}</div>`;
-    return `<article class="jf-card" data-jf-key="${slug}-${idx}" style="display:flex;background:#ffffff;border:0;border-left:4px solid #2D7FF9;border-radius:8px;padding:18px 24px 18px 20px;margin:0 0 16px 0;box-shadow:0 10px 28px -4px rgba(15,23,42,0.22), 0 4px 10px -2px rgba(15,23,42,0.14);font-family:${fontStack};"><div class="jf-vote" style="display:flex;flex-direction:column;align-items:center;width:36px;flex-shrink:0;margin-right:14px;gap:0;padding-top:0;"><button type="button" data-jf-vote="up" aria-label="Upvote" style="background:none;border:0;padding:0;margin:0;cursor:pointer;line-height:0;"><svg width="22" height="22" viewBox="0 0 24 24" fill="#2D7FF9" aria-hidden="true"><path fill="#2D7FF9" d="${UP_PATH}"/></svg></button><span data-jf-score style="font-weight:700;font-size:0.95rem;color:#2D7FF9;line-height:1;margin:2px 0;display:block;">0</span><button type="button" data-jf-vote="down" aria-label="Downvote" style="background:none;border:0;padding:0;margin:0;cursor:pointer;line-height:0;"><svg width="22" height="22" viewBox="0 0 24 24" fill="#F47C7C" aria-hidden="true"><path fill="#F47C7C" d="${DN_PATH}"/></svg></button></div><div class="jf-body" style="flex:1;min-width:0;padding-top:2px;">${body}</div></article>`;
+    return `<article class="jf-card" data-jf-key="${slug}-${idx}" style="display:flex;background:#ffffff;border:0;border-left:4px solid ${accent};border-radius:8px;padding:18px 24px 18px 20px;margin:0 0 16px 0;box-shadow:0 10px 28px -4px rgba(15,23,42,0.22), 0 4px 10px -2px rgba(15,23,42,0.14);font-family:${fontStack};"><div class="jf-vote" style="display:flex;flex-direction:column;align-items:center;width:36px;flex-shrink:0;margin-right:14px;gap:0;padding-top:0;"><button type="button" data-jf-vote="up" aria-label="Upvote" style="background:none;border:0;padding:0;margin:0;cursor:pointer;line-height:0;"><svg width="22" height="22" viewBox="0 0 24 24" fill="#2D7FF9" aria-hidden="true"><path fill="#2D7FF9" d="${UP_PATH}"/></svg></button><span data-jf-score style="font-weight:700;font-size:0.95rem;color:#2D7FF9;line-height:1;margin:2px 0;display:block;">0</span><button type="button" data-jf-vote="down" aria-label="Downvote" style="background:none;border:0;padding:0;margin:0;cursor:pointer;line-height:0;"><svg width="22" height="22" viewBox="0 0 24 24" fill="#F47C7C" aria-hidden="true"><path fill="#F47C7C" d="${DN_PATH}"/></svg></button></div><div class="jf-body" style="flex:1;min-width:0;padding-top:2px;">${body}</div></article>`;
   }).join('');
 
   const styleBlock = `<style>
     .jf-jokes-container{background:transparent !important;}
-    .jf-jokes-container .jf-card{background:#ffffff !important;border:0 !important;border-left:4px solid #2D7FF9 !important;border-radius:8px !important;box-shadow:0 10px 28px -4px rgba(15,23,42,0.22), 0 4px 10px -2px rgba(15,23,42,0.14) !important;}
+    .jf-jokes-container .jf-card{background:#ffffff !important;border:0 !important;border-radius:8px !important;box-shadow:0 10px 28px -4px rgba(15,23,42,0.22), 0 4px 10px -2px rgba(15,23,42,0.14) !important;}
     .jf-jokes-container .jf-card svg{display:inline-block;}
     .jf-jokes-container .jf-vote button{background:transparent !important;border:0 !important;padding:0 !important;}
     .jf-jokes-container .jf-vote br{display:none !important;}
@@ -146,14 +160,16 @@ function renderJokesHtml(slugInput: string, jokes: JokeItem[]): string {
     });
   })();</script>`;
 
-  return `${styleBlock}<div class="jf-jokes-container" style="max-width:760px;margin:0 auto;padding:24px 16px;font-family:${fontStack};">${cards}</div>${script}`;
+  const fontAttr = font ? ` data-jf-font="${escapeHtml(font)}"` : '';
+  return `${fontLink}${styleBlock}<div class="jf-jokes-container"${fontAttr} style="max-width:760px;margin:0 auto;padding:24px 16px;font-family:${fontStack};">${cards}</div>${script}`;
 }
 
-function maybeRewriteJokeContent(content: string | null | undefined): string {
+function maybeRewriteJokeContent(content: string | null | undefined, fontOverride?: string): string {
   if (!content) return content || '';
   const extracted = extractJokesFromHtml(content);
   if (!extracted) return content;
-  return renderJokesHtml(extracted.topic, extracted.jokes);
+  const font = (fontOverride && fontOverride.trim()) || extracted.fontFamily;
+  return renderJokesHtml(extracted.topic, extracted.jokes, font);
 }
 
 // ---------------------------------------------------------------------------
@@ -168,7 +184,7 @@ serve(async (req) => {
     const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
     const supabase = createClient(supabaseUrl, serviceRoleKey);
 
-    const { postIds, siteId, jobId }: { postIds: string[]; siteId: string; jobId: string } = await req.json();
+    const { postIds, siteId, jobId, fontFamily }: { postIds: string[]; siteId: string; jobId: string; fontFamily?: string } = await req.json();
 
     if (!postIds?.length || !siteId || !jobId) {
       return new Response(
@@ -238,7 +254,7 @@ serve(async (req) => {
       console.log(`Republishing [${i + 1}/${posts.length}]: "${post.title}" (${isUpdate ? `update WP id ${post.wordpress_post_id}` : 'new post'})`);
 
       // Re-render joke HTML if applicable, otherwise leave content untouched.
-      const renderedContent = maybeRewriteJokeContent(post.content);
+      const renderedContent = maybeRewriteJokeContent(post.content, fontFamily);
       // Persist the updated content back so future actions show the new HTML.
       if (renderedContent !== post.content) {
         await supabase.from('posts').update({ content: renderedContent }).eq('id', post.id);

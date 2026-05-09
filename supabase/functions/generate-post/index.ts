@@ -1161,16 +1161,24 @@ function renderJokesHtml(topic: string, jokes: JokeItem[], fontFamily?: string):
     ? `<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=${encodeURIComponent(font)}:wght@400;600;700&display=swap">`
     : '';
 
+  const ACCENTS = ['#2D7FF9', '#F47C7C', '#F5A623'];
+  function pickAccent(k: string): string {
+    let h = 2166136261;
+    for (let i = 0; i < k.length; i++) { h ^= k.charCodeAt(i); h = Math.imul(h, 16777619); }
+    return ACCENTS[Math.abs(h) % ACCENTS.length];
+  }
+
   const cards = jokes.map((j, idx) => {
     const setupSafe = escapeHtml(j.setup);
     const punchSafe = escapeHtml(j.punchline || j.setup);
+    const accent = pickAccent(`${slug}-${idx}`);
     const body = `<div style="margin:0 0 14px 0;font-size:1.05rem;line-height:1.5;color:#111827;">${setupSafe}</div><div><button type="button" data-jf-reveal style="background:#2D7FF9;color:#ffffff;border:0;padding:10px 18px;border-radius:4px;font-weight:700;font-size:0.85rem;letter-spacing:0.5px;text-transform:uppercase;cursor:pointer;font-family:inherit;">Reveal Punchline</button></div><div data-jf-punchline hidden style="margin-top:8px;background:#EAF2FE;color:#2D7FF9;padding:12px 16px;border-radius:6px;font-size:1rem;line-height:1.5;">${punchSafe}</div>`;
-    return `<article class="jf-card" data-jf-key="${slug}-${idx}" style="display:flex;background:#ffffff;border:0;border-left:4px solid #2D7FF9;border-radius:8px;padding:18px 24px 18px 20px;margin:0 0 16px 0;box-shadow:0 10px 28px -4px rgba(15,23,42,0.22), 0 4px 10px -2px rgba(15,23,42,0.14);font-family:${fontStack};"><div class="jf-vote" style="display:flex;flex-direction:column;align-items:center;width:36px;flex-shrink:0;margin-right:14px;gap:0;padding-top:0;"><button type="button" data-jf-vote="up" aria-label="Upvote" style="background:none;border:0;padding:0;margin:0;cursor:pointer;line-height:0;"><svg width="22" height="22" viewBox="0 0 24 24" fill="#2D7FF9" aria-hidden="true"><path fill="#2D7FF9" d="${UP_PATH}"/></svg></button><span data-jf-score style="font-weight:700;font-size:0.95rem;color:#2D7FF9;line-height:1;margin:2px 0;display:block;">0</span><button type="button" data-jf-vote="down" aria-label="Downvote" style="background:none;border:0;padding:0;margin:0;cursor:pointer;line-height:0;"><svg width="22" height="22" viewBox="0 0 24 24" fill="#F47C7C" aria-hidden="true"><path fill="#F47C7C" d="${DN_PATH}"/></svg></button></div><div class="jf-body" style="flex:1;min-width:0;padding-top:2px;">${body}</div></article>`;
+    return `<article class="jf-card" data-jf-key="${slug}-${idx}" style="display:flex;background:#ffffff;border:0;border-left:4px solid ${accent};border-radius:8px;padding:18px 24px 18px 20px;margin:0 0 16px 0;box-shadow:0 10px 28px -4px rgba(15,23,42,0.22), 0 4px 10px -2px rgba(15,23,42,0.14);font-family:${fontStack};"><div class="jf-vote" style="display:flex;flex-direction:column;align-items:center;width:36px;flex-shrink:0;margin-right:14px;gap:0;padding-top:0;"><button type="button" data-jf-vote="up" aria-label="Upvote" style="background:none;border:0;padding:0;margin:0;cursor:pointer;line-height:0;"><svg width="22" height="22" viewBox="0 0 24 24" fill="#2D7FF9" aria-hidden="true"><path fill="#2D7FF9" d="${UP_PATH}"/></svg></button><span data-jf-score style="font-weight:700;font-size:0.95rem;color:#2D7FF9;line-height:1;margin:2px 0;display:block;">0</span><button type="button" data-jf-vote="down" aria-label="Downvote" style="background:none;border:0;padding:0;margin:0;cursor:pointer;line-height:0;"><svg width="22" height="22" viewBox="0 0 24 24" fill="#F47C7C" aria-hidden="true"><path fill="#F47C7C" d="${DN_PATH}"/></svg></button></div><div class="jf-body" style="flex:1;min-width:0;padding-top:2px;">${body}</div></article>`;
   }).join('');
 
   const styleBlock = `<style>
     .jf-jokes-container{background:transparent !important;}
-    .jf-jokes-container .jf-card{background:#ffffff !important;border:0 !important;border-left:4px solid #2D7FF9 !important;border-radius:8px !important;box-shadow:0 10px 28px -4px rgba(15,23,42,0.22), 0 4px 10px -2px rgba(15,23,42,0.14) !important;}
+    .jf-jokes-container .jf-card{background:#ffffff !important;border:0 !important;border-radius:8px !important;box-shadow:0 10px 28px -4px rgba(15,23,42,0.22), 0 4px 10px -2px rgba(15,23,42,0.14) !important;}
     .jf-jokes-container .jf-card svg{display:inline-block;}
     .jf-jokes-container .jf-vote button{background:transparent !important;border:0 !important;padding:0 !important;}
     .jf-jokes-container .jf-vote br{display:none !important;}
@@ -1209,7 +1217,8 @@ function renderJokesHtml(topic: string, jokes: JokeItem[], fontFamily?: string):
     });
   })();</script>`;
 
-  return `${fontLink}${styleBlock}<div class="jf-jokes-container" style="max-width:760px;margin:0 auto;padding:24px 16px;font-family:${fontStack};">${cards}</div>${script}`;
+  const fontAttr = font ? ` data-jf-font="${escapeHtml(font)}"` : '';
+  return `${fontLink}${styleBlock}<div class="jf-jokes-container"${fontAttr} style="max-width:760px;margin:0 auto;padding:24px 16px;font-family:${fontStack};">${cards}</div>${script}`;
 }
 
 async function generateFeatureImage(topic: string): Promise<string | null> {

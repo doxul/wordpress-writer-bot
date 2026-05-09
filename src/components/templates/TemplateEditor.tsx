@@ -89,6 +89,8 @@ const defaultRecipePrompt = `Generate a complete recipe for {{TOPIC}} and return
   "notes": "Tips: You can substitute whole wheat flour for a healthier option."
 }`;
 
+const defaultJokePrompt = `Write exactly 50 ORIGINAL short jokes about {{TOPIC}}. Output ONLY a JSON array of strings, no setup numbering, no markdown code fences, no commentary. Each string is one complete joke (setup + punchline together, max 280 chars). If you have already given me jokes earlier in this conversation, do NOT repeat any of them and do NOT rephrase them. If you genuinely cannot produce 50 more unique high-quality jokes about {{TOPIC}}, return the JSON literal "DONE" instead of an array.`;
+
 export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorProps) {
   const { toast } = useToast();
   const [name, setName] = useState('');

@@ -1514,6 +1514,81 @@ serve(async (req) => {
       );
     }
 
+    // Check if this is a joke template
+    if (templateType === 'joke') {
+      console.log('Generating joke post with continuation loop...');
+      const jokePromptRaw = (request.jokePrompt || '').trim() ||
+        `Write exactly 50 ORIGINAL short jokes about {{TOPIC}}. Output ONLY a JSON array of strings, no markdown. If you have no more original jokes, return "DONE".`;
+      const filledPrompt = jokePromptRaw.replace(/\{\{TOPIC\}\}/g, topic).replace(/\{topic\}/g, topic);
+
+      const messages: Array<{ role: string; content: string }> = [
+        { role: 'system', content: `You are a joke writer. Always respond with EITHER a JSON array of joke strings, OR the literal text "DONE". Never include explanations, markdown, or numbering.` },
+        { role: 'user', content: filledPrompt },
+      ];
+
+      const allJokes: string[] = [];
+      const seen = new Set<string>();
+      const startMs = Date.now();
+      const MAX_ROUNDS = 10;
+      const TIME_BUDGET_MS = 45000;
+      let parseFailures = 0;
+      let stopReason = 'max-rounds';
+
+      for (let round = 1; round <= MAX_ROUNDS; round++) {
+        if (Date.now() - startMs > TIME_BUDGET_MS) { stopReason = 'time-budget'; break; }
+        let raw = '';
+        try {
+          raw = await generateWithAIMessages(messages);
+        } catch (e) {
+          console.error(`Joke round ${round} failed:`, (e as Error).message);
+          stopReason = 'ai-error';
+          break;
+        }
+        const parsed = parseJokesResponse(raw);
+        if (parsed === 'DONE') { stopReason = 'done'; break; }
+        if (parsed === null) {
+          parseFailures++;
+          if (parseFailures >= 2) { stopReason = 'parse-failures'; break; }
+          messages.push({ role: 'assistant', content: raw });
+          messages.push({ role: 'user', content: 'That response could not be parsed. Reply with ONLY a JSON array of joke strings, or "DONE" if you have no more.' });
+          continue;
+        }
+        parseFailures = 0;
+        let added = 0;
+        for (const j of parsed) {
+          const norm = normalizeJoke(j);
+          if (!norm || seen.has(norm)) continue;
+          seen.add(norm);
+          allJokes.push(j);
+          added++;
+        }
+        console.log(`Joke round ${round}: got ${parsed.length}, added ${added} unique (total ${allJokes.length})`);
+        if (added < 5 && round > 1) { stopReason = 'low-yield'; break; }
+        messages.push({ role: 'assistant', content: raw });
+        messages.push({ role: 'user', content: `Write 50 MORE original jokes about ${topic}. Do not repeat any from earlier rounds. Same JSON array of strings format. If you genuinely have no more, return "DONE".` });
+      }
+
+      console.log(`Joke generation finished. ${allJokes.length} jokes. Stop reason: ${stopReason}`);
+      if (allJokes.length === 0) {
+        return new Response(JSON.stringify({ success: false, error: 'AI returned no usable jokes.' }),
+          { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
+      }
+
+      const content = renderJokesHtml(topic, allJokes);
+      const excerpt = `${allJokes.length} ${topic} jokes — vote your favorite!`;
+
+      return new Response(JSON.stringify({
+        success: true,
+        title,
+        content,
+        excerpt,
+        featuredImageUrl: null,
+        products: [],
+        tags: [],
+        keywords: keywords || [],
+      }), { headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
+    }
+
     // Check if this is an infolist template
     if (templateType === 'infolist') {
       console.log('Generating info list article...');

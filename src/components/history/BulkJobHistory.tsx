@@ -254,7 +254,7 @@ export function BulkJobHistory() {
           ai_model: job.ai_model,
           site_id: job.site_id,
           auto_publish: job.auto_publish,
-          topics: failedTopics,
+          topics: failedTopics.map((name) => ({ name, keywords: [] })),
           total_count: failedTopics.length,
           status: 'pending',
         })

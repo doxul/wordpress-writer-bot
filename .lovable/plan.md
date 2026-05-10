@@ -1,70 +1,61 @@
-## Diagnosis — joke harvester is broken end-to-end
+## Why the current job is stuck
 
-Looking at the last bulk run logs for the `joke` template, **every single topic** failed the harvester:
+The job `4b266e1c-f96c-4899-8c3c-9f6bf9dc2e8e` (19 joke topics) is stuck in `running` because the worker **crashed instantly** on its first instruction.
 
+### Edge function log (proof)
 ```
-Reddit harvest: 0 candidates for "halloween jokes"
-Searlo: 0 unique URLs to scrape for "halloween jokes"
-Searlo harvest: 0 candidates for "halloween jokes"
-Harvester returned 0 jokes, falling back to AI generation loop
+event loop error: TypeError: Cannot read properties of undefined (reading 'toLowerCase')
+  at Object.slugify (bulk-generate/index.ts:866)
+  at processJob (bulk-generate/index.ts:955)
 ```
+…logged immediately after `=== Duplicate scan: topics 1-15/19 ===`. So it died on the very first duplicate-check call, before any topic was processed.
 
-Same result for `kid jokes`, `christmas jokes`, `funny jokes for kids`, `knock knock jokes for kids`, `halloween jokes`, `bad dad jokes`. The pipeline never produced a single sourced joke.
+### Root cause
+The job row was inserted with `topics` as **plain strings**:
+```json
+"topics":["bad jokes","black jokes","deez nuts jokes", …]
+```
+But `bulk-generate/index.ts` treats every entry as a `TopicItem` object:
+```ts
+const topicSlug = dupHelpers.slugify(topic.name);  // topic.name = undefined → crash
+```
+`slugify(undefined).toLowerCase()` throws, the background loop dies, the job is never marked `failed`, so it sits at `status=running` forever.
 
-The fallback AI loop saved most of them (52–54 jokes), but for `bad dad jokes` and `knock knock jokes for kids` even the fallback returned 0 jokes → those topics ended up as hard failures in the bulk job.
+### Where the bad payload came from
+- `BulkGenerator.tsx` correctly submits `topics: selectedTopics.map(t => ({ name: t.name, keywords: [] }))`.
+- **`BulkJobHistory.tsx` (Retry Failed Topics) does not.** `getFailedTopics()` returns `string[]`, and line 257 inserts those strings straight into `bulk_generation_jobs.topics`. Every job created via "Retry Failed" hits this bug. The 19-topic job that's stuck matches this exactly (19 = the failures from the previous 99-topic joke run).
 
-### Root causes (confirmed by reading the code)
+## Fix plan
 
-**1. Searlo response parsing is wrong in the new harvester.**
-`fetchSearloJokes` (line 1330) checks only `j.organic || j.results || j.data || j.items`. But everywhere else in the file Searlo responses are parsed by `pickSearloItems` (line 2972), which has to look in 9 different shapes (`organic_results`, `data.items`, `data.results`, `data.organic`, `web.results`, `web.items`, `search.results`, …). The Searlo API in this account clearly returns one of those nested shapes — that's why every other Searlo call in the project works while the harvester gets 0 URLs every time.
+### 1. `src/components/history/BulkJobHistory.tsx`
+Wrap the failed topics into the same shape the worker expects before inserting:
+```ts
+topics: failedTopics.map((name) => ({ name, keywords: [] })),
+```
+That alone prevents any future "Retry Failed" job from crashing.
 
-**2. Searlo rate limiting is bypassed.**
-The harvester fires 5 queries in parallel with no inter-call gap and no global cap. The rest of the project funnels every Searlo call through `fetchSearloWeb`, which enforces a 600ms gap and a per-request budget, with retries on 429. The harvester likely also gets 429s on bursty bulk runs, but we'd never know because errors are silent.
+### 2. `supabase/functions/bulk-generate/index.ts` (defensive)
+Right after `const topics = job.topics as TopicItem[];` (line 220), normalize so the worker is bulletproof against legacy/manual rows:
+```ts
+const topics: TopicItem[] = (job.topics || []).map((t: any) =>
+  typeof t === 'string' ? { name: t, keywords: [] } : { name: t?.name ?? '', keywords: t?.keywords ?? [] }
+).filter(t => t.name);
+```
+No layout, prompt, harvester, or template behavior changes — just input normalization.
 
-**3. Reddit is being blocked silently.**
-`timedFetchJSON` returns `null` on any non-2xx and on any thrown error, with no log. Reddit's `www.reddit.com/*.json` endpoints heavily 403/429 cloud IPs from Deno edge runtimes when called without OAuth — that's the most likely reason every topic logs `Reddit harvest: 0 candidates`. We have no diagnostic to confirm it because status codes are swallowed.
+### 3. Unstick the current job
+Two options:
+- **A. Mark it failed** so it disappears from "running" and the user can re-run cleanly.
+- **B. Fix-and-resume**: rewrite the job's `topics` column to objects (`[{name, keywords:[]}]`), reset `status` to `pending`, and re-invoke `bulk-generate` with its `jobId`. With fix #2 in place this will run to completion.
 
-**4. No visibility.**
-Neither helper logs HTTP status, response keys, or thrown errors. Future debugging is blind.
+I recommend **B** so the 19 failed joke topics actually get retried as the user originally intended.
 
-## Fix plan (locked layout & prompt remain untouched)
+### Out of scope (not touching)
+- Joke template layout, prompt, fonts, voting, card design — locked.
+- `generate-post` AI-only joke loop — already reverted, leave as is.
+- `BulkGenerator.tsx` submission path — already correct.
 
-### `supabase/functions/generate-post/index.ts`
-
-**A. Replace the Searlo path in the harvester with the project's working Searlo plumbing.**
-- Reuse `pickSearloItems` to parse responses (handles all 9 shapes).
-- Route every harvester query through the same rate-limited Searlo fetcher pattern (600ms gap, 429-aware retries, per-call cap).
-- Run the 5 queries in a small concurrency window (2 at a time) instead of full parallel, to respect the gap.
-- Log items count + top-level keys when result count is 0, exactly like the working code does.
-
-**B. Make Reddit actually work, and log when it doesn't.**
-- Switch from `www.reddit.com` to `old.reddit.com` (much friendlier to non-OAuth scraping; same JSON shape).
-- Send a more realistic `User-Agent` (browser-style) and `Accept-Language: en-US`.
-- In `timedFetchJSON`, surface non-2xx with a one-line log: `Reddit: status=403 url=…` so we can see if it's still blocked.
-- Treat 403/429 as soft-fail per URL but still try the others.
-- Optional cushion: also hit `r/Jokes/hot.json` and `r/dadjokes/hot.json` (no `restrict_sr` query) which return content for any topic and let the AI dedupe step keep only on-topic ones.
-
-**C. Add diagnostic logs to the harvester:**
-- Reddit: per-URL `status` + `children count`.
-- Searlo: per-query `items count` (already done in `fetchSearloWeb` — we'll inherit it once we reuse it).
-- Final harvester line: `Harvest summary: reddit=X, searlo=Y, after-dedupe=Z, after-AI=N`.
-
-**D. Tighten the AI fallback so a topic never returns 0 jokes.**
-Currently when the harvester returns 0 AND the AI fallback also returns 0, the whole topic 500s and the bulk job marks it failed (that's what happened to `bad dad jokes`). Add one last-ditch retry of the AI loop with a simpler prompt before returning 500. Goal: a joke topic should never hard-fail.
-
-### `supabase/functions/bulk-generate/index.ts`
-No changes — it just calls `generate-post`.
-
-### Database / template / UI / styling
-**No changes.** The Delius font, cycling blue/red/orange borders, dadjokes card layout, localStorage votes, and the joke prompt structure all stay locked exactly as they are.
-
-## What this should achieve
-- Searlo harvester: ~50–200 candidate jokes per topic (up from 0).
-- Reddit harvester: either ~30–100 candidates per topic, or a clear log telling us it's still blocked so we can decide whether to add OAuth.
-- AI dedupe step then runs as designed and the post renders ~50–150 sourced jokes.
-- No silent failures — every empty result will have a corresponding diagnostic log.
-- No more hard topic failures: even on a worst-case empty harvest, the AI fallback now retries once before 500ing.
-
-## Risks
-- Reddit may still block even via `old.reddit.com`. If logs confirm 403s after this fix, the next step would be enabling Reddit OAuth (requires a client ID/secret in Cloud secrets) — I'll flag it explicitly rather than silently failing.
-- Reusing `fetchSearloWeb` from inside the request handler means lifting a couple of helpers (`pickSearloItems`, the rate-limited fetcher) to module scope so the harvester can call them. Pure refactor, no behavior change for any other template.
+## What this achieves
+- The stuck job gets unblocked.
+- "Retry Failed Topics" stops creating self-destructing jobs.
+- The worker can never again be killed by a malformed `topics` shape.

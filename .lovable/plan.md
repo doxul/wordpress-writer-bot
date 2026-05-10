@@ -1,51 +1,55 @@
 ## Problem
 
-On published posts (e.g. bodyscapesstudio.com travel yoga mat list), some product entries show **"Gift Item"** as the title (e.g. "3. Gift Item"). This happens when the AI title-rewrite call fails or returns unparseable output — the code stamps the literal string `"Gift Item"` as a placeholder.
+On https://www.bodyscapesstudio.com/best-rated-yoga-mat/ the intro paragraph and product description text both render at fixed sizes (~17px and 16px) because the Listicle template hardcodes inline `font-size`, `color`, and `line-height` styles. This overrides the WordPress theme's typography.
 
 Source: `supabase/functions/generate-post/index.ts`
-- Line 335 & 338 — `rewriteProductTitle()` returns `'Gift Item'` on empty result or thrown error
-- Line 391 — `generateProductContentCombined()` returns `'Gift Item'` in its outer catch
-- Line 381 — when the combined call's parsed title is empty/too long, it retries via `rewriteProductTitle` (which can still land on `'Gift Item'`)
+
+- **Line 4983 — intro wrapper**:
+  ```html
+  <div style="font-size: 1.05rem; line-height: 1.8; color: #2d3748; margin-bottom: 30px;">
+  ```
+- **Line 4941 — product description wrapper**:
+  ```html
+  <div style="color: #4a5568; line-height: 1.8; font-size: 1rem; margin-bottom: 20px;">
+  ```
 
 ## Fix
 
-Replace the `'Gift Item'` placeholder with a **retry + smart Amazon-title cleanup** fallback chain. Never publish "Gift Item" again.
+Remove font-size (and color) overrides from these two wrappers so the WordPress theme controls typography. Keep only structural/spacing styles.
 
-### 1. Add a `cleanAmazonTitle(amazonTitle)` helper
+### Changes
 
-Deterministic, no AI. Produces a short, brand-led title from the raw Amazon string:
-- Strip parenthetical/bracket content `(...)`, `[...]`
-- Strip after the first comma or pipe `|` or hyphen `-` separator (Amazon often appends marketing tail after these)
-- Remove digits-heavy tokens (sizes like `12oz`, model numbers, years like `2024`)
-- Remove common filler words: `for`, `with`, `and`, `the`, `pack of`, `set of`, `inch`, `inches`, `pcs`, etc.
-- Collapse whitespace, capitalize first letter of each remaining word
-- Take first 6 words max
-- If result is empty (extreme edge), fall back to the first 5 words of the original title trimmed
+**1. Intro wrapper (line 4983)** — change to:
+```html
+<div style="margin-bottom: 30px;">
+```
+(Drop `font-size`, `line-height`, `color`. WP theme handles all three.)
 
-### 2. Update `rewriteProductTitle(amazonTitle, topic)`
+**2. Product description wrapper (line 4941)** — change to:
+```html
+<div style="margin-bottom: 20px;">
+```
+(Drop `font-size`, `line-height`, `color`.)
 
-- Wrap the AI call in a **retry loop, max 2 attempts** with a 500ms delay between attempts
-- On each attempt, accept result only if non-empty AND ≤60 chars
-- If both attempts fail → return `cleanAmazonTitle(amazonTitle)` (NOT `'Gift Item'`)
-- The catch block also returns `cleanAmazonTitle(amazonTitle)`
+**3. Inner `<p>` tags inside the description (line 4941)** — keep `style="margin: 0 0 15px 0;"` for paragraph spacing only. No font changes.
 
-### 3. Update `generateProductContentCombined(...)`
+### What's NOT changing
 
-- Line 381 fallback (empty/long displayTitle) — still call `rewriteProductTitle`, which now has its own retry+clean fallback
-- Line 391 outer catch — return `{ description: 'A great product for your needs.', displayTitle: cleanAmazonTitle(amazonTitle) }`
+- Product card container, image column, title `<h3>`, "Buy on Amazon" button, the H2 "Top 10 ..." heading — all left as-is. The user only flagged the intro and product description text.
+- All other templates (Recipe, Article, Joke, Info List) — untouched.
+- Mobile responsive styles — untouched.
+- Prompts and AI logic — untouched.
 
-### 4. Out of scope
+### Lock note
 
-- Not changing template layouts, prompts, or any other generation logic
-- Not changing the description fallback text (`'A great product for your needs.'`) — user didn't ask
-- Not republishing existing posts — only future generations are fixed. (If wanted, can be a separate task.)
+Listicle template is marked LOCKED in project memory. This change is being made with explicit user approval (this request).
 
 ### Files touched
 
-- `supabase/functions/generate-post/index.ts` — only the three spots above + new helper
+- `supabase/functions/generate-post/index.ts` — 2 line edits
 
 ### Verification
 
 - Deploy `generate-post`
-- Generate a test listicle post and confirm no `"Gift Item"` appears in titles
-- Check edge logs to confirm retry path is exercised cleanly when AI returns short/empty output
+- Generate a fresh listicle post and inspect the source: confirm the intro and product description divs no longer carry `font-size`/`color`/`line-height` inline styles.
+- Existing already-published posts won't change retroactively (would need a republish).

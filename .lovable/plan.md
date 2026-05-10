@@ -1,55 +1,45 @@
-## Problem
+## Goal
 
-On https://www.bodyscapesstudio.com/best-rated-yoga-mat/ the intro paragraph and product description text both render at fixed sizes (~17px and 16px) because the Listicle template hardcodes inline `font-size`, `color`, and `line-height` styles. This overrides the WordPress theme's typography.
+Make rate-limit retries more resilient: more attempts and a longer cooldown when the AI Gateway returns 429 / "Rate limits exceeded".
 
-Source: `supabase/functions/generate-post/index.ts`
+## Changes
 
-- **Line 4983 — intro wrapper**:
-  ```html
-  <div style="font-size: 1.05rem; line-height: 1.8; color: #2d3748; margin-bottom: 30px;">
-  ```
-- **Line 4941 — product description wrapper**:
-  ```html
-  <div style="color: #4a5568; line-height: 1.8; font-size: 1rem; margin-bottom: 20px;">
-  ```
+File: `supabase/functions/bulk-generate/index.ts`
 
-## Fix
+1. **Constants (lines 19–28)**
+   - Keep `MAX_RETRIES = 2` (non-rate-limit errors: 3 attempts total — unchanged).
+   - Add `RATE_LIMIT_MAX_RETRIES = 5` (rate-limit errors get up to 6 attempts total).
+   - Change `RATE_LIMIT_RETRY_DELAY` from `15000` → `45000` (45 s cooldown between rate-limit retries).
 
-Remove font-size (and color) overrides from these two wrappers so the WordPress theme controls typography. Keep only structural/spacing styles.
+2. **Per-topic retry loop (lines 552–632)**
+   - Replace the fixed `for (attempt = 0; attempt <= MAX_RETRIES; attempt++)` bound with a dynamic cap: use `RATE_LIMIT_MAX_RETRIES` when the most recent failure was a rate-limit error, otherwise `MAX_RETRIES`.
+   - Pseudocode:
+     ```
+     let attempt = 0;
+     while (true) {
+       const cap = isRateLimitError(lastError?.message) ? RATE_LIMIT_MAX_RETRIES : MAX_RETRIES;
+       if (attempt > cap) break;
+       if (attempt > 0) { wait waitMs (45s if rate-limit, else 3s); log }
+       try { ...generate... break on success }
+       catch (e) { lastError = e; attempt++; }
+     }
+     ```
+   - Update the "all attempts failed" log to print the actual cap used (`cap + 1` total attempts).
 
-### Changes
+## Out of scope (unchanged)
 
-**1. Intro wrapper (line 4983)** — change to:
-```html
-<div style="margin-bottom: 30px;">
-```
-(Drop `font-size`, `line-height`, `color`. WP theme handles all three.)
+- `RATE_LIMIT_COOLDOWN` (60 s big pause after 5 consecutive failures across topics) — left as is.
+- `INTER_TOPIC_DELAY`, `INTER_BATCH_DELAY`, `PARALLEL_BATCH_SIZE`.
+- WordPress publish retries, media upload retries, template/job-fetch retries.
+- All template content, prompts, listicle/recipe/joke logic.
 
-**2. Product description wrapper (line 4941)** — change to:
-```html
-<div style="margin-bottom: 20px;">
-```
-(Drop `font-size`, `line-height`, `color`.)
+## Effect
 
-**3. Inner `<p>` tags inside the description (line 4941)** — keep `style="margin: 0 0 15px 0;"` for paragraph spacing only. No font changes.
+A topic that hits rate limits will now be retried up to 5 times with 45 s waits between attempts (~3.75 min total wait budget per topic) before being marked failed, instead of 2 retries × 15 s.
 
-### What's NOT changing
+## Verification
 
-- Product card container, image column, title `<h3>`, "Buy on Amazon" button, the H2 "Top 10 ..." heading — all left as-is. The user only flagged the intro and product description text.
-- All other templates (Recipe, Article, Joke, Info List) — untouched.
-- Mobile responsive styles — untouched.
-- Prompts and AI logic — untouched.
-
-### Lock note
-
-Listicle template is marked LOCKED in project memory. This change is being made with explicit user approval (this request).
-
-### Files touched
-
-- `supabase/functions/generate-post/index.ts` — 2 line edits
-
-### Verification
-
-- Deploy `generate-post`
-- Generate a fresh listicle post and inspect the source: confirm the intro and product description divs no longer carry `font-size`/`color`/`line-height` inline styles.
-- Existing already-published posts won't change retroactively (would need a republish).
+- Deploy `bulk-generate`.
+- Run a bulk job large enough to trigger throttling and confirm in edge logs:
+  - `Retrying topic "..." (attempt N/6) after 45s rate-limit cooldown` lines appear.
+  - Non-rate-limit failures still cap at 3 attempts with 3 s waits.

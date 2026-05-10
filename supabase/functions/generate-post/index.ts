@@ -310,10 +310,46 @@ ${candidateList}`;
   }
 }
 
+// Deterministic fallback: clean up an Amazon title without AI
+function cleanAmazonTitle(amazonTitle: string): string {
+  if (!amazonTitle) return 'Featured Product';
+  let s = String(amazonTitle);
+  // Strip parenthetical/bracket content
+  s = s.replace(/\([^)]*\)/g, ' ').replace(/\[[^\]]*\]/g, ' ');
+  // Cut at first comma, pipe, or hyphen-with-space (Amazon marketing tail)
+  s = s.split(/[,|]| - | – | — /)[0];
+  // Tokenize
+  const filler = new Set([
+    'for','with','and','the','a','an','of','to','in','on','by','or',
+    'pack','set','piece','pieces','pcs','pc','count','ct','ounce','ounces','oz',
+    'inch','inches','in','ft','feet','lb','lbs','kg','g','ml','l',
+    'new','best','premium','professional','quality','original','classic','genuine',
+    'size','sizes','large','medium','small','xl','xxl',
+    'gift','gifts','present','presents'
+  ]);
+  const tokens = s.split(/\s+/).filter(Boolean).filter((t) => {
+    const low = t.toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (!low) return false;
+    if (/^\d/.test(low)) return false; // drop tokens starting with digit (sizes, years, models)
+    if (/\d/.test(low) && low.length <= 6) return false; // short alphanumerics like 14k, 12oz, m3
+    if (filler.has(low)) return false;
+    return true;
+  });
+  const picked = tokens.slice(0, 6).map((t) => {
+    const clean = t.replace(/[^A-Za-z0-9'&-]/g, '');
+    if (!clean) return '';
+    return clean.charAt(0).toUpperCase() + clean.slice(1);
+  }).filter(Boolean);
+  const result = picked.join(' ').trim();
+  if (result) return result;
+  // Extreme fallback: first 5 words of original, capitalized
+  const fallback = String(amazonTitle).split(/\s+/).slice(0, 5).join(' ').trim();
+  return fallback || 'Featured Product';
+}
+
 // AI-powered product title rewriting - generates a short, generic, relevant title
 async function rewriteProductTitle(amazonTitle: string, topic: string): Promise<string> {
-  try {
-    const prompt = `Rewrite this Amazon product title into a short product title (3-6 words). Start with the brand name (capitalize first letter), then add the product type and 1-2 relevant descriptive words. Remove numbers, years, sizes, model numbers, and unnecessary details. Do NOT include the topic or occasion in the title.
+  const prompt = `Rewrite this Amazon product title into a short product title (3-6 words). Start with the brand name (capitalize first letter), then add the product type and 1-2 relevant descriptive words. Remove numbers, years, sizes, model numbers, and unnecessary details. Do NOT include the topic or occasion in the title.
 
 Amazon title: "${amazonTitle}"
 Post topic: "${topic}"
@@ -326,17 +362,23 @@ Examples:
 
 Reply with ONLY the rewritten title, nothing else.`;
 
-    const result = await generateWithAI(prompt);
-    const cleaned = result
-      .replace(/["'`\n]/g, '')
-      .replace(/\s+/g, ' ')
-      .trim();
-    
-    return cleaned || 'Gift Item';
-  } catch (error) {
-    console.error('Error rewriting product title:', error);
-    return 'Gift Item';
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      const result = await generateWithAI(prompt);
+      const cleaned = result
+        .replace(/["'`\n]/g, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (cleaned && cleaned.length <= 60) return cleaned;
+      console.warn(`rewriteProductTitle attempt ${attempt}: empty or too long (${cleaned.length} chars)`);
+    } catch (error) {
+      console.error(`rewriteProductTitle attempt ${attempt} failed:`, error);
+    }
+    if (attempt < 2) await new Promise((r) => setTimeout(r, 500));
   }
+  const fallback = cleanAmazonTitle(amazonTitle);
+  console.warn(`rewriteProductTitle: using cleaned Amazon fallback "${fallback}"`);
+  return fallback;
 }
 
 // OPTIMIZED: Combined product description + title rewrite in single AI call

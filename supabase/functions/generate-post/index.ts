@@ -4980,7 +4980,7 @@ ${fullContent}
 
     const content = `${mobileStyles}
 
-<div style="font-size: 1.05rem; line-height: 1.8; color: #2d3748; margin-bottom: 30px;">
+<div style="margin-bottom: 30px;">
 ${introContent}
 </div>
 

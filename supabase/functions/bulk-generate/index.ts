@@ -16,8 +16,10 @@ const MAX_EXECUTION_TIME = 50000;
 const MAX_TOPICS_PER_RUN = 18;
 // Timeout for generate-post calls (5 minutes = 300000ms)
 const GENERATE_POST_TIMEOUT = 300000;
-// Maximum retries per topic (one immediate + one delayed for rate limits)
+// Maximum retries per topic for non-rate-limit errors (one immediate + retries)
 const MAX_RETRIES = 2;
+// Maximum retries per topic specifically for AI Gateway rate-limit errors
+const RATE_LIMIT_MAX_RETRIES = 5;
 // Number of topics to process per batch (parallel with stagger)
 const PARALLEL_BATCH_SIZE = 2;
 // Delay between parallel topics in a batch (ms) to stagger API calls
@@ -25,7 +27,7 @@ const INTER_TOPIC_DELAY = 1500;
 // Cooldown between generation batches to let AI Gateway rate-limit window recover (ms)
 const INTER_BATCH_DELAY = 4000;
 // Wait before retrying a topic that hit an AI Gateway rate limit (ms)
-const RATE_LIMIT_RETRY_DELAY = 15000;
+const RATE_LIMIT_RETRY_DELAY = 45000;
 // Wait before resuming after 5 consecutive rate-limit failures (ms). One reset allowed per run.
 const RATE_LIMIT_COOLDOWN = 60000;
 // Number of topics to check for duplicates in one burst (decoupled from generation batch size)
@@ -548,12 +550,16 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       let generateResult;
       let lastError: Error | null = null;
       
-      // Retry loop - try up to MAX_RETRIES + 1 times
-      for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+      // Retry loop - cap depends on whether last failure was a rate-limit error
+      let attempt = 0;
+      while (true) {
+        const wasRateLimit = isRateLimitError(lastError?.message);
+        const cap = wasRateLimit ? RATE_LIMIT_MAX_RETRIES : MAX_RETRIES;
+        if (attempt > cap) break;
+
         if (attempt > 0) {
-          const wasRateLimit = isRateLimitError(lastError?.message);
           const waitMs = wasRateLimit ? RATE_LIMIT_RETRY_DELAY : 3000;
-          console.log(`Retrying topic "${topic.name}" (attempt ${attempt + 1}/${MAX_RETRIES + 1})${wasRateLimit ? ` after ${waitMs/1000}s rate-limit cooldown` : ''}...`);
+          console.log(`Retrying topic "${topic.name}" (attempt ${attempt + 1}/${cap + 1})${wasRateLimit ? ` after ${waitMs/1000}s rate-limit cooldown` : ''}...`);
           await new Promise(resolve => setTimeout(resolve, waitMs));
         }
         
@@ -624,10 +630,13 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         } catch (attemptError) {
           lastError = attemptError instanceof Error ? attemptError : new Error('Unknown error');
           console.error(`Attempt ${attempt + 1} failed for topic "${topic.name}":`, lastError.message);
-          
-          if (attempt === MAX_RETRIES) {
-            console.log(`All ${MAX_RETRIES + 1} attempts failed for topic "${topic.name}"`);
+
+          // Recompute cap with the new error, so a rate-limit failure can extend the budget.
+          const newCap = isRateLimitError(lastError.message) ? RATE_LIMIT_MAX_RETRIES : MAX_RETRIES;
+          if (attempt >= newCap) {
+            console.log(`All ${newCap + 1} attempts failed for topic "${topic.name}"`);
           }
+          attempt++;
         }
       }
       

@@ -217,7 +217,13 @@ async function processJob(jobId: string, supabaseUrl: string, serviceRoleKey: st
   
   console.log(`Successfully claimed job ${jobId} for processing`);
   
-  const topics = job.topics as TopicItem[];
+  const topics: TopicItem[] = ((job.topics as any[]) || [])
+    .map((t: any) =>
+      typeof t === 'string'
+        ? { name: t, keywords: [] }
+        : { name: t?.name ?? '', keywords: t?.keywords ?? [] }
+    )
+    .filter((t) => t.name);
   const completedPosts: any[] = job.completed_posts || [];
   const failedPosts: any[] = job.failed_posts || [];
   let currentIndex = job.current_index || 0;

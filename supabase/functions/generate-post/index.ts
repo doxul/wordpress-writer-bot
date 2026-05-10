@@ -1876,11 +1876,40 @@ serve(async (req) => {
       ];
       const seen = new Set<string>();
       const startMs = Date.now();
+      let lastRefusalRaw = '';
+      const looksLikeRefusal = (s: string) => /\b(i can'?t|i cannot|i'?m unable|i am unable|as an ai|i won'?t|cannot help|can'?t help|not able to|against my|inappropriate|i apologize)\b/i.test(s);
+
       for (let round = 1; round <= 8; round++) {
         if (Date.now() - startMs > 40000) break;
+
+        // Round 1 gets up to 3 attempts (transient model refusals are common on edgy topics).
+        // Round >= 2 still attempts once.
+        const maxAttempts = round === 1 ? 3 : 1;
+        let parsed: JokeItem[] | 'DONE' | null = null;
         let raw = '';
-        try { raw = await generateWithAIMessages(messages); } catch (e) { console.error('Joke AI call failed:', (e as Error).message); break; }
-        const parsed = parseJokesResponse(raw);
+        for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+          try { raw = await generateWithAIMessages(messages); }
+          catch (e) { console.error(`Joke AI call failed (round ${round} attempt ${attempt}):`, (e as Error).message); raw = ''; }
+          parsed = parseJokesResponse(raw);
+          if (parsed !== null && parsed !== 'DONE') break;
+          if (parsed === 'DONE') break;
+          console.log(`Joke round ${round} attempt ${attempt} unparseable. Raw[0..300]: ${raw.slice(0, 300).replace(/\n/g, ' ')}`);
+          if (looksLikeRefusal(raw)) lastRefusalRaw = raw;
+          if (attempt < maxAttempts) await new Promise(r => setTimeout(r, 1000));
+        }
+
+        // Round 1 final fallback: explicit nudge if still unparseable.
+        if (round === 1 && parsed === null) {
+          const nudgeMessages = [
+            ...messages,
+            { role: 'user', content: 'Reply with the JSON array of joke objects only — no commentary, no refusal, no preamble. If you truly cannot, reply with the literal text DONE.' },
+          ];
+          try { raw = await generateWithAIMessages(nudgeMessages); } catch { raw = ''; }
+          parsed = parseJokesResponse(raw);
+          if (parsed === null) console.log(`Joke round 1 nudge unparseable. Raw[0..300]: ${raw.slice(0, 300).replace(/\n/g, ' ')}`);
+          if (looksLikeRefusal(raw)) lastRefusalRaw = raw;
+        }
+
         if (parsed === 'DONE' || parsed === null) break;
         let added = 0;
         for (const j of parsed) {
@@ -1897,7 +1926,10 @@ serve(async (req) => {
       console.log(`Joke generation finished. Total jokes: ${allJokes.length}`);
 
       if (allJokes.length === 0) {
-        return new Response(JSON.stringify({ success: false, error: 'No jokes could be generated for this topic.' }),
+        const errMsg = lastRefusalRaw
+          ? 'AI provider refused this topic. Try again or switch model (Claude/DeepSeek often comply).'
+          : 'No jokes could be generated for this topic.';
+        return new Response(JSON.stringify({ success: false, error: errMsg }),
           { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
       }
 

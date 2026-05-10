@@ -430,7 +430,7 @@ Output format (strictly follow):
     return { description, displayTitle };
   } catch (error) {
     console.error('Error in combined generation:', error);
-    return { description: 'A great product for your needs.', displayTitle: 'Gift Item' };
+    return { description: 'A great product for your needs.', displayTitle: cleanAmazonTitle(amazonTitle) };
   }
 }
 

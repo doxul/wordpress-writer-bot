@@ -4938,7 +4938,7 @@ ${fullContent}
   <div class="product-block-flex" style="display: flex; gap: 25px; align-items: flex-start;">
     <div class="product-img-col" style="flex: 0 0 33%; text-align: center;">${product.imageUrl ? `<a href="${product.detailPageUrl}" target="_blank" rel="noopener noreferrer nofollow"><img class="amznimage" src="${product.imageUrl}" alt="${displayTitle}" style="max-width: 100%; height: auto; border-radius: 6px; box-shadow: none !important; transition: transform 0.3s ease;" onmouseover="this.style.transform='scale(1.05)'" onmouseout="this.style.transform='scale(1)'" /></a>` : ''}</div>
     <div class="product-desc-col" style="flex: 0 0 67%;">
-      <div style="color: #4a5568; line-height: 1.8; font-size: 1rem; margin-bottom: 20px;">${productDescription.split('\n\n').filter(p => p.trim()).map(p => `<p style="margin: 0 0 15px 0;">${p.trim()}</p>`).join('')}</div>
+      <div style="margin-bottom: 20px;">${productDescription.split('\n\n').filter(p => p.trim()).map(p => `<p style="margin: 0 0 15px 0;">${p.trim()}</p>`).join('')}</div>
       <a href="${product.detailPageUrl}" target="_blank" rel="noopener noreferrer nofollow" class="amzbutton">Buy on Amazon</a>
     </div>
   </div>
@@ -4980,7 +4980,7 @@ ${fullContent}
 
     const content = `${mobileStyles}
 
-<div style="font-size: 1.05rem; line-height: 1.8; color: #2d3748; margin-bottom: 30px;">
+<div style="margin-bottom: 30px;">
 ${introContent}
 </div>
 

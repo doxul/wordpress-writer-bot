@@ -4905,7 +4905,10 @@ ${fullContent}
     // Step 1: Search Amazon by exact topic/title and collect top 50 results
     console.log('Step 1: Searching Amazon top results by title...');
 
-    const topAmazonResults = await searchAmazonTopResults(title, 50, amazonAffiliateTag);
+    const refinedQuery = await refineAmazonSearchQuery(title);
+    console.log(`Amazon search refined: "${title}" → "${refinedQuery}"`);
+
+    const topAmazonResults = await searchAmazonTopResults(refinedQuery, 50, amazonAffiliateTag);
     const uniqueCandidates = deduplicateProducts(topAmazonResults);
     console.log(`After strict deduplication: ${uniqueCandidates.length} unique candidates`);
 

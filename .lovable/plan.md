@@ -1,45 +1,49 @@
 ## Goal
 
-Make rate-limit retries more resilient: more attempts and a longer cooldown when the AI Gateway returns 429 / "Rate limits exceeded".
+Before searching Amazon for the listicle template, run the topic/title through Lovable AI to convert it into a tighter, product-focused search query. Examples:
+
+- `Best Portable Scanners for Receipts and Invoices` → `portable scanners for invoices receipts`
+- `Best Label Makers for Accounting Offices` → `label makers for accountants`
+
+This should improve relevance of returned Amazon products.
 
 ## Changes
 
-File: `supabase/functions/bulk-generate/index.ts`
+File: `supabase/functions/generate-post/index.ts`
 
-1. **Constants (lines 19–28)**
-   - Keep `MAX_RETRIES = 2` (non-rate-limit errors: 3 attempts total — unchanged).
-   - Add `RATE_LIMIT_MAX_RETRIES = 5` (rate-limit errors get up to 6 attempts total).
-   - Change `RATE_LIMIT_RETRY_DELAY` from `15000` → `45000` (45 s cooldown between rate-limit retries).
+1. **Add a helper `refineAmazonSearchQuery(topic: string)`** (placed near `searchAmazonTopResults`, ~line 200).
+   - Calls Lovable AI Gateway (reuses existing `generateWithAI` / gateway pattern already used in this file) with a tight system prompt:
+     - "Convert this article title into a short Amazon product search query (3–6 words). Drop filler words like 'best', 'top', 'guide', 'review', 'in 2025'. Keep core product noun + key qualifier/audience. Lowercase. Return ONLY the query, no quotes or punctuation."
+     - User content: the topic/title.
+   - Model: same default already used for short utility calls in this file (e.g. `google/gemini-2.5-flash-lite` or whichever lightweight model is already wired in — pick the existing fast one to avoid adding a new model path).
+   - Robust fallback: on error, empty result, or output >80 chars, fall back to the original `topic`.
+   - Lightly sanitize output (strip quotes, trailing punctuation, collapse whitespace, lowercase).
 
-2. **Per-topic retry loop (lines 552–632)**
-   - Replace the fixed `for (attempt = 0; attempt <= MAX_RETRIES; attempt++)` bound with a dynamic cap: use `RATE_LIMIT_MAX_RETRIES` when the most recent failure was a rate-limit error, otherwise `MAX_RETRIES`.
-   - Pseudocode:
-     ```
-     let attempt = 0;
-     while (true) {
-       const cap = isRateLimitError(lastError?.message) ? RATE_LIMIT_MAX_RETRIES : MAX_RETRIES;
-       if (attempt > cap) break;
-       if (attempt > 0) { wait waitMs (45s if rate-limit, else 3s); log }
-       try { ...generate... break on success }
-       catch (e) { lastError = e; attempt++; }
-     }
-     ```
-   - Update the "all attempts failed" log to print the actual cap used (`cap + 1` total attempts).
+2. **Use it only in the listicle/product flow** (around line 4877, just before `searchAmazonTopResults`):
+   ```ts
+   const refinedQuery = await refineAmazonSearchQuery(title);
+   console.log(`Amazon search refined: "${title}" → "${refinedQuery}"`);
+   const topAmazonResults = await searchAmazonTopResults(refinedQuery, 50, amazonAffiliateTag);
+   ```
+   - Article / Recipe / Info List / Joke / How-to flows are NOT touched.
+   - `selectUniqueProductsWithAI(topic, ...)` still receives the original `topic` so AI relevance scoring is unchanged.
 
-## Out of scope (unchanged)
+3. **No template / prompt / DB / UI changes.** Listicle template structure, prompts, and product card layout are untouched (locked).
 
-- `RATE_LIMIT_COOLDOWN` (60 s big pause after 5 consecutive failures across topics) — left as is.
-- `INTER_TOPIC_DELAY`, `INTER_BATCH_DELAY`, `PARALLEL_BATCH_SIZE`.
-- WordPress publish retries, media upload retries, template/job-fetch retries.
-- All template content, prompts, listicle/recipe/joke logic.
+## Out of scope
 
-## Effect
-
-A topic that hits rate limits will now be retried up to 5 times with 45 s waits between attempts (~3.75 min total wait budget per topic) before being marked failed, instead of 2 retries × 15 s.
+- Any other template (article, recipe, infolist, joke, how-to).
+- Listicle layout, intro prompt, product prompt, product card HTML.
+- Bulk-generate retry logic, scheduling, dedup logic.
+- New settings or UI toggle (refinement is always-on for listicle; can add a toggle later if you want).
 
 ## Verification
 
-- Deploy `bulk-generate`.
-- Run a bulk job large enough to trigger throttling and confirm in edge logs:
-  - `Retrying topic "..." (attempt N/6) after 45s rate-limit cooldown` lines appear.
-  - Non-rate-limit failures still cap at 3 attempts with 3 s waits.
+- Generate one listicle with a verbose title like `Best Portable Scanners for Receipts and Invoices`.
+- Edge function logs should show: `Amazon search refined: "Best Portable Scanners for Receipts and Invoices" → "portable scanners for invoices receipts"`.
+- Returned products should be more on-topic than before.
+- If Lovable AI fails, log line should still show fallback to original title and generation should succeed.
+
+## Open question
+
+Want this refinement always-on for listicle, or behind a toggle in Settings? Default plan above is **always-on**.

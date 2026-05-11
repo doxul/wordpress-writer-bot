@@ -223,6 +223,37 @@ async function searchAmazonTopResults(topic: string, targetCount: number, custom
   return allProducts;
 }
 
+// Use AI to convert a verbose article title into a tight Amazon search query.
+// Falls back to the original topic on any error or unusable output.
+async function refineAmazonSearchQuery(topic: string): Promise<string> {
+  const fallback = topic;
+  try {
+    const messages = [
+      {
+        role: "system",
+        content:
+          "You convert article titles into short Amazon product search queries. Rules: return ONLY the query, no quotes, no punctuation, no explanation. 3 to 6 words. Lowercase. Drop filler like 'best', 'top', 'guide', 'review', 'ultimate', years, and stop words like 'for', 'the', 'and', 'in', 'of'. Keep the core product noun(s) plus the key qualifier or audience. Examples:\nInput: Best Portable Scanners for Receipts and Invoices\nOutput: portable scanners invoices receipts\nInput: Best Label Makers for Accounting Offices\nOutput: label makers accountants\nInput: Top 10 Treadmills for Small Home Use in 2025\nOutput: small home treadmills",
+      },
+      { role: "user", content: topic },
+    ];
+    const raw = await generateWithAIMessages(messages);
+    let cleaned = (raw || "")
+      .split("\n")[0]
+      .replace(/^["'`]+|["'`]+$/g, "")
+      .replace(/[.!?,;:]+$/g, "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .toLowerCase();
+    if (!cleaned || cleaned.length > 80 || cleaned.split(" ").length < 2) {
+      return fallback;
+    }
+    return cleaned;
+  } catch (e) {
+    console.error("refineAmazonSearchQuery failed, falling back to original topic:", e);
+    return fallback;
+  }
+}
+
 async function selectUniqueProductsWithAI(
   topic: string,
   candidates: AmazonProduct[],
@@ -4874,7 +4905,10 @@ ${fullContent}
     // Step 1: Search Amazon by exact topic/title and collect top 50 results
     console.log('Step 1: Searching Amazon top results by title...');
 
-    const topAmazonResults = await searchAmazonTopResults(title, 50, amazonAffiliateTag);
+    const refinedQuery = await refineAmazonSearchQuery(title);
+    console.log(`Amazon search refined: "${title}" → "${refinedQuery}"`);
+
+    const topAmazonResults = await searchAmazonTopResults(refinedQuery, 50, amazonAffiliateTag);
     const uniqueCandidates = deduplicateProducts(topAmazonResults);
     console.log(`After strict deduplication: ${uniqueCandidates.length} unique candidates`);
 

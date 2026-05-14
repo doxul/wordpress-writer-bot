@@ -284,13 +284,13 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
               {(!isNonProductType || isInfolistType || isFashionNewsType) && (
                 <div className="space-y-2">
                   <div className="flex items-center gap-2">
-                    <Label htmlFor="itemCount">{isInfolistType ? 'Number of List Items' : 'Number of Products'}</Label>
+                    <Label htmlFor="itemCount">{isFashionNewsType ? 'Articles per run' : (isInfolistType ? 'Number of List Items' : 'Number of Products')}</Label>
                     <Tooltip>
                       <TooltipTrigger>
                         <Info className="w-4 h-4 text-muted-foreground" />
                       </TooltipTrigger>
                       <TooltipContent>
-                        <p>{isInfolistType ? 'How many items to include in the list (max 20)' : 'How many Amazon products to include (max 10)'}</p>
+                        <p>{isFashionNewsType ? 'How many fresh RSS articles to rewrite per run (max 10)' : (isInfolistType ? 'How many items to include in the list (max 20)' : 'How many Amazon products to include (max 10)')}</p>
                       </TooltipContent>
                     </Tooltip>
                   </div>
@@ -300,7 +300,7 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
                     min={1}
                     max={isInfolistType ? 20 : 10}
                     value={itemCount}
-                    onChange={(e) => setItemCount(Math.min(isInfolistType ? 20 : 10, parseInt(e.target.value) || 10))}
+                    onChange={(e) => setItemCount(Math.min(isInfolistType ? 20 : 10, parseInt(e.target.value) || (isFashionNewsType ? 5 : 10)))}
                   />
                 </div>
               )}

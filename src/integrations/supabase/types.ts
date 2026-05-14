@@ -221,6 +221,7 @@ export type Database = {
         Row: {
           ai_model: string
           ai_provider: string
+          categories: string[] | null
           content: string | null
           created_at: string
           error: string | null
@@ -241,6 +242,7 @@ export type Database = {
         Insert: {
           ai_model: string
           ai_provider: string
+          categories?: string[] | null
           content?: string | null
           created_at?: string
           error?: string | null
@@ -261,6 +263,7 @@ export type Database = {
         Update: {
           ai_model?: string
           ai_provider?: string
+          categories?: string[] | null
           content?: string | null
           created_at?: string
           error?: string | null

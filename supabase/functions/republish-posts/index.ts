@@ -296,6 +296,40 @@ serve(async (req) => {
         }
       }
 
+      // Get or create WordPress categories from post.categories
+      let categoryIds: number[] = [];
+      const postCategories: string[] = Array.isArray(post.categories) ? post.categories : [];
+      for (const catName of postCategories.slice(0, 5)) {
+        try {
+          const searchResp = await fetch(`${wpUrl}wp-json/wp/v2/categories?search=${encodeURIComponent(catName)}`, {
+            headers: { 'Authorization': `Basic ${credentials}` }
+          });
+          if (searchResp.ok) {
+            const existing = await searchResp.json();
+            const exact = Array.isArray(existing)
+              ? existing.find((c: any) => c.name.toLowerCase() === catName.toLowerCase())
+              : null;
+            if (exact) {
+              categoryIds.push(exact.id);
+              continue;
+            }
+          }
+          const createResp = await fetch(`${wpUrl}wp-json/wp/v2/categories`, {
+            method: 'POST',
+            headers: { 'Authorization': `Basic ${credentials}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name: catName }),
+          });
+          if (createResp.ok) {
+            const newCat = await createResp.json();
+            categoryIds.push(newCat.id);
+          } else {
+            console.error(`Failed to create category "${catName}":`, createResp.status, await createResp.text());
+          }
+        } catch (catErr) {
+          console.error(`Error processing category "${catName}":`, catErr);
+        }
+      }
+
       const wpPostData: any = {
         title: post.title,
         content: renderedContent || '',
@@ -303,6 +337,7 @@ serve(async (req) => {
         status: 'publish',
       };
       if (wpMediaId) wpPostData.featured_media = wpMediaId;
+      if (categoryIds.length > 0) wpPostData.categories = categoryIds;
       if (!isUpdate && editorIds.length > 0) wpPostData.author = editorIds[i % editorIds.length];
 
       const targetUrl = isUpdate ? `${wpApiBase}/${post.wordpress_post_id}` : wpApiBase;

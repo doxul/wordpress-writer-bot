@@ -308,6 +308,7 @@ Deno.serve(async (req) => {
             ai_model: "mistral-large-latest",
             featured_image_url: item.image || null,
             template_id: templateUuid,
+            categories: item.categories?.length ? item.categories.slice(0, 5) : [item.source],
           })
           .select()
           .single();

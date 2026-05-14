@@ -275,58 +275,34 @@ export function GenerateForm() {
             </Select>
           </div>
 
-          <div className="space-y-2">
-            <Label htmlFor="topic">Topic / Title Idea</Label>
-            <Input
-              id="topic"
-              placeholder="e.g., Best Gift Ideas for 90 Year Old Man"
-              value={topic}
-              onChange={(e) => setTopic(e.target.value)}
-              className="bg-input"
-            />
-          </div>
+          {!isFashionNews && (
+            <>
+              <div className="space-y-2">
+                <Label htmlFor="topic">Topic / Title Idea</Label>
+                <Input id="topic" placeholder="e.g., Best Gift Ideas for 90 Year Old Man" value={topic} onChange={(e) => setTopic(e.target.value)} className="bg-input" />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="keywords">Keywords (comma separated)</Label>
+                <Input id="keywords" placeholder="e.g., gift ideas, elderly, birthday, presents" value={keywords} onChange={(e) => setKeywords(e.target.value)} className="bg-input" />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="itemCount">Number of Amazon Products (max 10)</Label>
+                <Input id="itemCount" type="number" min="1" max="10" value={itemCount} onChange={(e) => setItemCount(e.target.value)} className="bg-input" />
+              </div>
+            </>
+          )}
 
-          <div className="space-y-2">
-            <Label htmlFor="keywords">Keywords (comma separated)</Label>
-            <Input
-              id="keywords"
-              placeholder="e.g., gift ideas, elderly, birthday, presents"
-              value={keywords}
-              onChange={(e) => setKeywords(e.target.value)}
-              className="bg-input"
-            />
-          </div>
+          {isFashionNews && (
+            <div className="p-4 rounded-lg border border-border/50 bg-muted/30 text-sm text-muted-foreground">
+              Pulls the latest <strong>{selectedTemplate?.itemCount || 5}</strong> articles from your configured RSS feeds, rewrites each with Mistral, and saves them as drafts. Already-published items are skipped.
+            </div>
+          )}
 
-          <div className="space-y-2">
-            <Label htmlFor="itemCount">Number of Amazon Products (max 10)</Label>
-            <Input
-              id="itemCount"
-              type="number"
-              min="1"
-              max="10"
-              value={itemCount}
-              onChange={(e) => setItemCount(e.target.value)}
-              className="bg-input"
-            />
-          </div>
-
-          <Button 
-            variant="gradient" 
-            size="lg" 
-            className="w-full"
-            onClick={handleGenerate}
-            disabled={isGenerating}
-          >
+          <Button variant="gradient" size="lg" className="w-full" onClick={handleGenerate} disabled={isGenerating}>
             {isGenerating ? (
-              <>
-                <RefreshCw className="w-5 h-5 animate-spin" />
-                Generating with AI...
-              </>
+              <><RefreshCw className="w-5 h-5 animate-spin" />{isFashionNews ? 'Pulling articles...' : 'Generating with AI...'}</>
             ) : (
-              <>
-                <Sparkles className="w-5 h-5" />
-                Generate Content
-              </>
+              <><Sparkles className="w-5 h-5" />{isFashionNews ? `Pull Latest ${selectedTemplate?.itemCount || 5} Articles` : 'Generate Content'}</>
             )}
           </Button>
 

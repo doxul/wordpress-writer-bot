@@ -264,6 +264,7 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
                     <SelectItem value="recipe">Recipe</SelectItem>
                     <SelectItem value="infolist">Info List Article</SelectItem>
                     <SelectItem value="joke">Joke Article</SelectItem>
+                    <SelectItem value="fashion_news">Fashion News (RSS)</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
@@ -280,7 +281,7 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
             </div>
 
             <div className="grid gap-4 md:grid-cols-3">
-              {(!isNonProductType || isInfolistType) && (
+              {(!isNonProductType || isInfolistType || isFashionNewsType) && (
                 <div className="space-y-2">
                   <div className="flex items-center gap-2">
                     <Label htmlFor="itemCount">{isInfolistType ? 'Number of List Items' : 'Number of Products'}</Label>

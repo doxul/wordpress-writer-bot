@@ -23,6 +23,7 @@ interface RssItem {
   guid: string;
   image?: string;
   source: string;
+  categories: string[];
 }
 
 const DEFAULT_REWRITE_PROMPT = `You are an opinionated fashion editor. Rewrite the news article below in your own editorial voice with added cultural commentary, context and a clear opinion. 600-900 words, SEO-friendly H2 subheadings, engaging intro hook, strong closing take. Do NOT copy sentences verbatim. Output clean HTML (no <html>/<body> wrapper, just article tags like <h2>, <p>, <ul>).
@@ -74,6 +75,33 @@ function parseFeed(xml: string, fallbackSource: string): RssItem[] {
   const isAtom = /<feed[\s>]/i.test(xml);
   const items: RssItem[] = [];
 
+  const extractCategories = (e: string): string[] => {
+    const cats: string[] = [];
+    // RSS <category>foo</category> or with attrs
+    const rssRe = /<category[^>]*>([\s\S]*?)<\/category>/gi;
+    let m;
+    while ((m = rssRe.exec(e)) !== null) {
+      const v = decodeEntities(m[1]).trim();
+      if (v) cats.push(v);
+    }
+    // Atom <category term="foo" />
+    const atomRe = /<category[^>]*\sterm=["']([^"']+)["']/gi;
+    while ((m = atomRe.exec(e)) !== null) {
+      const v = decodeEntities(m[1]).trim();
+      if (v) cats.push(v);
+    }
+    // Dedupe + filter junk
+    const seen = new Set<string>();
+    return cats
+      .filter((c) => c.length > 1 && c.length < 60)
+      .filter((c) => {
+        const k = c.toLowerCase();
+        if (seen.has(k)) return false;
+        seen.add(k);
+        return true;
+      });
+  };
+
   if (isAtom) {
     const entryRe = /<entry[\s>][\s\S]*?<\/entry>/gi;
     const entries = xml.match(entryRe) || [];
@@ -84,11 +112,12 @@ function parseFeed(xml: string, fallbackSource: string): RssItem[] {
       const pubRaw = pick(e, "updated") || pick(e, "published");
       const guid = pick(e, "id") || link;
       const img = extractImage(e, description);
+      const categories = extractCategories(e);
       if (title && link) {
         items.push({
           title, link, description,
           pubDate: pubRaw ? Date.parse(pubRaw) || 0 : 0,
-          guid, image: img, source: channelTitle,
+          guid, image: img, source: channelTitle, categories,
         });
       }
     }
@@ -102,11 +131,12 @@ function parseFeed(xml: string, fallbackSource: string): RssItem[] {
       const pubRaw = pick(e, "pubDate") || pick(e, "dc:date");
       const guid = pick(e, "guid") || link;
       const img = extractImage(e, description);
+      const categories = extractCategories(e);
       if (title && link) {
         items.push({
           title, link, description,
           pubDate: pubRaw ? Date.parse(pubRaw) || 0 : 0,
-          guid, image: img, source: channelTitle,
+          guid, image: img, source: channelTitle, categories,
         });
       }
     }
@@ -278,6 +308,7 @@ Deno.serve(async (req) => {
             ai_model: "mistral-large-latest",
             featured_image_url: item.image || null,
             template_id: templateUuid,
+            categories: item.categories?.length ? item.categories.slice(0, 5) : [item.source],
           })
           .select()
           .single();

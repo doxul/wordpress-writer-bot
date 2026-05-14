@@ -137,12 +137,15 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
   const [customTopImageUrl, setCustomTopImageUrl] = useState('');
   const [isUploadingImage, setIsUploadingImage] = useState(false);
   const [jokePrompt, setJokePrompt] = useState(defaultJokePrompt);
+  const [rssFeeds, setRssFeeds] = useState<string>(defaultFashionFeeds.join('\n'));
+  const [rewritePrompt, setRewritePrompt] = useState(defaultRewritePrompt);
 
   const isArticleType = type === 'article';
   const isRecipeType = type === 'recipe';
   const isInfolistType = type === 'infolist';
   const isJokeType = type === 'joke';
-  const isNonProductType = isArticleType || isRecipeType || isInfolistType || isJokeType;
+  const isFashionNewsType = type === 'fashion_news';
+  const isNonProductType = isArticleType || isRecipeType || isInfolistType || isJokeType || isFashionNewsType;
 
   useEffect(() => {
     if (template) {
@@ -167,12 +170,18 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
       setCustomTopImageUrl(template.customTopImageUrl || '');
       setUseCustomTopImage(!!template.customTopImageUrl);
       setJokePrompt(template.jokePrompt || defaultJokePrompt);
+      setRssFeeds((template.rssFeeds && template.rssFeeds.length ? template.rssFeeds : defaultFashionFeeds).join('\n'));
+      setRewritePrompt(template.rewritePrompt || defaultRewritePrompt);
     }
   }, [template]);
 
   // Reset settings when switching to non-product type
   useEffect(() => {
-    if (isJokeType) {
+    if (isFashionNewsType) {
+      setItemCount(template?.itemCount || 5);
+      setIncludeImages(false);
+      setIncludeAffiliateLinks(false);
+    } else if (isJokeType) {
       setItemCount(0);
       setIncludeImages(false);
       setIncludeAffiliateLinks(false);
@@ -185,7 +194,7 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
       setIncludeImages(false);
       setIncludeAffiliateLinks(false);
     }
-  }, [isNonProductType, isInfolistType, isJokeType]);
+  }, [isNonProductType, isInfolistType, isJokeType, isFashionNewsType]);
 
   const handleSave = () => {
     if (!name.trim()) {
@@ -197,11 +206,11 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
       name: name.trim(),
       type,
       description: description.trim(),
-      itemCount: isNonProductType ? (isInfolistType ? itemCount : 0) : itemCount,
+      itemCount: isFashionNewsType ? itemCount : (isNonProductType ? (isInfolistType ? itemCount : 0) : itemCount),
       includeImages: isNonProductType ? false : includeImages,
       includeAffiliateLinks: isNonProductType ? false : includeAffiliateLinks,
       tone,
-      introPrompt: (isArticleType || isInfolistType || !isNonProductType) ? introPrompt.trim() : undefined,
+      introPrompt: (isArticleType || isInfolistType || (!isNonProductType)) ? introPrompt.trim() : undefined,
       productPrompt: isNonProductType ? undefined : productPrompt.trim(),
       contentPrompt: (isArticleType || isRecipeType || isInfolistType) ? contentPrompt.trim() : undefined,
       section1Prompt: (isArticleType || isRecipeType) ? section1Prompt.trim() : undefined,
@@ -213,6 +222,8 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
       fontFamily: (isRecipeType || isArticleType || isJokeType) ? fontFamily : undefined,
       customTopImageUrl: isInfolistType && useCustomTopImage ? customTopImageUrl : undefined,
       jokePrompt: isJokeType ? jokePrompt.trim() : undefined,
+      rssFeeds: isFashionNewsType ? rssFeeds.split('\n').map(s => s.trim()).filter(Boolean) : undefined,
+      rewritePrompt: isFashionNewsType ? rewritePrompt.trim() : undefined,
     });
   };
 

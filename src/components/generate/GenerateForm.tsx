@@ -33,8 +33,10 @@ export function GenerateForm() {
     }
   }, [selectedTopic]);
 
+  const isFashionNews = selectedTemplate?.type === 'fashion_news';
+
   const handleGenerate = async () => {
-    if (!topic.trim()) {
+    if (!isFashionNews && !topic.trim()) {
       toast({
         title: 'Topic required',
         description: 'Please enter a topic for your blog post.',
@@ -62,6 +64,43 @@ export function GenerateForm() {
     }
 
     setIsGenerating(true);
+
+    // Fashion News flow: invoke fashion-news-generate, then reload posts
+    if (isFashionNews) {
+      try {
+        const { data, error } = await supabase.functions.invoke('fashion-news-generate', {
+          body: {
+            templateId: selectedTemplateId,
+            siteId: selectedSiteId,
+            count: selectedTemplate?.itemCount || 5,
+          },
+        });
+        if (error) throw error;
+        if (!data?.success) throw new Error(data?.error || 'Failed');
+        toast({
+          title: `Generated ${data.created?.length || 0} fashion posts`,
+          description: `Skipped ${(data.totalFetched || 0) - (data.newAvailable || 0)} duplicates. ${data.failed?.length || 0} failed.`,
+        });
+        // Refresh posts list
+        const { data: latest } = await supabase.from('posts').select('*').order('created_at', { ascending: false }).limit(50);
+        if (latest) {
+          useAppStore.getState().setPosts(latest.map((p: any) => ({
+            id: p.id, title: p.title, content: p.content ?? '', excerpt: p.excerpt ?? '',
+            keywords: p.keywords ?? [], status: p.status, aiProvider: p.ai_provider,
+            aiModel: p.ai_model, createdAt: new Date(p.created_at),
+            scheduledTime: p.scheduled_time ? new Date(p.scheduled_time) : undefined,
+            publishedAt: p.published_at ? new Date(p.published_at) : undefined,
+            wordpressPostId: p.wordpress_post_id ?? undefined, error: p.error ?? undefined,
+            siteId: p.site_id ?? undefined,
+          })));
+        }
+      } catch (err) {
+        toast({ title: 'Fashion news failed', description: err instanceof Error ? err.message : String(err), variant: 'destructive' });
+      } finally {
+        setIsGenerating(false);
+      }
+      return;
+    }
 
     // Create a placeholder post with site_id
     const newPost: Omit<GeneratedPost, 'id' | 'createdAt'> = {

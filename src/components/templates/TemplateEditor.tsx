@@ -91,6 +91,28 @@ const defaultRecipePrompt = `Generate a complete recipe for {{TOPIC}} and return
 
 const defaultJokePrompt = `Write exactly 50 ORIGINAL short jokes about {{TOPIC}}. Output ONLY a JSON array of strings, no setup numbering, no markdown code fences, no commentary. Each string is one complete joke (setup + punchline together, max 280 chars). If you have already given me jokes earlier in this conversation, do NOT repeat any of them and do NOT rephrase them. If you genuinely cannot produce 50 more unique high-quality jokes about {{TOPIC}}, return the JSON literal "DONE" instead of an array.`;
 
+const defaultFashionFeeds = [
+  'https://www.vogue.com/feed/rss',
+  'https://www.harpersbazaar.com/rss/all.xml/',
+  'https://www.elle.com/rss/all.xml/',
+  'https://wwd.com/feed/',
+  'https://www.businessoffashion.com/arc/outboundfeeds/rss/',
+  'https://www.theguardian.com/fashion/rss',
+  'https://rss.nytimes.com/services/xml/rss/nyt/FashionandStyle.xml',
+  'https://hypebeast.com/fashion/feed',
+  'https://www.dazeddigital.com/rss',
+];
+
+const defaultRewritePrompt = `You are an opinionated fashion editor. Rewrite the news article below in your own editorial voice with added cultural commentary, context and a clear opinion. 600-900 words, SEO-friendly H2 subheadings, engaging intro hook, strong closing take. Do NOT copy sentences verbatim. Output clean HTML (no <html>/<body> wrapper, just article tags like <h2>, <p>, <ul>).
+
+Original title: {title}
+Original source: {source}
+Original URL: {url}
+Original content: {description}
+
+Return ONLY a JSON object (no markdown fences) with this exact shape:
+{"title": "punchy SEO title under 70 chars", "excerpt": "1-sentence summary under 160 chars", "content": "<p>...HTML body...</p>"}`;
+
 export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorProps) {
   const { toast } = useToast();
   const [name, setName] = useState('');

@@ -149,6 +149,8 @@ export type Database = {
           name: string
           product_prompt: string | null
           recipe_prompt: string | null
+          rewrite_prompt: string | null
+          rss_feeds: Json | null
           section_1_prompt: string | null
           section_2_prompt: string | null
           theme_color: string | null
@@ -175,6 +177,8 @@ export type Database = {
           name: string
           product_prompt?: string | null
           recipe_prompt?: string | null
+          rewrite_prompt?: string | null
+          rss_feeds?: Json | null
           section_1_prompt?: string | null
           section_2_prompt?: string | null
           theme_color?: string | null
@@ -201,6 +205,8 @@ export type Database = {
           name?: string
           product_prompt?: string | null
           recipe_prompt?: string | null
+          rewrite_prompt?: string | null
+          rss_feeds?: Json | null
           section_1_prompt?: string | null
           section_2_prompt?: string | null
           theme_color?: string | null
@@ -288,6 +294,36 @@ export type Database = {
             referencedColumns: ["id"]
           },
         ]
+      }
+      processed_rss_items: {
+        Row: {
+          id: string
+          item_guid: string
+          item_url: string | null
+          processed_at: string
+          source_name: string | null
+          template_id: string | null
+          user_id: string
+        }
+        Insert: {
+          id?: string
+          item_guid: string
+          item_url?: string | null
+          processed_at?: string
+          source_name?: string | null
+          template_id?: string | null
+          user_id: string
+        }
+        Update: {
+          id?: string
+          item_guid?: string
+          item_url?: string | null
+          processed_at?: string
+          source_name?: string | null
+          template_id?: string | null
+          user_id?: string
+        }
+        Relationships: []
       }
       topics: {
         Row: {

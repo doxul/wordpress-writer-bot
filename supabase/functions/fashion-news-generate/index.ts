@@ -23,6 +23,7 @@ interface RssItem {
   guid: string;
   image?: string;
   source: string;
+  categories: string[];
 }
 
 const DEFAULT_REWRITE_PROMPT = `You are an opinionated fashion editor. Rewrite the news article below in your own editorial voice with added cultural commentary, context and a clear opinion. 600-900 words, SEO-friendly H2 subheadings, engaging intro hook, strong closing take. Do NOT copy sentences verbatim. Output clean HTML (no <html>/<body> wrapper, just article tags like <h2>, <p>, <ul>).

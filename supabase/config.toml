@@ -14,3 +14,6 @@ verify_jwt = false
 
 [functions.check-wordpress-posts]
 verify_jwt = false
+
+[functions.fashion-news-generate]
+verify_jwt = false

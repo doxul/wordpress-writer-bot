@@ -78,6 +78,8 @@ export function useCloudSync(user: User | null) {
             fontFamily: (t as any).font_family ?? undefined,
             customTopImageUrl: (t as any).custom_top_image_url ?? undefined,
             jokePrompt: (t as any).joke_prompt ?? undefined,
+            rssFeeds: (t as any).rss_feeds ?? undefined,
+            rewritePrompt: (t as any).rewrite_prompt ?? undefined,
           }));
           // Keep default templates that don't have a cloud counterpart (by type),
           // and ALWAYS keep the default-joke seed (merging joke override values into it).

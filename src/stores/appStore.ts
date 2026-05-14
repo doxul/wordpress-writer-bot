@@ -326,6 +326,8 @@ export const useAppStore = create<AppState>()((set, get) => ({
            font_family: template.fontFamily || null,
            custom_top_image_url: template.customTopImageUrl || null,
            joke_prompt: template.jokePrompt ?? null,
+           rss_feeds: template.rssFeeds ?? null,
+           rewrite_prompt: template.rewritePrompt ?? null,
        } as any)
       .select()
       .single();
@@ -357,6 +359,8 @@ export const useAppStore = create<AppState>()((set, get) => ({
          fontFamily: (data as any).font_family ?? undefined,
          customTopImageUrl: (data as any).custom_top_image_url ?? undefined,
          jokePrompt: (data as any).joke_prompt ?? undefined,
+         rssFeeds: (data as any).rss_feeds ?? undefined,
+         rewritePrompt: (data as any).rewrite_prompt ?? undefined,
        };
        set((state) => ({ templates: [...state.templates, newTemplate] }));
     }
@@ -448,6 +452,8 @@ export const useAppStore = create<AppState>()((set, get) => ({
           font_family: mergedTemplate.fontFamily || null,
           custom_top_image_url: mergedTemplate.customTopImageUrl || null,
           joke_prompt: mergedTemplate.jokePrompt ?? null,
+          rss_feeds: mergedTemplate.rssFeeds ?? null,
+          rewrite_prompt: mergedTemplate.rewritePrompt ?? null,
         } as any)
         .select()
         .single();
@@ -479,6 +485,8 @@ export const useAppStore = create<AppState>()((set, get) => ({
            fontFamily: (data as any).font_family ?? undefined,
            customTopImageUrl: (data as any).custom_top_image_url ?? undefined,
            jokePrompt: (data as any).joke_prompt ?? undefined,
+           rssFeeds: (data as any).rss_feeds ?? undefined,
+           rewritePrompt: (data as any).rewrite_prompt ?? undefined,
          };
          // Replace the default template with the new database-backed one
         set((state) => ({
@@ -510,6 +518,8 @@ export const useAppStore = create<AppState>()((set, get) => ({
     if (updates.fontFamily !== undefined) dbUpdates.font_family = updates.fontFamily;
     if (updates.customTopImageUrl !== undefined) dbUpdates.custom_top_image_url = updates.customTopImageUrl;
     if (updates.jokePrompt !== undefined) dbUpdates.joke_prompt = updates.jokePrompt;
+    if (updates.rssFeeds !== undefined) dbUpdates.rss_feeds = updates.rssFeeds;
+    if (updates.rewritePrompt !== undefined) dbUpdates.rewrite_prompt = updates.rewritePrompt;
 
     const { error } = await supabase
       .from('content_templates')

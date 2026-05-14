@@ -91,6 +91,28 @@ const defaultRecipePrompt = `Generate a complete recipe for {{TOPIC}} and return
 
 const defaultJokePrompt = `Write exactly 50 ORIGINAL short jokes about {{TOPIC}}. Output ONLY a JSON array of strings, no setup numbering, no markdown code fences, no commentary. Each string is one complete joke (setup + punchline together, max 280 chars). If you have already given me jokes earlier in this conversation, do NOT repeat any of them and do NOT rephrase them. If you genuinely cannot produce 50 more unique high-quality jokes about {{TOPIC}}, return the JSON literal "DONE" instead of an array.`;
 
+const defaultFashionFeeds = [
+  'https://www.vogue.com/feed/rss',
+  'https://www.harpersbazaar.com/rss/all.xml/',
+  'https://www.elle.com/rss/all.xml/',
+  'https://wwd.com/feed/',
+  'https://www.businessoffashion.com/arc/outboundfeeds/rss/',
+  'https://www.theguardian.com/fashion/rss',
+  'https://rss.nytimes.com/services/xml/rss/nyt/FashionandStyle.xml',
+  'https://hypebeast.com/fashion/feed',
+  'https://www.dazeddigital.com/rss',
+];
+
+const defaultRewritePrompt = `You are an opinionated fashion editor. Rewrite the news article below in your own editorial voice with added cultural commentary, context and a clear opinion. 600-900 words, SEO-friendly H2 subheadings, engaging intro hook, strong closing take. Do NOT copy sentences verbatim. Output clean HTML (no <html>/<body> wrapper, just article tags like <h2>, <p>, <ul>).
+
+Original title: {title}
+Original source: {source}
+Original URL: {url}
+Original content: {description}
+
+Return ONLY a JSON object (no markdown fences) with this exact shape:
+{"title": "punchy SEO title under 70 chars", "excerpt": "1-sentence summary under 160 chars", "content": "<p>...HTML body...</p>"}`;
+
 export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorProps) {
   const { toast } = useToast();
   const [name, setName] = useState('');
@@ -115,12 +137,15 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
   const [customTopImageUrl, setCustomTopImageUrl] = useState('');
   const [isUploadingImage, setIsUploadingImage] = useState(false);
   const [jokePrompt, setJokePrompt] = useState(defaultJokePrompt);
+  const [rssFeeds, setRssFeeds] = useState<string>(defaultFashionFeeds.join('\n'));
+  const [rewritePrompt, setRewritePrompt] = useState(defaultRewritePrompt);
 
   const isArticleType = type === 'article';
   const isRecipeType = type === 'recipe';
   const isInfolistType = type === 'infolist';
   const isJokeType = type === 'joke';
-  const isNonProductType = isArticleType || isRecipeType || isInfolistType || isJokeType;
+  const isFashionNewsType = type === 'fashion_news';
+  const isNonProductType = isArticleType || isRecipeType || isInfolistType || isJokeType || isFashionNewsType;
 
   useEffect(() => {
     if (template) {
@@ -145,12 +170,18 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
       setCustomTopImageUrl(template.customTopImageUrl || '');
       setUseCustomTopImage(!!template.customTopImageUrl);
       setJokePrompt(template.jokePrompt || defaultJokePrompt);
+      setRssFeeds((template.rssFeeds && template.rssFeeds.length ? template.rssFeeds : defaultFashionFeeds).join('\n'));
+      setRewritePrompt(template.rewritePrompt || defaultRewritePrompt);
     }
   }, [template]);
 
   // Reset settings when switching to non-product type
   useEffect(() => {
-    if (isJokeType) {
+    if (isFashionNewsType) {
+      setItemCount(template?.itemCount || 5);
+      setIncludeImages(false);
+      setIncludeAffiliateLinks(false);
+    } else if (isJokeType) {
       setItemCount(0);
       setIncludeImages(false);
       setIncludeAffiliateLinks(false);
@@ -163,7 +194,7 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
       setIncludeImages(false);
       setIncludeAffiliateLinks(false);
     }
-  }, [isNonProductType, isInfolistType, isJokeType]);
+  }, [isNonProductType, isInfolistType, isJokeType, isFashionNewsType]);
 
   const handleSave = () => {
     if (!name.trim()) {
@@ -175,11 +206,11 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
       name: name.trim(),
       type,
       description: description.trim(),
-      itemCount: isNonProductType ? (isInfolistType ? itemCount : 0) : itemCount,
+      itemCount: isFashionNewsType ? itemCount : (isNonProductType ? (isInfolistType ? itemCount : 0) : itemCount),
       includeImages: isNonProductType ? false : includeImages,
       includeAffiliateLinks: isNonProductType ? false : includeAffiliateLinks,
       tone,
-      introPrompt: (isArticleType || isInfolistType || !isNonProductType) ? introPrompt.trim() : undefined,
+      introPrompt: (isArticleType || isInfolistType || (!isNonProductType)) ? introPrompt.trim() : undefined,
       productPrompt: isNonProductType ? undefined : productPrompt.trim(),
       contentPrompt: (isArticleType || isRecipeType || isInfolistType) ? contentPrompt.trim() : undefined,
       section1Prompt: (isArticleType || isRecipeType) ? section1Prompt.trim() : undefined,
@@ -191,6 +222,8 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
       fontFamily: (isRecipeType || isArticleType || isJokeType) ? fontFamily : undefined,
       customTopImageUrl: isInfolistType && useCustomTopImage ? customTopImageUrl : undefined,
       jokePrompt: isJokeType ? jokePrompt.trim() : undefined,
+      rssFeeds: isFashionNewsType ? rssFeeds.split('\n').map(s => s.trim()).filter(Boolean) : undefined,
+      rewritePrompt: isFashionNewsType ? rewritePrompt.trim() : undefined,
     });
   };
 
@@ -231,6 +264,7 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
                     <SelectItem value="recipe">Recipe</SelectItem>
                     <SelectItem value="infolist">Info List Article</SelectItem>
                     <SelectItem value="joke">Joke Article</SelectItem>
+                    <SelectItem value="fashion_news">Fashion News (RSS)</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
@@ -247,16 +281,16 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
             </div>
 
             <div className="grid gap-4 md:grid-cols-3">
-              {(!isNonProductType || isInfolistType) && (
+              {(!isNonProductType || isInfolistType || isFashionNewsType) && (
                 <div className="space-y-2">
                   <div className="flex items-center gap-2">
-                    <Label htmlFor="itemCount">{isInfolistType ? 'Number of List Items' : 'Number of Products'}</Label>
+                    <Label htmlFor="itemCount">{isFashionNewsType ? 'Articles per run' : (isInfolistType ? 'Number of List Items' : 'Number of Products')}</Label>
                     <Tooltip>
                       <TooltipTrigger>
                         <Info className="w-4 h-4 text-muted-foreground" />
                       </TooltipTrigger>
                       <TooltipContent>
-                        <p>{isInfolistType ? 'How many items to include in the list (max 20)' : 'How many Amazon products to include (max 10)'}</p>
+                        <p>{isFashionNewsType ? 'How many fresh RSS articles to rewrite per run (max 10)' : (isInfolistType ? 'How many items to include in the list (max 20)' : 'How many Amazon products to include (max 10)')}</p>
                       </TooltipContent>
                     </Tooltip>
                   </div>
@@ -266,7 +300,7 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
                     min={1}
                     max={isInfolistType ? 20 : 10}
                     value={itemCount}
-                    onChange={(e) => setItemCount(Math.min(isInfolistType ? 20 : 10, parseInt(e.target.value) || 10))}
+                    onChange={(e) => setItemCount(Math.min(isInfolistType ? 20 : 10, parseInt(e.target.value) || (isFashionNewsType ? 5 : 10)))}
                   />
                 </div>
               )}
@@ -493,6 +527,15 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
                 </li>
                 <li><strong>Theme</strong> — Joke Factory red / blue / orange, no external CSS</li>
               </ol>
+            ) : isFashionNewsType ? (
+              <ol className="text-sm text-muted-foreground space-y-2 list-decimal list-inside">
+                <li><strong>RSS Fetch</strong> — Pulls newest articles from your configured feeds</li>
+                <li><strong>Dedupe</strong> — Skips items already published</li>
+                <li><strong>Mistral Rewrite</strong> — Editorial spin using your custom rewrite prompt</li>
+                <li><strong>Featured Image</strong> — Original RSS thumbnail</li>
+                <li><strong>Source Link</strong> — "Source: [Publication]" credit at the bottom</li>
+                <li><strong>Output</strong> — Top {itemCount || 5} fresh posts ready to publish</li>
+              </ol>
             ) : isInfolistType ? (
               <ol className="text-sm text-muted-foreground space-y-2 list-decimal list-inside">
                 <li><strong>Title</strong> — Picked from your saved Topics</li>
@@ -527,6 +570,42 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
             )}
           </CardContent>
         </Card>
+
+        {/* Fashion News: RSS feeds + rewrite prompt */}
+        {isFashionNewsType && (
+          <>
+            <Card className="animate-fade-in" style={{ animationDelay: '75ms' }}>
+              <CardHeader>
+                <CardTitle>RSS Feeds</CardTitle>
+                <CardDescription>One feed URL per line. Defaults are loaded for top fashion publications — edit freely.</CardDescription>
+              </CardHeader>
+              <CardContent>
+                <Textarea
+                  value={rssFeeds}
+                  onChange={(e) => setRssFeeds(e.target.value)}
+                  placeholder="https://www.vogue.com/feed/rss"
+                  className="min-h-[200px] font-mono text-xs"
+                />
+              </CardContent>
+            </Card>
+
+            <Card className="animate-fade-in" style={{ animationDelay: '100ms' }}>
+              <CardHeader>
+                <CardTitle>Rewrite Prompt</CardTitle>
+                <CardDescription>
+                  Mistral rewrites each article using this prompt. Placeholders: <code className="bg-muted px-1 rounded">{'{title}'}</code>, <code className="bg-muted px-1 rounded">{'{source}'}</code>, <code className="bg-muted px-1 rounded">{'{url}'}</code>, <code className="bg-muted px-1 rounded">{'{description}'}</code>. Must instruct AI to return JSON with title/excerpt/content.
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                <Textarea
+                  value={rewritePrompt}
+                  onChange={(e) => setRewritePrompt(e.target.value)}
+                  className="min-h-[280px] font-mono text-sm"
+                />
+              </CardContent>
+            </Card>
+          </>
+        )}
 
         {/* Intro Heading Prompt (for article type only) */}
         {isArticleType && (

@@ -18,6 +18,7 @@ const typeColors: Record<string, string> = {
   recipe: 'bg-orange-500/20 text-orange-600',
   infolist: 'bg-blue-500/20 text-blue-600',
   joke: 'bg-red-500/20 text-red-600',
+  fashion_news: 'bg-pink-500/20 text-pink-600',
 };
 
 export function Templates() {

@@ -33,8 +33,10 @@ export function GenerateForm() {
     }
   }, [selectedTopic]);
 
+  const isFashionNews = selectedTemplate?.type === 'fashion_news';
+
   const handleGenerate = async () => {
-    if (!topic.trim()) {
+    if (!isFashionNews && !topic.trim()) {
       toast({
         title: 'Topic required',
         description: 'Please enter a topic for your blog post.',
@@ -62,6 +64,43 @@ export function GenerateForm() {
     }
 
     setIsGenerating(true);
+
+    // Fashion News flow: invoke fashion-news-generate, then reload posts
+    if (isFashionNews) {
+      try {
+        const { data, error } = await supabase.functions.invoke('fashion-news-generate', {
+          body: {
+            templateId: selectedTemplateId,
+            siteId: selectedSiteId,
+            count: selectedTemplate?.itemCount || 5,
+          },
+        });
+        if (error) throw error;
+        if (!data?.success) throw new Error(data?.error || 'Failed');
+        toast({
+          title: `Generated ${data.created?.length || 0} fashion posts`,
+          description: `Skipped ${(data.totalFetched || 0) - (data.newAvailable || 0)} duplicates. ${data.failed?.length || 0} failed.`,
+        });
+        // Refresh posts list
+        const { data: latest } = await supabase.from('posts').select('*').order('created_at', { ascending: false }).limit(50);
+        if (latest) {
+          useAppStore.getState().setPosts(latest.map((p: any) => ({
+            id: p.id, title: p.title, content: p.content ?? '', excerpt: p.excerpt ?? '',
+            keywords: p.keywords ?? [], status: p.status, aiProvider: p.ai_provider,
+            aiModel: p.ai_model, createdAt: new Date(p.created_at),
+            scheduledTime: p.scheduled_time ? new Date(p.scheduled_time) : undefined,
+            publishedAt: p.published_at ? new Date(p.published_at) : undefined,
+            wordpressPostId: p.wordpress_post_id ?? undefined, error: p.error ?? undefined,
+            siteId: p.site_id ?? undefined,
+          })));
+        }
+      } catch (err) {
+        toast({ title: 'Fashion news failed', description: err instanceof Error ? err.message : String(err), variant: 'destructive' });
+      } finally {
+        setIsGenerating(false);
+      }
+      return;
+    }
 
     // Create a placeholder post with site_id
     const newPost: Omit<GeneratedPost, 'id' | 'createdAt'> = {
@@ -236,58 +275,34 @@ export function GenerateForm() {
             </Select>
           </div>
 
-          <div className="space-y-2">
-            <Label htmlFor="topic">Topic / Title Idea</Label>
-            <Input
-              id="topic"
-              placeholder="e.g., Best Gift Ideas for 90 Year Old Man"
-              value={topic}
-              onChange={(e) => setTopic(e.target.value)}
-              className="bg-input"
-            />
-          </div>
+          {!isFashionNews && (
+            <>
+              <div className="space-y-2">
+                <Label htmlFor="topic">Topic / Title Idea</Label>
+                <Input id="topic" placeholder="e.g., Best Gift Ideas for 90 Year Old Man" value={topic} onChange={(e) => setTopic(e.target.value)} className="bg-input" />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="keywords">Keywords (comma separated)</Label>
+                <Input id="keywords" placeholder="e.g., gift ideas, elderly, birthday, presents" value={keywords} onChange={(e) => setKeywords(e.target.value)} className="bg-input" />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="itemCount">Number of Amazon Products (max 10)</Label>
+                <Input id="itemCount" type="number" min="1" max="10" value={itemCount} onChange={(e) => setItemCount(e.target.value)} className="bg-input" />
+              </div>
+            </>
+          )}
 
-          <div className="space-y-2">
-            <Label htmlFor="keywords">Keywords (comma separated)</Label>
-            <Input
-              id="keywords"
-              placeholder="e.g., gift ideas, elderly, birthday, presents"
-              value={keywords}
-              onChange={(e) => setKeywords(e.target.value)}
-              className="bg-input"
-            />
-          </div>
+          {isFashionNews && (
+            <div className="p-4 rounded-lg border border-border/50 bg-muted/30 text-sm text-muted-foreground">
+              Pulls the latest <strong>{selectedTemplate?.itemCount || 5}</strong> articles from your configured RSS feeds, rewrites each with Mistral, and saves them as drafts. Already-published items are skipped.
+            </div>
+          )}
 
-          <div className="space-y-2">
-            <Label htmlFor="itemCount">Number of Amazon Products (max 10)</Label>
-            <Input
-              id="itemCount"
-              type="number"
-              min="1"
-              max="10"
-              value={itemCount}
-              onChange={(e) => setItemCount(e.target.value)}
-              className="bg-input"
-            />
-          </div>
-
-          <Button 
-            variant="gradient" 
-            size="lg" 
-            className="w-full"
-            onClick={handleGenerate}
-            disabled={isGenerating}
-          >
+          <Button variant="gradient" size="lg" className="w-full" onClick={handleGenerate} disabled={isGenerating}>
             {isGenerating ? (
-              <>
-                <RefreshCw className="w-5 h-5 animate-spin" />
-                Generating with AI...
-              </>
+              <><RefreshCw className="w-5 h-5 animate-spin" />{isFashionNews ? 'Pulling articles...' : 'Generating with AI...'}</>
             ) : (
-              <>
-                <Sparkles className="w-5 h-5" />
-                Generate Content
-              </>
+              <><Sparkles className="w-5 h-5" />{isFashionNews ? `Pull Latest ${selectedTemplate?.itemCount || 5} Articles` : 'Generate Content'}</>
             )}
           </Button>
 

@@ -571,6 +571,42 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
           </CardContent>
         </Card>
 
+        {/* Fashion News: RSS feeds + rewrite prompt */}
+        {isFashionNewsType && (
+          <>
+            <Card className="animate-fade-in" style={{ animationDelay: '75ms' }}>
+              <CardHeader>
+                <CardTitle>RSS Feeds</CardTitle>
+                <CardDescription>One feed URL per line. Defaults are loaded for top fashion publications — edit freely.</CardDescription>
+              </CardHeader>
+              <CardContent>
+                <Textarea
+                  value={rssFeeds}
+                  onChange={(e) => setRssFeeds(e.target.value)}
+                  placeholder="https://www.vogue.com/feed/rss"
+                  className="min-h-[200px] font-mono text-xs"
+                />
+              </CardContent>
+            </Card>
+
+            <Card className="animate-fade-in" style={{ animationDelay: '100ms' }}>
+              <CardHeader>
+                <CardTitle>Rewrite Prompt</CardTitle>
+                <CardDescription>
+                  Mistral rewrites each article using this prompt. Placeholders: <code className="bg-muted px-1 rounded">{'{title}'}</code>, <code className="bg-muted px-1 rounded">{'{source}'}</code>, <code className="bg-muted px-1 rounded">{'{url}'}</code>, <code className="bg-muted px-1 rounded">{'{description}'}</code>. Must instruct AI to return JSON with title/excerpt/content.
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                <Textarea
+                  value={rewritePrompt}
+                  onChange={(e) => setRewritePrompt(e.target.value)}
+                  className="min-h-[280px] font-mono text-sm"
+                />
+              </CardContent>
+            </Card>
+          </>
+        )}
+
         {/* Intro Heading Prompt (for article type only) */}
         {isArticleType && (
           <Card className="animate-fade-in" style={{ animationDelay: '75ms' }}>

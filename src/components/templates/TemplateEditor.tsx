@@ -527,6 +527,15 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
                 </li>
                 <li><strong>Theme</strong> — Joke Factory red / blue / orange, no external CSS</li>
               </ol>
+            ) : isFashionNewsType ? (
+              <ol className="text-sm text-muted-foreground space-y-2 list-decimal list-inside">
+                <li><strong>RSS Fetch</strong> — Pulls newest articles from your configured feeds</li>
+                <li><strong>Dedupe</strong> — Skips items already published</li>
+                <li><strong>Mistral Rewrite</strong> — Editorial spin using your custom rewrite prompt</li>
+                <li><strong>Featured Image</strong> — Original RSS thumbnail</li>
+                <li><strong>Source Link</strong> — "Source: [Publication]" credit at the bottom</li>
+                <li><strong>Output</strong> — Top {itemCount || 5} fresh posts ready to publish</li>
+              </ol>
             ) : isInfolistType ? (
               <ol className="text-sm text-muted-foreground space-y-2 list-decimal list-inside">
                 <li><strong>Title</strong> — Picked from your saved Topics</li>

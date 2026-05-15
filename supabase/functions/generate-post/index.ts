@@ -5191,7 +5191,7 @@ ${fullContent}
 ${introContent}
 </div>
 
-<h2 style="font-size: 1.75rem; font-weight: 700; color: #1a202c; margin: 40px 0 30px 0; text-align: center;">Top 10 ${topic} in 2026</h2>
+<h2 style="font-size: 1.75rem; font-weight: 700; color: #1a202c; margin: 40px 0 30px 0; text-align: center;">Top ${keptResults.length} ${topic} in 2026</h2>
 
 ${productBlocks.join('\n')}`;
 

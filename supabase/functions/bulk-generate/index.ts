@@ -1354,7 +1354,8 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           if (!alreadyCompleted) {
             completedPosts.push(saveResult.completedPost);
           } else {
-            console.log(`Skipping duplicate completedPost for "${saveResult.topic.name}"`);
+            console.log(`Skipping duplicate completedPost for "${saveResult.topic.name}" — recording as skipped`);
+            completedPosts.push({ topic: saveResult.topic.name, skipped: true, reason: 'Duplicate topic in input list' });
           }
           const failIdx = failedPosts.findIndex((fp: any) => fp.topic === saveResult.topic.name);
           if (failIdx !== -1) {

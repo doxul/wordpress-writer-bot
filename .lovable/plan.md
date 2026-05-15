@@ -1,39 +1,66 @@
 ## Problem
 
-In the live listicle (`/best-amazon-jewelry-for-indie-outfits/`) some product blurbs read "A great product for your needs." That string is a hard-coded fallback in `supabase/functions/generate-post/index.ts` inside `generateProductContentCombined` (lines 458 and 464). It is used when:
+On `/best-amazon-jewelry-for-indie-outfits/`, products #6 and #7 are coloring books — completely off-topic. Root cause is in `supabase/functions/generate-post/index.ts`:
 
-1. The combined Mistral/AI call throws (timeout, 429, 5xx), or
-2. The response parses but the description half (`parts[0]` before `|||SEPARATOR|||`) is empty after cleanup — common when the model returns only a title, drops the separator, or returns malformed output.
-
-When this happens we currently still publish the product with the placeholder, which is what shows up on WordPress.
+1. `searchAmazonTopResults` calls `searchAmazon(...)` with `SearchIndex: 'All'`. Amazon's PA-API returns mixed-category results, so jewelry queries can surface books, toys, kitchenware, etc.
+2. There is **no relevance filter** on returned items — every product Amazon returns is treated as a valid candidate, and the AI later writes a "description" for whatever it gets, so a coloring book becomes "indie jewelry".
 
 ## Goal
 
-Never publish a generic fallback blurb. If we cannot get a real description, retry; if it still fails, generate a description-only call; if that fails, skip that product instead of writing junk to WP.
+Keep listicle products tightly on-topic by (a) telling Amazon which category to search in, and (b) dropping any returned product whose title clearly doesn't match the topic.
 
 ## Plan
 
-1. **Harden parsing** in `generateProductContentCombined`
-   - If `parts.length < 2` (model didn't include the separator), treat the whole output as the description and re-generate the title via existing `rewriteProductTitle`.
-   - Trim more aggressively but don't accept descriptions shorter than ~40 chars as valid.
+### 1. Pick an Amazon `SearchIndex` per topic
 
-2. **Add a description-only retry path**
-   - New helper `generateProductDescriptionOnly(amazonTitle, topic, productPrompt)` that calls the AI with just the description prompt (no separator gymnastics). Use this as the second attempt when the combined call yields an empty/too-short description.
+Add a small helper `pickSearchIndex(topic)` in `generate-post/index.ts`. Two-tier:
 
-3. **Remove the generic string fallback**
-   - Replace both occurrences of `'A great product for your needs.'` with a thrown error / sentinel return (`description: null`).
-   - In the listicle assembly loop (caller of `generateProductContentCombined`), if description is still null after the retry, **skip the product** (don't render it, don't count it toward the listicle count) and log a warning.
-   - If skipping would drop the list below the requested count, the loop should pull the next Amazon candidate (existing pattern already does this for missing images — mirror it).
+- **Heuristic map** (fast, free, no AI call) — keyword → SearchIndex:
+  - jewelry, necklace, ring, earring, bracelet → `Jewelry`
+  - clothing, outfit, dress, shirt, jacket, shoes, sneaker, bag, handbag, accessory → `Fashion`
+  - makeup, skincare, perfume, beauty, cosmetic → `Beauty`
+  - book, novel, journal, planner → `Books`
+  - toy, game, puzzle, lego → `ToysAndGames`
+  - kitchen, cookware, mug, knife, blender → `HomeAndKitchen`
+  - phone, laptop, headphone, gadget, electronic → `Electronics`
+  - tool, drill, hardware → `ToolsAndHomeImprovement`
+  - pet, dog, cat → `PetSupplies`
+  - sport, fitness, yoga, gym, running → `SportsAndOutdoors`
+  - garden, plant, outdoor → `Garden`
+  - default → `All` (current behavior preserved when nothing matches)
+- Runs against the lowercased topic plus the refined query, returns the first hit.
 
-4. **Backfill / cleanup (optional, ask user)**
-   - Offer a one-shot script that finds existing posts whose `content` contains the placeholder and either (a) re-runs description generation for those product blocks, or (b) flags them for manual review. Only build this if user wants it.
+### 2. Pass the chosen index through
+
+- `searchAmazonTopResults(topic, targetCount, customTag)` accepts an optional `searchIndex` (defaults to `'All'`, so other callers are unaffected).
+- The listicle generation code (line ~4947) computes `searchIndex = pickSearchIndex(topic + ' ' + refinedQuery)` and passes it in.
+- Existing pagination, throttling, and dedupe are untouched.
+
+### 3. Relevance filter on titles
+
+Add `filterRelevantProducts(products, topic)`:
+
+- Extract topic "key tokens" (lowercased, ≥4 chars, stopwords removed). Add a small synonym map (e.g. `jewelry` → also accept `necklace|ring|earring|bracelet|pendant|charm`; `outfit` → also accept `clothing|apparel|dress|jacket|shirt`).
+- A product passes if its title or any feature line contains **at least one** key token / synonym.
+- A product is hard-rejected if its title contains an obvious off-category word for the chosen SearchIndex (e.g. `coloring book`, `puzzle`, `toy`, `figurine`, `sticker pack` when index is Jewelry/Fashion/Beauty).
+- Apply right after `searchAmazonTopResults` returns, before dedupe / final selection.
+
+### 4. Make sure we still get N products
+
+- Bump the initial pull from 50 → 50 unchanged, but now after the relevance filter we may have fewer than `itemCount`. The existing "fallback fill with placeholders" path at line ~4925 already handles shortfalls; that's fine.
+- If the filter is too aggressive (kept < itemCount/2), log a warning and fall back to the unfiltered list rather than producing a near-empty article.
 
 ## Files touched
 
-- `supabase/functions/generate-post/index.ts` — items 1–3 above (listicle template only; do not touch other templates per project lock).
+- `supabase/functions/generate-post/index.ts` — add `pickSearchIndex`, `filterRelevantProducts`, thread `searchIndex` through `searchAmazonTopResults`, apply filter at the listicle call site.
 
 ## Out of scope
 
-- No template layout/prompt changes (templates are locked).
+- No template / prompt / layout changes (templates remain locked).
 - No DB schema changes.
-- Other templates (Recipe, Joke, Net Worth, Info List, Fashion News) are untouched.
+- No changes to `amazon-search` standalone function (only the in-function copy used by the listicle pipeline).
+- Other templates untouched.
+
+## Notes
+
+- The standalone `supabase/functions/amazon-search/index.ts` is only used by the topic-discovery UI, not by listicle publishing. Leaving it alone for now; if you also want the topic-discovery search to respect categories, say the word and I'll mirror the change there.

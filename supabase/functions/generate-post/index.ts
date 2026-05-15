@@ -197,8 +197,106 @@ async function searchAmazon(
   }
 }
 
+// Map a topic/query to an Amazon SearchIndex via simple keyword heuristics.
+function pickSearchIndex(input: string): string {
+  const t = (input || '').toLowerCase();
+  const map: Array<[RegExp, string]> = [
+    [/\b(jewelry|jewellery|necklace|earring|earrings|bracelet|ring|rings|pendant|charm|anklet|brooch)\b/, 'Jewelry'],
+    [/\b(makeup|skincare|perfume|cologne|fragrance|cosmetic|cosmetics|lipstick|mascara|beauty)\b/, 'Beauty'],
+    [/\b(clothing|outfit|outfits|dress|dresses|shirt|tee|t-?shirt|jacket|coat|hoodie|sweater|jeans|pants|skirt|shoes|sneaker|sneakers|boots|handbag|bag|purse|wallet|belt|hat|scarf|sunglasses|fashion|apparel|accessory|accessories)\b/, 'Fashion'],
+    [/\b(book|books|novel|novels|journal|planner|notebook|cookbook)\b/, 'Books'],
+    [/\b(toy|toys|game|games|puzzle|lego|plush|figurine|figurines|doll|dolls)\b/, 'ToysAndGames'],
+    [/\b(kitchen|cookware|mug|knife|knives|blender|cookbook|appliance|home decor|bedding|pillow|pillows|rug|rugs|furniture|lamp)\b/, 'HomeAndKitchen'],
+    [/\b(phone|laptop|computer|headphone|headphones|earbuds|gadget|gadgets|electronic|electronics|tablet|monitor|camera|tv|speaker)\b/, 'Electronics'],
+    [/\b(tool|tools|drill|hardware|wrench|screwdriver)\b/, 'ToolsAndHomeImprovement'],
+    [/\b(pet|pets|dog|dogs|cat|cats|puppy|kitten|aquarium)\b/, 'PetSupplies'],
+    [/\b(sport|sports|fitness|yoga|gym|running|hiking|camping|cycling|bike)\b/, 'SportsAndOutdoors'],
+    [/\b(garden|gardening|plant|plants|outdoor|patio)\b/, 'Garden'],
+    [/\b(baby|babies|toddler|infant|nursery|stroller|diaper)\b/, 'Baby'],
+    [/\b(office|stationery|desk|pen|pens|notebook)\b/, 'OfficeProducts'],
+    [/\b(automotive|car|cars|motorcycle|truck|tire)\b/, 'Automotive'],
+    [/\b(grocery|food|snack|coffee|tea|wine|beverage)\b/, 'GroceryAndGourmetFood'],
+    [/\b(health|vitamin|vitamins|supplement|supplements|wellness)\b/, 'HealthPersonalCare'],
+  ];
+  for (const [rx, idx] of map) if (rx.test(t)) return idx;
+  return 'All';
+}
+
+const STOPWORDS = new Set(['the','and','for','with','your','best','from','into','that','this','top','amazon','gift','gifts','ideas','idea','guide','list','must','have','perfect','great','awesome','cool','cute','indie','outfit','outfits','style','styles','look','looks']);
+
+// Synonym groups — if topic contains key on left, accept any of the right-side words in product titles too.
+const RELEVANCE_SYNONYMS: Record<string, string[]> = {
+  jewelry: ['jewelry','jewellery','necklace','necklaces','earring','earrings','bracelet','bracelets','ring','rings','pendant','pendants','charm','charms','anklet','brooch','choker','locket'],
+  jewellery: ['jewelry','jewellery','necklace','earring','bracelet','ring','pendant','charm','anklet','brooch'],
+  outfit: ['outfit','clothing','apparel','dress','shirt','jacket','top','blouse','skirt','pants','jeans'],
+  outfits: ['outfit','clothing','apparel','dress','shirt','jacket','top','blouse','skirt','pants','jeans'],
+  shoes: ['shoe','shoes','sneaker','sneakers','boot','boots','heels','sandals','loafer','loafers'],
+  bag: ['bag','bags','handbag','purse','tote','backpack','clutch'],
+  makeup: ['makeup','lipstick','mascara','eyeshadow','foundation','blush','concealer','palette','cosmetic','cosmetics'],
+  skincare: ['skincare','moisturizer','serum','cleanser','toner','cream','lotion','sunscreen'],
+  perfume: ['perfume','fragrance','cologne','eau','parfum'],
+  kitchen: ['kitchen','cookware','pan','pot','knife','blender','utensil','cookbook'],
+  book: ['book','books','novel','paperback','hardcover','journal'],
+  toy: ['toy','toys','plush','figurine','playset','puzzle','game'],
+  pet: ['pet','dog','cat','puppy','kitten','collar','leash','treat'],
+};
+
+// Hard-reject words per SearchIndex — if a returned title contains one of these, drop it.
+const HARD_REJECT_BY_INDEX: Record<string, RegExp> = {
+  Jewelry: /\b(coloring book|sticker pack|puzzle|action figure|plush|toy|cookbook|notebook|planner|t-shirt|tee shirt|mug|poster)\b/i,
+  Fashion: /\b(coloring book|sticker pack|puzzle|action figure|plush|cookbook|kitchen knife|drill bit)\b/i,
+  Beauty: /\b(coloring book|sticker pack|puzzle|action figure|plush|toy|cookbook|drill bit)\b/i,
+};
+
+function tokenizeTopic(topic: string): string[] {
+  return (topic || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter(w => w.length >= 4 && !STOPWORDS.has(w));
+}
+
+function expandedTokens(topic: string): Set<string> {
+  const tokens = tokenizeTopic(topic);
+  const expanded = new Set<string>(tokens);
+  for (const tok of tokens) {
+    const syns = RELEVANCE_SYNONYMS[tok];
+    if (syns) syns.forEach(s => expanded.add(s));
+  }
+  return expanded;
+}
+
+function filterRelevantProducts(products: AmazonProduct[], topic: string, searchIndex: string): AmazonProduct[] {
+  const tokens = expandedTokens(topic);
+  if (tokens.size === 0) return products;
+  const reject = HARD_REJECT_BY_INDEX[searchIndex];
+
+  const kept = products.filter(p => {
+    const title = (p.title || '').toLowerCase();
+    if (reject && reject.test(title)) return false;
+    const features = (p.features || []).join(' ').toLowerCase();
+    const haystack = `${title} ${features}`;
+    for (const tok of tokens) {
+      if (haystack.includes(tok)) return true;
+    }
+    return false;
+  });
+
+  // If filter is too aggressive, fall back to unfiltered list (still drop hard-rejects).
+  const minKeep = Math.max(5, Math.floor(products.length * 0.2));
+  if (kept.length < minKeep) {
+    console.warn(`Relevance filter kept only ${kept.length}/${products.length}; falling back to hard-reject only.`);
+    return products.filter(p => {
+      const title = (p.title || '').toLowerCase();
+      return !(reject && reject.test(title));
+    });
+  }
+  console.log(`Relevance filter kept ${kept.length}/${products.length} products for topic "${topic}" (index=${searchIndex})`);
+  return kept;
+}
+
 // Fetch top Amazon results for the exact topic/title (up to 50 via 5 pages)
-async function searchAmazonTopResults(topic: string, targetCount: number, customTag?: string): Promise<AmazonProduct[]> {
+async function searchAmazonTopResults(topic: string, targetCount: number, customTag?: string, searchIndex: string = 'All'): Promise<AmazonProduct[]> {
   const cappedTarget = Math.max(10, Math.min(targetCount, 50));
   const pageSize = 10;
   const pagesNeeded = Math.min(5, Math.ceil(cappedTarget / pageSize));
@@ -210,18 +308,19 @@ async function searchAmazonTopResults(topic: string, targetCount: number, custom
       await new Promise(resolve => setTimeout(resolve, 1200));
     }
 
-    const pageResults = await searchAmazon(topic, pageSize, customTag, 'All', page);
+    const pageResults = await searchAmazon(topic, pageSize, customTag, searchIndex, page);
     allProducts.push(...pageResults);
-    console.log(`Top-results page ${page} returned ${pageResults.length} products`);
+    console.log(`Top-results page ${page} (index=${searchIndex}) returned ${pageResults.length} products`);
 
     if (pageResults.length < pageSize) {
       break;
     }
   }
 
-  console.log(`Top-results search fetched ${allProducts.length} products`);
+  console.log(`Top-results search fetched ${allProducts.length} products (index=${searchIndex})`);
   return allProducts;
 }
+
 
 // Use AI to convert a verbose article title into a tight Amazon search query.
 // Falls back to the original topic on any error or unusable output.
@@ -4944,9 +5043,13 @@ ${fullContent}
     const refinedQuery = await refineAmazonSearchQuery(title);
     console.log(`Amazon search refined: "${title}" → "${refinedQuery}"`);
 
-    const topAmazonResults = await searchAmazonTopResults(refinedQuery, 50, amazonAffiliateTag);
-    const uniqueCandidates = deduplicateProducts(topAmazonResults);
-    console.log(`After strict deduplication: ${uniqueCandidates.length} unique candidates`);
+    const searchIndex = pickSearchIndex(`${topic} ${title} ${refinedQuery}`);
+    console.log(`Amazon SearchIndex selected: ${searchIndex}`);
+
+    const topAmazonResults = await searchAmazonTopResults(refinedQuery, 50, amazonAffiliateTag, searchIndex);
+    const relevantResults = filterRelevantProducts(topAmazonResults, `${topic} ${title}`, searchIndex);
+    const uniqueCandidates = deduplicateProducts(relevantResults);
+    console.log(`After relevance + strict deduplication: ${uniqueCandidates.length} unique candidates`);
 
     let finalProducts = await selectUniqueProductsWithAI(topic, uniqueCandidates, itemCount);
 

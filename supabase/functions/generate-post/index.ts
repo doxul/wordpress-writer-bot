@@ -412,8 +412,37 @@ Reply with ONLY the rewritten title, nothing else.`;
   return fallback;
 }
 
-// OPTIMIZED: Combined product description + title rewrite in single AI call
-async function generateProductContentCombined(amazonTitle: string, topic: string, productPrompt: string): Promise<{ description: string; displayTitle: string }> {
+function cleanDescription(s: string): string {
+  return (s || '')
+    .replace(/TASK\s*1[^:]*:/gi, '')
+    .replace(/PRODUCT DESCRIPTION[^:]*:/gi, '')
+    .replace(/\*\*/g, '')
+    .replace(/\*/g, '')
+    .replace(/\r\n/g, '\n')
+    .replace(/\n\s*\n/g, '\n\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .replace(/[ \t]+/g, ' ')
+    .trim();
+}
+
+// Description-only retry path (no separator gymnastics)
+async function generateProductDescriptionOnly(productPrompt: string): Promise<string> {
+  try {
+    const result = await generateWithAI(productPrompt, true);
+    return cleanDescription(result);
+  } catch (error) {
+    console.error('Description-only retry failed:', error);
+    return '';
+  }
+}
+
+// OPTIMIZED: Combined product description + title rewrite in single AI call.
+// Returns description: null when no real description could be generated (caller should skip product).
+async function generateProductContentCombined(amazonTitle: string, topic: string, productPrompt: string): Promise<{ description: string | null; displayTitle: string }> {
+  const MIN_DESC_LEN = 40;
+  let description = '';
+  let displayTitle = '';
+
   try {
     const combinedPrompt = `You have TWO tasks. Output them separated by |||SEPARATOR|||
 
@@ -430,39 +459,46 @@ Output format (strictly follow):
 [Short rewritten title only]`;
 
     const result = await generateWithAI(combinedPrompt, true);
-    
     const parts = result.split('|||SEPARATOR|||');
-    
-    let description = (parts[0] || '')
-      .replace(/TASK\s*1[^:]*:/gi, '')
-      .replace(/PRODUCT DESCRIPTION[^:]*:/gi, '')
-      .replace(/\*\*/g, '')
-      .replace(/\*/g, '')
-      .replace(/\r\n/g, '\n')
-      .replace(/\n\s*\n/g, '\n\n')
-      .replace(/\n{3,}/g, '\n\n')
-      .replace(/[ \t]+/g, ' ')
-      .trim();
 
-    let displayTitle = (parts[1] || '')
-      .replace(/TASK\s*2[^:]*:/gi, '')
-      .replace(/REWRITE TITLE[^:]*:/gi, '')
-      .replace(/["'`\n]/g, '')
-      .replace(/\s+/g, ' ')
-      .trim();
-
-    if (!displayTitle || displayTitle.length > 60) {
-      displayTitle = await rewriteProductTitle(amazonTitle, topic);
+    if (parts.length >= 2) {
+      description = cleanDescription(parts[0]);
+      displayTitle = (parts[1] || '')
+        .replace(/TASK\s*2[^:]*:/gi, '')
+        .replace(/REWRITE TITLE[^:]*:/gi, '')
+        .replace(/["'`\n]/g, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+    } else {
+      // Model didn't include the separator — treat whole output as description.
+      description = cleanDescription(result);
     }
-    if (!description) {
-      description = 'A great product for your needs.';
-    }
-
-    return { description, displayTitle };
   } catch (error) {
     console.error('Error in combined generation:', error);
-    return { description: 'A great product for your needs.', displayTitle: cleanAmazonTitle(amazonTitle) };
   }
+
+  // Description-only retry if missing or too short.
+  if (!description || description.length < MIN_DESC_LEN) {
+    console.warn(`Combined call yielded weak description (${description.length} chars). Retrying description-only.`);
+    description = await generateProductDescriptionOnly(productPrompt);
+  }
+
+  // Title fallback via existing helper.
+  if (!displayTitle || displayTitle.length > 60) {
+    try {
+      displayTitle = await rewriteProductTitle(amazonTitle, topic);
+    } catch (e) {
+      displayTitle = cleanAmazonTitle(amazonTitle);
+    }
+  }
+
+  // If still no usable description, signal caller to skip this product.
+  if (!description || description.length < MIN_DESC_LEN) {
+    console.warn(`Skipping product — could not generate description for "${amazonTitle}"`);
+    return { description: null, displayTitle };
+  }
+
+  return { description, displayTitle };
 }
 
 // Strip common suffixes from topic to get a cleaner image search query
@@ -4955,20 +4991,42 @@ ${fullContent}
         .replace(/\{\{TOPIC\}\}/g, topic)
         .replace(/\{product_title\}/g, product.title)
         .replace(/\{topic\}/g, topic);
-      
+
       if (i === 0) {
         console.log('Product prompt (sample):', filledProductPrompt.substring(0, 200) + '...');
       }
-      
-      // OPTIMIZED: Single AI call for both description AND title rewrite
+
       const { description: productDescription, displayTitle } = await generateProductContentCombined(product.title, topic, filledProductPrompt);
-      
+
+      if (!productDescription) {
+        return { index: i, skipped: true as const };
+      }
+
       const paragraphCount = productDescription.split('\n\n').filter(p => p.trim()).length;
       console.log(`Product ${i + 1} paragraph count: ${paragraphCount}, title: ${displayTitle}`);
-      
-      const productBlock = `
+
+      return { index: i, skipped: false as const, product, productDescription, displayTitle };
+    });
+
+    const [introContent, productResults, listicleImageUrl] = await Promise.all([
+      generateWithAI(filledIntroPrompt),
+      Promise.all(productPromises),
+      searchFeaturedImage(topic),
+    ]);
+
+    const sortedResults = productResults.sort((a, b) => a.index - b.index);
+    const keptResults = sortedResults.filter((r): r is Extract<typeof r, { skipped: false }> => !r.skipped);
+    const skippedCount = sortedResults.length - keptResults.length;
+    if (skippedCount > 0) {
+      console.warn(`Dropped ${skippedCount} product(s) with unusable AI descriptions; rendering ${keptResults.length}.`);
+    }
+
+    const productBlocks = keptResults.map((r, idx) => {
+      const { product, productDescription, displayTitle } = r;
+      const num = idx + 1;
+      return `
 <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 25px 40px 25px 25px; margin: 30px 0;">
-  <h3 class="amztitle" style="font-size: 1.3rem; font-weight: 700; color: #1a202c; margin: 0 0 20px 0;"><a href="${product.detailPageUrl}" target="_blank" rel="noopener noreferrer nofollow" style="color: #1a202c; text-decoration: none;" onmouseover="this.style.color='#FA5FAA'" onmouseout="this.style.color='#1a202c'">${i + 1}. ${displayTitle}</a></h3>
+  <h3 class="amztitle" style="font-size: 1.3rem; font-weight: 700; color: #1a202c; margin: 0 0 20px 0;"><a href="${product.detailPageUrl}" target="_blank" rel="noopener noreferrer nofollow" style="color: #1a202c; text-decoration: none;" onmouseover="this.style.color='#FA5FAA'" onmouseout="this.style.color='#1a202c'">${num}. ${displayTitle}</a></h3>
   <div class="product-block-flex" style="display: flex; gap: 25px; align-items: flex-start;">
     <div class="product-img-col" style="flex: 0 0 33%; text-align: center;">${product.imageUrl ? `<a href="${product.detailPageUrl}" target="_blank" rel="noopener noreferrer nofollow"><img class="amznimage" src="${product.imageUrl}" alt="${displayTitle}" style="max-width: 100%; height: auto; border-radius: 6px; box-shadow: none !important; transition: transform 0.3s ease;" onmouseover="this.style.transform='scale(1.05)'" onmouseout="this.style.transform='scale(1)'" /></a>` : ''}</div>
     <div class="product-desc-col" style="flex: 0 0 67%;">
@@ -4978,19 +5036,7 @@ ${fullContent}
   </div>
 </div>
 `;
-      
-      return { index: i, block: productBlock, title: displayTitle };
     });
-
-    // Run intro, all products, and Google Image search in parallel
-    const [introContent, productResults, listicleImageUrl] = await Promise.all([
-      generateWithAI(filledIntroPrompt),
-      Promise.all(productPromises),
-      searchFeaturedImage(topic),
-    ]);
-    
-    const sortedResults = productResults.sort((a, b) => a.index - b.index);
-    const productBlocks = sortedResults.map(r => r.block);
 
     console.log('Assembling final content...');
 

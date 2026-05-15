@@ -1,66 +1,78 @@
 ## Problem
 
-On `/best-amazon-jewelry-for-indie-outfits/`, products #6 and #7 are coloring books — completely off-topic. Root cause is in `supabase/functions/generate-post/index.ts`:
+On `/best-indie-clothing-finds/`, products 6–10 have no images and their "Buy on Amazon" buttons go to a generic Amazon search page (not a real product). Products 1–5 are fine.
 
-1. `searchAmazonTopResults` calls `searchAmazon(...)` with `SearchIndex: 'All'`. Amazon's PA-API returns mixed-category results, so jewelry queries can surface books, toys, kitchenware, etc.
-2. There is **no relevance filter** on returned items — every product Amazon returns is treated as a valid candidate, and the AI later writes a "description" for whatever it gets, so a coloring book becomes "indie jewelry".
+## Root cause (in `supabase/functions/generate-post/index.ts`)
+
+The listicle pipeline pulls up to 50 Amazon results from a single refined query, then runs:
+1. `filterRelevantProducts` (relevance filter)
+2. `deduplicateProducts` (strict ASIN/title dedupe)
+3. `selectUniqueProductsWithAI` (AI picks N diverse products)
+
+For niche topics like "indie clothing finds", the single-query result set + strict dedupe leaves fewer than 10 unique relevant products. The code then hits this fallback (lines ~5063–5077):
+
+```ts
+if (finalProducts.length < itemCount) {
+  const placeholders = Array.from(..., (_, i) => ({
+    asin: `placeholder-${i+1}`,
+    title: `Top ${topic} Pick #...`,
+    imageUrl: '',                                  // ← no image
+    detailPageUrl: `https://www.amazon.com/s?k=${topic}&tag=...`, // ← generic search, not a product
+    ...
+  }));
+}
+```
+
+So slots 6–10 render as empty image columns with a button that links to an Amazon search page instead of an actual product.
 
 ## Goal
 
-Keep listicle products tightly on-topic by (a) telling Amazon which category to search in, and (b) dropping any returned product whose title clearly doesn't match the topic.
+Always render **real** Amazon products (with images and product-specific affiliate links) in every slot. If we genuinely cannot find enough, render fewer cards rather than broken placeholder cards.
 
 ## Plan
 
-### 1. Pick an Amazon `SearchIndex` per topic
+### 1. Expand the candidate pool with query variations
 
-Add a small helper `pickSearchIndex(topic)` in `generate-post/index.ts`. Two-tier:
+Add `gatherAmazonCandidates(topic, title, refinedQuery, searchIndex, customTag, targetCount)` in `generate-post/index.ts`:
 
-- **Heuristic map** (fast, free, no AI call) — keyword → SearchIndex:
-  - jewelry, necklace, ring, earring, bracelet → `Jewelry`
-  - clothing, outfit, dress, shirt, jacket, shoes, sneaker, bag, handbag, accessory → `Fashion`
-  - makeup, skincare, perfume, beauty, cosmetic → `Beauty`
-  - book, novel, journal, planner → `Books`
-  - toy, game, puzzle, lego → `ToysAndGames`
-  - kitchen, cookware, mug, knife, blender → `HomeAndKitchen`
-  - phone, laptop, headphone, gadget, electronic → `Electronics`
-  - tool, drill, hardware → `ToolsAndHomeImprovement`
-  - pet, dog, cat → `PetSupplies`
-  - sport, fitness, yoga, gym, running → `SportsAndOutdoors`
-  - garden, plant, outdoor → `Garden`
-  - default → `All` (current behavior preserved when nothing matches)
-- Runs against the lowercased topic plus the refined query, returns the first hit.
+- Build a small ordered list of query variations:
+  1. `refinedQuery` (current behavior)
+  2. `topic` itself (raw, lowercased, stop words stripped)
+  3. AI-generated alternates — extend the existing `refineAmazonSearchQuery` helper with a `generateSearchQueryVariants(title, topic, n=3)` that returns 3 distinct short queries (different angles: style, audience, product noun).
+- For each variation, call `searchAmazonTopResults(...)` and append to a single pool.
+- After each batch, run `filterRelevantProducts` + `deduplicateProducts` against the running pool.
+- Stop early once we have `>= itemCount * 2` unique relevant candidates (gives the AI selector room to pick diverse items).
+- Hard cap: at most 4 search rounds total to stay inside the 50s edge-function budget. Each round already throttles internally.
 
-### 2. Pass the chosen index through
+### 2. Replace the placeholder fallback
 
-- `searchAmazonTopResults(topic, targetCount, customTag)` accepts an optional `searchIndex` (defaults to `'All'`, so other callers are unaffected).
-- The listicle generation code (line ~4947) computes `searchIndex = pickSearchIndex(topic + ' ' + refinedQuery)` and passes it in.
-- Existing pagination, throttling, and dedupe are untouched.
+In the listicle flow (~lines 5063–5077):
 
-### 3. Relevance filter on titles
+- Remove the placeholder block that injects fake products with `imageUrl: ''` and a generic search URL.
+- Instead, after all expansion attempts:
+  - If `finalProducts.length >= itemCount` → render `itemCount` (today's behavior).
+  - If `finalProducts.length < itemCount` but `>= 5` → render only the real products we have, and adjust the H2 ("Top N {topic} in 2026") to use the actual count.
+  - If `finalProducts.length < 5` → log a warning and still render whatever real products exist (no placeholders). The post is short but every card is real.
 
-Add `filterRelevantProducts(products, topic)`:
+### 3. Defensive render guard
 
-- Extract topic "key tokens" (lowercased, ≥4 chars, stopwords removed). Add a small synonym map (e.g. `jewelry` → also accept `necklace|ring|earring|bracelet|pendant|charm`; `outfit` → also accept `clothing|apparel|dress|jacket|shirt`).
-- A product passes if its title or any feature line contains **at least one** key token / synonym.
-- A product is hard-rejected if its title contains an obvious off-category word for the chosen SearchIndex (e.g. `coloring book`, `puzzle`, `toy`, `figurine`, `sticker pack` when index is Jewelry/Fashion/Beauty).
-- Apply right after `searchAmazonTopResults` returns, before dedupe / final selection.
+In the `productBlocks` map (~lines 5127–5142), skip any product whose `imageUrl` is empty AND whose `detailPageUrl` does not contain `/dp/` (i.e. not a real product page). This is belt-and-suspenders so a stray non-product can never sneak through again.
 
-### 4. Make sure we still get N products
+### 4. Logging
 
-- Bump the initial pull from 50 → 50 unchanged, but now after the relevance filter we may have fewer than `itemCount`. The existing "fallback fill with placeholders" path at line ~4925 already handles shortfalls; that's fine.
-- If the filter is too aggressive (kept < itemCount/2), log a warning and fall back to the unfiltered list rather than producing a near-empty article.
+Add a single summary log right before rendering:
+```
+Listicle "<topic>": pool=<X> candidates from <Y> queries, kept=<Z>, rendered=<N>
+```
+So we can see in edge logs when a topic is too narrow.
 
 ## Files touched
 
-- `supabase/functions/generate-post/index.ts` — add `pickSearchIndex`, `filterRelevantProducts`, thread `searchIndex` through `searchAmazonTopResults`, apply filter at the listicle call site.
+- `supabase/functions/generate-post/index.ts` — add `generateSearchQueryVariants` + `gatherAmazonCandidates`, replace placeholder fallback, add render guard, dynamic H2 count.
 
 ## Out of scope
 
 - No template / prompt / layout changes (templates remain locked).
 - No DB schema changes.
-- No changes to `amazon-search` standalone function (only the in-function copy used by the listicle pipeline).
-- Other templates untouched.
-
-## Notes
-
-- The standalone `supabase/functions/amazon-search/index.ts` is only used by the topic-discovery UI, not by listicle publishing. Leaving it alone for now; if you also want the topic-discovery search to respect categories, say the word and I'll mirror the change there.
+- Other templates and the standalone `amazon-search` function untouched.
+- Existing posts on WordPress are not modified — re-generate the article to get clean results.

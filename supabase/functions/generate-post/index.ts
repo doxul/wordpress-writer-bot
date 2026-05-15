@@ -5043,9 +5043,13 @@ ${fullContent}
     const refinedQuery = await refineAmazonSearchQuery(title);
     console.log(`Amazon search refined: "${title}" → "${refinedQuery}"`);
 
-    const topAmazonResults = await searchAmazonTopResults(refinedQuery, 50, amazonAffiliateTag);
-    const uniqueCandidates = deduplicateProducts(topAmazonResults);
-    console.log(`After strict deduplication: ${uniqueCandidates.length} unique candidates`);
+    const searchIndex = pickSearchIndex(`${topic} ${title} ${refinedQuery}`);
+    console.log(`Amazon SearchIndex selected: ${searchIndex}`);
+
+    const topAmazonResults = await searchAmazonTopResults(refinedQuery, 50, amazonAffiliateTag, searchIndex);
+    const relevantResults = filterRelevantProducts(topAmazonResults, `${topic} ${title}`, searchIndex);
+    const uniqueCandidates = deduplicateProducts(relevantResults);
+    console.log(`After relevance + strict deduplication: ${uniqueCandidates.length} unique candidates`);
 
     let finalProducts = await selectUniqueProductsWithAI(topic, uniqueCandidates, itemCount);
 

@@ -412,8 +412,37 @@ Reply with ONLY the rewritten title, nothing else.`;
   return fallback;
 }
 
-// OPTIMIZED: Combined product description + title rewrite in single AI call
-async function generateProductContentCombined(amazonTitle: string, topic: string, productPrompt: string): Promise<{ description: string; displayTitle: string }> {
+function cleanDescription(s: string): string {
+  return (s || '')
+    .replace(/TASK\s*1[^:]*:/gi, '')
+    .replace(/PRODUCT DESCRIPTION[^:]*:/gi, '')
+    .replace(/\*\*/g, '')
+    .replace(/\*/g, '')
+    .replace(/\r\n/g, '\n')
+    .replace(/\n\s*\n/g, '\n\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .replace(/[ \t]+/g, ' ')
+    .trim();
+}
+
+// Description-only retry path (no separator gymnastics)
+async function generateProductDescriptionOnly(productPrompt: string): Promise<string> {
+  try {
+    const result = await generateWithAI(productPrompt, true);
+    return cleanDescription(result);
+  } catch (error) {
+    console.error('Description-only retry failed:', error);
+    return '';
+  }
+}
+
+// OPTIMIZED: Combined product description + title rewrite in single AI call.
+// Returns description: null when no real description could be generated (caller should skip product).
+async function generateProductContentCombined(amazonTitle: string, topic: string, productPrompt: string): Promise<{ description: string | null; displayTitle: string }> {
+  const MIN_DESC_LEN = 40;
+  let description = '';
+  let displayTitle = '';
+
   try {
     const combinedPrompt = `You have TWO tasks. Output them separated by |||SEPARATOR|||
 
@@ -430,39 +459,46 @@ Output format (strictly follow):
 [Short rewritten title only]`;
 
     const result = await generateWithAI(combinedPrompt, true);
-    
     const parts = result.split('|||SEPARATOR|||');
-    
-    let description = (parts[0] || '')
-      .replace(/TASK\s*1[^:]*:/gi, '')
-      .replace(/PRODUCT DESCRIPTION[^:]*:/gi, '')
-      .replace(/\*\*/g, '')
-      .replace(/\*/g, '')
-      .replace(/\r\n/g, '\n')
-      .replace(/\n\s*\n/g, '\n\n')
-      .replace(/\n{3,}/g, '\n\n')
-      .replace(/[ \t]+/g, ' ')
-      .trim();
 
-    let displayTitle = (parts[1] || '')
-      .replace(/TASK\s*2[^:]*:/gi, '')
-      .replace(/REWRITE TITLE[^:]*:/gi, '')
-      .replace(/["'`\n]/g, '')
-      .replace(/\s+/g, ' ')
-      .trim();
-
-    if (!displayTitle || displayTitle.length > 60) {
-      displayTitle = await rewriteProductTitle(amazonTitle, topic);
+    if (parts.length >= 2) {
+      description = cleanDescription(parts[0]);
+      displayTitle = (parts[1] || '')
+        .replace(/TASK\s*2[^:]*:/gi, '')
+        .replace(/REWRITE TITLE[^:]*:/gi, '')
+        .replace(/["'`\n]/g, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+    } else {
+      // Model didn't include the separator — treat whole output as description.
+      description = cleanDescription(result);
     }
-    if (!description) {
-      description = 'A great product for your needs.';
-    }
-
-    return { description, displayTitle };
   } catch (error) {
     console.error('Error in combined generation:', error);
-    return { description: 'A great product for your needs.', displayTitle: cleanAmazonTitle(amazonTitle) };
   }
+
+  // Description-only retry if missing or too short.
+  if (!description || description.length < MIN_DESC_LEN) {
+    console.warn(`Combined call yielded weak description (${description.length} chars). Retrying description-only.`);
+    description = await generateProductDescriptionOnly(productPrompt);
+  }
+
+  // Title fallback via existing helper.
+  if (!displayTitle || displayTitle.length > 60) {
+    try {
+      displayTitle = await rewriteProductTitle(amazonTitle, topic);
+    } catch (e) {
+      displayTitle = cleanAmazonTitle(amazonTitle);
+    }
+  }
+
+  // If still no usable description, signal caller to skip this product.
+  if (!description || description.length < MIN_DESC_LEN) {
+    console.warn(`Skipping product — could not generate description for "${amazonTitle}"`);
+    return { description: null, displayTitle };
+  }
+
+  return { description, displayTitle };
 }
 
 // Strip common suffixes from topic to get a cleaner image search query

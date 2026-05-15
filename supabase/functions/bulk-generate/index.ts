@@ -1156,6 +1156,19 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
     const preHandledCount = rawScanBatch.length - scanBatch.length;
     if (preHandledCount > 0) {
       console.log(`Skipping ${preHandledCount} already-handled topic(s) in scan batch (resume-safe filter)`);
+      // Record duplicate-name occurrences as skipped so totals reconcile in the UI.
+      // We count how many times this name appears in completedPosts already (incl. prior skips
+      // for the same reason) vs. how many times it appears in the topics list overall, and only
+      // add an entry when there's still an unrecorded occurrence to account for.
+      const droppedNames = rawScanBatch.filter((t) => handledTopicNames.has(t.name)).map((t) => t.name);
+      for (const name of droppedNames) {
+        const totalInTopics = topics.filter((t) => t.name === name).length;
+        const recordedForName = completedPosts.filter((cp: any) => cp.topic === name).length
+          + failedPosts.filter((fp: any) => fp.topic === name).length;
+        if (recordedForName < totalInTopics) {
+          completedPosts.push({ topic: name, skipped: true, reason: 'Duplicate topic in input list' });
+        }
+      }
     }
     let nonDuplicateTopics: TopicItem[] = scanBatch;
 

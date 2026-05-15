@@ -1,78 +1,39 @@
-## Problem
+## What happened
 
-On `/best-indie-clothing-finds/`, products 6–10 have no images and their "Buy on Amazon" buttons go to a generic Amazon search page (not a real product). Products 1–5 are fine.
+Your last bulk job (96 topics): **80 published + 1 skipped = 81** recorded in metrics, but `current_index` reached 96. The other **15 topics simply vanished from the metrics**.
 
-## Root cause (in `supabase/functions/generate-post/index.ts`)
+### Root cause
 
-The listicle pipeline pulls up to 50 Amazon results from a single refined query, then runs:
-1. `filterRelevantProducts` (relevance filter)
-2. `deduplicateProducts` (strict ASIN/title dedupe)
-3. `selectUniqueProductsWithAI` (AI picks N diverse products)
+The `topics` array on that job has **96 entries but only 81 distinct names** — 15 topic names are duplicated in the input list. I confirmed this directly against the DB.
 
-For niche topics like "indie clothing finds", the single-query result set + strict dedupe leaves fewer than 10 unique relevant products. The code then hits this fallback (lines ~5063–5077):
+In `supabase/functions/bulk-generate/index.ts` there are two safety filters that key off **topic name**, designed to prevent re-publishing the same post twice when a job resumes after a self-continue:
 
-```ts
-if (finalProducts.length < itemCount) {
-  const placeholders = Array.from(..., (_, i) => ({
-    asin: `placeholder-${i+1}`,
-    title: `Top ${topic} Pick #...`,
-    imageUrl: '',                                  // ← no image
-    detailPageUrl: `https://www.amazon.com/s?k=${topic}&tag=...`, // ← generic search, not a product
-    ...
-  }));
-}
-```
+1. **Resume-safe filter** (lines 1147–1158): drops any topic from the scan batch whose name already appears in `completed_posts` as published / scheduled / skipped / errored.
+2. **Dedup guard inside the result loop** (lines 1338–1345): when `processSingleTopic` + `saveAndPublishPost` finishes, the code refuses to push `completedPost` if `completedPosts.some(cp => cp.topic === topic.name && !cp.skipped)` is already true. It just logs `Skipping duplicate completedPost for "<name>"` and moves on.
 
-So slots 6–10 render as empty image columns with a button that links to an Amazon search page instead of an actual product.
+When the **same topic name appears twice in the input list**, the second occurrence:
+- passes through filter (1) the first time (nothing recorded yet)
+- gets generated and published successfully OR is correctly skipped by the WordPress slug check
+- but on the second pass through the same name, filter (1) drops it silently AND `current_index` still advances at line 1413 (`scanIndex = scanEnd` → DB update)
 
-## Goal
+Net effect: 15 duplicate-name slots advance the index without writing anything to `completed_posts` or `failed_posts`. So the UI shows `80 pub · 0 draft · 1 skip · 0 pub-err · 0 fail` and you're left wondering what happened to the other 15.
 
-Always render **real** Amazon products (with images and product-specific affiliate links) in every slot. If we genuinely cannot find enough, render fewer cards rather than broken placeholder cards.
+**Nothing was actually lost on WordPress** — the dedup guard is doing its job. The bug is purely that these dropped duplicates aren't recorded anywhere, so the math doesn't add up in the history view.
 
-## Plan
+### Proposed fix
 
-### 1. Expand the candidate pool with query variations
+Make every dropped duplicate produce a visible `skipped` entry so totals reconcile. Two small surgical edits in `supabase/functions/bulk-generate/index.ts`:
 
-Add `gatherAmazonCandidates(topic, title, refinedQuery, searchIndex, customTag, targetCount)` in `generate-post/index.ts`:
+1. **Resume-safe filter (around line 1155)** — when filtering out an already-handled topic, push a `{ topic: name, skipped: true, reason: 'Duplicate topic in input list' }` entry to `completedPosts` for each dropped occurrence (only if that exact second-occurrence isn't already counted). Today it just `filter`s them out invisibly.
 
-- Build a small ordered list of query variations:
-  1. `refinedQuery` (current behavior)
-  2. `topic` itself (raw, lowercased, stop words stripped)
-  3. AI-generated alternates — extend the existing `refineAmazonSearchQuery` helper with a `generateSearchQueryVariants(title, topic, n=3)` that returns 3 distinct short queries (different angles: style, audience, product noun).
-- For each variation, call `searchAmazonTopResults(...)` and append to a single pool.
-- After each batch, run `filterRelevantProducts` + `deduplicateProducts` against the running pool.
-- Stop early once we have `>= itemCount * 2` unique relevant candidates (gives the AI selector room to pick diverse items).
-- Hard cap: at most 4 search rounds total to stay inside the 50s edge-function budget. Each round already throttles internally.
+2. **Dedup guard in the result loop (around lines 1338–1345)** — when `alreadyCompleted` is true, instead of just logging, push a `{ topic, skipped: true, reason: 'Duplicate topic in input list' }` entry. This catches the case where the duplicate slipped past filter (1) within the same scan batch.
 
-### 2. Replace the placeholder fallback
+3. **Optional UX touch** in `src/components/bulk/BulkGenerator.tsx` — when building the topics array for a new job, dedupe by name before insert (and toast `"X duplicate topic name(s) removed"`) so users don't waste API budget on dupes in the first place.
 
-In the listicle flow (~lines 5063–5077):
+### Out of scope
 
-- Remove the placeholder block that injects fake products with `imageUrl: ''` and a generic search URL.
-- Instead, after all expansion attempts:
-  - If `finalProducts.length >= itemCount` → render `itemCount` (today's behavior).
-  - If `finalProducts.length < itemCount` but `>= 5` → render only the real products we have, and adjust the H2 ("Top N {topic} in 2026") to use the actual count.
-  - If `finalProducts.length < 5` → log a warning and still render whatever real products exist (no placeholders). The post is short but every card is real.
-
-### 3. Defensive render guard
-
-In the `productBlocks` map (~lines 5127–5142), skip any product whose `imageUrl` is empty AND whose `detailPageUrl` does not contain `/dp/` (i.e. not a real product page). This is belt-and-suspenders so a stray non-product can never sneak through again.
-
-### 4. Logging
-
-Add a single summary log right before rendering:
-```
-Listicle "<topic>": pool=<X> candidates from <Y> queries, kept=<Z>, rendered=<N>
-```
-So we can see in edge logs when a topic is too narrow.
-
-## Files touched
-
-- `supabase/functions/generate-post/index.ts` — add `generateSearchQueryVariants` + `gatherAmazonCandidates`, replace placeholder fallback, add render guard, dynamic H2 count.
-
-## Out of scope
-
-- No template / prompt / layout changes (templates remain locked).
+- No changes to generation logic, prompts, templates, or WordPress publishing.
 - No DB schema changes.
-- Other templates and the standalone `amazon-search` function untouched.
-- Existing posts on WordPress are not modified — re-generate the article to get clean results.
+- The 15 missing posts on this past job won't reappear in metrics — the fix only affects future runs. If you want, I can also write a one-off backfill that adds skipped entries to that one job's `completed_posts` so the count reconciles to 96.
+
+Want me to proceed with edits 1 + 2 (and optionally 3 and the backfill)?

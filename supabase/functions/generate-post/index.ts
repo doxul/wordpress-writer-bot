@@ -5046,10 +5046,44 @@ ${fullContent}
     const searchIndex = pickSearchIndex(`${topic} ${title} ${refinedQuery}`);
     console.log(`Amazon SearchIndex selected: ${searchIndex}`);
 
-    const topAmazonResults = await searchAmazonTopResults(refinedQuery, 50, amazonAffiliateTag, searchIndex);
-    const relevantResults = filterRelevantProducts(topAmazonResults, `${topic} ${title}`, searchIndex);
-    const uniqueCandidates = deduplicateProducts(relevantResults);
-    console.log(`After relevance + strict deduplication: ${uniqueCandidates.length} unique candidates`);
+    // Build candidate pool from multiple query variations until we have enough
+    const stopwords = new Set(['the','a','an','for','and','of','in','on','to','best','top','guide','review','ultimate','2024','2025','2026']);
+    const topicQuery = topic.toLowerCase().split(/\s+/).filter(w => w && !stopwords.has(w)).join(' ').trim() || topic;
+
+    let queryVariants: string[] = [refinedQuery];
+    if (topicQuery && topicQuery !== refinedQuery) queryVariants.push(topicQuery);
+    try {
+      const variantPrompt = `Generate 3 distinct short Amazon search queries (3-6 words each, lowercase, no punctuation, no quotes) for the article titled "${title}" (topic: "${topic}"). Each query should approach the product from a different angle (e.g. style, audience, product noun). Output strict JSON only: {"queries":["q1","q2","q3"]}`;
+      const variantRaw = await generateWithAI(variantPrompt, true);
+      const m = variantRaw.replace(/```json|```/gi, '').match(/\{[\s\S]*\}/);
+      if (m) {
+        const parsed = JSON.parse(m[0]);
+        if (Array.isArray(parsed?.queries)) {
+          for (const q of parsed.queries) {
+            const c = String(q || '').trim().toLowerCase().replace(/["'`.!?,;:]/g, '');
+            if (c && c.split(' ').length >= 2 && !queryVariants.includes(c)) queryVariants.push(c);
+          }
+        }
+      }
+    } catch (e) {
+      console.warn('Query variant generation failed, continuing with base queries:', e);
+    }
+    queryVariants = queryVariants.slice(0, 4);
+    console.log(`Search query variants (${queryVariants.length}): ${JSON.stringify(queryVariants)}`);
+
+    const targetPool = itemCount * 2;
+    let pool: AmazonProduct[] = [];
+    let usedQueries = 0;
+    for (const q of queryVariants) {
+      usedQueries++;
+      const batch = await searchAmazonTopResults(q, 50, amazonAffiliateTag, searchIndex);
+      pool = deduplicateProducts([...pool, ...filterRelevantProducts(batch, `${topic} ${title}`, searchIndex)]);
+      console.log(`Pool after query "${q}": ${pool.length} unique relevant candidates`);
+      if (pool.length >= targetPool) break;
+    }
+
+    const uniqueCandidates = pool;
+    console.log(`Final candidate pool: ${uniqueCandidates.length} unique relevant products from ${usedQueries} query/queries`);
 
     let finalProducts = await selectUniqueProductsWithAI(topic, uniqueCandidates, itemCount);
 
@@ -5060,25 +5094,15 @@ ${fullContent}
       finalProducts = [...finalProducts, ...remainingProducts.slice(0, itemCount - finalProducts.length)];
     }
 
-    // Final safety fallback if Amazon returns too few products
-    if (finalProducts.length < itemCount) {
-      console.log(`Only ${finalProducts.length} Amazon products available, filling ${itemCount - finalProducts.length} placeholders`);
-      const fallbackSearchUrl = `https://www.amazon.com/s?k=${encodeURIComponent(topic)}&tag=${amazonAffiliateTag}`;
-      const placeholders = Array.from({ length: itemCount - finalProducts.length }, (_, i) => ({
-        asin: `placeholder-${i + 1}`,
-        title: `Top ${topic} Pick #${finalProducts.length + i + 1}`,
-        imageUrl: '',
-        detailPageUrl: fallbackSearchUrl,
-        price: 'Check Amazon for price',
-        features: ['Quality product', 'Great reviews'],
-        isPrime: false,
-      }));
-      finalProducts = [...finalProducts, ...placeholders];
-    }
+    // Hard no-repeat + only real products with images and /dp/ URLs
+    finalProducts = deduplicateProducts(finalProducts)
+      .filter(p => !!p.imageUrl && /\/dp\//i.test(p.detailPageUrl || ''))
+      .slice(0, itemCount);
 
-    // Hard no-repeat enforcement for final output
-    finalProducts = deduplicateProducts(finalProducts).slice(0, itemCount);
-    console.log(`Selected ${finalProducts.length} final unique products`);
+    if (finalProducts.length < itemCount) {
+      console.warn(`Listicle "${topic}": only ${finalProducts.length} real products available (requested ${itemCount}). Rendering fewer cards instead of placeholders.`);
+    }
+    console.log(`Selected ${finalProducts.length} final unique real products`);
 
     // OPTIMIZED: Run intro, product descriptions+titles, and Google Image ALL in parallel
     console.log('Step 2: Generating intro + products + featured image in PARALLEL...');
@@ -5167,7 +5191,7 @@ ${fullContent}
 ${introContent}
 </div>
 
-<h2 style="font-size: 1.75rem; font-weight: 700; color: #1a202c; margin: 40px 0 30px 0; text-align: center;">Top 10 ${topic} in 2026</h2>
+<h2 style="font-size: 1.75rem; font-weight: 700; color: #1a202c; margin: 40px 0 30px 0; text-align: center;">Top ${keptResults.length} ${topic} in 2026</h2>
 
 ${productBlocks.join('\n')}`;
 

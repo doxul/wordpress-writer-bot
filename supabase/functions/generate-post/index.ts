@@ -3004,6 +3004,77 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
         return Object.keys(out).length > 0 ? out : null;
       }
 
+      // ========== 3b. YAHOO SEARCH (best-effort HTML scrape) ==========
+      async function fetchYahooSearch(name: string): Promise<Record<string, string> | null> {
+        const out: Record<string, string> = {};
+        try {
+          const url = `https://search.yahoo.com/search?p=${encodeURIComponent(name + ' biography')}`;
+          const resp = await timedFetch(url, 8000, {
+            'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36',
+            'Accept': 'text/html,application/xhtml+xml',
+            'Accept-Language': 'en-US,en;q=0.9',
+          });
+          if (!resp || !resp.ok) {
+            console.log(`Yahoo: status=${resp?.status ?? 'fail'} — skipping`);
+            return null;
+          }
+          const html = await resp.text();
+          if (!html || html.length < 500) {
+            console.log(`Yahoo: empty (${html.length} bytes)`);
+            return null;
+          }
+          // Strip tags to plain text for snippet/regex extraction
+          const text = html
+            .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+            .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+            .replace(/<[^>]+>/g, ' ')
+            .replace(/&nbsp;/g, ' ')
+            .replace(/&amp;/g, '&')
+            .replace(/&quot;/g, '"')
+            .replace(/&#39;/g, "'")
+            .replace(/\s+/g, ' ');
+
+          // birthDate
+          const bdFull = text.match(/\bborn\s+(?:on\s+)?((?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2},?\s+\d{4})\b/i);
+          if (bdFull) out.birthDate = bdFull[1];
+          else {
+            const bdYear = text.match(/\bborn\s+(?:in\s+)?(\d{4})\b/i);
+            if (bdYear) out.birthDate = bdYear[1];
+          }
+          // birthPlace
+          const bp = text.match(/\bborn\s+(?:on\s+)?(?:[A-Z][a-z]+\s+\d{1,2},?\s+\d{4}|\d{4})\s+in\s+([A-Z][A-Za-z\s,.'-]{3,80}?)(?:\.|,\s+(?:and|is|was|she|he))/);
+          if (bp) out.birthPlace = bp[1].trim();
+          // height
+          const ht = text.match(/\b(?:height|tall)[^\d]{0,20}(\d{1,2}['′]\s?\d{1,2}["″]?|\d{2,3}\s?cm|\d\.\d{1,2}\s?m)\b/i);
+          if (ht) out.height = normalizeHeight(ht[1]);
+          // spouse
+          const sp = text.match(/\b(?:spouse|wife|husband|married to)\s*[:\-]?\s*([A-Z][A-Za-z'’\-]+(?:\s+[A-Z][A-Za-z'’\-]+){1,3})\b/);
+          if (sp) out.spouse = sp[1].trim();
+          // profession
+          const prof = text.match(/\b(actor|actress|musician|singer|rapper|songwriter|comedian|author|writer|director|producer|entrepreneur|businessman|businesswoman|politician|athlete|model|youtuber|streamer|chef|journalist)\b/i);
+          if (prof) out.profession = prof[1].toLowerCase();
+
+          // Social URLs in raw HTML
+          const socialDomains: Array<[RegExp, string]> = [
+            [/(?:https?:\/\/)?(?:www\.)?instagram\.com\/[A-Za-z0-9_.]+\/?/i, 'instagram'],
+            [/(?:https?:\/\/)?(?:www\.)?facebook\.com\/[A-Za-z0-9_.\-]+\/?/i, 'facebook'],
+            [/(?:https?:\/\/)?(?:www\.)?(?:twitter|x)\.com\/[A-Za-z0-9_]+\/?/i, 'twitter'],
+            [/(?:https?:\/\/)?(?:www\.)?youtube\.com\/(?:channel\/|user\/|@)[A-Za-z0-9_\-]+\/?/i, 'youtube'],
+            [/(?:https?:\/\/)?(?:www\.)?tiktok\.com\/@[A-Za-z0-9_.]+\/?/i, 'tiktok'],
+          ];
+          for (const [re, key] of socialDomains) {
+            if (out[key]) continue;
+            const m = html.match(re);
+            if (m) out[key] = m[0].startsWith('http') ? m[0] : `https://${m[0]}`;
+          }
+
+          console.log(`Yahoo: bytes=${html.length}, parsedFields=[${Object.keys(out).join(',')}]`);
+        } catch (e) {
+          console.log('Yahoo failed:', e instanceof Error ? e.message : e);
+        }
+        return Object.keys(out).length > 0 ? out : null;
+      }
+
       // ========== 4. WIKIPEDIA / WIKIDATA ==========
       async function fetchWikipedia(name: string): Promise<Record<string, string> | null> {
         const out: Record<string, string> = {};

@@ -3913,15 +3913,34 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
           }
         }
 
-        // Sufficiency short-circuit: if we have core facts + at least 2 socials, skip Google/Searlo/Bing
+        // Sufficiency short-circuit: if we have core facts + at least 2 socials, skip everything below
         const coreOk = !!merged.birthDate && !!merged.birthPlace && (!!merged.spouse || !!merged.partner);
         const socialsCount = ['instagram','facebook','twitter','youtube','tiktok'].filter(k => merged[k]).length;
         if (coreOk && socialsCount >= 2) {
-          console.log(`[${name}] Bio cascade: wiki+imdb+fb sufficient (core+${socialsCount} socials), skipping Google/Bing/Searlo`);
-          return { data: merged, sources };
+          console.log(`[${name}] Bio cascade: wiki+imdb+fb sufficient (core+${socialsCount} socials), skipping Bing/DDG/Yahoo/Searlo`);
+          return { data: merged, sources, sufficient: true };
         }
 
-        // Step 4: Google KP via Searlo (gap-fill primary call)
+        // Step 4: Bing + DDG + Yahoo (free scrape gap-fill, in parallel)
+        const [bing, ddg, yahoo] = await Promise.allSettled([
+          fetchBingKnowledge(name),
+          fetchDuckDuckGo(name),
+          fetchYahooSearch(name),
+        ]);
+        if (bing.status === 'fulfilled') merge(bing.value, 'bing');
+        if (ddg.status === 'fulfilled') merge(ddg.value, 'ddg');
+        if (yahoo.status === 'fulfilled') merge(yahoo.value, 'yahoo');
+        console.log(`[${name}] cascade after bing/ddg/yahoo: filled=[${Object.keys(merged).join(',')}]`);
+
+        // Re-check sufficiency before paying for Searlo
+        const coreOk2 = !!merged.birthDate && !!merged.birthPlace && (!!merged.spouse || !!merged.partner);
+        const socialsCount2 = ['instagram','facebook','twitter','youtube','tiktok'].filter(k => merged[k]).length;
+        if (coreOk2 && socialsCount2 >= 2) {
+          console.log(`[${name}] Bio cascade: sufficient after free scrape (core+${socialsCount2} socials), skipping Searlo`);
+          return { data: merged, sources, sufficient: true };
+        }
+
+        // Step 5: Searlo (Google KP + snippets + socials) — paid, gated
         if (SEARLO_API_KEY) {
           const j = await fetchSearloWeb(name);
           if (j) {
@@ -3935,13 +3954,6 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
           }
         }
 
-        // Step 5: Bing + DDG (gap-fill in parallel)
-        const [bing, ddg] = await Promise.allSettled([
-          fetchBingKnowledge(name),
-          fetchDuckDuckGo(name),
-        ]);
-        if (bing.status === 'fulfilled') merge(bing.value, 'bing');
-        if (ddg.status === 'fulfilled') merge(ddg.value, 'ddg');
 
         // Step 5: Searlo fallback (gated). Only call if key bio facts or socials are still missing.
         if (SEARLO_API_KEY) {

@@ -3864,7 +3864,7 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
       }
 
       // ========== Cascade runner ==========
-      async function runBioCascade(name: string): Promise<{ data: Record<string, string>; sources: Record<string, string> }> {
+      async function runBioCascade(name: string): Promise<{ data: Record<string, string>; sources: Record<string, string>; sufficient: boolean }> {
         const sources: Record<string, string> = {};
         const merged: Record<string, string> = {};
 

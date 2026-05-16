@@ -4244,7 +4244,11 @@ Return JSON only.`;
           console.log('Searlo bio-fill: calls=', searloCallCount, 'filled=', Object.keys(merged).join(','));
         }
 
-        return { data: merged, sources };
+        const finalCore = !!merged.birthDate && !!merged.birthPlace && (!!merged.spouse || !!merged.partner);
+        const finalSocials = ['instagram','facebook','twitter','youtube','tiktok'].filter(k => merged[k]).length;
+        const sufficient = finalCore && finalSocials >= 2;
+        console.log(`[${name}] cascade final: sufficient=${sufficient} fields=[${Object.keys(merged).join(',')}]`);
+        return { data: merged, sources, sufficient };
       }
 
       // Step A: Run multiple targeted search queries in parallel

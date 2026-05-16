@@ -4499,17 +4499,17 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       bioData.youtube = sanitizeBioField(bioData.youtube);
       bioData.tiktok = sanitizeBioField(bioData.tiktok);
 
-      // PRIMARY SOURCE: Firecrawl-rendered Google search → outbound social profile links.
-      // Falls back to raw Google HTML scrape if Firecrawl returns nothing.
+      // PRIMARY SOURCE: Searlo (structured Google search) → outbound social profile links.
+      // Falls back to raw Google HTML scrape if Searlo returns nothing.
       try {
-        const fcSocials = await searchGoogleSocialsViaFirecrawl(bioSearchName);
+        const fcSocials = await searchSocialsViaSearlo(bioSearchName);
         const fcCount = (['instagram','facebook','twitter','youtube','tiktok'] as const)
           .filter((k) => !!fcSocials[k]).length;
-        console.log(`Firecrawl socials picked: ${fcCount}`);
+        console.log(`Searlo socials picked: ${fcCount}`);
         (['instagram','facebook','twitter','youtube','tiktok'] as const).forEach((k) => {
           if (fcSocials[k]) {
             bioData[k] = fcSocials[k]!;
-            console.log(`Bio: using Firecrawl-sourced ${k} =`, bioData[k]);
+            console.log(`Bio: using Searlo-sourced ${k} =`, bioData[k]);
           }
         });
         if (fcCount === 0) {

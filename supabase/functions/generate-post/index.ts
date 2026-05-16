@@ -3004,6 +3004,77 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
         return Object.keys(out).length > 0 ? out : null;
       }
 
+      // ========== 3b. YAHOO SEARCH (best-effort HTML scrape) ==========
+      async function fetchYahooSearch(name: string): Promise<Record<string, string> | null> {
+        const out: Record<string, string> = {};
+        try {
+          const url = `https://search.yahoo.com/search?p=${encodeURIComponent(name + ' biography')}`;
+          const resp = await timedFetch(url, 8000, {
+            'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36',
+            'Accept': 'text/html,application/xhtml+xml',
+            'Accept-Language': 'en-US,en;q=0.9',
+          });
+          if (!resp || !resp.ok) {
+            console.log(`Yahoo: status=${resp?.status ?? 'fail'} — skipping`);
+            return null;
+          }
+          const html = await resp.text();
+          if (!html || html.length < 500) {
+            console.log(`Yahoo: empty (${html.length} bytes)`);
+            return null;
+          }
+          // Strip tags to plain text for snippet/regex extraction
+          const text = html
+            .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+            .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+            .replace(/<[^>]+>/g, ' ')
+            .replace(/&nbsp;/g, ' ')
+            .replace(/&amp;/g, '&')
+            .replace(/&quot;/g, '"')
+            .replace(/&#39;/g, "'")
+            .replace(/\s+/g, ' ');
+
+          // birthDate
+          const bdFull = text.match(/\bborn\s+(?:on\s+)?((?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2},?\s+\d{4})\b/i);
+          if (bdFull) out.birthDate = bdFull[1];
+          else {
+            const bdYear = text.match(/\bborn\s+(?:in\s+)?(\d{4})\b/i);
+            if (bdYear) out.birthDate = bdYear[1];
+          }
+          // birthPlace
+          const bp = text.match(/\bborn\s+(?:on\s+)?(?:[A-Z][a-z]+\s+\d{1,2},?\s+\d{4}|\d{4})\s+in\s+([A-Z][A-Za-z\s,.'-]{3,80}?)(?:\.|,\s+(?:and|is|was|she|he))/);
+          if (bp) out.birthPlace = bp[1].trim();
+          // height
+          const ht = text.match(/\b(?:height|tall)[^\d]{0,20}(\d{1,2}['′]\s?\d{1,2}["″]?|\d{2,3}\s?cm|\d\.\d{1,2}\s?m)\b/i);
+          if (ht) out.height = normalizeHeight(ht[1]);
+          // spouse
+          const sp = text.match(/\b(?:spouse|wife|husband|married to)\s*[:\-]?\s*([A-Z][A-Za-z'’\-]+(?:\s+[A-Z][A-Za-z'’\-]+){1,3})\b/);
+          if (sp) out.spouse = sp[1].trim();
+          // profession
+          const prof = text.match(/\b(actor|actress|musician|singer|rapper|songwriter|comedian|author|writer|director|producer|entrepreneur|businessman|businesswoman|politician|athlete|model|youtuber|streamer|chef|journalist)\b/i);
+          if (prof) out.profession = prof[1].toLowerCase();
+
+          // Social URLs in raw HTML
+          const socialDomains: Array<[RegExp, string]> = [
+            [/(?:https?:\/\/)?(?:www\.)?instagram\.com\/[A-Za-z0-9_.]+\/?/i, 'instagram'],
+            [/(?:https?:\/\/)?(?:www\.)?facebook\.com\/[A-Za-z0-9_.\-]+\/?/i, 'facebook'],
+            [/(?:https?:\/\/)?(?:www\.)?(?:twitter|x)\.com\/[A-Za-z0-9_]+\/?/i, 'twitter'],
+            [/(?:https?:\/\/)?(?:www\.)?youtube\.com\/(?:channel\/|user\/|@)[A-Za-z0-9_\-]+\/?/i, 'youtube'],
+            [/(?:https?:\/\/)?(?:www\.)?tiktok\.com\/@[A-Za-z0-9_.]+\/?/i, 'tiktok'],
+          ];
+          for (const [re, key] of socialDomains) {
+            if (out[key]) continue;
+            const m = html.match(re);
+            if (m) out[key] = m[0].startsWith('http') ? m[0] : `https://${m[0]}`;
+          }
+
+          console.log(`Yahoo: bytes=${html.length}, parsedFields=[${Object.keys(out).join(',')}]`);
+        } catch (e) {
+          console.log('Yahoo failed:', e instanceof Error ? e.message : e);
+        }
+        return Object.keys(out).length > 0 ? out : null;
+      }
+
       // ========== 4. WIKIPEDIA / WIKIDATA ==========
       async function fetchWikipedia(name: string): Promise<Record<string, string> | null> {
         const out: Record<string, string> = {};
@@ -3793,7 +3864,7 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
       }
 
       // ========== Cascade runner ==========
-      async function runBioCascade(name: string): Promise<{ data: Record<string, string>; sources: Record<string, string> }> {
+      async function runBioCascade(name: string): Promise<{ data: Record<string, string>; sources: Record<string, string>; sufficient: boolean }> {
         const sources: Record<string, string> = {};
         const merged: Record<string, string> = {};
 
@@ -3842,15 +3913,34 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
           }
         }
 
-        // Sufficiency short-circuit: if we have core facts + at least 2 socials, skip Google/Searlo/Bing
+        // Sufficiency short-circuit: if we have core facts + at least 2 socials, skip everything below
         const coreOk = !!merged.birthDate && !!merged.birthPlace && (!!merged.spouse || !!merged.partner);
         const socialsCount = ['instagram','facebook','twitter','youtube','tiktok'].filter(k => merged[k]).length;
         if (coreOk && socialsCount >= 2) {
-          console.log(`[${name}] Bio cascade: wiki+imdb+fb sufficient (core+${socialsCount} socials), skipping Google/Bing/Searlo`);
-          return { data: merged, sources };
+          console.log(`[${name}] Bio cascade: wiki+imdb+fb sufficient (core+${socialsCount} socials), skipping Bing/DDG/Yahoo/Searlo`);
+          return { data: merged, sources, sufficient: true };
         }
 
-        // Step 4: Google KP via Searlo (gap-fill primary call)
+        // Step 4: Bing + DDG + Yahoo (free scrape gap-fill, in parallel)
+        const [bing, ddg, yahoo] = await Promise.allSettled([
+          fetchBingKnowledge(name),
+          fetchDuckDuckGo(name),
+          fetchYahooSearch(name),
+        ]);
+        if (bing.status === 'fulfilled') merge(bing.value, 'bing');
+        if (ddg.status === 'fulfilled') merge(ddg.value, 'ddg');
+        if (yahoo.status === 'fulfilled') merge(yahoo.value, 'yahoo');
+        console.log(`[${name}] cascade after bing/ddg/yahoo: filled=[${Object.keys(merged).join(',')}]`);
+
+        // Re-check sufficiency before paying for Searlo
+        const coreOk2 = !!merged.birthDate && !!merged.birthPlace && (!!merged.spouse || !!merged.partner);
+        const socialsCount2 = ['instagram','facebook','twitter','youtube','tiktok'].filter(k => merged[k]).length;
+        if (coreOk2 && socialsCount2 >= 2) {
+          console.log(`[${name}] Bio cascade: sufficient after free scrape (core+${socialsCount2} socials), skipping Searlo`);
+          return { data: merged, sources, sufficient: true };
+        }
+
+        // Step 5: Searlo (Google KP + snippets + socials) — paid, gated
         if (SEARLO_API_KEY) {
           const j = await fetchSearloWeb(name);
           if (j) {
@@ -3864,13 +3954,6 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
           }
         }
 
-        // Step 5: Bing + DDG (gap-fill in parallel)
-        const [bing, ddg] = await Promise.allSettled([
-          fetchBingKnowledge(name),
-          fetchDuckDuckGo(name),
-        ]);
-        if (bing.status === 'fulfilled') merge(bing.value, 'bing');
-        if (ddg.status === 'fulfilled') merge(ddg.value, 'ddg');
 
         // Step 5: Searlo fallback (gated). Only call if key bio facts or socials are still missing.
         if (SEARLO_API_KEY) {
@@ -4161,29 +4244,22 @@ Return JSON only.`;
           console.log('Searlo bio-fill: calls=', searloCallCount, 'filled=', Object.keys(merged).join(','));
         }
 
-        return { data: merged, sources };
+        const finalCore = !!merged.birthDate && !!merged.birthPlace && (!!merged.spouse || !!merged.partner);
+        const finalSocials = ['instagram','facebook','twitter','youtube','tiktok'].filter(k => merged[k]).length;
+        const sufficient = finalCore && finalSocials >= 2;
+        console.log(`[${name}] cascade final: sufficient=${sufficient} fields=[${Object.keys(merged).join(',')}]`);
+        return { data: merged, sources, sufficient };
       }
 
-      // Step A: Run multiple targeted search queries in parallel
-      const bioQueries = [
-        `${bioSearchName} date of birth born birthday year`,
-        `${bioSearchName} birthplace hometown where from nationality`,
-        `${bioSearchName} biography profession career`,
-        `${bioSearchName} height how tall feet inches cm`,
-        `${bioSearchName} spouse wife husband children parents family`,
-        `${bioSearchName} official Instagram Facebook Twitter X YouTube TikTok account profile username`,
-      ];
-      console.log('Bio search: running queries:', JSON.stringify(bioQueries));
-      
-      const searchResultsPromise = Promise.all(bioQueries.map(q => perplexitySearch(q)));
+      // Run cascade + AI + youtube + image in parallel. Perplexity bio queries are deferred
+      // until after cascade resolves so we can skip/trim them based on what's already filled.
       const bioCascadePromise = runBioCascade(bioSearchName);
 
-      console.log(`PHASE 2: Running ${aiCalls.length} AI calls + YouTube + Image + Bio search + Bio cascade in parallel...`);
-      const [aiResults, youtubeContent, articleImageUrl, bioSearchResults, bioCascadeResult] = await Promise.all([
+      console.log(`PHASE 2: Running ${aiCalls.length} AI calls + YouTube + Image + Bio cascade in parallel...`);
+      const [aiResults, youtubeContent, articleImageUrl, bioCascadeResult] = await Promise.all([
         Promise.all(aiCalls),
         youtubePromise,
         searchFeaturedImage(topic),
-        searchResultsPromise,
         bioCascadePromise,
       ]);
       const googleKpData = bioCascadeResult.data;
@@ -4193,16 +4269,42 @@ Return JSON only.`;
       let introSectionContent = introCallIndex >= 0 ? cleanAIContent(aiResults[introCallIndex] || '') : '';
       let section2Content = section2CallIndex >= 0 ? cleanAIContent(aiResults[section2CallIndex] || '') : '';
 
+      // Step A: Build Perplexity bio queries ONLY for fields the cascade couldn't fill.
+      const has = (k: string) => {
+        const v = (googleKpData as Record<string, string>)?.[k];
+        return !!(v && v.trim() && !/^unknown$/i.test(v.trim()));
+      };
+      const socialsFilled = ['instagram','facebook','twitter','youtube','tiktok'].filter(has).length;
+      const bioQueries: string[] = [];
+      if (bioCascadeResult.sufficient) {
+        console.log('Perplexity skipped: cascade sufficient');
+      } else {
+        if (!has('birthDate'))                    bioQueries.push(`${bioSearchName} date of birth born birthday year`);
+        if (!has('birthPlace') || !has('nationality')) bioQueries.push(`${bioSearchName} birthplace hometown where from nationality`);
+        if (!has('profession'))                   bioQueries.push(`${bioSearchName} biography profession career`);
+        if (!has('height'))                       bioQueries.push(`${bioSearchName} height how tall feet inches cm`);
+        if (!has('spouse') || !has('children') || !has('parents')) bioQueries.push(`${bioSearchName} spouse wife husband children parents family`);
+        if (socialsFilled < 2)                    bioQueries.push(`${bioSearchName} official Instagram Facebook Twitter X YouTube TikTok account profile username`);
+        console.log(`Perplexity gate: sufficient=false, queries=${bioQueries.length} [${bioQueries.join(' | ')}]`);
+      }
+
+      let bioSearchResults: Array<{ content: string; citations: string[] }> = [];
+      if (bioQueries.length > 0) {
+        bioSearchResults = await Promise.all(bioQueries.map(q => perplexitySearch(q)));
+      }
+
       // Combine all search snippets for bio extraction
       const allSnippets = bioSearchResults.map((r, i) => `[Query: ${bioQueries[i]}]\n${r.content}`).join('\n\n---\n\n');
       const allCitations = bioSearchResults.flatMap(r => r.citations);
       console.log('Bio search: collected', allSnippets.length, 'chars of snippets from', allCitations.length, 'citations');
-      console.log('Bio search: snippet preview:', allSnippets.substring(0, 500));
+      if (allSnippets) console.log('Bio search: snippet preview:', allSnippets.substring(0, 500));
+      console.log(`Bio cost: perplexity=${bioQueries.length}${bioQueries.length > 0 ? '+1(extract)' : ''}`);
 
-      // Step B: Pass collected evidence to Perplexity for structured extraction
+      // Step B: Pass collected evidence to Perplexity for structured extraction (only if we ran queries)
       let bioData: { fullName?: string; birthDate?: string; birthPlace?: string; nationality?: string; height?: string; profession?: string; gender?: string; spouse?: string; children?: string; parents?: string; instagram?: string; facebook?: string; twitter?: string; youtube?: string; tiktok?: string } = {};
-      try {
-        const extractionPrompt = `Based ONLY on the following web search evidence about "${bioSearchName}", extract biographical facts into a JSON object.
+      if (bioQueries.length > 0 && allSnippets) {
+        try {
+          const extractionPrompt = `Based ONLY on the following web search evidence about "${bioSearchName}", extract biographical facts into a JSON object.
 
 SEARCH EVIDENCE:
 ${allSnippets}
@@ -4242,15 +4344,18 @@ Return ONLY a valid JSON object:
 
 CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
 
-        const extractionResult = await generateWithPerplexity(extractionPrompt, { model: "sonar-pro" });
-        const cleanedExtraction = cleanAIContent(extractionResult);
-        const jsonMatch = cleanedExtraction.match(/\{[\s\S]*\}/);
-        if (jsonMatch) {
-          bioData = JSON.parse(jsonMatch[0]);
-          console.log('Bio extraction (step B) parsed:', JSON.stringify(bioData));
+          const extractionResult = await generateWithPerplexity(extractionPrompt, { model: "sonar-pro" });
+          const cleanedExtraction = cleanAIContent(extractionResult);
+          const jsonMatch = cleanedExtraction.match(/\{[\s\S]*\}/);
+          if (jsonMatch) {
+            bioData = JSON.parse(jsonMatch[0]);
+            console.log('Bio extraction (step B) parsed:', JSON.stringify(bioData));
+          }
+        } catch (e) {
+          console.error('Bio extraction (step B) failed:', e);
         }
-      } catch (e) {
-        console.error('Bio extraction (step B) failed:', e);
+      } else {
+        console.log('Bio extraction (step B) skipped: cascade sufficient or no Perplexity snippets');
       }
 
       // PRIORITY MERGE: Bio cascade (Google → Bing → DDG → Wiki) overrides Perplexity for any field it found.

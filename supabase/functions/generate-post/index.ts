@@ -4251,26 +4251,15 @@ Return JSON only.`;
         return { data: merged, sources, sufficient };
       }
 
-      // Step A: Run multiple targeted search queries in parallel
-      const bioQueries = [
-        `${bioSearchName} date of birth born birthday year`,
-        `${bioSearchName} birthplace hometown where from nationality`,
-        `${bioSearchName} biography profession career`,
-        `${bioSearchName} height how tall feet inches cm`,
-        `${bioSearchName} spouse wife husband children parents family`,
-        `${bioSearchName} official Instagram Facebook Twitter X YouTube TikTok account profile username`,
-      ];
-      console.log('Bio search: running queries:', JSON.stringify(bioQueries));
-      
-      const searchResultsPromise = Promise.all(bioQueries.map(q => perplexitySearch(q)));
+      // Run cascade + AI + youtube + image in parallel. Perplexity bio queries are deferred
+      // until after cascade resolves so we can skip/trim them based on what's already filled.
       const bioCascadePromise = runBioCascade(bioSearchName);
 
-      console.log(`PHASE 2: Running ${aiCalls.length} AI calls + YouTube + Image + Bio search + Bio cascade in parallel...`);
-      const [aiResults, youtubeContent, articleImageUrl, bioSearchResults, bioCascadeResult] = await Promise.all([
+      console.log(`PHASE 2: Running ${aiCalls.length} AI calls + YouTube + Image + Bio cascade in parallel...`);
+      const [aiResults, youtubeContent, articleImageUrl, bioCascadeResult] = await Promise.all([
         Promise.all(aiCalls),
         youtubePromise,
         searchFeaturedImage(topic),
-        searchResultsPromise,
         bioCascadePromise,
       ]);
       const googleKpData = bioCascadeResult.data;
@@ -4280,16 +4269,42 @@ Return JSON only.`;
       let introSectionContent = introCallIndex >= 0 ? cleanAIContent(aiResults[introCallIndex] || '') : '';
       let section2Content = section2CallIndex >= 0 ? cleanAIContent(aiResults[section2CallIndex] || '') : '';
 
+      // Step A: Build Perplexity bio queries ONLY for fields the cascade couldn't fill.
+      const has = (k: string) => {
+        const v = (googleKpData as Record<string, string>)?.[k];
+        return !!(v && v.trim() && !/^unknown$/i.test(v.trim()));
+      };
+      const socialsFilled = ['instagram','facebook','twitter','youtube','tiktok'].filter(has).length;
+      const bioQueries: string[] = [];
+      if (bioCascadeResult.sufficient) {
+        console.log('Perplexity skipped: cascade sufficient');
+      } else {
+        if (!has('birthDate'))                    bioQueries.push(`${bioSearchName} date of birth born birthday year`);
+        if (!has('birthPlace') || !has('nationality')) bioQueries.push(`${bioSearchName} birthplace hometown where from nationality`);
+        if (!has('profession'))                   bioQueries.push(`${bioSearchName} biography profession career`);
+        if (!has('height'))                       bioQueries.push(`${bioSearchName} height how tall feet inches cm`);
+        if (!has('spouse') || !has('children') || !has('parents')) bioQueries.push(`${bioSearchName} spouse wife husband children parents family`);
+        if (socialsFilled < 2)                    bioQueries.push(`${bioSearchName} official Instagram Facebook Twitter X YouTube TikTok account profile username`);
+        console.log(`Perplexity gate: sufficient=false, queries=${bioQueries.length} [${bioQueries.join(' | ')}]`);
+      }
+
+      let bioSearchResults: Array<{ content: string; citations: string[] }> = [];
+      if (bioQueries.length > 0) {
+        bioSearchResults = await Promise.all(bioQueries.map(q => perplexitySearch(q)));
+      }
+
       // Combine all search snippets for bio extraction
       const allSnippets = bioSearchResults.map((r, i) => `[Query: ${bioQueries[i]}]\n${r.content}`).join('\n\n---\n\n');
       const allCitations = bioSearchResults.flatMap(r => r.citations);
       console.log('Bio search: collected', allSnippets.length, 'chars of snippets from', allCitations.length, 'citations');
-      console.log('Bio search: snippet preview:', allSnippets.substring(0, 500));
+      if (allSnippets) console.log('Bio search: snippet preview:', allSnippets.substring(0, 500));
+      console.log(`Bio cost: perplexity=${bioQueries.length}${bioQueries.length > 0 ? '+1(extract)' : ''}`);
 
-      // Step B: Pass collected evidence to Perplexity for structured extraction
+      // Step B: Pass collected evidence to Perplexity for structured extraction (only if we ran queries)
       let bioData: { fullName?: string; birthDate?: string; birthPlace?: string; nationality?: string; height?: string; profession?: string; gender?: string; spouse?: string; children?: string; parents?: string; instagram?: string; facebook?: string; twitter?: string; youtube?: string; tiktok?: string } = {};
-      try {
-        const extractionPrompt = `Based ONLY on the following web search evidence about "${bioSearchName}", extract biographical facts into a JSON object.
+      if (bioQueries.length > 0 && allSnippets) {
+        try {
+          const extractionPrompt = `Based ONLY on the following web search evidence about "${bioSearchName}", extract biographical facts into a JSON object.
 
 SEARCH EVIDENCE:
 ${allSnippets}
@@ -4329,15 +4344,18 @@ Return ONLY a valid JSON object:
 
 CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
 
-        const extractionResult = await generateWithPerplexity(extractionPrompt, { model: "sonar-pro" });
-        const cleanedExtraction = cleanAIContent(extractionResult);
-        const jsonMatch = cleanedExtraction.match(/\{[\s\S]*\}/);
-        if (jsonMatch) {
-          bioData = JSON.parse(jsonMatch[0]);
-          console.log('Bio extraction (step B) parsed:', JSON.stringify(bioData));
+          const extractionResult = await generateWithPerplexity(extractionPrompt, { model: "sonar-pro" });
+          const cleanedExtraction = cleanAIContent(extractionResult);
+          const jsonMatch = cleanedExtraction.match(/\{[\s\S]*\}/);
+          if (jsonMatch) {
+            bioData = JSON.parse(jsonMatch[0]);
+            console.log('Bio extraction (step B) parsed:', JSON.stringify(bioData));
+          }
+        } catch (e) {
+          console.error('Bio extraction (step B) failed:', e);
         }
-      } catch (e) {
-        console.error('Bio extraction (step B) failed:', e);
+      } else {
+        console.log('Bio extraction (step B) skipped: cascade sufficient or no Perplexity snippets');
       }
 
       // PRIORITY MERGE: Bio cascade (Google → Bing → DDG → Wiki) overrides Perplexity for any field it found.

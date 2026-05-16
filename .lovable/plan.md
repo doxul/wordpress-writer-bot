@@ -1,39 +1,56 @@
-## What happened
+## Phase 1: Drop Firecrawl, replace with Searlo for social profile harvesting
 
-Your last bulk job (96 topics): **80 published + 1 skipped = 81** recorded in metrics, but `current_index` reached 96. The other **15 topics simply vanished from the metrics**.
+Goal: eliminate Firecrawl from the Net Worth pipeline with zero quality loss. Firecrawl is only used to render Google SERPs and extract outbound Instagram/Facebook/X/YouTube/TikTok URLs — Searlo already returns structured Google results with the same URLs.
 
-### Root cause
+### What changes
 
-The `topics` array on that job has **96 entries but only 81 distinct names** — 15 topic names are duplicated in the input list. I confirmed this directly against the DB.
+In `supabase/functions/generate-post/index.ts`:
 
-In `supabase/functions/bulk-generate/index.ts` there are two safety filters that key off **topic name**, designed to prevent re-publishing the same post twice when a job resumes after a self-continue:
+1. **Add new helper `searchSocialsViaSearlo(name)`** (near the existing `searchGoogleSocialsViaFirecrawl` at line 713). Same return shape: `{ instagram?, facebook?, twitter?, youtube?, tiktok? }`. Internally:
+   - Run up to 3 Searlo web-search queries in parallel (reusing the existing `fetchSearloWeb` pattern + same 600ms gating + cap):
+     - Query A: `"{name}" site:instagram.com OR site:facebook.com OR site:twitter.com OR site:x.com OR site:tiktok.com`
+     - Query B: `"{name}" official youtube channel site:youtube.com`
+     - Query C (only if A returned <2 platforms): `"{name}" instagram facebook tiktok`
+   - Collect `link` fields from all results, then run them through the **exact same matchers + reserved-path filters + canonical URL builders** that already exist in `searchGoogleSocialsViaFirecrawl` (lines 723–741, `pickFromLinks` at 771). Copy that block verbatim into the new helper — it's already battle-tested.
+   - Return whatever was matched.
 
-1. **Resume-safe filter** (lines 1147–1158): drops any topic from the scan batch whose name already appears in `completed_posts` as published / scheduled / skipped / errored.
-2. **Dedup guard inside the result loop** (lines 1338–1345): when `processSingleTopic` + `saveAndPublishPost` finishes, the code refuses to push `completedPost` if `completedPosts.some(cp => cp.topic === topic.name && !cp.skipped)` is already true. It just logs `Skipping duplicate completedPost for "<name>"` and moves on.
+2. **Rewire the call site at line 4506**. Replace:
+   ```
+   const fcSocials = await searchGoogleSocialsViaFirecrawl(bioSearchName);
+   ```
+   with:
+   ```
+   const fcSocials = await searchSocialsViaSearlo(bioSearchName);
+   ```
+   Keep the same merge logic (lines 4507–4525) and keep `searchGoogleSocialProfiles` (raw Google HTML) as the existing zero-result fallback. Log prefix changes from `Firecrawl socials picked` → `Searlo socials picked`.
 
-When the **same topic name appears twice in the input list**, the second occurrence:
-- passes through filter (1) the first time (nothing recorded yet)
-- gets generated and published successfully OR is correctly skipped by the WordPress slug check
-- but on the second pass through the same name, filter (1) drops it silently AND `current_index` still advances at line 1413 (`scanIndex = scanEnd` → DB update)
+3. **Searlo call budget**. Raise `SEARLO_MAX_CALLS` (line 3260) from 10 → 15 so the 3 new socials queries don't starve the existing bio cascade. Net cost is still well below the 6 Perplexity Sonar calls being avoided in Phase 2 — and Searlo per-call cost is a small fraction of either Perplexity or Firecrawl.
 
-Net effect: 15 duplicate-name slots advance the index without writing anything to `completed_posts` or `failed_posts`. So the UI shows `80 pub · 0 draft · 1 skip · 0 pub-err · 0 fail` and you're left wondering what happened to the other 15.
+4. **Delete dead code**: remove `searchGoogleSocialsViaFirecrawl` (lines 713–824) entirely. Remove any other `FIRECRAWL_API_KEY` reads in this file (`rg` confirmed only those two occurrences). Leave the env var itself in the project — it's harmless and other functions/templates may still reference it.
 
-**Nothing was actually lost on WordPress** — the dedup guard is doing its job. The bug is purely that these dropped duplicates aren't recorded anywhere, so the math doesn't add up in the history view.
+### What does NOT change
 
-### Proposed fix
+- Net Worth template structure, prompts, headings — locked.
+- `runBioCascade` (Google KP → Bing → DuckDuckGo → Wikipedia → Searlo). Untouched.
+- Perplexity bio pipeline (`bioQueries`). Untouched. Phase 2 handles it.
+- All other social-URL validation (lines 4530+) — same matchers, same domain checks, same handle sanitization.
+- Other edge functions that use Firecrawl (if any) — out of scope.
 
-Make every dropped duplicate produce a visible `skipped` entry so totals reconcile. Two small surgical edits in `supabase/functions/bulk-generate/index.ts`:
+### Acceptance check
 
-1. **Resume-safe filter (around line 1155)** — when filtering out an already-handled topic, push a `{ topic: name, skipped: true, reason: 'Duplicate topic in input list' }` entry to `completedPosts` for each dropped occurrence (only if that exact second-occurrence isn't already counted). Today it just `filter`s them out invisibly.
+After deploying, generate one Net Worth article and inspect logs:
+- `Searlo socials picked: N` appears instead of `Firecrawl socials picked: N`.
+- `N` is ≥ what Firecrawl was finding on average (2–4).
+- No `FIRECRAWL_API_KEY` log lines remain.
+- `Searlo: cap reached` should NOT fire on a normal article (15-call cap should hold).
 
-2. **Dedup guard in the result loop (around lines 1338–1345)** — when `alreadyCompleted` is true, instead of just logging, push a `{ topic, skipped: true, reason: 'Duplicate topic in input list' }` entry. This catches the case where the duplicate slipped past filter (1) within the same scan batch.
+### Risks
 
-3. **Optional UX touch** in `src/components/bulk/BulkGenerator.tsx` — when building the topics array for a new job, dedupe by name before insert (and toast `"X duplicate topic name(s) removed"`) so users don't waste API budget on dupes in the first place.
+- **Searlo rate limits**: adding 2–3 calls per article on top of the existing bio cascade could push some articles over the 600ms gate and add ~2s latency. The retry/backoff in `fetchSearloWeb` already handles 429s.
+- **Different SERP shape**: Searlo returns 10 organic results; Firecrawl returned the entire rendered SERP including knowledge-panel outbound links. Mitigation: query A explicitly targets each social domain via `site:`, which is the most reliable way to surface those URLs through any search API.
 
-### Out of scope
+### Out of scope (Phase 2, separate plan)
 
-- No changes to generation logic, prompts, templates, or WordPress publishing.
-- No DB schema changes.
-- The 15 missing posts on this past job won't reappear in metrics — the fix only affects future runs. If you want, I can also write a one-off backfill that adds skipped entries to that one job's `completed_posts` so the count reconciles to 96.
-
-Want me to proceed with edits 1 + 2 (and optionally 3 and the backfill)?
+- Removing Perplexity from the At a Glance bio pipeline.
+- Consolidating the 6 `bioQueries` Sonar calls.
+- Any template / prompt edits.

@@ -707,19 +707,20 @@ async function searchGoogleImage(query: string): Promise<string> {
   }
 }
 
-// PRIMARY: Use Firecrawl to render Google search results and extract outbound social profile links.
-// This is far more reliable than raw fetch+regex because Firecrawl renders JS and exposes the
-// knowledge-panel social URLs that Google shows for celebrity name queries.
-async function searchGoogleSocialsViaFirecrawl(name: string): Promise<{
+// PRIMARY: Use Searlo (structured Google search API) to find outbound social profile URLs.
+// Replaces the prior Firecrawl-based SERP render — Searlo returns the same outbound links
+// without the cost / latency of a full JS page render.
+async function searchSocialsViaSearlo(name: string): Promise<{
   instagram?: string; facebook?: string; twitter?: string; youtube?: string; tiktok?: string;
 }> {
   const result: { instagram?: string; facebook?: string; twitter?: string; youtube?: string; tiktok?: string } = {};
-  const apiKey = Deno.env.get('FIRECRAWL_API_KEY');
+  const apiKey = Deno.env.get('SEARLO_API_KEY');
   if (!apiKey) {
-    console.log('Firecrawl: FIRECRAWL_API_KEY not set, skipping');
+    console.log('Searlo socials: SEARLO_API_KEY not set, skipping');
     return result;
   }
-  // Reserved generic paths per-platform (NOT including 'channel','user','c' which are valid YouTube prefixes)
+
+  // Same reserved-path + matcher rules used previously for the Firecrawl flow.
   const reservedIG = new Set(['explore','reel','reels','p','tv','stories','about','accounts','directory','privacy','terms','legal','i','session','developer','web','direct']);
   const reservedFB = new Set(['sharer','sharer.php','login','login.php','help','help.php','privacy','policies','policy.php','recover','events','groups','marketplace','gaming','watch','watch.php','pages','public','business','ads','dialog','plugins','legal','about','settings','home','search']);
   const reservedTW = new Set(['share','intent','home','about','help','privacy','tos','login','signup','i','search','hashtag','explore','notifications','messages','settings','compose']);
@@ -735,44 +736,48 @@ async function searchGoogleSocialsViaFirecrawl(name: string): Promise<{
     { key: 'instagram', regex: /^https?:\/\/(?:www\.)?instagram\.com\/([A-Za-z0-9_.]{2,30})\/?(?:[?#].*)?$/i, reserved: reservedIG, canonical: (h) => `https://instagram.com/${h.replace(/^@/, '')}` },
     { key: 'facebook',  regex: /^https?:\/\/(?:www\.|m\.)?facebook\.com\/([A-Za-z0-9.]{2,50})\/?(?:[?#].*)?$/i, reserved: reservedFB, canonical: (h) => `https://facebook.com/${h}` },
     { key: 'twitter',   regex: /^https?:\/\/(?:www\.)?(?:twitter|x)\.com\/([A-Za-z0-9_]{2,20})\/?(?:[?#].*)?$/i, reserved: reservedTW, canonical: (h) => `https://x.com/${h.replace(/^@/, '')}` },
-    // YouTube: accept @handle, channel/UC..., c/name, user/name. Strip query/fragment.
     { key: 'youtube',   regex: /^https?:\/\/(?:www\.|m\.)?youtube\.com\/(@[A-Za-z0-9_.-]{2,40}|c\/[A-Za-z0-9_.-]{2,40}|channel\/[A-Za-z0-9_-]{2,40}|user\/[A-Za-z0-9_.-]{2,40})\/?(?:[?#].*)?$/i, reserved: reservedYT, canonical: (h) => `https://youtube.com/${h}` },
     { key: 'tiktok',    regex: /^https?:\/\/(?:www\.)?tiktok\.com\/(@[A-Za-z0-9_.]{2,30})\/?(?:[?#].*)?$/i, reserved: reservedTT, canonical: (h) => `https://tiktok.com/${h}` },
   ];
 
-  async function scrapeOnce(query: string): Promise<string[]> {
-    const searchUrl = `https://www.google.com/search?q=${encodeURIComponent(query)}&hl=en&gl=us`;
-    console.log(`Firecrawl: scraping Google for "${query}"`);
-    const resp = await fetch('https://api.firecrawl.dev/v2/scrape', {
-      method: 'POST',
-      headers: { 'Authorization': `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        url: searchUrl,
-        formats: ['links','markdown'],
-        onlyMainContent: false,
-        waitFor: 2000,
-        location: { country: 'US', languages: ['en'] },
-      }),
-    });
-    if (!resp.ok) {
-      console.log(`Firecrawl: HTTP ${resp.status}`);
+  async function searlo(query: string, timeoutMs = 8000): Promise<string[]> {
+    const url = `https://api.searlo.tech/api/v1/search/web?q=${encodeURIComponent(query)}&limit=10&gl=us&safe=off`;
+    console.log(`Searlo socials: querying "${query}"`);
+    const ctl = new AbortController();
+    const t = setTimeout(() => ctl.abort(), timeoutMs);
+    try {
+      const resp = await fetch(url, {
+        headers: { 'x-api-key': apiKey!, 'Accept': 'application/json' },
+        signal: ctl.signal,
+      });
+      if (!resp.ok) {
+        console.log(`Searlo socials: HTTP ${resp.status} for "${query}"`);
+        return [];
+      }
+      const j: any = await resp.json();
+      // Walk all known shapes to harvest URLs (mirrors pickSearloItems logic in the bio cascade)
+      const buckets: any[] = [];
+      const tryPush = (v: any) => { if (Array.isArray(v)) buckets.push(...v); };
+      tryPush(j?.items); tryPush(j?.results); tryPush(j?.organic);
+      tryPush(j?.data?.results); tryPush(j?.web?.results); tryPush(j?.data?.organic);
+      tryPush(j?.data?.web?.results);
+      const links: string[] = [];
+      for (const it of buckets) {
+        if (!it || typeof it !== 'object') continue;
+        const cand = it.link || it.url || it.href || it.displayUrl;
+        if (typeof cand === 'string') links.push(cand);
+      }
+      console.log(`Searlo socials: ${links.length} links returned for "${query}"`);
+      return links;
+    } catch (e) {
+      console.log(`Searlo socials: fetch failed for "${query}":`, (e as Error)?.message || e);
       return [];
+    } finally {
+      clearTimeout(t);
     }
-    const data = await resp.json();
-    const links: string[] = data?.data?.links || data?.links || [];
-    const md: string = data?.data?.markdown || data?.markdown || '';
-    console.log(`Firecrawl: returned ${Array.isArray(links) ? links.length : 0} links for "${query}"`);
-    if ((!Array.isArray(links) || links.length < 10) && md) {
-      console.log(`Firecrawl: low link count, markdown preview: ${md.slice(0, 200).replace(/\n/g,' ')}`);
-    }
-    return Array.isArray(links) ? links : [];
   }
 
   function pickFromLinks(links: string[]) {
-    // Diagnostic: log first few youtube.com links seen
-    const ytSeen = links.filter((l) => typeof l === 'string' && /youtube\.com/i.test(l)).slice(0, 5);
-    if (ytSeen.length) console.log(`Firecrawl: first youtube.com links seen: ${JSON.stringify(ytSeen)}`);
-
     for (const rawLink of links) {
       if (typeof rawLink !== 'string') continue;
       let url = rawLink;
@@ -780,7 +785,6 @@ async function searchGoogleSocialsViaFirecrawl(name: string): Promise<{
       if (redirMatch) {
         try { url = decodeURIComponent(redirMatch[1]); } catch { /* ignore */ }
       }
-      // Strip query/fragment for cleaner matching
       const cleanUrl = url.split('#')[0].split('?')[0];
       for (const matcher of matchers) {
         if (result[matcher.key]) continue;
@@ -790,35 +794,30 @@ async function searchGoogleSocialsViaFirecrawl(name: string): Promise<{
         const firstSeg = handleRaw.replace(/^@/, '').split('/')[0].toLowerCase();
         if (matcher.reserved.has(firstSeg) || firstSeg.length < 2) continue;
         result[matcher.key] = matcher.canonical(handleRaw);
-        console.log(`Firecrawl: ${matcher.key} =`, result[matcher.key]);
+        console.log(`Searlo socials: ${matcher.key} =`, result[matcher.key]);
       }
     }
   }
 
+  const countFound = () => (['instagram','facebook','twitter','youtube','tiktok'] as const).filter((k) => !!result[k]).length;
+
   try {
-    const countFound = () => (['instagram','facebook','twitter','youtube','tiktok'] as const).filter((k) => !!result[k]).length;
+    // Query A + B in parallel: broad multi-platform + targeted YouTube.
+    const [linksA, linksB] = await Promise.all([
+      searlo(`"${name}" site:instagram.com OR site:facebook.com OR site:twitter.com OR site:x.com OR site:tiktok.com`),
+      searlo(`"${name}" official youtube channel site:youtube.com`),
+    ]);
+    pickFromLinks(linksA);
+    pickFromLinks(linksB);
 
-    const links1 = await scrapeOnce(name);
-    pickFromLinks(links1);
-
-    const foundCount1 = countFound();
-    // Retry with explicit social query if first pass was weak OR YouTube is still missing.
-    if (links1.length < 10 || foundCount1 < 2 || !result.youtube) {
-      console.log(`Firecrawl: retry with explicit social query (foundCount=${foundCount1}, links=${links1.length}, missingYoutube=${!result.youtube})`);
-      const links2 = await scrapeOnce(`${name} instagram facebook youtube twitter tiktok`);
-      pickFromLinks(links2);
+    // Query C: only if first pass was weak
+    if (countFound() < 2) {
+      const linksC = await searlo(`${name} instagram facebook tiktok`);
+      pickFromLinks(linksC);
     }
-
-    // Final targeted retry for YouTube only, since Google often returns watch URLs on broad queries.
-    if (!result.youtube) {
-      console.log('Firecrawl: retry with targeted YouTube query');
-      const links3 = await scrapeOnce(`${name} official youtube channel`);
-      pickFromLinks(links3);
-    }
-
     return result;
   } catch (e) {
-    console.error('Firecrawl social scrape error:', e);
+    console.error('Searlo social scrape error:', e);
     return result;
   }
 }
@@ -4500,17 +4499,17 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       bioData.youtube = sanitizeBioField(bioData.youtube);
       bioData.tiktok = sanitizeBioField(bioData.tiktok);
 
-      // PRIMARY SOURCE: Firecrawl-rendered Google search → outbound social profile links.
-      // Falls back to raw Google HTML scrape if Firecrawl returns nothing.
+      // PRIMARY SOURCE: Searlo (structured Google search) → outbound social profile links.
+      // Falls back to raw Google HTML scrape if Searlo returns nothing.
       try {
-        const fcSocials = await searchGoogleSocialsViaFirecrawl(bioSearchName);
+        const fcSocials = await searchSocialsViaSearlo(bioSearchName);
         const fcCount = (['instagram','facebook','twitter','youtube','tiktok'] as const)
           .filter((k) => !!fcSocials[k]).length;
-        console.log(`Firecrawl socials picked: ${fcCount}`);
+        console.log(`Searlo socials picked: ${fcCount}`);
         (['instagram','facebook','twitter','youtube','tiktok'] as const).forEach((k) => {
           if (fcSocials[k]) {
             bioData[k] = fcSocials[k]!;
-            console.log(`Bio: using Firecrawl-sourced ${k} =`, bioData[k]);
+            console.log(`Bio: using Searlo-sourced ${k} =`, bioData[k]);
           }
         });
         if (fcCount === 0) {

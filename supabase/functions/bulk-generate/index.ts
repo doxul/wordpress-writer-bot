@@ -788,6 +788,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           // (prevents the "-2" auto-suffix when an existing post has the same slug).
           const expectedSlug = savedPost.title
             .toLowerCase()
+            .replace(/['\u2019\u2018\u02BC]/g, '')
             .replace(/[^a-z0-9]+/g, '-')
             .replace(/(^-|-$)/g, '');
 
@@ -1049,7 +1050,14 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         .trim();
     };
     const slugify = (str: string): string => {
-      return str.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+      // Match WordPress's sanitize_title behavior: strip apostrophes/curly quotes
+      // BEFORE dashing the rest, otherwise "won't" -> "won-t" (ours) vs "wont" (WP)
+      // causes slug-lookup misses and duplicate WP posts.
+      return str
+        .toLowerCase()
+        .replace(/['\u2019\u2018\u02BC]/g, '')
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/(^-|-$)/g, '');
     };
 
     return { wpUrl, wpCredentials, normalize, slugify };
@@ -1169,6 +1177,28 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           completedPosts.push({ topic: name, skipped: true, reason: 'Duplicate topic in input list' });
         }
       }
+    }
+    // In-window dedupe: if the same topic name appears twice in this scan batch,
+    // both parallel WP lookups would miss each other and both would publish.
+    // Drop in-batch duplicates here and record them as skipped.
+    {
+      const seenInBatch = new Set<string>();
+      const deduped: TopicItem[] = [];
+      for (const t of scanBatch) {
+        if (seenInBatch.has(t.name)) {
+          const totalInTopics = topics.filter((x) => x.name === t.name).length;
+          const recordedForName = completedPosts.filter((cp: any) => cp.topic === t.name).length
+            + failedPosts.filter((fp: any) => fp.topic === t.name).length;
+          if (recordedForName < totalInTopics) {
+            completedPosts.push({ topic: t.name, skipped: true, reason: 'Duplicate topic in scan window' });
+          }
+        } else {
+          seenInBatch.add(t.name);
+          deduped.push(t);
+        }
+      }
+      scanBatch.length = 0;
+      scanBatch.push(...deduped);
     }
     let nonDuplicateTopics: TopicItem[] = scanBatch;
 

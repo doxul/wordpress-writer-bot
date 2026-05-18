@@ -100,7 +100,7 @@ Deno.serve(async (req) => {
           continue;
         }
 
-        const slugify = (str: string): string => str.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+        const slugify = (str: string): string => str.toLowerCase().replace(/['\u2019\u2018\u02BC]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
         const topicSlug = slugify(topicName);
 
         for (const post of posts) {

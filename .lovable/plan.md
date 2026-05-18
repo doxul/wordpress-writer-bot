@@ -1,68 +1,88 @@
-# Reduce Mistral cost on Listicle generation
+# Why the current bulk job is creating duplicates in WordPress
 
-## Current cost shape (per 10-product Listicle post)
+## Root cause: slug mismatch on apostrophes
 
-```
-intro            1 call    mistral-large-2512
-product × 10    10 calls   mistral-large-2512   ← 91% of spend
-title rewrite    folded into product call (already optimized)
-TOTAL          ~11 Mistral Large calls / post
-```
+The duplicate-check in `supabase/functions/bulk-generate/index.ts` queries WordPress by slug (`GET /wp-json/wp/v2/posts?slug=...`). Both the **pre-generation scan** (line ~1196) and the **pre-publish guard** (line ~789) compute the slug like this:
 
-For the last bulk (1,516 completed posts): **~16,700 Mistral Large requests**, of which ~15,200 are product-description calls.
-
-## Optimization (two stacked wins, both safe)
-
-### 1. Batch all 10 product descriptions into ONE call
-
-Replace the per-product loop (`mapWithConcurrency(finalProducts, 4, generateProductContentCombined)`) with a single batched call that returns descriptions + rewritten titles for all 10 products in one response, separated by a delimiter.
-
-- **Calls per post: 11 → 2** (1 intro + 1 batched products).
-- **Latency: faster** — no more 4-wide concurrency waterfall, no Mistral 429 retries.
-- **Quality: unchanged** — same prompt template per product, just concatenated. Model handles 10 short sections easily within Mistral Large's 128k context.
-- **Safety net:** if parse fails (wrong count of sections), fall back to the existing per-product path automatically.
-
-### 2. Downgrade product calls from `mistral-large-2512` to `mistral-small-latest`
-
-Product descriptions are short, formulaic, and constrained by the user's prompt template. Mistral Small handles this well and costs **~8–10× less**. Keep `mistral-large-2512` for the intro (where prose quality matters more).
-
-- **Cost per product batch: ~10× cheaper.**
-- **Speed: same or faster** (Small has lower latency).
-- **Quality: spot-check on a few posts before rolling out; revert per-template if needed.**
-
-### Combined impact
-
-```
-Before:  11 Large calls / post
-After:    1 Large (intro) + 1 Small (batched products) = 2 calls / post
+```ts
+topic.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '')
 ```
 
-Estimated Mistral spend reduction on Listicle bulks: **~85–90%**, with equal or better throughput.
+This rule collapses **any** non-alphanumeric run into a single dash — including apostrophes. WordPress's `sanitize_title` does the opposite: it **strips** apostrophes (and similar punctuation) entirely before dashing the rest.
 
-## Implementation
+So for `best curling iron that won't damage hair`:
 
-1. **New helper** `generateProductsBatched(products, topic, productPromptTemplate)` in `supabase/functions/generate-post/index.ts`:
-   - Builds one prompt enumerating all 10 products with the filled per-product prompt
-   - Asks model to output `===PRODUCT 1===\n[desc]\n---TITLE---\n[title]\n===PRODUCT 2===…`
-   - Parses, validates count + min description length, returns array
-   - On parse failure or any product below `MIN_DESC_LEN`, falls back to existing `generateProductContentCombined` for the missing items only (not full restart)
+```
+Our slug : best-curling-iron-that-won-t-damage-hair
+WP slug  : best-curling-iron-that-wont-damage-hair
+```
 
-2. **New `generateWithAI` overload** to accept an optional `modelOverride` so the batched product call uses `mistral-small-latest` while intro stays on the user-selected model.
+The slug lookup returns 0 hits → both the scan and the pre-publish guard say "not a duplicate" → a second post is created on WordPress.
 
-3. **Wire into listicle path** (around line 5275): replace the `mapWithConcurrency(... generateProductContentCombined ...)` block with `generateProductsBatched(...)`. Keep the same parallel `Promise.all([intro, productsBatched, featuredImage])` structure.
+## Evidence from the running job
 
-4. **Feature-flag via env var** `LISTICLE_BATCH_MODE=1` so it can be toggled off instantly if a regression appears in production. Default ON.
+Job `06302485-…` (paused, 1080/4191 done) has produced these duplicate titles in `posts`, **all already pushed to WordPress** with two distinct `wordpress_post_id`s — and **every single one contains an apostrophe**:
 
-5. **Logging**: log "batched mode used" vs "fallback per-product used" + count of products needing fallback, so we can watch quality in the next bulk.
+```
+best curling iron that won't damage hair     → WP IDs 984 + 1748
+best eye cream for crow's feet
+best fragrance in victoria's secret
+best long lasting men's cologne
+best men's aftershave of all time
+best men's anti ageing cream
+best men's shampoo for dry scalp
+best scents from victoria's scret
+```
 
-## Out of scope (intentionally)
+The earlier post in each pair was created by a previous bulk run (~00:28 UTC); the duplicate was created by the current run (~13:5x UTC) because the slug query couldn't see the existing post.
 
-- No changes to template prompts, layout, or output HTML.
-- No changes to Article / Recipe / Joke / Fashion News / Info List pipelines.
-- No changes to the paused bulk job; the optimization applies to **future** generations only.
+Secondary contributor: the input topics list itself has **71 in-list duplicates** (4191 entries, 4120 unique). The in-job resume filter catches these only after the first one publishes; if both copies fall in the same 15-topic scan window (`DUPLICATE_CHECK_BATCH_SIZE = 15`), both check WP in parallel, neither sees the other yet, and both publish. Not the dominant cause for this job but worth fixing in the same pass.
 
-## Expected outcome
+## Proposed fix (one tiny change, two call sites)
 
-- Mistral monthly bill on Listicle work: **~80–90% lower**.
-- Listicle post latency: **same or ~20% faster** (1 batched call beats 10 throttled calls).
-- Output quality: **unchanged** (same prompt, output validated per product, automatic fallback if anything looks off).
+Match WordPress's slug rule exactly: **strip apostrophes and curly quotes first, then dash everything else.**
+
+Replace both slug expressions with:
+
+```ts
+const slug = name
+  .toLowerCase()
+  .replace(/['\u2019\u2018\u02BC]/g, '')   // strip ASCII + curly + modifier apostrophes
+  .replace(/[^a-z0-9]+/g, '-')
+  .replace(/(^-|-$)/g, '');
+```
+
+Apply in:
+
+1. `supabase/functions/bulk-generate/index.ts` — `dupHelpers.slugify` (used by the pre-generation scan around line 1196) and the inline `expectedSlug` block (lines 789–792, pre-publish guard).
+2. `supabase/functions/check-wordpress-posts/index.ts` — the inline `slugify` (line ~91) used by the standalone duplicate checker in the UI.
+
+No template changes, no DB changes, no generation-logic changes.
+
+## In-batch race fix (small, same file)
+
+To also close the in-list-duplicate race, dedupe topic names **inside each scan window** before launching the parallel WP lookups:
+
+```ts
+// In bulk-generate/index.ts, right after scanBatch is built (~line 1173)
+const seen = new Set<string>();
+const dedupedScanBatch = scanBatch.filter(t => {
+  if (seen.has(t.name)) return false;
+  seen.add(t.name);
+  return true;
+});
+// Record the dropped duplicates as skipped, then run the WP scan on dedupedScanBatch.
+```
+
+This means two identical topics in the same 15-topic window can never both pass the WP check.
+
+## What this fixes vs. doesn't
+
+- **Fixes**: future bulk runs will no longer create WP duplicates for titles containing apostrophes, and won't double-publish in-list-duplicate topics that land in the same scan window.
+- **Doesn't fix retroactively**: the duplicates already on WordPress need manual cleanup (or a one-off cleanup script — happy to add that as a follow-up if you want).
+- **Doesn't touch**: template prompts, layout, generation pipelines, Mistral cost optimization, or the paused job's state. When you resume the paused job after this fix ships, the remaining 3,111 topics will be checked with the correct slug rule.
+
+## Files to edit
+
+- `supabase/functions/bulk-generate/index.ts` (2 small edits)
+- `supabase/functions/check-wordpress-posts/index.ts` (1 small edit)

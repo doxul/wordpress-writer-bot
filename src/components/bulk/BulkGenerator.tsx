@@ -629,14 +629,49 @@ export function BulkGenerator() {
                     Deselect All
                   </Button>
                 </div>
-                
+                <p className="text-xs text-muted-foreground">
+                  Selection applies to all topics, not just this page.
+                </p>
+
+                {totalTopicPages > 1 && (
+                  <div className="flex items-center justify-between py-2 px-3 bg-secondary/20 rounded-lg">
+                    <span className="text-xs text-muted-foreground">
+                      Showing {topicsPage * TOPICS_PER_PAGE + 1}-{Math.min((topicsPage + 1) * TOPICS_PER_PAGE, topicStatuses.length)} of {topicStatuses.length}
+                    </span>
+                    <div className="flex items-center gap-1">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setTopicsPage(p => Math.max(0, p - 1))}
+                        disabled={topicsPage === 0}
+                        className="h-7 w-7 p-0"
+                      >
+                        <ChevronLeft className="w-4 h-4" />
+                      </Button>
+                      <span className="text-xs text-muted-foreground px-2">
+                        Page {topicsPage + 1} of {totalTopicPages}
+                      </span>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setTopicsPage(p => Math.min(totalTopicPages - 1, p + 1))}
+                        disabled={topicsPage >= totalTopicPages - 1}
+                        className="h-7 w-7 p-0"
+                      >
+                        <ChevronRight className="w-4 h-4" />
+                      </Button>
+                    </div>
+                  </div>
+                )}
+
                 <ScrollArea className="h-[350px] pr-4">
                   <div className="space-y-2">
-                    {topicStatuses.map((topic, index) => (
+                    {paginatedTopicStatuses.map((topic, index) => {
+                      const absoluteIndex = topicsPage * TOPICS_PER_PAGE + index;
+                      return (
                       <div 
                         key={topic.id} 
                         className="flex items-center gap-3 p-3 rounded-lg border border-border bg-secondary/30 hover:bg-secondary/50 transition-colors animate-fade-in"
-                        style={{ animationDelay: `${index * 30}ms` }}
                       >
                         <Checkbox
                           checked={topic.selected}
@@ -644,19 +679,21 @@ export function BulkGenerator() {
                           disabled={isStartingJob}
                         />
                         <div className="flex items-center justify-center w-8 h-8 rounded-lg bg-secondary text-sm font-medium">
-                          {index + 1}
+                          {absoluteIndex + 1}
                         </div>
                         <div className="flex-1 min-w-0">
                           <p className="font-medium truncate">{topic.name}</p>
                         </div>
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </ScrollArea>
               </>
             )}
           </CardContent>
         </Card>
+
 
         {/* Settings */}
         <Card variant="glow" className="animate-fade-in" style={{ animationDelay: '100ms' }}>

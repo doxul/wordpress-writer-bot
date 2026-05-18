@@ -525,51 +525,13 @@ export function BulkGenerator() {
                 {(() => {
                   const completedPosts = job.completed_posts || [];
                   const skippedPosts = completedPosts.filter((p: any) => p.skipped);
-                  // Filter out failed posts that were later retried successfully
                   const failedPosts = ((job.failed_posts || []) as any[]).filter(
                     (fp: any) => !completedPosts.some((cp: any) => cp.topic === fp.topic)
                   );
-                  const hasIssues = skippedPosts.length > 0 || failedPosts.length > 0;
-                  
-                  if (!hasIssues) return null;
-                  
-                  return (
-                    <div className="space-y-2 pt-1">
-                      {skippedPosts.length > 0 && (
-                        <div>
-                          <p className="text-xs font-medium text-amber-500 mb-1 flex items-center gap-1">
-                            <span>⏭</span> Skipped ({skippedPosts.length})
-                          </p>
-                          <div className="max-h-40 overflow-y-auto rounded border border-border/50 p-1.5">
-                            <div className="space-y-0.5">
-                              {skippedPosts.map((p: any, i: number) => (
-                                <p key={i} className="text-xs text-muted-foreground pl-2 truncate">
-                                  • {p.topic || p.title || 'Unknown'}
-                                </p>
-                              ))}
-                            </div>
-                          </div>
-                        </div>
-                      )}
-                      {failedPosts.length > 0 && (
-                        <div>
-                          <p className="text-xs font-medium text-destructive mb-1 flex items-center gap-1">
-                            <X className="w-3 h-3" /> Failed ({failedPosts.length})
-                          </p>
-                          <div className="max-h-40 overflow-y-auto rounded border border-border/50 p-1.5">
-                            <div className="space-y-0.5">
-                              {failedPosts.map((p: any, i: number) => (
-                                <p key={i} className="text-xs text-muted-foreground pl-2" title={p.error || ''}>
-                                  • {p.topic || p.title || 'Unknown'}{p.error ? ` — ${p.error}` : ''}
-                                </p>
-                              ))}
-                            </div>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  );
+                  if (skippedPosts.length === 0 && failedPosts.length === 0) return null;
+                  return <JobIssuesList skippedPosts={skippedPosts} failedPosts={failedPosts} />;
                 })()}
+
               {stuck && (
                 <p className="text-xs text-destructive flex items-center gap-1">
                   <AlertTriangle className="w-3 h-3" />
@@ -880,3 +842,99 @@ export function BulkGenerator() {
     </div>
   );
 }
+
+function JobIssuesList({ skippedPosts, failedPosts }: { skippedPosts: any[]; failedPosts: any[] }) {
+  const PAGE_SIZE = 5;
+  const [skippedPage, setSkippedPage] = useState(0);
+  const [failedPage, setFailedPage] = useState(0);
+
+  const reversedSkipped = useMemo(() => [...skippedPosts].reverse(), [skippedPosts]);
+  const reversedFailed = useMemo(() => [...failedPosts].reverse(), [failedPosts]);
+
+  const skippedTotalPages = Math.max(1, Math.ceil(reversedSkipped.length / PAGE_SIZE));
+  const failedTotalPages = Math.max(1, Math.ceil(reversedFailed.length / PAGE_SIZE));
+
+  const visibleSkipped = reversedSkipped.slice(skippedPage * PAGE_SIZE, skippedPage * PAGE_SIZE + PAGE_SIZE);
+  const visibleFailed = reversedFailed.slice(failedPage * PAGE_SIZE, failedPage * PAGE_SIZE + PAGE_SIZE);
+
+  const renderPager = (
+    total: number,
+    page: number,
+    totalPages: number,
+    setPage: (n: number) => void,
+  ) => {
+    if (total <= PAGE_SIZE) return null;
+    const start = page * PAGE_SIZE + 1;
+    const end = Math.min((page + 1) * PAGE_SIZE, total);
+    return (
+      <div className="flex items-center justify-between py-1 px-2 mt-1 bg-secondary/20 rounded">
+        <span className="text-[10px] text-muted-foreground">
+          Showing {start}-{end} of {total} (newest first)
+        </span>
+        <div className="flex items-center gap-1">
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => setPage(Math.max(0, page - 1))}
+            disabled={page === 0}
+            className="h-6 w-6 p-0"
+          >
+            <ChevronLeft className="w-3 h-3" />
+          </Button>
+          <span className="text-[10px] text-muted-foreground px-1">
+            {page + 1}/{totalPages}
+          </span>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => setPage(Math.min(totalPages - 1, page + 1))}
+            disabled={page >= totalPages - 1}
+            className="h-6 w-6 p-0"
+          >
+            <ChevronRight className="w-3 h-3" />
+          </Button>
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <div className="space-y-2 pt-1">
+      {skippedPosts.length > 0 && (
+        <div>
+          <p className="text-xs font-medium text-amber-500 mb-1 flex items-center gap-1">
+            <span>⏭</span> Skipped ({skippedPosts.length})
+          </p>
+          <div className="rounded border border-border/50 p-1.5">
+            <div className="space-y-0.5">
+              {visibleSkipped.map((p: any, i: number) => (
+                <p key={i} className="text-xs text-muted-foreground pl-2 truncate">
+                  • {p.topic || p.title || 'Unknown'}
+                </p>
+              ))}
+            </div>
+          </div>
+          {renderPager(reversedSkipped.length, skippedPage, skippedTotalPages, setSkippedPage)}
+        </div>
+      )}
+      {failedPosts.length > 0 && (
+        <div>
+          <p className="text-xs font-medium text-destructive mb-1 flex items-center gap-1">
+            <X className="w-3 h-3" /> Failed ({failedPosts.length})
+          </p>
+          <div className="rounded border border-border/50 p-1.5">
+            <div className="space-y-0.5">
+              {visibleFailed.map((p: any, i: number) => (
+                <p key={i} className="text-xs text-muted-foreground pl-2" title={p.error || ''}>
+                  • {p.topic || p.title || 'Unknown'}{p.error ? ` — ${p.error}` : ''}
+                </p>
+              ))}
+            </div>
+          </div>
+          {renderPager(reversedFailed.length, failedPage, failedTotalPages, setFailedPage)}
+        </div>
+      )}
+    </div>
+  );
+}
+

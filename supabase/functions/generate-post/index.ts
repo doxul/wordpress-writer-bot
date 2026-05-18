@@ -5407,30 +5407,11 @@ ${fullContent}
       .replace(/\{\{TOPIC\}\}/g, topic)
       .replace(/\{topic\}/g, topic);
     
-    // Throttled product generation — cap concurrency to avoid Mistral 429 storm
-    // that previously dropped most products.
-    const productResultsPromise = mapWithConcurrency(finalProducts, MAX_CONCURRENT_PRODUCT_AI, async (product, i) => {
-      const filledProductPrompt = productPrompt
-        .replace(/\{\{PRODUCT_TITLE\}\}/g, product.title)
-        .replace(/\{\{TOPIC\}\}/g, topic)
-        .replace(/\{product_title\}/g, product.title)
-        .replace(/\{topic\}/g, topic);
-
-      if (i === 0) {
-        console.log('Product prompt (sample):', filledProductPrompt.substring(0, 200) + '...');
-      }
-
-      const { description: productDescription, displayTitle } = await generateProductContentCombined(product.title, topic, filledProductPrompt);
-
-      if (!productDescription) {
-        return { index: i, skipped: true as const };
-      }
-
-      const paragraphCount = productDescription.split('\n\n').filter(p => p.trim()).length;
-      console.log(`Product ${i + 1} paragraph count: ${paragraphCount}, title: ${displayTitle}`);
-
-      return { index: i, skipped: false as const, product, productDescription, displayTitle };
-    });
+    // OPTIMIZED: Batched product generation — single AI call for all products,
+    // using a cheaper model tier (Mistral Small) by default. Falls back to per-product
+    // for any product whose batched output is malformed or too short.
+    console.log('Product prompt (sample):', productPrompt.substring(0, 200) + '...');
+    const productResultsPromise = generateProductsBatched(finalProducts, topic, productPrompt);
 
     const [introContent, productResults, listicleImageUrl] = await Promise.all([
       generateWithAI(filledIntroPrompt),
@@ -5439,7 +5420,10 @@ ${fullContent}
     ]);
 
     const sortedResults = productResults.sort((a, b) => a.index - b.index);
-    const keptResults = sortedResults.filter((r): r is Extract<typeof r, { skipped: false }> => !r.skipped);
+    const keptResults = sortedResults.filter((r): r is Required<BatchedProductResult> & { skipped: false } => !r.skipped && !!r.product && !!r.productDescription && !!r.displayTitle);
+    const skippedCount = sortedResults.length - keptResults.length;
+    if (skippedCount > 0) {
+      console.warn(`Dropped ${skippedCount} product(s) with unusable AI descriptions; rendering ${keptResults.length}.`);
     const skippedCount = sortedResults.length - keptResults.length;
     if (skippedCount > 0) {
       console.warn(`Dropped ${skippedCount} product(s) with unusable AI descriptions; rendering ${keptResults.length}.`);

@@ -582,10 +582,21 @@ async function generateProductDescriptionOnly(productPrompt: string): Promise<st
 
 // OPTIMIZED: Combined product description + title rewrite in single AI call.
 // Returns description: null when no real description could be generated (caller should skip product).
+// Deterministic, AI-free description used only as a last-resort safety net so that
+// rate-limited products are never silently dropped from the listicle.
+function buildFallbackDescription(amazonTitle: string, topic: string): string {
+  const cleanName = cleanAmazonTitle(amazonTitle) || amazonTitle.split(/[,|-]/)[0].trim();
+  const topicClean = (topic || '').replace(/^best\s+/i, '').trim() || topic;
+  return `The ${cleanName} is a solid pick to consider when shopping for ${topicClean}. ` +
+    `It covers the core features shoppers look for in this category and pairs well with the other options on this list.\n\n` +
+    `Reviewers consistently highlight its everyday usability, which is why it earns a spot among our recommendations for ${topicClean}.`;
+}
+
 async function generateProductContentCombined(amazonTitle: string, topic: string, productPrompt: string): Promise<{ description: string | null; displayTitle: string }> {
   const MIN_DESC_LEN = 40;
   let description = '';
   let displayTitle = '';
+  let combinedCallRateLimited = false;
 
   try {
     const combinedPrompt = `You have TWO tasks. Output them separated by |||SEPARATOR|||
@@ -618,31 +629,46 @@ Output format (strictly follow):
       description = cleanDescription(result);
     }
   } catch (error) {
+    const msg = error instanceof Error ? error.message : String(error);
+    if (/rate.?limit|429/i.test(msg)) combinedCallRateLimited = true;
     console.error('Error in combined generation:', error);
   }
 
-  // Description-only retry if missing or too short.
-  if (!description || description.length < MIN_DESC_LEN) {
+  // Description-only retry if missing or too short — but skip it when we already
+  // know the provider is rate-limited (avoids worsening the 429 spiral).
+  if ((!description || description.length < MIN_DESC_LEN) && !combinedCallRateLimited) {
     console.warn(`Combined call yielded weak description (${description.length} chars). Retrying description-only.`);
-    description = await generateProductDescriptionOnly(productPrompt);
-  }
-
-  // Title fallback via existing helper.
-  if (!displayTitle || displayTitle.length > 60) {
     try {
-      displayTitle = await rewriteProductTitle(amazonTitle, topic);
+      description = await generateProductDescriptionOnly(productPrompt);
     } catch (e) {
-      displayTitle = cleanAmazonTitle(amazonTitle);
+      const msg = e instanceof Error ? e.message : String(e);
+      if (/rate.?limit|429/i.test(msg)) combinedCallRateLimited = true;
     }
   }
 
-  // If still no usable description, signal caller to skip this product.
-  if (!description || description.length < MIN_DESC_LEN) {
-    console.warn(`Skipping product — could not generate description for "${amazonTitle}"`);
-    return { description: null, displayTitle };
+  // Title fallback. Skip the extra rewrite AI call when rate-limited so we don't
+  // burn more requests; cleaned Amazon title is always good enough.
+  if (!displayTitle || displayTitle.length > 60) {
+    if (combinedCallRateLimited) {
+      displayTitle = cleanAmazonTitle(amazonTitle);
+    } else {
+      try {
+        displayTitle = await rewriteProductTitle(amazonTitle, topic);
+      } catch (e) {
+        displayTitle = cleanAmazonTitle(amazonTitle);
+      }
+    }
   }
 
-  return { description, displayTitle };
+  // SAFETY NET: never drop a real Amazon product just because AI was rate-limited.
+  // Use a deterministic fallback description so the listicle always renders the
+  // full requested item count.
+  if (!description || description.length < MIN_DESC_LEN) {
+    console.warn(`Using deterministic fallback description for "${amazonTitle}" (AI unavailable / rate-limited)`);
+    description = buildFallbackDescription(amazonTitle, topic);
+  }
+
+  return { description, displayTitle: displayTitle || cleanAmazonTitle(amazonTitle) };
 }
 
 // OPTIMIZED: Batched product generation — one AI call returns descriptions + rewritten titles

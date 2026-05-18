@@ -330,7 +330,7 @@ async function searchAmazonTopResults(topic: string, targetCount: number, custom
   for (let page = 1; page <= pagesNeeded; page++) {
     if (page > 1) {
       // Keep requests below throttle limits
-      await new Promise(resolve => setTimeout(resolve, 1200));
+      await new Promise(resolve => setTimeout(resolve, 600));
     }
 
     const pageResults = await searchAmazon(topic, pageSize, customTag, searchIndex, page);

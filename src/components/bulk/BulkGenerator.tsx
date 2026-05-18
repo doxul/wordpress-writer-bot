@@ -121,7 +121,15 @@ export function BulkGenerator() {
       selected: true,
       status: 'pending',
     })));
+    setTopicsPage(0);
   }, [filteredTopics]);
+
+  const totalTopicPages = Math.ceil(topicStatuses.length / TOPICS_PER_PAGE);
+  const paginatedTopicStatuses = useMemo(
+    () => topicStatuses.slice(topicsPage * TOPICS_PER_PAGE, topicsPage * TOPICS_PER_PAGE + TOPICS_PER_PAGE),
+    [topicStatuses, topicsPage]
+  );
+
 
   // Fetch active jobs on mount and subscribe to real-time updates
   useEffect(() => {

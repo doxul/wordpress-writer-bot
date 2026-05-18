@@ -678,10 +678,23 @@ async function generateProductsBatched(
       .replace(/\{\{TOPIC\}\}/g, topic)
       .replace(/\{product_title\}/g, product.title)
       .replace(/\{topic\}/g, topic);
-    const { description, displayTitle } = await generateProductContentCombined(product.title, topic, filled);
-    if (!description) return { index: i, skipped: true };
-    return { index: i, skipped: false, product, productDescription: description, displayTitle };
+    try {
+      const { description, displayTitle } = await generateProductContentCombined(product.title, topic, filled);
+      if (description) return { index: i, skipped: false, product, productDescription: description, displayTitle };
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      if (/rate.?limit|429/i.test(msg)) {
+        console.log(`fallbackOne[${i}] rate-limited, retrying in 8s...`);
+        await new Promise(r => setTimeout(r, 8000));
+        try {
+          const { description, displayTitle } = await generateProductContentCombined(product.title, topic, filled);
+          if (description) return { index: i, skipped: false, product, productDescription: description, displayTitle };
+        } catch {}
+      }
+    }
+    return { index: i, skipped: true };
   };
+
 
   if (!batchEnabled || products.length === 0) {
     console.log(`Batched product mode DISABLED — falling back to per-product (${products.length} products).`);

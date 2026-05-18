@@ -777,6 +777,8 @@ Now produce the output for all ${products.length} products in order, using the s
   }
 
   return results;
+}
+
 
 // Strip common suffixes from topic to get a cleaner image search query
 function stripTopicSuffixes(topic: string): string {

@@ -5443,10 +5443,8 @@ ${fullContent}
     const skippedCount = sortedResults.length - keptResults.length;
     if (skippedCount > 0) {
       console.warn(`Dropped ${skippedCount} product(s) with unusable AI descriptions; rendering ${keptResults.length}.`);
-    const skippedCount = sortedResults.length - keptResults.length;
-    if (skippedCount > 0) {
-      console.warn(`Dropped ${skippedCount} product(s) with unusable AI descriptions; rendering ${keptResults.length}.`);
     }
+
 
     const productBlocks = keptResults.map((r, idx) => {
       const { product, productDescription, displayTitle } = r;

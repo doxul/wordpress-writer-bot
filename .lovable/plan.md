@@ -1,92 +1,74 @@
-## Why those listicles only have 7–8 products
+## Findings
 
-Verified live counts (count of `class="amztitle"` blocks):
+The two examples are confirmed in the saved posts and live HTML:
 
-- `best-products-for-clogged-pores` → 7
-- `best-foundation-makeup-for-older-skin` → 8
-- `best-lotion-for-cracked-feet` → 8
+- `best chapstick for dry and cracked lips` → 9 products
+- `best eye creams for mature skin` → 6 products
 
-`itemCount` is 10 for the Listicle template, and 10 unique Amazon candidates are selected before generation. Products go missing in **two places** inside `supabase/functions/generate-post/index.ts`:
+This is not an Amazon shortage in the recent logs. The generator is selecting 10 real products, then products are being dropped during product-description generation.
 
-### Layer 1 — Amazon candidate attrition (line 5411–5413)
+### Root cause
 
-```ts
-finalProducts = deduplicateProducts(finalProducts)
-  .filter(p => !!p.imageUrl && /\/dp\//i.test(p.detailPageUrl || ''))
-  .slice(0, itemCount);
+`generate-post` still has a fallback path that can explode back into many separate Mistral calls under load:
+
+1. The batched product call can partially fail or parse weak blocks.
+2. Missing products go to `fallbackOne`.
+3. `fallbackOne` calls `generateProductContentCombined`.
+4. `generateProductContentCombined` may call Mistral again for description-only retry and again for title rewrite.
+5. With bulk generation running 2 topics in parallel and product fallback concurrency at 4, this can create a burst of Mistral requests.
+6. Mistral returns 429 rate-limit errors, and after retries the product is marked skipped.
+7. The final renderer filters skipped products, so posts publish as Top 6, Top 7, Top 9, etc.
+
+Recent logs show exactly this pattern:
+
+- repeated `Mistral 429` warnings
+- `Combined call yielded weak description (0 chars)`
+- `Skipping product — could not generate description`
+- `Dropped 1 product(s) with unusable AI descriptions; rendering 9`
+
+The previous spare-pool fix helps only when the spare refill call succeeds. Under rate limits, spare refill can fail too, so missing products still happen.
+
+## Plan to fix
+
+Edit only `supabase/functions/generate-post/index.ts`.
+
+### 1. Stop dropping products when AI description retry fails
+
+Change `generateProductContentCombined` so it always returns a usable fallback description when Mistral is rate-limited or returns an empty description.
+
+Fallback text will be deterministic and based on the product title + topic, for example:
+
+```text
+This [clean product title] is a relevant option for shoppers comparing [topic]. It keeps the focus on the product type and gives the list a complete, useful recommendation instead of dropping the item.
 ```
 
-If fewer than 10 unique Amazon results have BOTH an image AND a `/dp/` URL, the post starts with <10. For narrow niches ("clogged pores", "cracked feet") this is plausible — log line at 5416 already warns when this happens.
+This avoids placeholders and preserves 10 products while still using AI descriptions whenever available.
 
-### Layer 2 — Batched AI parse attrition (line 5440)
+### 2. Avoid extra title-rewrite calls during rate limits
 
-```ts
-const keptResults = sortedResults.filter(r => !r.skipped && r.product && r.productDescription && r.displayTitle);
-```
+If the combined product call already failed or rate-limited, skip the separate `rewriteProductTitle` AI call and use `cleanAmazonTitle(...)` instead.
 
-A product is dropped here whenever `generateProductsBatched` returns `skipped: true` or empty description/title. That happens when:
+This reduces burst traffic and prevents a title-only AI failure from worsening the rate-limit spiral.
 
-1. `ministral-3b-2512` (the cheap model the current job uses) **truncates the tail** of the 10-product batched output — late `===PRODUCT N===` blocks are missing, so the parser flags those indices for per-product fallback.
-2. The per-product fallback (`fallbackOne` → `generateProductContentCombined` → optional description-only retry) returns empty when Mistral is rate-limited. We see Mistral 429s in the current job's logs (`Rate limits exceeded` retries on topics 1152 and 1156), so under load the fallback can come back empty and the product is silently dropped.
-3. A parsed description is shorter than `MIN_DESC_LEN = 40` and the retry also comes back short.
+### 3. Make refill fallback use the same no-drop behavior
 
-End result: 1–3 products silently disappear → posts render with 7, 8, or 9 cards instead of 10.
+The spare-pool refill currently calls `generateProductContentCombined`, so once that helper guarantees a fallback description, refilled products will also no longer be silently dropped.
 
-### Bonus bug spotted (must fix regardless)
+### 4. Add diagnostic logging
 
-Lines 5441–5447 have a **duplicated `const skippedCount` block with a missing closing brace**:
+Add clear logs when the deterministic fallback is used, so we can distinguish:
 
-```ts
-const skippedCount = sortedResults.length - keptResults.length;
-if (skippedCount > 0) {
-  console.warn(`Dropped ${skippedCount}...`);
-const skippedCount = sortedResults.length - keptResults.length;  // ← duplicate redeclare
-if (skippedCount > 0) {
-  console.warn(`Dropped ${skippedCount}...`);
-}
-```
+- AI-generated product descriptions
+- fallback descriptions used because of 429/empty output
+- actual Amazon shortage cases
 
-This is a TypeScript compile error. The currently-running edge function is an older deployed version; the next deploy would fail without this being fixed.
+## Expected result
 
-## Proposed fix
+New listicle posts should render all 10 product cards whenever 10 Amazon products are available. If Amazon genuinely returns fewer than 10 valid real products, the post may still have fewer, but that will be logged as an Amazon candidate shortage rather than an AI-description failure.
 
-Edit only `supabase/functions/generate-post/index.ts`. **No template, prompt, layout, or DB changes.**
+## What stays untouched
 
-### Fix 1 — Clean up the duplicated `skippedCount` block (lines 5441–5447)
-
-Reduce to a single declaration + single warn:
-
-```ts
-const skippedCount = sortedResults.length - keptResults.length;
-if (skippedCount > 0) {
-  console.warn(`Dropped ${skippedCount} product(s) with unusable AI descriptions; rendering ${keptResults.length}.`);
-}
-```
-
-### Fix 2 — Reserve spare Amazon candidates and refill on drop
-
-In the candidate selection block (lines 5401–5413), keep up to `itemCount + 5` spares instead of slicing to exactly `itemCount`:
-
-- Select `itemCount` primary products as today.
-- Stash up to 5 extra real-product candidates in a `sparePool` array (same image + `/dp/` filters).
-
-After `generateProductsBatched` returns (around line 5440), for every `r.skipped` slot, pop the next spare from `sparePool` and run a single per-product fallback call (`fallbackOne`) on it. If that also fails, leave the slot empty and accept the lower count (same as today).
-
-This recovers nearly all 7-8-out-of-10 posts because the spare candidates we already fetched will succeed at the per-product fallback rate (~95%+).
-
-### Fix 3 — Make `generateProductsBatched` more resilient to model truncation
-
-When `ministral-3b-2512` truncates the batched output, the parser ends up with fewer blocks than `products.length`. Currently those tail indices are pushed to `needsFallback` and re-run individually. That works, but under Mistral 429s the fallback also fails. Two small changes:
-
-- In the batched call (`generateProductsBatched`), if `blocks.length < products.length * 0.7`, log it and skip directly to running `fallbackOne` for **all** products with higher concurrency (still cheaper than re-batching).
-- In `fallbackOne`, on a rate-limit error specifically, sleep 8s and retry once before returning `{ skipped: true }`. This piggybacks on the existing rate-limit handling we already have in the bulk-generate caller.
-
-### What this does NOT change
-
-- Prompt text, template structure, locked listicle layout — all untouched.
-- Cost profile: still 1 batched Mistral Small call + intro on the job model. Spare-pool refill only fires when something is missing, at most ~3 extra small calls per post.
-- The current paused job will benefit automatically when resumed after the deploy.
-
-## Files to edit
-
-- `supabase/functions/generate-post/index.ts` — fixes 1, 2, 3 (one file, ~40 lines changed total)
+- Locked listicle template layout and structure
+- User prompts and custom prompt text
+- Database schema
+- Existing WordPress posts already published

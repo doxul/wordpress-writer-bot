@@ -100,6 +100,8 @@ export function BulkGenerator() {
   const [scheduleIntervalHours, setScheduleIntervalHours] = useState(4);
   const [activeJobs, setActiveJobs] = useState<BulkJob[]>([]);
   const [isStartingJob, setIsStartingJob] = useState(false);
+  const [topicsPage, setTopicsPage] = useState(0);
+  const TOPICS_PER_PAGE = 10;
 
   const sites = wordpressConfig?.sites || [];
   const selectedSite = sites.find(s => s.id === selectedSiteId);

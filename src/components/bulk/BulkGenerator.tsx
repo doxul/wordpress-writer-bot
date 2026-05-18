@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
-import { FileStack, Play, Clock, Sparkles, Globe, LayoutTemplate, Check, X, Loader2, Pause, Trash2, Calendar, AlertTriangle, RotateCcw } from 'lucide-react';
+import { FileStack, Play, Clock, Sparkles, Globe, LayoutTemplate, Check, X, Loader2, Pause, Trash2, Calendar, AlertTriangle, RotateCcw, ChevronLeft, ChevronRight } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Label } from '@/components/ui/label';
@@ -100,6 +100,8 @@ export function BulkGenerator() {
   const [scheduleIntervalHours, setScheduleIntervalHours] = useState(4);
   const [activeJobs, setActiveJobs] = useState<BulkJob[]>([]);
   const [isStartingJob, setIsStartingJob] = useState(false);
+  const [topicsPage, setTopicsPage] = useState(0);
+  const TOPICS_PER_PAGE = 10;
 
   const sites = wordpressConfig?.sites || [];
   const selectedSite = sites.find(s => s.id === selectedSiteId);
@@ -119,7 +121,15 @@ export function BulkGenerator() {
       selected: true,
       status: 'pending',
     })));
+    setTopicsPage(0);
   }, [filteredTopics]);
+
+  const totalTopicPages = Math.ceil(topicStatuses.length / TOPICS_PER_PAGE);
+  const paginatedTopicStatuses = useMemo(
+    () => topicStatuses.slice(topicsPage * TOPICS_PER_PAGE, topicsPage * TOPICS_PER_PAGE + TOPICS_PER_PAGE),
+    [topicStatuses, topicsPage]
+  );
+
 
   // Fetch active jobs on mount and subscribe to real-time updates
   useEffect(() => {
@@ -619,14 +629,49 @@ export function BulkGenerator() {
                     Deselect All
                   </Button>
                 </div>
-                
+                <p className="text-xs text-muted-foreground">
+                  Selection applies to all topics, not just this page.
+                </p>
+
+                {totalTopicPages > 1 && (
+                  <div className="flex items-center justify-between py-2 px-3 bg-secondary/20 rounded-lg">
+                    <span className="text-xs text-muted-foreground">
+                      Showing {topicsPage * TOPICS_PER_PAGE + 1}-{Math.min((topicsPage + 1) * TOPICS_PER_PAGE, topicStatuses.length)} of {topicStatuses.length}
+                    </span>
+                    <div className="flex items-center gap-1">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setTopicsPage(p => Math.max(0, p - 1))}
+                        disabled={topicsPage === 0}
+                        className="h-7 w-7 p-0"
+                      >
+                        <ChevronLeft className="w-4 h-4" />
+                      </Button>
+                      <span className="text-xs text-muted-foreground px-2">
+                        Page {topicsPage + 1} of {totalTopicPages}
+                      </span>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setTopicsPage(p => Math.min(totalTopicPages - 1, p + 1))}
+                        disabled={topicsPage >= totalTopicPages - 1}
+                        className="h-7 w-7 p-0"
+                      >
+                        <ChevronRight className="w-4 h-4" />
+                      </Button>
+                    </div>
+                  </div>
+                )}
+
                 <ScrollArea className="h-[350px] pr-4">
                   <div className="space-y-2">
-                    {topicStatuses.map((topic, index) => (
+                    {paginatedTopicStatuses.map((topic, index) => {
+                      const absoluteIndex = topicsPage * TOPICS_PER_PAGE + index;
+                      return (
                       <div 
                         key={topic.id} 
                         className="flex items-center gap-3 p-3 rounded-lg border border-border bg-secondary/30 hover:bg-secondary/50 transition-colors animate-fade-in"
-                        style={{ animationDelay: `${index * 30}ms` }}
                       >
                         <Checkbox
                           checked={topic.selected}
@@ -634,19 +679,21 @@ export function BulkGenerator() {
                           disabled={isStartingJob}
                         />
                         <div className="flex items-center justify-center w-8 h-8 rounded-lg bg-secondary text-sm font-medium">
-                          {index + 1}
+                          {absoluteIndex + 1}
                         </div>
                         <div className="flex-1 min-w-0">
                           <p className="font-medium truncate">{topic.name}</p>
                         </div>
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </ScrollArea>
               </>
             )}
           </CardContent>
         </Card>
+
 
         {/* Settings */}
         <Card variant="glow" className="animate-fade-in" style={{ animationDelay: '100ms' }}>

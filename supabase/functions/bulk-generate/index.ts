@@ -1178,6 +1178,28 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         }
       }
     }
+    // In-window dedupe: if the same topic name appears twice in this scan batch,
+    // both parallel WP lookups would miss each other and both would publish.
+    // Drop in-batch duplicates here and record them as skipped.
+    {
+      const seenInBatch = new Set<string>();
+      const deduped: TopicItem[] = [];
+      for (const t of scanBatch) {
+        if (seenInBatch.has(t.name)) {
+          const totalInTopics = topics.filter((x) => x.name === t.name).length;
+          const recordedForName = completedPosts.filter((cp: any) => cp.topic === t.name).length
+            + failedPosts.filter((fp: any) => fp.topic === t.name).length;
+          if (recordedForName < totalInTopics) {
+            completedPosts.push({ topic: t.name, skipped: true, reason: 'Duplicate topic in scan window' });
+          }
+        } else {
+          seenInBatch.add(t.name);
+          deduped.push(t);
+        }
+      }
+      scanBatch.length = 0;
+      scanBatch.push(...deduped);
+    }
     let nonDuplicateTopics: TopicItem[] = scanBatch;
 
     // If every topic in this scan window was already handled, advance index and loop

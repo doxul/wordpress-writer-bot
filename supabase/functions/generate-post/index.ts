@@ -5,6 +5,31 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
 
+// Order-preserving concurrency limiter — runs at most `limit` tasks in flight,
+// returns results in input order. Used to throttle Mistral product calls and
+// avoid the 429 stampede that drops products.
+async function mapWithConcurrency<T, R>(
+  items: T[],
+  limit: number,
+  fn: (item: T, index: number) => Promise<R>
+): Promise<R[]> {
+  const results: R[] = new Array(items.length);
+  let nextIdx = 0;
+  const workers: Promise<void>[] = [];
+  const worker = async () => {
+    while (true) {
+      const i = nextIdx++;
+      if (i >= items.length) return;
+      results[i] = await fn(items[i], i);
+    }
+  };
+  const n = Math.min(Math.max(1, limit), items.length);
+  for (let k = 0; k < n; k++) workers.push(worker());
+  await Promise.all(workers);
+  return results;
+}
+const MAX_CONCURRENT_PRODUCT_AI = 4;
+
 interface AmazonProduct {
   asin: string;
   title: string;

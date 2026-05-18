@@ -5270,8 +5270,9 @@ ${fullContent}
       .replace(/\{\{TOPIC\}\}/g, topic)
       .replace(/\{topic\}/g, topic);
     
-    // Build product promises using combined description+title AI call
-    const productPromises = finalProducts.map(async (product, i) => {
+    // Throttled product generation — cap concurrency to avoid Mistral 429 storm
+    // that previously dropped most products.
+    const productResultsPromise = mapWithConcurrency(finalProducts, MAX_CONCURRENT_PRODUCT_AI, async (product, i) => {
       const filledProductPrompt = productPrompt
         .replace(/\{\{PRODUCT_TITLE\}\}/g, product.title)
         .replace(/\{\{TOPIC\}\}/g, topic)
@@ -5296,7 +5297,7 @@ ${fullContent}
 
     const [introContent, productResults, listicleImageUrl] = await Promise.all([
       generateWithAI(filledIntroPrompt),
-      Promise.all(productPromises),
+      productResultsPromise,
       searchFeaturedImage(topic),
     ]);
 

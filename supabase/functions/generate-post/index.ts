@@ -678,10 +678,23 @@ async function generateProductsBatched(
       .replace(/\{\{TOPIC\}\}/g, topic)
       .replace(/\{product_title\}/g, product.title)
       .replace(/\{topic\}/g, topic);
-    const { description, displayTitle } = await generateProductContentCombined(product.title, topic, filled);
-    if (!description) return { index: i, skipped: true };
-    return { index: i, skipped: false, product, productDescription: description, displayTitle };
+    try {
+      const { description, displayTitle } = await generateProductContentCombined(product.title, topic, filled);
+      if (description) return { index: i, skipped: false, product, productDescription: description, displayTitle };
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      if (/rate.?limit|429/i.test(msg)) {
+        console.log(`fallbackOne[${i}] rate-limited, retrying in 8s...`);
+        await new Promise(r => setTimeout(r, 8000));
+        try {
+          const { description, displayTitle } = await generateProductContentCombined(product.title, topic, filled);
+          if (description) return { index: i, skipped: false, product, productDescription: description, displayTitle };
+        } catch {}
+      }
+    }
+    return { index: i, skipped: true };
   };
+
 
   if (!batchEnabled || products.length === 0) {
     console.log(`Batched product mode DISABLED — falling back to per-product (${products.length} products).`);
@@ -777,6 +790,8 @@ Now produce the output for all ${products.length} products in order, using the s
   }
 
   return results;
+}
+
 
 // Strip common suffixes from topic to get a cleaner image search query
 function stripTopicSuffixes(topic: string): string {
@@ -5407,15 +5422,19 @@ ${fullContent}
       finalProducts = [...finalProducts, ...remainingProducts.slice(0, itemCount - finalProducts.length)];
     }
 
-    // Hard no-repeat + only real products with images and /dp/ URLs
-    finalProducts = deduplicateProducts(finalProducts)
-      .filter(p => !!p.imageUrl && /\/dp\//i.test(p.detailPageUrl || ''))
-      .slice(0, itemCount);
+    // Hard no-repeat + only real products with images and /dp/ URLs.
+    // Keep up to itemCount + 5 valid candidates so we can refill slots that the
+    // AI-description step ends up dropping (model truncation, empty desc, etc.).
+    const validCandidates = deduplicateProducts(finalProducts.concat(uniqueCandidates))
+      .filter(p => !!p.imageUrl && /\/dp\//i.test(p.detailPageUrl || ''));
+    finalProducts = validCandidates.slice(0, itemCount);
+    const sparePool: AmazonProduct[] = validCandidates.slice(itemCount, itemCount + 5);
 
     if (finalProducts.length < itemCount) {
       console.warn(`Listicle "${topic}": only ${finalProducts.length} real products available (requested ${itemCount}). Rendering fewer cards instead of placeholders.`);
     }
-    console.log(`Selected ${finalProducts.length} final unique real products`);
+    console.log(`Selected ${finalProducts.length} final unique real products (+ ${sparePool.length} spare(s) for refill)`);
+
 
     // OPTIMIZED: Run intro, product descriptions+titles, and Google Image ALL in parallel
     console.log('Step 2: Generating intro + products + featured image in PARALLEL...');
@@ -5437,14 +5456,48 @@ ${fullContent}
     ]);
 
     const sortedResults = productResults.sort((a, b) => a.index - b.index);
+
+    // Spare-pool refill: for every skipped slot, try a spare Amazon candidate
+    // with a single per-product AI call. Cheap insurance against the 7/8-out-of-10 issue.
+    const skippedIndices = sortedResults
+      .map((r, i) => (r.skipped ? i : -1))
+      .filter(i => i >= 0);
+    if (skippedIndices.length > 0 && sparePool.length > 0) {
+      console.log(`Refill: ${skippedIndices.length} skipped slot(s), ${sparePool.length} spare(s) available.`);
+      for (const idx of skippedIndices) {
+        const spare = sparePool.shift();
+        if (!spare) break;
+        try {
+          const filled = productPrompt
+            .replace(/\{\{PRODUCT_TITLE\}\}/g, spare.title)
+            .replace(/\{\{TOPIC\}\}/g, topic)
+            .replace(/\{product_title\}/g, spare.title)
+            .replace(/\{topic\}/g, topic);
+          const { description, displayTitle } = await generateProductContentCombined(spare.title, topic, filled);
+          if (description) {
+            sortedResults[idx] = {
+              index: idx,
+              skipped: false,
+              product: spare,
+              productDescription: description,
+              displayTitle: displayTitle || cleanAmazonTitle(spare.title),
+            };
+            finalProducts[idx] = spare;
+            console.log(`Refilled slot ${idx} with spare "${spare.title.substring(0, 50)}..."`);
+          }
+        } catch (e) {
+          console.warn(`Refill failed for slot ${idx}:`, e instanceof Error ? e.message : e);
+        }
+      }
+    }
+
     const keptResults = sortedResults.filter((r): r is Required<BatchedProductResult> & { skipped: false } => !r.skipped && !!r.product && !!r.productDescription && !!r.displayTitle);
     const skippedCount = sortedResults.length - keptResults.length;
     if (skippedCount > 0) {
       console.warn(`Dropped ${skippedCount} product(s) with unusable AI descriptions; rendering ${keptResults.length}.`);
-    const skippedCount = sortedResults.length - keptResults.length;
-    if (skippedCount > 0) {
-      console.warn(`Dropped ${skippedCount} product(s) with unusable AI descriptions; rendering ${keptResults.length}.`);
     }
+
+
 
     const productBlocks = keptResults.map((r, idx) => {
       const { product, productDescription, displayTitle } = r;

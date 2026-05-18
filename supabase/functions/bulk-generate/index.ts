@@ -856,17 +856,11 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
 
                 // Idempotency check — did the prior attempt actually create the post?
                 try {
-                  const checkUrl = `${wpUrl}wp-json/wp/v2/posts?slug=${encodeURIComponent(expectedSlug)}&status=publish,future,draft,pending,private&_fields=id,slug,status,link&per_page=5`;
-                  const checkResp = await fetch(checkUrl, {
-                    headers: { 'Authorization': `Basic ${credentials}` }
-                  });
-                  if (checkResp.ok) {
-                    const found = await checkResp.json();
-                    if (Array.isArray(found) && found.length > 0) {
-                      idempotentSuccess = { id: found[0].id, link: found[0].link };
-                      console.log(`WP retry: prior attempt actually succeeded (id=${found[0].id}, status=${found[0].status}), skipping retry`);
-                      break;
-                    }
+                  const { post: found } = await dupHelpers!.lookupBySlug(expectedSlug, 'id,slug,status,link');
+                  if (found) {
+                    idempotentSuccess = { id: found.id, link: found.link };
+                    console.log(`WP retry: prior attempt actually succeeded (id=${found.id}, status=${found.status}), skipping retry`);
+                    break;
                   }
                 } catch (checkErr) {
                   console.warn('WP retry idempotency check failed, will retry POST:', checkErr);

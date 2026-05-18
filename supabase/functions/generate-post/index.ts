@@ -1220,22 +1220,41 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false)
   const apiKey = Deno.env.get("MISTRAL_API_KEY");
   if (!apiKey) throw new Error("MISTRAL_API_KEY is not configured");
 
-  const response = await fetch("https://api.mistral.ai/v1/chat/completions", {
-    method: "POST",
-    headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ model: currentModel || "mistral-large-2512", messages, temperature }),
-  });
+  // 429-aware retry: parse Retry-After or use exponential backoff
+  const backoffs = [800, 1800, 4000];
+  let lastError = '';
+  for (let attempt = 0; attempt <= backoffs.length; attempt++) {
+    const response = await fetch("https://api.mistral.ai/v1/chat/completions", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ model: currentModel || "mistral-large-2512", messages, temperature }),
+    });
 
-  if (!response.ok) {
+    if (response.ok) {
+      const data = await response.json();
+      return data.choices?.[0]?.message?.content || "";
+    }
+
     const errorText = await response.text();
-    console.error("Mistral AI error:", response.status, errorText);
-    if (response.status === 429) throw new Error("Rate limits exceeded, please try again later.");
+    lastError = errorText;
     if (response.status === 401) throw new Error("Invalid Mistral API key.");
-    throw new Error(`Mistral AI generation failed: ${errorText}`);
+    if (response.status !== 429) {
+      console.error("Mistral AI error:", response.status, errorText);
+      throw new Error(`Mistral AI generation failed: ${errorText}`);
+    }
+    // 429 handling
+    if (attempt >= backoffs.length) {
+      console.error("Mistral AI 429 after retries:", errorText);
+      throw new Error("Rate limits exceeded, please try again later.");
+    }
+    const retryAfterHeader = response.headers.get("retry-after");
+    const retryAfterMs = retryAfterHeader && !isNaN(Number(retryAfterHeader))
+      ? Math.min(8000, Number(retryAfterHeader) * 1000)
+      : backoffs[attempt];
+    console.warn(`Mistral 429, retry ${attempt + 1}/${backoffs.length} after ${retryAfterMs}ms`);
+    await new Promise(r => setTimeout(r, retryAfterMs));
   }
-
-  const data = await response.json();
-  return data.choices?.[0]?.message?.content || "";
+  throw new Error(`Mistral AI generation failed: ${lastError}`);
 }
 
 // Multi-turn AI call (used by joke template's continuation loop).

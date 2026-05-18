@@ -1,98 +1,105 @@
-## Phase 2: Reorder bio cascade — Wikipedia → Bing/DDG/Yahoo → Searlo → Perplexity (last resort)
+## Phase 3: Speed up Listicle / bulk generation without affecting quality
 
-Goal: cut Perplexity Sonar from ~6 calls per Net Worth article down to 0–1 by making it a true fallback. Reorder the cascade so cheap/free sources run first, Searlo (Google scraping) runs third, and Perplexity only fires when key fields are still missing.
+The recent bulk-generation logs show two real problems on the Listicle path (Mother's Day gift guide topic):
 
-All work is in `supabase/functions/generate-post/index.ts`. Net Worth template/prompts/headings stay locked.
+1. **Mistral rate-limit cliff.** All 10 product calls fire at once via `Promise.all`, hit 429 simultaneously, both retries also 429, and the post ships with **most products dropped** (`Dropped 9 product(s) with unusable AI descriptions; rendering 1`). This is the actual quality regression we should fix first.
+2. **Amazon search is fully sequential.** Query variants run one after another, and within each variant pages 1–5 run sequentially with a 1.2 s sleep between pages. That's ~10–25 s before any AI work even starts.
 
-### Target order (per subject)
+Everything else (intro + product calls + featured image already run in `Promise.all`, featured image scrape is fast) is fine. No template, layout, or prompt changes. All work in `supabase/functions/generate-post/index.ts`.
+
+### Where the time goes today (Listicle path, 10 products)
 
 ```text
-1. Wikipedia       — Wikidata + REST summary + Infobox      (free)
-   1b. IMDb + FamousBirthdays (cheap tertiary, keep as-is)
-2. Bing KP + DuckDuckGo (parallel)                          (free scraping)
-   2b. Yahoo Search HTML scrape (NEW)                       (free scraping)
-3. Searlo — Google KP + snippets + socials site: probe      (paid, cheap)
-   3b. Searlo bio-fill loop + Mistral extraction pass       (existing)
-4. Perplexity Sonar — ONLY if critical fields still missing (paid, expensive)
+Amazon refine + variant gen          ~3s
+Amazon fetch loop (sequential)
+  ├─ variant 1: 5 pages × ~1.2s      ~7–9s
+  └─ variant 2 (only if pool short)  ~7–9s
+AI product selection                 ~3–5s
+Parallel batch:
+  ├─ intro                           ~4–6s
+  ├─ featured image (Google→Bing)    ~1–2s
+  └─ 10 × generateProductContent     ~8–15s normally,
+                                     but ALL fail with 429 today
+Total: ~30–50s (and quality broken)
 ```
 
-Sufficiency short-circuit runs after each step so most articles stop early.
+### Concrete changes (in priority order)
 
-### Concrete changes
+#### A. Stop the Mistral 429 cascade — concurrency cap + retry-after backoff
+(Lines 540–600 `generateProductContentCombined`, 481–512 `rewriteProductTitle`, 5219–5240 product `Promise.all`)
 
-#### A. `runBioCascade` reorder (lines 3796–4165)
+This is the highest-impact change because it directly fixes the quality regression visible in the logs.
 
-1. **Keep Step 1 (Wikipedia + Wikidata + Infobox) as-is** — already first.
-2. **Keep IMDb (Step 2) and FamousBirthdays (Step 3) as-is** — they're cheap and useful.
-3. **Move current Step 5 (Bing + DDG) up to run BEFORE Searlo.** New Step 4.
-4. **Add `fetchYahooSearch(name)`** alongside Bing/DDG in the same `Promise.allSettled`. Parses `https://search.yahoo.com/search?p=...` HTML for KP-style facts (DOB, birthplace, height, spouse) using the same regex/snippet pattern already used in `fetchDuckDuckGo`. Returns `Record<string,string> | null`. Label: `'yahoo'`.
-5. **Demote Searlo (current Step 4 `searlo-primary` + Step 5a socials probe + Step 5b bio-fill loop) to Step 5.** Only run it if key bio fields (`birthDate`, `birthPlace`, `spouse`/`partner`) OR ≥2 socials are still missing after Wikipedia + Bing/DDG/Yahoo.
-6. **Add a final sufficiency gate before returning.** Compute `cascadeSufficient = !!birthDate && !!birthPlace && (spouse||partner) && socialsCount >= 2`. Attach it to the returned object: `{ data, sources, sufficient }`.
+1. **Add a tiny concurrency limiter** in `generate-post/index.ts` (no new deps) and use it to dispatch the 10 product promises with a cap of `MAX_CONCURRENT_PRODUCT_AI = 4` (configurable constant). Same shape today — still returns an ordered array via `Promise.all` after every slot drains. Spreads the 10–12 Mistral calls over ~3 waves instead of one stampede.
+2. **Add 429-aware retry** inside `generateWithAI` for the Mistral branch (line 1229–1234). On 429, parse `Retry-After` header if present, else exponential backoff `[800ms, 1800ms, 4000ms]`, max 3 attempts, then throw. Today a single 429 propagates straight to "Skipping product", so even with cap-4 we still need this safety net.
+3. **In `generateProductContentCombined`**, when the combined call fails the description-length check, skip the `rewriteProductTitle` fallback call entirely if the displayTitle was already extracted from the combined output (we already had it). When it does need to run, gate it through the same concurrency limiter so it can't fire 10 more Mistral calls in parallel during a rate-limit storm.
 
-#### B. Perplexity bio pipeline — make it conditional (lines 4167–4254)
+No prompt changes. No model swap. Quality goes UP because near-zero products get dropped.
 
-Currently runs unconditionally in parallel with `runBioCascade`:
-```ts
-const searchResultsPromise = Promise.all(bioQueries.map(q => perplexitySearch(q))); // 6 calls
-const bioCascadePromise = runBioCascade(bioSearchName);
-const [..., bioSearchResults, bioCascadeResult] = await Promise.all([...]);
-```
+#### B. Parallelize Amazon variant fetches
+(Lines 5178–5187)
 
-Replace with sequential gating:
+Today: `for (const q of queryVariants) { await searchAmazonTopResults(q, ...) }` — 4 variants run strictly sequentially even though the first 1–2 usually fill the pool, the others get skipped, but only after waiting for each.
 
-1. **First await `runBioCascade` only.** Drop it from the big `Promise.all` and run before it. Other parallel work (AI calls, YouTube, image) still parallelizes — bio cascade becomes its own short await.
-2. **If `bioCascadeResult.sufficient === true`** → skip `bioQueries`, skip the Sonar-pro extraction call, skip Perplexity entirely. Set `bioSearchResults = []`, `allSnippets = ''`, `bioData = {}`. Log `Perplexity skipped: cascade sufficient`.
-3. **If not sufficient** → run only the Perplexity queries needed for the *missing* fields, not all 6. Build `bioQueries` dynamically:
-   - missing `birthDate` → add date-of-birth query
-   - missing `birthPlace`/`nationality` → add birthplace query
-   - missing `height` → add height query
-   - missing `spouse`/`children`/`parents` → add family query
-   - missing ≥2 socials → add socials query
-   - profession query only if `profession` missing
-   This drops the typical case from 6 → 1–3 Perplexity calls.
-4. **Skip the Sonar-pro extraction call (line 4245)** when `bioQueries.length === 0`. Otherwise keep it as-is.
-5. **Keep the existing PRIORITY MERGE (line 4256)** — cascade still wins over Perplexity for any field both filled.
+Change to a small parallel fetcher:
+1. Fire the first 2 variants in parallel with `Promise.all`. If their combined unique pool ≥ `targetPool`, stop.
+2. Only if still short, fire variants 3+4 in parallel as a second wave.
 
-#### C. Add Yahoo parser
+PA-API throttle: 2 concurrent calls each hitting different keywords is well within Amazon Product API per-second limits (the existing 1.2 s sleep is per-page within one call, not a per-second account limit).
 
-New function `fetchYahooSearch(name)` near `fetchDuckDuckGo` (line 2940). Mirrors DDG's pattern:
-- `fetch('https://search.yahoo.com/search?p=' + encodeURIComponent(name + ' biography'))` with a realistic UA + 8s timeout.
-- Parse the result page HTML for the "About" knowledge card if present.
-- Extract DOB, birthplace, height, spouse, profession via the same regex set used in `fetchDuckDuckGo`.
-- Return `Record<string,string> | null`. Log `Yahoo: bytes=… parsedFields=[…]`.
+Saves ~5–8 s on most Listicle runs.
 
-#### D. Logging additions
+#### C. Trim Amazon pages-per-variant from 5 → 3 by default
+(Lines 299–322 `searchAmazonTopResults`)
 
-- After each step in `runBioCascade`, log `[name] cascade after <step>: filled=[…] missing=[…]`.
-- Before Perplexity decision: `Perplexity gate: sufficient=<bool>, queries=<n>`.
-- Final cost log already exists; extend it: `Bio cost: wiki=1 bing=1 ddg=1 yahoo=1 searlo=<n> perplexity=<n>`.
+We currently fetch 50 results per variant (5 pages × 10) just to keep ~10–15 after the relevance filter. With 2 variants running in parallel (change B), 3 pages × 2 variants = 60 raw products, plenty for `selectUniqueProductsWithAI` to pick 10 from.
+
+1. Change the default `targetCount` call site at line 5183 from `50` → `30` (3 pages).
+2. Inside the loop, keep the existing early-exit when `pageResults.length < pageSize` so quiet keywords still terminate fast.
+
+Saves another ~4–5 s per variant fetched. Combined with B, Amazon stage drops from ~10–25 s to ~5–8 s.
+
+No quality loss: the relevance filter and AI selection step are unchanged; the candidate pool size before AI selection is the same order of magnitude as today (~50–60).
+
+#### D. Reduce per-page sleep when only 2–3 pages are needed
+(Line 308)
+
+The 1.2 s `setTimeout` between pages was sized for 5 sequential pages. With 3 pages it can drop to 600 ms without tripping PA-API throttling. Save another ~1–2 s per variant.
 
 ### What does NOT change
 
-- Net Worth template structure, headings, prompts — locked.
-- Phase 1 Searlo socials harvester for the final social-URL merge (lines 4503+) — untouched.
-- `generateWithPerplexity` helper for non-bio data-critical sections (heading figure, etc.) — untouched. Phase 2 only targets the bio extraction pipeline.
-- Mistral cleanup/refine pass at the end of the cascade — untouched.
-- All field validators, social URL canonicalization, regex fallbacks (Step C, lines 4273+) — untouched.
+- Listicle template structure, brand titles, product card HTML, intro/conclusion prompts — locked.
+- Number or kind of AI providers used. Mistral large stays the default.
+- Featured image / Bing/Google scrape pipeline — already parallel inside the big `Promise.all`.
+- Other templates (Net Worth, Recipe, Joke, Article, Info List, Fashion News) — untouched.
+- AI model choice for any call. No quality trade-off via cheaper models.
 
-### Acceptance checks
+### Expected impact (per Listicle article)
 
-Generate 3 Net Worth articles (1 mainstream celeb, 1 mid-tier, 1 obscure) and inspect logs:
+| Stage         | Today        | After        | Savings        |
+|---------------|--------------|--------------|----------------|
+| Amazon fetch  | 10–25 s      | 5–8 s        | ~5–17 s        |
+| Product AI    | 8–15 s (or fails with 429) | 10–14 s clean | quality fix    |
+| Total         | 30–50 s      | 20–28 s      | ~10–22 s + quality |
 
-1. Mainstream (e.g. Tom Cruise): `Perplexity skipped: cascade sufficient`. Total Perplexity bio calls = 0.
-2. Mid-tier: `Perplexity gate: queries=1` or `2`. Total Perplexity bio calls ≤ 2.
-3. Obscure: `Perplexity gate: queries=3+`. Cascade still fills core via Sonar fallback.
-4. No regression in final `bioData` field coverage vs. current pipeline (compare `Bio source map:` log).
-5. `Bio cost:` log shows perplexity count down ~80% on average.
+Mainstream / clean run: faster. Rate-limited run: dramatically better (full 10 products instead of 1 + dropped warnings).
 
-### Risks
+### Risks & mitigations
 
-- **Yahoo HTML is brittle** and changes layout. Treat as best-effort: failures are silent and the cascade still proceeds to Searlo.
-- **Mid-tier subjects with no Wikipedia page** may now skip too aggressively. Mitigation: sufficiency gate requires birthDate + birthPlace + spouse/partner + 2 socials — strict enough that thin cascades fall through to Searlo and (if needed) Perplexity.
-- **Removing parallel Perplexity** adds latency for obscure subjects (cascade runs first, then Perplexity sequentially). Net: +1–3 s for the 10–20% of articles that still need Perplexity. Mainstream articles get FASTER because 6 Sonar calls + Sonar-pro extraction are skipped entirely.
+- **Concurrency-cap helper** must preserve order. Mitigation: return a fixed-length results array assigning each settled promise back to its input index.
+- **Mistral 429 backoff** could push the longest-running article toward the edge function's hard limit when paired with a fast retry. Mitigation: cap to 3 retries with 800 / 1800 / 4000 ms backoff (≤ ~7 s extra worst case for any single call) and keep the existing "skip the product" path as the final fallback so we never hang the edge function.
+- **Trimming Amazon pages** could reduce candidate pool on niche topics. Mitigation: the existing `if (pool.length >= targetPool) break;` and the new parallel-variant wave 2 (change B) automatically fetch more candidates when the pool is short.
 
 ### Out of scope
 
-- Removing Perplexity from `generateWithPerplexity` heading/figure calls.
-- Adding more bio sources (Forbes, IMDb Pro, etc.).
-- Template or prompt edits.
+- Switching the main AI provider.
+- Changes to non-Listicle templates.
+- Caching Amazon results across articles.
+- Streaming output to the client.
+
+### Acceptance checks
+
+1. Re-run the failing topic ("best gifts for moms 2025") and verify the log shows `Dropped 0 product(s) ...` and 10 product paragraph-count lines.
+2. Wall-clock for a clean Listicle run drops to ~20–28 s.
+3. No new errors in `supabase--edge_function_logs` for `generate-post`.
+4. Other templates still generate within their normal range (no regression).

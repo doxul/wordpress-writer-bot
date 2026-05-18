@@ -5,6 +5,31 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
 
+// Order-preserving concurrency limiter — runs at most `limit` tasks in flight,
+// returns results in input order. Used to throttle Mistral product calls and
+// avoid the 429 stampede that drops products.
+async function mapWithConcurrency<T, R>(
+  items: T[],
+  limit: number,
+  fn: (item: T, index: number) => Promise<R>
+): Promise<R[]> {
+  const results: R[] = new Array(items.length);
+  let nextIdx = 0;
+  const workers: Promise<void>[] = [];
+  const worker = async () => {
+    while (true) {
+      const i = nextIdx++;
+      if (i >= items.length) return;
+      results[i] = await fn(items[i], i);
+    }
+  };
+  const n = Math.min(Math.max(1, limit), items.length);
+  for (let k = 0; k < n; k++) workers.push(worker());
+  await Promise.all(workers);
+  return results;
+}
+const MAX_CONCURRENT_PRODUCT_AI = 4;
+
 interface AmazonProduct {
   asin: string;
   title: string;
@@ -305,7 +330,7 @@ async function searchAmazonTopResults(topic: string, targetCount: number, custom
   for (let page = 1; page <= pagesNeeded; page++) {
     if (page > 1) {
       // Keep requests below throttle limits
-      await new Promise(resolve => setTimeout(resolve, 1200));
+      await new Promise(resolve => setTimeout(resolve, 600));
     }
 
     const pageResults = await searchAmazon(topic, pageSize, customTag, searchIndex, page);
@@ -1220,22 +1245,41 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false)
   const apiKey = Deno.env.get("MISTRAL_API_KEY");
   if (!apiKey) throw new Error("MISTRAL_API_KEY is not configured");
 
-  const response = await fetch("https://api.mistral.ai/v1/chat/completions", {
-    method: "POST",
-    headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ model: currentModel || "mistral-large-2512", messages, temperature }),
-  });
+  // 429-aware retry: parse Retry-After or use exponential backoff
+  const backoffs = [800, 1800, 4000];
+  let lastError = '';
+  for (let attempt = 0; attempt <= backoffs.length; attempt++) {
+    const response = await fetch("https://api.mistral.ai/v1/chat/completions", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ model: currentModel || "mistral-large-2512", messages, temperature }),
+    });
 
-  if (!response.ok) {
+    if (response.ok) {
+      const data = await response.json();
+      return data.choices?.[0]?.message?.content || "";
+    }
+
     const errorText = await response.text();
-    console.error("Mistral AI error:", response.status, errorText);
-    if (response.status === 429) throw new Error("Rate limits exceeded, please try again later.");
+    lastError = errorText;
     if (response.status === 401) throw new Error("Invalid Mistral API key.");
-    throw new Error(`Mistral AI generation failed: ${errorText}`);
+    if (response.status !== 429) {
+      console.error("Mistral AI error:", response.status, errorText);
+      throw new Error(`Mistral AI generation failed: ${errorText}`);
+    }
+    // 429 handling
+    if (attempt >= backoffs.length) {
+      console.error("Mistral AI 429 after retries:", errorText);
+      throw new Error("Rate limits exceeded, please try again later.");
+    }
+    const retryAfterHeader = response.headers.get("retry-after");
+    const retryAfterMs = retryAfterHeader && !isNaN(Number(retryAfterHeader))
+      ? Math.min(8000, Number(retryAfterHeader) * 1000)
+      : backoffs[attempt];
+    console.warn(`Mistral 429, retry ${attempt + 1}/${backoffs.length} after ${retryAfterMs}ms`);
+    await new Promise(r => setTimeout(r, retryAfterMs));
   }
-
-  const data = await response.json();
-  return data.choices?.[0]?.message?.content || "";
+  throw new Error(`Mistral AI generation failed: ${lastError}`);
 }
 
 // Multi-turn AI call (used by joke template's continuation loop).
@@ -5178,11 +5222,22 @@ ${fullContent}
     const targetPool = itemCount * 2;
     let pool: AmazonProduct[] = [];
     let usedQueries = 0;
-    for (const q of queryVariants) {
-      usedQueries++;
-      const batch = await searchAmazonTopResults(q, 50, amazonAffiliateTag, searchIndex);
-      pool = deduplicateProducts([...pool, ...filterRelevantProducts(batch, `${topic} ${title}`, searchIndex)]);
-      console.log(`Pool after query "${q}": ${pool.length} unique relevant candidates`);
+    // Run query variants in parallel waves of 2 to cut Amazon fetch latency.
+    // Each variant pulls 3 pages (30 results) — two parallel variants yield
+    // ~60 raw products, plenty for the AI selection step.
+    const waveSize = 2;
+    const fetchPages = 30;
+    for (let w = 0; w < queryVariants.length; w += waveSize) {
+      const wave = queryVariants.slice(w, w + waveSize);
+      const waveBatches = await Promise.all(
+        wave.map(q => searchAmazonTopResults(q, fetchPages, amazonAffiliateTag, searchIndex))
+      );
+      for (let i = 0; i < wave.length; i++) {
+        usedQueries++;
+        const q = wave[i];
+        pool = deduplicateProducts([...pool, ...filterRelevantProducts(waveBatches[i], `${topic} ${title}`, searchIndex)]);
+        console.log(`Pool after query "${q}": ${pool.length} unique relevant candidates`);
+      }
       if (pool.length >= targetPool) break;
     }
 
@@ -5215,8 +5270,9 @@ ${fullContent}
       .replace(/\{\{TOPIC\}\}/g, topic)
       .replace(/\{topic\}/g, topic);
     
-    // Build product promises using combined description+title AI call
-    const productPromises = finalProducts.map(async (product, i) => {
+    // Throttled product generation — cap concurrency to avoid Mistral 429 storm
+    // that previously dropped most products.
+    const productResultsPromise = mapWithConcurrency(finalProducts, MAX_CONCURRENT_PRODUCT_AI, async (product, i) => {
       const filledProductPrompt = productPrompt
         .replace(/\{\{PRODUCT_TITLE\}\}/g, product.title)
         .replace(/\{\{TOPIC\}\}/g, topic)
@@ -5241,7 +5297,7 @@ ${fullContent}
 
     const [introContent, productResults, listicleImageUrl] = await Promise.all([
       generateWithAI(filledIntroPrompt),
-      Promise.all(productPromises),
+      productResultsPromise,
       searchFeaturedImage(topic),
     ]);
 

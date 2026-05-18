@@ -5222,11 +5222,22 @@ ${fullContent}
     const targetPool = itemCount * 2;
     let pool: AmazonProduct[] = [];
     let usedQueries = 0;
-    for (const q of queryVariants) {
-      usedQueries++;
-      const batch = await searchAmazonTopResults(q, 50, amazonAffiliateTag, searchIndex);
-      pool = deduplicateProducts([...pool, ...filterRelevantProducts(batch, `${topic} ${title}`, searchIndex)]);
-      console.log(`Pool after query "${q}": ${pool.length} unique relevant candidates`);
+    // Run query variants in parallel waves of 2 to cut Amazon fetch latency.
+    // Each variant pulls 3 pages (30 results) — two parallel variants yield
+    // ~60 raw products, plenty for the AI selection step.
+    const waveSize = 2;
+    const fetchPages = 30;
+    for (let w = 0; w < queryVariants.length; w += waveSize) {
+      const wave = queryVariants.slice(w, w + waveSize);
+      const waveBatches = await Promise.all(
+        wave.map(q => searchAmazonTopResults(q, fetchPages, amazonAffiliateTag, searchIndex))
+      );
+      for (let i = 0; i < wave.length; i++) {
+        usedQueries++;
+        const q = wave[i];
+        pool = deduplicateProducts([...pool, ...filterRelevantProducts(waveBatches[i], `${topic} ${title}`, searchIndex)]);
+        console.log(`Pool after query "${q}": ${pool.length} unique relevant candidates`);
+      }
       if (pool.length >= targetPool) break;
     }
 

@@ -796,33 +796,41 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           // Bypassed when job.skip_duplicate_check = true (user explicitly opted out of dup checks).
           if (!job.skip_duplicate_check) {
           try {
-            const guardUrl = `${wpUrl}wp-json/wp/v2/posts?slug=${encodeURIComponent(expectedSlug)}&status=publish,future,draft,pending,private&_fields=id,slug,status&per_page=5`;
-            const guardResp = await fetch(guardUrl, {
-              headers: { 'Authorization': `Basic ${credentials}` }
-            });
-            if (guardResp.ok) {
-              const existing = await guardResp.json();
-              if (Array.isArray(existing) && existing.length > 0) {
-                const existingPost = existing[0];
-                console.log(`Pre-publish dup guard tripped: slug="${expectedSlug}" already exists on WP (id=${existingPost.id}, status=${existingPost.status}) — skipping publish for "${topic.name}"`);
-                await supabase
-                  .from('posts')
-                  .update({ status: 'error', error: `Skipped: WordPress slug "${expectedSlug}" already exists (id ${existingPost.id})` })
-                  .eq('id', savedPost.id);
-                return {
-                  success: true,
-                  completedPost: {
-                    topic: topic.name,
-                    postId: savedPost.id,
-                    published: false,
-                    skipped: true,
-                    reason: `WordPress slug "${expectedSlug}" already exists`,
-                    existingWordpressPostId: existingPost.id,
-                  },
-                };
-              }
-            } else {
-              console.warn(`Pre-publish slug guard lookup failed (${guardResp.status}) — proceeding with POST`);
+            const { ok: guardOk, post: existingPost } = await dupHelpers!.lookupBySlug(expectedSlug);
+            if (existingPost) {
+              console.log(`Pre-publish dup guard tripped: slug="${expectedSlug}" already exists on WP (id=${existingPost.id}, status=${existingPost.status}) — skipping publish for "${topic.name}"`);
+              await supabase
+                .from('posts')
+                .update({ status: 'error', error: `Skipped: WordPress slug "${expectedSlug}" already exists (id ${existingPost.id})` })
+                .eq('id', savedPost.id);
+              return {
+                success: true,
+                completedPost: {
+                  topic: topic.name,
+                  postId: savedPost.id,
+                  published: false,
+                  skipped: true,
+                  reason: `WordPress slug "${expectedSlug}" already exists`,
+                  existingWordpressPostId: existingPost.id,
+                },
+              };
+            }
+            if (!guardOk) {
+              console.warn(`Pre-publish slug guard: all WP tiers errored for "${expectedSlug}" — skipping to avoid potential duplicate`);
+              await supabase
+                .from('posts')
+                .update({ status: 'error', error: `WP duplicate check failed — skipped to prevent duplicate` })
+                .eq('id', savedPost.id);
+              return {
+                success: true,
+                completedPost: {
+                  topic: topic.name,
+                  postId: savedPost.id,
+                  published: false,
+                  skipped: true,
+                  reason: 'WP duplicate check failed — skipped to prevent duplicate',
+                },
+              };
             }
           } catch (guardErr) {
             console.warn('Pre-publish slug guard error — proceeding with POST:', guardErr);

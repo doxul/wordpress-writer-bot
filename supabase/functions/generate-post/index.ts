@@ -747,10 +747,7 @@ Now produce the output for all ${products.length} products in order, using the s
     const cleaned = block.split(/===END===/i)[0];
     const parts = cleaned.split(/---TITLE---/i);
     let desc = cleanDescription(parts[0] || '');
-    let title = (parts[1] || '')
-      .replace(/["'`\n]/g, '')
-      .replace(/\s+/g, ' ')
-      .trim();
+    let title = sanitizeBatchedTitle(parts[1] || '');
 
     if (!desc || desc.length < MIN_DESC_LEN) {
       needsFallback.push(i);

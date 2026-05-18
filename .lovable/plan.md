@@ -1,38 +1,33 @@
 ## Goal
-Stop the Bulk Generate page from slowing down when a site has many topics. Render only 10 topics at a time with pagination controls.
+The active-job "Skipped" and "Failed" lists currently render every entry at once (one `<p>` per topic). Long lists slow the frontend. Show the latest 5 immediately and paginate the rest in groups of 5.
 
 ## Scope
-Frontend only — `src/components/bulk/BulkGenerator.tsx`. No backend, no template/prompt changes, no business logic changes. "Select All / Deselect All" continues to operate on the full topic list (not just visible page), so users keep current behavior.
+Frontend only — `src/components/bulk/BulkGenerator.tsx`, the real-time issues block (lines ~524–572). No backend or job-data changes.
 
 ## Changes
 
-1. Add pagination state to `BulkGenerator`:
-   - `const [topicsPage, setTopicsPage] = useState(0);`
-   - `const TOPICS_PER_PAGE = 10;`
+1. Extract the per-job issues block into a small inner component `JobIssuesList` (kept inside the same file) that accepts `skippedPosts` and `failedPosts` arrays. Per-job local pagination state is needed and inline IIFE can't hold hooks, so a component is required.
 
-2. Reset `topicsPage` to 0 whenever `selectedSiteId` changes (so switching sites starts at page 1).
+2. Inside `JobIssuesList`:
+   - `const PAGE_SIZE = 5;`
+   - Show newest first: `[...posts].reverse()` for each list.
+   - `useState(0)` for `skippedPage` and `failedPage`.
+   - `visibleSkipped = reversedSkipped.slice(skippedPage*5, skippedPage*5+5)` (same for failed).
+   - Render the visible slice (max 5 rows) inside the existing bordered container; drop the `max-h-40 overflow-y-auto` since the list is now bounded.
 
-3. Derive `paginatedTopicStatuses` from `topicStatuses` using `slice(page*10, page*10+10)`, plus `totalPages = Math.ceil(topicStatuses.length / 10)`.
-
-4. In the topic-list render block (currently maps over all `topicStatuses`):
-   - Map over `paginatedTopicStatuses` instead.
-   - Keep the index number reflecting the absolute position (`page * 10 + index + 1`).
-   - Remove the per-row `animationDelay` (it amplified slowness on large lists); keep the simple fade-in class.
-
-5. Add a compact pagination bar above or below the scroll area, only shown when `totalPages > 1`:
-   - "Showing X–Y of N"
-   - Prev / Next buttons (ChevronLeft/ChevronRight, already imported elsewhere — add to the lucide import)
+3. Add a compact pagination footer under each list, only when `posts.length > 5`:
+   - "Showing X–Y of N (newest first)"
+   - Prev / Next buttons with `ChevronLeft` / `ChevronRight` (already imported in this file after the previous change)
    - "Page A of B"
-   - Match the styling used in `src/components/topics/Topics.tsx` for visual consistency.
+   - Match the styling already used in the topics pagination bar for visual consistency.
 
-6. Keep "Select All / Deselect All" affecting the entire `topicStatuses` array (current behavior). Add a small helper line "Selection applies to all topics, not just this page." under the buttons so behavior is clear.
+4. Replace the existing inline IIFE block (lines 525–572) with a single `<JobIssuesList skippedPosts={...} failedPosts={...} />` call, keeping the same "hide entirely when no issues" behavior.
 
-7. The `ScrollArea` height can stay; with only 10 items it will not scroll, which is the intended speedup.
+5. Keep the colors, icons, and labels exactly as today (amber "⏭ Skipped (N)", destructive "✕ Failed (N)").
 
 ## Out of scope
-- Backend queries (topics are already loaded into the store; this is purely a render optimization).
-- Changing how topics are fetched or stored.
-- Any template, prompt, or generation-pipeline change.
+- The completed bulk-job history view in `BulkJobHistory.tsx` (user asked about the running job's list).
+- Backend, job data shape, generation pipeline.
 
 ## Expected outcome
-Selecting a site with hundreds of topics renders instantly because only 10 DOM rows are mounted at a time. Pagination lets the user navigate the rest. Bulk start behavior is unchanged.
+Even with hundreds of skipped/failed entries on a running job, only 5 DOM rows per list are mounted at a time, so the Bulk Generate page stays responsive. Users can page through the rest with prev/next.

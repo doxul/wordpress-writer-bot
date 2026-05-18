@@ -1,74 +1,38 @@
-## Findings
+## Goal
+Stop the Bulk Generate page from slowing down when a site has many topics. Render only 10 topics at a time with pagination controls.
 
-The two examples are confirmed in the saved posts and live HTML:
+## Scope
+Frontend only — `src/components/bulk/BulkGenerator.tsx`. No backend, no template/prompt changes, no business logic changes. "Select All / Deselect All" continues to operate on the full topic list (not just visible page), so users keep current behavior.
 
-- `best chapstick for dry and cracked lips` → 9 products
-- `best eye creams for mature skin` → 6 products
+## Changes
 
-This is not an Amazon shortage in the recent logs. The generator is selecting 10 real products, then products are being dropped during product-description generation.
+1. Add pagination state to `BulkGenerator`:
+   - `const [topicsPage, setTopicsPage] = useState(0);`
+   - `const TOPICS_PER_PAGE = 10;`
 
-### Root cause
+2. Reset `topicsPage` to 0 whenever `selectedSiteId` changes (so switching sites starts at page 1).
 
-`generate-post` still has a fallback path that can explode back into many separate Mistral calls under load:
+3. Derive `paginatedTopicStatuses` from `topicStatuses` using `slice(page*10, page*10+10)`, plus `totalPages = Math.ceil(topicStatuses.length / 10)`.
 
-1. The batched product call can partially fail or parse weak blocks.
-2. Missing products go to `fallbackOne`.
-3. `fallbackOne` calls `generateProductContentCombined`.
-4. `generateProductContentCombined` may call Mistral again for description-only retry and again for title rewrite.
-5. With bulk generation running 2 topics in parallel and product fallback concurrency at 4, this can create a burst of Mistral requests.
-6. Mistral returns 429 rate-limit errors, and after retries the product is marked skipped.
-7. The final renderer filters skipped products, so posts publish as Top 6, Top 7, Top 9, etc.
+4. In the topic-list render block (currently maps over all `topicStatuses`):
+   - Map over `paginatedTopicStatuses` instead.
+   - Keep the index number reflecting the absolute position (`page * 10 + index + 1`).
+   - Remove the per-row `animationDelay` (it amplified slowness on large lists); keep the simple fade-in class.
 
-Recent logs show exactly this pattern:
+5. Add a compact pagination bar above or below the scroll area, only shown when `totalPages > 1`:
+   - "Showing X–Y of N"
+   - Prev / Next buttons (ChevronLeft/ChevronRight, already imported elsewhere — add to the lucide import)
+   - "Page A of B"
+   - Match the styling used in `src/components/topics/Topics.tsx` for visual consistency.
 
-- repeated `Mistral 429` warnings
-- `Combined call yielded weak description (0 chars)`
-- `Skipping product — could not generate description`
-- `Dropped 1 product(s) with unusable AI descriptions; rendering 9`
+6. Keep "Select All / Deselect All" affecting the entire `topicStatuses` array (current behavior). Add a small helper line "Selection applies to all topics, not just this page." under the buttons so behavior is clear.
 
-The previous spare-pool fix helps only when the spare refill call succeeds. Under rate limits, spare refill can fail too, so missing products still happen.
+7. The `ScrollArea` height can stay; with only 10 items it will not scroll, which is the intended speedup.
 
-## Plan to fix
+## Out of scope
+- Backend queries (topics are already loaded into the store; this is purely a render optimization).
+- Changing how topics are fetched or stored.
+- Any template, prompt, or generation-pipeline change.
 
-Edit only `supabase/functions/generate-post/index.ts`.
-
-### 1. Stop dropping products when AI description retry fails
-
-Change `generateProductContentCombined` so it always returns a usable fallback description when Mistral is rate-limited or returns an empty description.
-
-Fallback text will be deterministic and based on the product title + topic, for example:
-
-```text
-This [clean product title] is a relevant option for shoppers comparing [topic]. It keeps the focus on the product type and gives the list a complete, useful recommendation instead of dropping the item.
-```
-
-This avoids placeholders and preserves 10 products while still using AI descriptions whenever available.
-
-### 2. Avoid extra title-rewrite calls during rate limits
-
-If the combined product call already failed or rate-limited, skip the separate `rewriteProductTitle` AI call and use `cleanAmazonTitle(...)` instead.
-
-This reduces burst traffic and prevents a title-only AI failure from worsening the rate-limit spiral.
-
-### 3. Make refill fallback use the same no-drop behavior
-
-The spare-pool refill currently calls `generateProductContentCombined`, so once that helper guarantees a fallback description, refilled products will also no longer be silently dropped.
-
-### 4. Add diagnostic logging
-
-Add clear logs when the deterministic fallback is used, so we can distinguish:
-
-- AI-generated product descriptions
-- fallback descriptions used because of 429/empty output
-- actual Amazon shortage cases
-
-## Expected result
-
-New listicle posts should render all 10 product cards whenever 10 Amazon products are available. If Amazon genuinely returns fewer than 10 valid real products, the post may still have fewer, but that will be logged as an Amazon candidate shortage rather than an AI-description failure.
-
-## What stays untouched
-
-- Locked listicle template layout and structure
-- User prompts and custom prompt text
-- Database schema
-- Existing WordPress posts already published
+## Expected outcome
+Selecting a site with hundreds of topics renders instantly because only 10 DOM rows are mounted at a time. Pagination lets the user navigate the rest. Bulk start behavior is unchanged.

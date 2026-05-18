@@ -1049,7 +1049,14 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         .trim();
     };
     const slugify = (str: string): string => {
-      return str.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+      // Match WordPress's sanitize_title behavior: strip apostrophes/curly quotes
+      // BEFORE dashing the rest, otherwise "won't" -> "won-t" (ours) vs "wont" (WP)
+      // causes slug-lookup misses and duplicate WP posts.
+      return str
+        .toLowerCase()
+        .replace(/['\u2019\u2018\u02BC]/g, '')
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/(^-|-$)/g, '');
     };
 
     return { wpUrl, wpCredentials, normalize, slugify };

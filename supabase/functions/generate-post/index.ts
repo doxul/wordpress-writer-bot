@@ -1139,9 +1139,10 @@ async function searchYouTube(query: string): Promise<string> {
 let currentProvider = "mistral";
 let currentModel = "mistral-large-2512";
 
-async function generateWithAI(prompt: string, strictUserPrompt: boolean = false): Promise<string> {
+async function generateWithAI(prompt: string, strictUserPrompt: boolean = false, modelOverride?: string): Promise<string> {
   const messages = [{ role: "user", content: prompt }];
   const temperature = strictUserPrompt ? 0.3 : 0.7;
+  const effectiveModel = modelOverride || currentModel;
 
   if (currentProvider === "lovable-ai") {
     const apiKey = Deno.env.get("LOVABLE_API_KEY");

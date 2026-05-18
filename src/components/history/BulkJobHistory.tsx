@@ -1,14 +1,16 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Badge } from '@/components/ui/badge';
+import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { Clock, CheckCircle, XCircle, Loader2, AlertTriangle, Ban, RotateCcw, RefreshCw } from 'lucide-react';
+import { TableHead, TableHeader, TableRow, TableCell, TableBody } from '@/components/ui/table';
+import { Clock, CheckCircle, XCircle, Loader2, Ban, RotateCcw, RefreshCw } from 'lucide-react';
 import { format } from 'date-fns';
 import { toast } from '@/hooks/use-toast';
 
-interface BulkJob {
+const PAGE_SIZE = 50;
+
+interface JobSummary {
   id: string;
   status: string;
   created_at: string;
@@ -20,10 +22,14 @@ interface BulkJob {
   error: string | null;
   template_id: string;
   site_id: string | null;
-  completed_posts: any[];
-  failed_posts: any[];
-  topics: any[];
   auto_publish: boolean;
+  published_count: number;
+  drafted_count: number;
+  skipped_count: number;
+  publish_error_count: number;
+  failed_count: number;
+  publish_error_post_ids: string[];
+  failed_topics: string[];
   template_name?: string;
   site_name?: string;
 }
@@ -38,20 +44,18 @@ const statusConfig: Record<string, { label: string; className: string; icon: Rea
   cancelled: { label: 'Cancelled', className: 'bg-orange-500/20 text-orange-400 border-orange-500/30', icon: Ban },
 };
 
-function getStatusConfig(status: string) {
-  return statusConfig[status] || statusConfig.pending;
-}
+const getStatusConfig = (s: string) => statusConfig[s] || statusConfig.pending;
 
-function parseJobMetrics(job: BulkJob) {
-  const completed = Array.isArray(job.completed_posts) ? job.completed_posts : [];
-  const failed = Array.isArray(job.failed_posts) ? job.failed_posts : [];
+// Client-side metric derivation used as a fallback when the summary view is
+// not yet available (DB returns "relation does not exist"). Operates on the
+// raw `completed_posts` / `failed_posts` arrays in the same way the server
+// view does.
+type Outcome = 'published' | 'publishErrors' | 'skipped' | 'drafted';
+const outcomePriority: Record<Outcome, number> = { published: 4, publishErrors: 3, skipped: 2, drafted: 1 };
 
-  // Dedupe by topic — long-running jobs that resumed may have multiple entries
-  // per topic (e.g. a published entry plus a later "skipped: already exists on WP"
-  // entry recorded when the resume re-checked WordPress).
-  // Priority per topic: published/scheduled > publish-error > skipped > drafted.
-  type Outcome = 'published' | 'publishErrors' | 'skipped' | 'drafted';
-  const outcomePriority: Record<Outcome, number> = { published: 4, publishErrors: 3, skipped: 2, drafted: 1 };
+function deriveMetricsFromRaw(j: any): Pick<JobSummary, 'published_count' | 'drafted_count' | 'skipped_count' | 'publish_error_count' | 'failed_count' | 'publish_error_post_ids' | 'failed_topics'> {
+  const completed = Array.isArray(j.completed_posts) ? j.completed_posts : [];
+  const failed = Array.isArray(j.failed_posts) ? j.failed_posts : [];
 
   const classify = (p: any): Outcome => {
     if (p?.published === true || p?.scheduled === true) return 'published';
@@ -67,184 +71,200 @@ function parseJobMetrics(job: BulkJob) {
       : `idx:${idx}`;
     const next = classify(p);
     const prev = bestByTopic.get(key);
-    if (!prev || outcomePriority[next] > outcomePriority[prev]) {
-      bestByTopic.set(key, next);
-    }
+    if (!prev || outcomePriority[next] > outcomePriority[prev]) bestByTopic.set(key, next);
   });
 
-  let published = 0, publishErrors = 0, skipped = 0, drafted = 0;
+  let published = 0, publish_error_count = 0, skipped = 0, drafted = 0;
   bestByTopic.forEach((o) => {
     if (o === 'published') published++;
-    else if (o === 'publishErrors') publishErrors++;
+    else if (o === 'publishErrors') publish_error_count++;
     else if (o === 'skipped') skipped++;
     else drafted++;
   });
 
-  return { published, publishErrors, skipped, drafted, failed: failed.length };
-}
-
-function getPublishErrorPostIds(job: BulkJob): string[] {
-  const completed = Array.isArray(job.completed_posts) ? job.completed_posts : [];
-  return completed
+  const publish_error_post_ids = completed
     .filter((p: any) => !p.skipped && !p.published && !p.scheduled && p.error && p.postId)
-    .map((p: any) => p.postId);
-}
+    .map((p: any) => p.postId as string);
 
-function getFailedTopics(job: BulkJob): string[] {
-  const failed = Array.isArray(job.failed_posts) ? job.failed_posts : [];
-  const namedTopics = failed.map((p: any) => p.topic).filter(Boolean);
-  if (namedTopics.length > 0) return namedTopics;
-
-  // Legacy fallback: failed entries without topic names — derive from topics array
-  // by excluding completed topic names
-  if (failed.length > 0 && job.topics.length > 0) {
-    const completedNames = new Set(
-      (Array.isArray(job.completed_posts) ? job.completed_posts : [])
-        .map((p: any) => p.topic)
-        .filter(Boolean)
-    );
-    const allTopicNames = job.topics.map((t: any) => typeof t === 'string' ? t : t.name).filter(Boolean);
-    return allTopicNames.filter((name: string) => !completedNames.has(name)).slice(0, failed.length);
+  let failed_topics: string[] = failed.map((p: any) => p.topic).filter(Boolean);
+  if (failed_topics.length === 0 && failed.length > 0 && Array.isArray(j.topics) && j.topics.length > 0) {
+    const completedNames = new Set(completed.map((p: any) => p.topic).filter(Boolean));
+    const allNames = j.topics.map((t: any) => typeof t === 'string' ? t : t.name).filter(Boolean);
+    failed_topics = allNames.filter((n: string) => !completedNames.has(n)).slice(0, failed.length);
   }
 
-  return [];
+  return {
+    published_count: published,
+    drafted_count: drafted,
+    skipped_count: skipped,
+    publish_error_count,
+    failed_count: failed.length,
+    publish_error_post_ids,
+    failed_topics,
+  };
+}
+
+async function fetchJobsPage(limit: number): Promise<JobSummary[]> {
+  // Try the lightweight summary view first.
+  const viewRes: any = await (supabase as any)
+    .from('bulk_generation_jobs_summary')
+    .select('*')
+    .order('created_at', { ascending: false })
+    .limit(limit);
+
+  let rows: any[] | null = null;
+  let usedFallback = false;
+
+  if (!viewRes.error && Array.isArray(viewRes.data)) {
+    rows = viewRes.data;
+  } else {
+    // Fallback: select all columns from the base table (heavier, but works
+    // before the summary view migration has run).
+    usedFallback = true;
+    const baseRes = await supabase
+      .from('bulk_generation_jobs')
+      .select('*')
+      .order('created_at', { ascending: false })
+      .limit(limit);
+    if (baseRes.error) throw baseRes.error;
+    rows = baseRes.data ?? [];
+  }
+
+  if (!rows || rows.length === 0) return [];
+
+  const normalized: JobSummary[] = rows.map((r) => {
+    if (usedFallback) {
+      const m = deriveMetricsFromRaw(r);
+      return {
+        id: r.id,
+        status: r.status,
+        created_at: r.created_at,
+        updated_at: r.updated_at,
+        total_count: r.total_count,
+        current_index: r.current_index,
+        ai_provider: r.ai_provider,
+        ai_model: r.ai_model,
+        error: r.error,
+        template_id: r.template_id,
+        site_id: r.site_id,
+        auto_publish: r.auto_publish,
+        ...m,
+      };
+    }
+    return {
+      ...r,
+      publish_error_post_ids: r.publish_error_post_ids ?? [],
+      failed_topics: r.failed_topics ?? [],
+    };
+  });
+
+  // Enrich with template + site names (small lookup queries).
+  const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const templateIds = [...new Set(normalized.map(j => j.template_id).filter(Boolean))];
+  const validUuidTemplateIds = templateIds.filter(id => uuidRegex.test(id));
+  const siteIds = [...new Set(normalized.map(j => j.site_id).filter(Boolean))] as string[];
+
+  const [templatesRes, sitesRes] = await Promise.all([
+    validUuidTemplateIds.length
+      ? supabase.from('content_templates').select('id, name').in('id', validUuidTemplateIds)
+      : Promise.resolve({ data: [] as any[] }),
+    siteIds.length
+      ? supabase.from('wordpress_sites').select('id, name').in('id', siteIds)
+      : Promise.resolve({ data: [] as any[] }),
+  ]);
+
+  const templateMap = new Map((templatesRes.data || []).map((t: any) => [t.id, t.name]));
+  templateIds.forEach(id => {
+    if (!uuidRegex.test(id)) {
+      templateMap.set(id, id.replace('default-', '').replace(/-/g, ' ').replace(/\b\w/g, c => c.toUpperCase()));
+    }
+  });
+  const siteMap = new Map((sitesRes.data || []).map((s: any) => [s.id, s.name]));
+
+  return normalized.map(j => ({
+    ...j,
+    template_name: templateMap.get(j.template_id) || j.template_id || 'Unknown',
+    site_name: j.site_id ? siteMap.get(j.site_id) || 'Unknown' : '—',
+  }));
 }
 
 export function BulkJobHistory() {
-  const [jobs, setJobs] = useState<BulkJob[]>([]);
-  const [loading, setLoading] = useState(true);
+  const queryClient = useQueryClient();
+  const [limit, setLimit] = useState(PAGE_SIZE);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
 
-  const fetchJobs = async () => {
-    setLoading(true);
-    try {
-      const { data: jobsData } = await supabase
-        .from('bulk_generation_jobs')
-        .select('*')
-        .order('created_at', { ascending: false });
+  const { data: jobs = [], isLoading } = useQuery({
+    queryKey: ['bulk-jobs', limit],
+    queryFn: () => fetchJobsPage(limit),
+    staleTime: 30_000,
+    refetchOnWindowFocus: false,
+  });
 
-      if (!jobsData || jobsData.length === 0) {
-        setJobs([]);
-        setLoading(false);
-        return;
-      }
+  const invalidate = () => queryClient.invalidateQueries({ queryKey: ['bulk-jobs'] });
 
-      const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-      const templateIds = [...new Set(jobsData.map(j => j.template_id).filter(Boolean))];
-      const validUuidTemplateIds = templateIds.filter(id => uuidRegex.test(id));
-      const siteIds = [...new Set(jobsData.map(j => j.site_id).filter(Boolean))] as string[];
-
-      const [templatesRes, sitesRes] = await Promise.all([
-        validUuidTemplateIds.length > 0
-          ? supabase.from('content_templates').select('id, name').in('id', validUuidTemplateIds)
-          : Promise.resolve({ data: [] }),
-        siteIds.length > 0
-          ? supabase.from('wordpress_sites').select('id, name').in('id', siteIds)
-          : Promise.resolve({ data: [] }),
-      ]);
-
-      const templateMap = new Map((templatesRes.data || []).map(t => [t.id, t.name]));
-      templateIds.forEach(id => {
-        if (!uuidRegex.test(id)) {
-          templateMap.set(id, id.replace('default-', '').replace(/-/g, ' ').replace(/\b\w/g, c => c.toUpperCase()));
-        }
-      });
-      const siteMap = new Map((sitesRes.data || []).map(s => [s.id, s.name]));
-
-      const enriched: BulkJob[] = jobsData.map(j => ({
-        ...j,
-        completed_posts: Array.isArray(j.completed_posts) ? j.completed_posts : [],
-        failed_posts: Array.isArray(j.failed_posts) ? j.failed_posts : [],
-        topics: Array.isArray(j.topics) ? j.topics : [],
-        template_name: templateMap.get(j.template_id) || j.template_id || 'Unknown',
-        site_name: j.site_id ? siteMap.get(j.site_id) || 'Unknown' : '—',
-      }));
-
-      setJobs(enriched);
-    } catch (err) {
-      console.error('Failed to load bulk jobs:', err);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    fetchJobs();
-  }, []);
-
-  const handleRestart = async (job: BulkJob) => {
+  const handleRestart = async (job: JobSummary) => {
     setActionLoading(`restart-${job.id}`);
     try {
-      // Set job status back to pending
       const { error: updateError } = await supabase
         .from('bulk_generation_jobs')
         .update({ status: 'pending', error: null })
         .eq('id', job.id);
-
       if (updateError) throw updateError;
-
-      // Invoke bulk-generate to pick up the job
-      const { error: invokeError } = await supabase.functions.invoke('bulk-generate', {
-        body: { jobId: job.id },
-      });
-
+      const { error: invokeError } = await supabase.functions.invoke('bulk-generate', { body: { jobId: job.id } });
       if (invokeError) throw invokeError;
-
       toast({ title: 'Job restarted', description: 'The job will resume processing from where it left off.' });
-      await fetchJobs();
+      await invalidate();
     } catch (err) {
-      console.error('Failed to restart job:', err);
       toast({ title: 'Restart failed', description: err instanceof Error ? err.message : 'Unknown error', variant: 'destructive' });
     } finally {
       setActionLoading(null);
     }
   };
 
-  const handleRetryPublish = async (job: BulkJob) => {
+  const handleRetryPublish = async (job: JobSummary) => {
     if (!job.site_id) {
       toast({ title: 'No site configured', description: 'This job has no WordPress site assigned.', variant: 'destructive' });
       return;
     }
-
-    const postIds = getPublishErrorPostIds(job);
-    if (postIds.length === 0) {
+    const postIds = job.publish_error_post_ids;
+    if (!postIds || postIds.length === 0) {
       toast({ title: 'No posts to retry', description: 'No publish errors found.' });
       return;
     }
-
     setActionLoading(`retry-${job.id}`);
     try {
       const { data, error } = await supabase.functions.invoke('republish-posts', {
         body: { postIds, siteId: job.site_id, jobId: job.id },
       });
-
       if (error) throw error;
-
-      toast({
-        title: 'Republish complete',
-        description: `${data.successCount} succeeded, ${data.failCount} failed out of ${postIds.length} posts.`,
-      });
-      await fetchJobs();
+      toast({ title: 'Republish complete', description: `${data.successCount} succeeded, ${data.failCount} failed out of ${postIds.length} posts.` });
+      await invalidate();
     } catch (err) {
-      console.error('Failed to retry publish:', err);
       toast({ title: 'Retry failed', description: err instanceof Error ? err.message : 'Unknown error', variant: 'destructive' });
     } finally {
       setActionLoading(null);
     }
   };
 
-  const handleRetryFailed = async (job: BulkJob) => {
-    const failedTopics = getFailedTopics(job);
-    if (failedTopics.length === 0) {
+  const handleRetryFailed = async (job: JobSummary) => {
+    let failedTopics = job.failed_topics;
+    if (!failedTopics || failedTopics.length === 0) {
+      // Lazy-load full job to recover topic names if the summary didn't have them.
+      const { data: full } = await supabase
+        .from('bulk_generation_jobs')
+        .select('topics, completed_posts, failed_posts')
+        .eq('id', job.id)
+        .maybeSingle();
+      if (full) failedTopics = deriveMetricsFromRaw(full).failed_topics;
+    }
+    if (!failedTopics || failedTopics.length === 0) {
       toast({ title: 'No failed topics', description: 'No failed topics found to retry.' });
       return;
     }
-
     setActionLoading(`retry-failed-${job.id}`);
     try {
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) throw new Error('Not authenticated');
-
       const { data: newJob, error: insertError } = await supabase
         .from('bulk_generation_jobs')
         .insert({
@@ -260,26 +280,19 @@ export function BulkJobHistory() {
         })
         .select('id')
         .single();
-
       if (insertError) throw insertError;
-
-      const { error: invokeError } = await supabase.functions.invoke('bulk-generate', {
-        body: { jobId: newJob.id },
-      });
-
+      const { error: invokeError } = await supabase.functions.invoke('bulk-generate', { body: { jobId: newJob.id } });
       if (invokeError) throw invokeError;
-
       toast({ title: 'Retry job created', description: `Retrying ${failedTopics.length} failed topics in a new job.` });
-      await fetchJobs();
+      await invalidate();
     } catch (err) {
-      console.error('Failed to retry failed posts:', err);
       toast({ title: 'Retry failed', description: err instanceof Error ? err.message : 'Unknown error', variant: 'destructive' });
     } finally {
       setActionLoading(null);
     }
   };
 
-  if (loading) {
+  if (isLoading) {
     return (
       <div className="flex items-center justify-center py-20">
         <Loader2 className="w-6 h-6 animate-spin text-muted-foreground" />
@@ -300,9 +313,14 @@ export function BulkJobHistory() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="text-2xl font-bold text-foreground">Bulk Job History</h2>
-        <p className="text-muted-foreground mt-1">{jobs.length} total jobs</p>
+      <div className="flex items-end justify-between">
+        <div>
+          <h2 className="text-2xl font-bold text-foreground">Bulk Job History</h2>
+          <p className="text-muted-foreground mt-1">Showing {jobs.length} most recent jobs</p>
+        </div>
+        <Button variant="outline" size="sm" onClick={() => setLimit((l) => l + PAGE_SIZE)} disabled={jobs.length < limit}>
+          Load more
+        </Button>
       </div>
 
       <Card>
@@ -325,12 +343,11 @@ export function BulkJobHistory() {
               {jobs.map((job) => {
                 const config = getStatusConfig(job.status);
                 const StatusIcon = config.icon;
-                const metrics = parseJobMetrics(job);
                 const isCancelled = job.status === 'cancelled';
-                const hasPublishErrors = metrics.publishErrors > 0;
-                        const hasFailedPosts = metrics.failed > 0;
+                const hasPublishErrors = job.publish_error_count > 0;
+                const hasFailedPosts = job.failed_count > 0;
 
-                        return (
+                return (
                   <TableRow key={job.id}>
                     <TableCell>
                       <span title={job.error ? `${config.label}: ${job.error}` : config.label} className={`inline-flex items-center justify-center w-6 h-6 rounded-full ${config.className}`}>
@@ -342,9 +359,7 @@ export function BulkJobHistory() {
                     </TableCell>
                     <TableCell className="font-medium">{job.template_name}</TableCell>
                     <TableCell className="text-muted-foreground">{job.site_name}</TableCell>
-                    <TableCell className="text-muted-foreground text-xs font-mono">
-                      {job.ai_model || '—'}
-                    </TableCell>
+                    <TableCell className="text-muted-foreground text-xs font-mono">{job.ai_model || '—'}</TableCell>
                     <TableCell>
                       <span className="text-xs text-muted-foreground whitespace-nowrap font-mono">
                         {job.current_index}/{job.total_count}
@@ -352,64 +367,34 @@ export function BulkJobHistory() {
                     </TableCell>
                     <TableCell className="min-w-[280px]">
                       <div className="flex items-center gap-x-2 text-xs whitespace-nowrap">
-                        <span className="text-emerald-600 font-medium">{metrics.published} pub</span>
+                        <span className="text-emerald-600 font-medium">{job.published_count} pub</span>
                         <span className="text-muted-foreground">·</span>
-                        <span className="text-muted-foreground font-medium">{metrics.drafted} draft</span>
+                        <span className="text-muted-foreground font-medium">{job.drafted_count} draft</span>
                         <span className="text-muted-foreground">·</span>
-                        <span className="text-yellow-600 font-medium">{metrics.skipped} skip</span>
+                        <span className="text-yellow-600 font-medium">{job.skipped_count} skip</span>
                         <span className="text-muted-foreground">·</span>
-                        <span className="text-orange-600 font-medium">{metrics.publishErrors} pub-err</span>
+                        <span className="text-orange-600 font-medium">{job.publish_error_count} pub-err</span>
                         <span className="text-muted-foreground">·</span>
-                        <span className="text-destructive font-medium">{metrics.failed} fail</span>
+                        <span className="text-destructive font-medium">{job.failed_count} fail</span>
                       </div>
                     </TableCell>
                     <TableCell>
                       <div className="flex items-center gap-1">
                         {isCancelled && (
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => handleRestart(job)}
-                            disabled={actionLoading !== null}
-                            className="text-xs"
-                          >
-                            {actionLoading === `restart-${job.id}` ? (
-                              <Loader2 className="w-3 h-3 animate-spin" />
-                            ) : (
-                              <RotateCcw className="w-3 h-3" />
-                            )}
+                          <Button variant="ghost" size="sm" onClick={() => handleRestart(job)} disabled={actionLoading !== null} className="text-xs">
+                            {actionLoading === `restart-${job.id}` ? <Loader2 className="w-3 h-3 animate-spin" /> : <RotateCcw className="w-3 h-3" />}
                             Restart
                           </Button>
                         )}
                         {hasPublishErrors && job.site_id && (
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => handleRetryPublish(job)}
-                            disabled={actionLoading !== null}
-                            className="text-xs"
-                          >
-                            {actionLoading === `retry-${job.id}` ? (
-                              <Loader2 className="w-3 h-3 animate-spin" />
-                            ) : (
-                              <RefreshCw className="w-3 h-3" />
-                            )}
+                          <Button variant="ghost" size="sm" onClick={() => handleRetryPublish(job)} disabled={actionLoading !== null} className="text-xs">
+                            {actionLoading === `retry-${job.id}` ? <Loader2 className="w-3 h-3 animate-spin" /> : <RefreshCw className="w-3 h-3" />}
                             Retry Publish
                           </Button>
                         )}
                         {hasFailedPosts && (
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => handleRetryFailed(job)}
-                            disabled={actionLoading !== null}
-                            className="text-xs"
-                          >
-                            {actionLoading === `retry-failed-${job.id}` ? (
-                              <Loader2 className="w-3 h-3 animate-spin" />
-                            ) : (
-                              <RotateCcw className="w-3 h-3" />
-                            )}
+                          <Button variant="ghost" size="sm" onClick={() => handleRetryFailed(job)} disabled={actionLoading !== null} className="text-xs">
+                            {actionLoading === `retry-failed-${job.id}` ? <Loader2 className="w-3 h-3 animate-spin" /> : <RotateCcw className="w-3 h-3" />}
                             Retry Failed
                           </Button>
                         )}
@@ -423,7 +408,6 @@ export function BulkJobHistory() {
           </div>
         </CardContent>
       </Card>
-
     </div>
   );
 }

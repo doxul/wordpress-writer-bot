@@ -1260,33 +1260,50 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
 
     if (shouldCheckDuplicates) {
       console.log(`\n=== Duplicate scan: topics ${scanIndex + 1}-${scanEnd}/${topics.length} (${scanBatch.length} checks in parallel) ===`);
-      
+
+      // Local DB pre-check: any topic in this scan window whose title already
+      // exists in our posts table (for the same site) with a wordpress_post_id
+      // can be marked duplicate without a WP round-trip. Catches cross-job
+      // duplicates even when WP REST permissions cause slug lookups to error.
+      const localExisting = new Set<string>();
+      try {
+        const titles = scanBatch.map(t => t.name);
+        const { data: localRows } = await supabase
+          .from('posts')
+          .select('title')
+          .eq('site_id', job.site_id)
+          .not('wordpress_post_id', 'is', null)
+          .in('title', titles);
+        (localRows || []).forEach((r: any) => localExisting.add((r.title || '').toLowerCase()));
+        if (localExisting.size > 0) {
+          console.log(`Local dup pre-check: ${localExisting.size}/${titles.length} already published from prior jobs`);
+        }
+      } catch (e) {
+        console.warn('Local dup pre-check failed (non-fatal):', e);
+      }
+
       const dupCheckResults = await Promise.all(
         scanBatch.map(async (topic) => {
           const topicSlug = dupHelpers.slugify(topic.name);
+          if (localExisting.has(topic.name.toLowerCase())) {
+            console.log(`Dup-scan (local): "${topic.name}" already in posts table for this site — skipping`);
+            return { topic, isDuplicate: true, status: 'local-db' };
+          }
           try {
-            // Slug-exact lookup — bypasses ?search= relevance ranking + 100-result cap.
-            // Authenticated so non-public statuses (draft/future/pending/private) are visible.
-            const slugUrl = `${dupHelpers.wpUrl}wp-json/wp/v2/posts?slug=${encodeURIComponent(topicSlug)}&status=publish,future,draft,pending,private&_fields=id,slug,status&per_page=5`;
-            const wpResponse = await fetch(slugUrl, {
-              headers: { 'Authorization': `Basic ${dupHelpers.wpCredentials}` }
-            });
-
-            if (wpResponse.ok) {
-              const wpPosts = await wpResponse.json();
-              if (Array.isArray(wpPosts) && wpPosts.length > 0) {
-                const found = wpPosts[0];
-                const status = found.status || 'unknown';
-                console.log(`Dup-scan: slug="${topicSlug}" → found id=${found.id} status=${status} — skipping "${topic.name}"`);
-                return { topic, isDuplicate: true, status };
-              }
-              // Not found — log only at low volume to avoid spam
-              // console.log(`Dup-scan: slug="${topicSlug}" → not found`);
-            } else {
-              console.warn(`WordPress slug lookup failed for "${topic.name}" (slug=${topicSlug}): ${wpResponse.status}`);
+            const { ok, post } = await dupHelpers!.lookupBySlug(topicSlug);
+            if (post) {
+              const status = post.status || 'unknown';
+              console.log(`Dup-scan: slug="${topicSlug}" → found id=${post.id} status=${status} — skipping "${topic.name}"`);
+              return { topic, isDuplicate: true, status };
+            }
+            if (!ok) {
+              // EVERY tier errored — safer to skip than to publish a possible duplicate.
+              console.warn(`Dup-scan: all WP tiers errored for "${topic.name}" (slug=${topicSlug}) — treating as duplicate to be safe`);
+              return { topic, isDuplicate: true, status: 'wp-check-failed' };
             }
           } catch (err) {
             console.error(`Error checking WordPress slug for "${topic.name}" (slug=${topicSlug}):`, err);
+            return { topic, isDuplicate: true, status: 'wp-check-error' };
           }
           return { topic, isDuplicate: false };
         })

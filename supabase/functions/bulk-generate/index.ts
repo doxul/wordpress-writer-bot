@@ -788,6 +788,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           // (prevents the "-2" auto-suffix when an existing post has the same slug).
           const expectedSlug = savedPost.title
             .toLowerCase()
+            .replace(/['\u2019\u2018\u02BC]/g, '')
             .replace(/[^a-z0-9]+/g, '-')
             .replace(/(^-|-$)/g, '');
 

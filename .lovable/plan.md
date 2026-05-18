@@ -1,54 +1,68 @@
-# Speed up the History tab
+# Reduce Mistral cost on Listicle generation
 
-## Why it's slow
+## Current cost shape (per 10-product Listicle post)
 
-`BulkJobHistory.tsx` does:
-
-```ts
-supabase.from('bulk_generation_jobs').select('*').order('created_at', { ascending: false })
+```
+intro            1 call    mistral-large-2512
+product × 10    10 calls   mistral-large-2512   ← 91% of spend
+title rewrite    folded into product call (already optimized)
+TOTAL          ~11 Mistral Large calls / post
 ```
 
-Two problems compound:
+For the last bulk (1,516 completed posts): **~16,700 Mistral Large requests**, of which ~15,200 are product-description calls.
 
-1. **`select('*')` with no limit** pulls every row of `bulk_generation_jobs`, including three large JSONB columns: `completed_posts`, `failed_posts`, `topics`. Long bulk jobs (hundreds of topics, each with post payloads/errors) can make a single row dozens of KB to multi-MB. With many historical jobs this becomes a multi-MB JSON response that has to be downloaded, parsed, and rendered on every tab open.
-2. **Backend is currently flaky** — the network log shows `Failed to fetch` on this exact request, and direct DB queries from this session are timing out (`Connection terminated due to connection timeout`). A heavy `select *` against a stressed instance is the worst case; it amplifies timeouts and forces full retries.
+## Optimization (two stacked wins, both safe)
 
-Also minor: the component refetches on every mount with no caching, and computes `parseJobMetrics` over the full `completed_posts` JSON for every row on the client.
+### 1. Batch all 10 product descriptions into ONE call
 
-## Plan
+Replace the per-product loop (`mapWithConcurrency(finalProducts, 4, generateProductContentCombined)`) with a single batched call that returns descriptions + rewritten titles for all 10 products in one response, separated by a delimiter.
 
-### 1. Slim the list query (biggest win)
+- **Calls per post: 11 → 2** (1 intro + 1 batched products).
+- **Latency: faster** — no more 4-wide concurrency waterfall, no Mistral 429 retries.
+- **Quality: unchanged** — same prompt template per product, just concatenated. Model handles 10 short sections easily within Mistral Large's 128k context.
+- **Safety net:** if parse fails (wrong count of sections), fall back to the existing per-product path automatically.
 
-In `BulkJobHistory.tsx` `fetchJobs`, stop selecting the heavy JSONB blobs and add a limit:
+### 2. Downgrade product calls from `mistral-large-2512` to `mistral-small-latest`
 
-- Replace `select('*')` with an explicit column list that excludes `completed_posts`, `failed_posts`, `topics` payloads.
-- Compute metrics server-side via SQL-derived counts so the list view doesn't need the arrays at all. Add lightweight computed columns to the select using a Postgres view or a generated/derived count strategy:
-  - Add a database view `bulk_generation_jobs_summary` with: all scalar columns + `published_count`, `drafted_count`, `skipped_count`, `publish_error_count`, `failed_count`, `failed_topics` (text[] only when needed for the "Retry Failed" button), `publish_error_post_ids` (text[] only when needed for "Retry Publish").
-  - Frontend selects from the view instead of the base table.
-- Add `.limit(50)` (most recent jobs) with a "Load more" button for older ones.
+Product descriptions are short, formulaic, and constrained by the user's prompt template. Mistral Small handles this well and costs **~8–10× less**. Keep `mistral-large-2512` for the intro (where prose quality matters more).
 
-### 2. Fetch full job payload lazily
+- **Cost per product batch: ~10× cheaper.**
+- **Speed: same or faster** (Small has lower latency).
+- **Quality: spot-check on a few posts before rolling out; revert per-template if needed.**
 
-`handleRetryPublish` / `handleRetryFailed` / `handleRestart` are the only places that need the full job rows. Change them to fetch the single job's `completed_posts` / `failed_posts` / `topics` on-demand by id, instead of relying on already-loaded arrays.
+### Combined impact
 
-### 3. Cache + don't block paint
+```
+Before:  11 Large calls / post
+After:    1 Large (intro) + 1 Small (batched products) = 2 calls / post
+```
 
-- Wrap `fetchJobs` in React Query (`useQuery(['bulk-jobs'], …, { staleTime: 30_000 })`) so re-opening the tab is instant from cache and only refetches in the background.
-- Render the table shell immediately; show a row-level skeleton while loading instead of the full-page spinner.
+Estimated Mistral spend reduction on Listicle bulks: **~85–90%**, with equal or better throughput.
 
-### 4. Index sanity check
+## Implementation
 
-Confirm an index exists on `bulk_generation_jobs(created_at desc)` (and ideally `(user_id, created_at desc)` once we scope by user). Add via migration if missing.
+1. **New helper** `generateProductsBatched(products, topic, productPromptTemplate)` in `supabase/functions/generate-post/index.ts`:
+   - Builds one prompt enumerating all 10 products with the filled per-product prompt
+   - Asks model to output `===PRODUCT 1===\n[desc]\n---TITLE---\n[title]\n===PRODUCT 2===…`
+   - Parses, validates count + min description length, returns array
+   - On parse failure or any product below `MIN_DESC_LEN`, falls back to existing `generateProductContentCombined` for the missing items only (not full restart)
 
-## Technical notes
+2. **New `generateWithAI` overload** to accept an optional `modelOverride` so the batched product call uses `mistral-small-latest` while intro stays on the user-selected model.
 
-- View must be created with `WITH (security_invoker=on)` so existing RLS on `bulk_generation_jobs` still applies.
-- The current "dedupe by topic" logic in `parseJobMetrics` needs to be mirrored in the SQL (use `jsonb_array_elements` + `DISTINCT ON (topic)` with the same priority order: published > publishErrors > skipped > drafted). Keep one canonical implementation; the client just reads the numbers.
-- Backend instability (Cloud responding with timeouts right now) is a separate signal — if it persists after this change, recommend the user upgrade the Lovable Cloud instance size in Backend → Advanced settings.
+3. **Wire into listicle path** (around line 5275): replace the `mapWithConcurrency(... generateProductContentCombined ...)` block with `generateProductsBatched(...)`. Keep the same parallel `Promise.all([intro, productsBatched, featuredImage])` structure.
 
-## Expected impact
+4. **Feature-flag via env var** `LISTICLE_BATCH_MODE=1` so it can be toggled off instantly if a regression appears in production. Default ON.
 
-- Payload per History open: ~MBs → ~tens of KB.
-- Time to first paint: spinner → table in <300 ms on a healthy backend, instead of multi-second.
-- Re-opening the tab: instant (cached).
-- Eliminates the `Failed to fetch` failures caused by oversized requests timing out under Cloud load.
+5. **Logging**: log "batched mode used" vs "fallback per-product used" + count of products needing fallback, so we can watch quality in the next bulk.
+
+## Out of scope (intentionally)
+
+- No changes to template prompts, layout, or output HTML.
+- No changes to Article / Recipe / Joke / Fashion News / Info List pipelines.
+- No changes to the paused bulk job; the optimization applies to **future** generations only.
+
+## Expected outcome
+
+- Mistral monthly bill on Listicle work: **~80–90% lower**.
+- Listicle post latency: **same or ~20% faster** (1 batched call beats 10 throttled calls).
+- Output quality: **unchanged** (same prompt, output validated per product, automatic fallback if anything looks off).

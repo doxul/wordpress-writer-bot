@@ -1060,7 +1060,45 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         .replace(/(^-|-$)/g, '');
     };
 
-    return { wpUrl, wpCredentials, normalize, slugify };
+    // Tiered slug lookup: some WP installs reject `status=private`/`pending` for
+    // app-password users (HTTP 400 "Status is forbidden"), which would silently
+    // hide existing posts and cause duplicates. We try the most permissive
+    // query first, then degrade. Returns { ok: boolean, post: any | null }
+    // where ok=false means EVERY tier errored (caller should NOT treat as
+    // "no duplicate" — safer to fail the topic).
+    const lookupBySlug = async (
+      slug: string,
+      extraFields = 'id,slug,status'
+    ): Promise<{ ok: boolean; post: any | null }> => {
+      const tiers = [
+        `status=publish,future,draft`,
+        ``, // default = publish only
+        `status=publish`,
+      ];
+      let anyOk = false;
+      for (const statusQ of tiers) {
+        const qs = statusQ ? `&${statusQ}` : '';
+        const url = `${wpUrl}wp-json/wp/v2/posts?slug=${encodeURIComponent(slug)}${qs}&_fields=${extraFields}&per_page=5`;
+        try {
+          const resp = await fetch(url, { headers: { 'Authorization': `Basic ${wpCredentials}` } });
+          if (resp.ok) {
+            anyOk = true;
+            const arr = await resp.json();
+            if (Array.isArray(arr) && arr.length > 0) return { ok: true, post: arr[0] };
+          } else if (resp.status >= 500) {
+            // Server error — keep trying other tiers but don't mark ok.
+          } else if (resp.status === 400 || resp.status === 401 || resp.status === 403) {
+            // Permission/param issue with this tier — try the next.
+            continue;
+          }
+        } catch (_e) {
+          // network — try next tier
+        }
+      }
+      return { ok: anyOk, post: null };
+    };
+
+    return { wpUrl, wpCredentials, normalize, slugify, lookupBySlug };
   };
 
   const dupHelpers = getDupCheckHelpers();

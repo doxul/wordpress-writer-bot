@@ -538,15 +538,35 @@ Reply with ONLY the rewritten title, nothing else.`;
 
 function cleanDescription(s: string): string {
   return (s || '')
-    .replace(/TASK\s*1[^:]*:/gi, '')
-    .replace(/PRODUCT DESCRIPTION[^:]*:/gi, '')
+    .replace(/\b(TASK\s*\d+|DESCRIPTION_TASK|TITLE_TASK|PRODUCT\s*\d+|PRODUCT DESCRIPTION)[^:\n]{0,40}:/gi, '')
     .replace(/\*\*/g, '')
     .replace(/\*/g, '')
+    .replace(/^#+\s*/gm, '')
     .replace(/\r\n/g, '\n')
     .replace(/\n\s*\n/g, '\n\n')
     .replace(/\n{3,}/g, '\n\n')
     .replace(/[ \t]+/g, ' ')
     .trim();
+}
+
+// Sanitize a rewritten product title: strip markdown, leaked label prefixes,
+// leading numbering, and collapse whitespace. Returns '' if nothing useful left.
+function sanitizeBatchedTitle(s: string): string {
+  let t = (s || '')
+    .replace(/[*#`]/g, '')
+    .replace(/["'\n\r]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  // Strip leaked label prefixes (up to twice in case they stack)
+  const labelRe = /^(TITLE_TASK|DESCRIPTION_TASK|TASK\s*\d+|TITLE|PRODUCT\s*\d+)\s*[:\-–]\s*/i;
+  for (let i = 0; i < 2; i++) {
+    const next = t.replace(labelRe, '');
+    if (next === t) break;
+    t = next.trim();
+  }
+  // Strip leading numbering like "1. " or "1) "
+  t = t.replace(/^\d+\s*[.)]\s*/, '').trim();
+  return t;
 }
 
 // Description-only retry path (no separator gymnastics)

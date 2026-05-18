@@ -1151,7 +1151,7 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
     const response = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
       method: "POST",
       headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ model: currentModel || "google/gemini-3-flash-preview", messages, temperature }),
+      body: JSON.stringify({ model: effectiveModel || "google/gemini-3-flash-preview", messages, temperature }),
     });
 
     if (!response.ok) {
@@ -1173,7 +1173,7 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
     const response = await fetch("https://api.perplexity.ai/chat/completions", {
       method: "POST",
       headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ model: currentModel || "sonar", messages, temperature }),
+      body: JSON.stringify({ model: effectiveModel || "sonar", messages, temperature }),
     });
 
     if (!response.ok) {
@@ -1195,7 +1195,7 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
     const response = await fetch("https://api.deepseek.com/v1/chat/completions", {
       method: "POST",
       headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ model: currentModel, messages, temperature }),
+      body: JSON.stringify({ model: effectiveModel, messages, temperature }),
     });
 
     if (!response.ok) {
@@ -1214,7 +1214,7 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
     const apiKey = Deno.env.get("CLAUDE_API_KEY");
     if (!apiKey) throw new Error("CLAUDE_API_KEY is not configured. Please add your Claude API key in AI Settings.");
 
-    const claudeModel = currentModel || "claude-sonnet-4-20250514";
+    const claudeModel = effectiveModel || "claude-sonnet-4-20250514";
     const response = await fetch("https://api.anthropic.com/v1/messages", {
       method: "POST",
       headers: {
@@ -1253,7 +1253,7 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
     const response = await fetch("https://api.mistral.ai/v1/chat/completions", {
       method: "POST",
       headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ model: currentModel || "mistral-large-2512", messages, temperature }),
+      body: JSON.stringify({ model: effectiveModel || "mistral-large-2512", messages, temperature }),
     });
 
     if (response.ok) {

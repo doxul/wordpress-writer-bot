@@ -625,6 +625,142 @@ Output format (strictly follow):
   return { description, displayTitle };
 }
 
+// OPTIMIZED: Batched product generation — one AI call returns descriptions + rewritten titles
+// for ALL products at once. Cuts ~10 calls per listicle post down to 1.
+// Uses a cheaper model (mistral-small-latest) by default for product descriptions, since
+// product blurbs are short and formulaic. Falls back to per-product generation for any
+// product that comes back malformed or too short.
+interface BatchedProductResult {
+  index: number;
+  skipped: boolean;
+  product?: AmazonProduct;
+  productDescription?: string;
+  displayTitle?: string;
+}
+
+async function generateProductsBatched(
+  products: AmazonProduct[],
+  topic: string,
+  productPromptTemplate: string
+): Promise<BatchedProductResult[]> {
+  const MIN_DESC_LEN = 40;
+  const batchEnabled = (Deno.env.get("LISTICLE_BATCH_MODE") ?? "1") !== "0";
+
+  // Decide a cheap model override for the batched product call. Only override
+  // when the user-selected provider is Mistral (cheap-tier mapping is well known
+  // there); other providers keep their selected model.
+  const batchModelOverride = currentProvider === "mistral" ? "mistral-small-latest" : undefined;
+
+  // Per-product fallback used when batching fails or yields a weak result.
+  const fallbackOne = async (product: AmazonProduct, i: number): Promise<BatchedProductResult> => {
+    const filled = productPromptTemplate
+      .replace(/\{\{PRODUCT_TITLE\}\}/g, product.title)
+      .replace(/\{\{TOPIC\}\}/g, topic)
+      .replace(/\{product_title\}/g, product.title)
+      .replace(/\{topic\}/g, topic);
+    const { description, displayTitle } = await generateProductContentCombined(product.title, topic, filled);
+    if (!description) return { index: i, skipped: true };
+    return { index: i, skipped: false, product, productDescription: description, displayTitle };
+  };
+
+  if (!batchEnabled || products.length === 0) {
+    console.log(`Batched product mode DISABLED — falling back to per-product (${products.length} products).`);
+    return mapWithConcurrency(products, MAX_CONCURRENT_PRODUCT_AI, fallbackOne);
+  }
+
+  // Build one combined prompt enumerating every product with the filled template.
+  const productSections = products.map((p, i) => {
+    const filled = productPromptTemplate
+      .replace(/\{\{PRODUCT_TITLE\}\}/g, p.title)
+      .replace(/\{\{TOPIC\}\}/g, topic)
+      .replace(/\{product_title\}/g, p.title)
+      .replace(/\{topic\}/g, topic);
+    return `===PRODUCT ${i + 1}===
+AMAZON_TITLE: ${p.title}
+
+DESCRIPTION_TASK:
+${filled}
+
+TITLE_TASK:
+Rewrite the Amazon title above into a short product title (3-6 words). Start with the brand name (capitalized), then product type and 1-2 descriptive words. Remove numbers, years, sizes, model numbers. Do NOT include the topic or occasion.`;
+  }).join('\n\n');
+
+  const batchedPrompt = `You will generate content for ${products.length} products. For EACH product, output a description and a rewritten short title.
+
+STRICT OUTPUT FORMAT — repeat this block for each product, in order, with NO extra commentary before, between, or after:
+
+===PRODUCT N===
+[description paragraphs]
+---TITLE---
+[short rewritten title only, no quotes]
+===END===
+
+Topic: ${topic}
+
+Products and per-product instructions:
+
+${productSections}
+
+Now produce the output for all ${products.length} products in order, using the strict format above.`;
+
+  let raw = '';
+  try {
+    console.log(`Batched product call: ${products.length} products, model=${batchModelOverride || currentModel}`);
+    raw = await generateWithAI(batchedPrompt, true, batchModelOverride);
+  } catch (e) {
+    console.warn('Batched product call failed, falling back per-product:', e instanceof Error ? e.message : e);
+    return mapWithConcurrency(products, MAX_CONCURRENT_PRODUCT_AI, fallbackOne);
+  }
+
+  // Parse: split on ===PRODUCT N===, then split each on ---TITLE---, trim on ===END===.
+  const blocks = raw.split(/===PRODUCT\s+\d+===/i).slice(1); // drop preamble
+  const results: BatchedProductResult[] = new Array(products.length);
+  const needsFallback: number[] = [];
+
+  for (let i = 0; i < products.length; i++) {
+    const block = blocks[i];
+    if (!block) {
+      needsFallback.push(i);
+      continue;
+    }
+    // Strip trailing ===END=== and anything after it
+    const cleaned = block.split(/===END===/i)[0];
+    const parts = cleaned.split(/---TITLE---/i);
+    let desc = cleanDescription(parts[0] || '');
+    let title = (parts[1] || '')
+      .replace(/["'`\n]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    if (!desc || desc.length < MIN_DESC_LEN) {
+      needsFallback.push(i);
+      continue;
+    }
+    if (!title || title.length > 60) {
+      // Title is recoverable cheaply later; use clean Amazon title for now
+      title = cleanAmazonTitle(products[i].title);
+    }
+    results[i] = {
+      index: i,
+      skipped: false,
+      product: products[i],
+      productDescription: desc,
+      displayTitle: title,
+    };
+  }
+
+  if (needsFallback.length > 0) {
+    console.warn(`Batched parse: ${needsFallback.length}/${products.length} products need per-product fallback.`);
+    const fallbackResults = await mapWithConcurrency(needsFallback, MAX_CONCURRENT_PRODUCT_AI, (idx) =>
+      fallbackOne(products[idx], idx)
+    );
+    for (const r of fallbackResults) results[r.index] = r;
+  } else {
+    console.log(`Batched product call succeeded for all ${products.length} products in one call.`);
+  }
+
+  return results;
+
 // Strip common suffixes from topic to get a cleaner image search query
 function stripTopicSuffixes(topic: string): string {
   const suffixes = ['net worth', 'biography', 'bio', 'salary', 'wiki', 'age', 'height', 'weight', 'income', 'career', 'lifestyle', 'family', 'house', 'cars', 'awards'];

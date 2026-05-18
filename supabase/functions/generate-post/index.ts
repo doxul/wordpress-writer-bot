@@ -5409,15 +5409,19 @@ ${fullContent}
       finalProducts = [...finalProducts, ...remainingProducts.slice(0, itemCount - finalProducts.length)];
     }
 
-    // Hard no-repeat + only real products with images and /dp/ URLs
-    finalProducts = deduplicateProducts(finalProducts)
-      .filter(p => !!p.imageUrl && /\/dp\//i.test(p.detailPageUrl || ''))
-      .slice(0, itemCount);
+    // Hard no-repeat + only real products with images and /dp/ URLs.
+    // Keep up to itemCount + 5 valid candidates so we can refill slots that the
+    // AI-description step ends up dropping (model truncation, empty desc, etc.).
+    const validCandidates = deduplicateProducts(finalProducts.concat(uniqueCandidates))
+      .filter(p => !!p.imageUrl && /\/dp\//i.test(p.detailPageUrl || ''));
+    finalProducts = validCandidates.slice(0, itemCount);
+    const sparePool: AmazonProduct[] = validCandidates.slice(itemCount, itemCount + 5);
 
     if (finalProducts.length < itemCount) {
       console.warn(`Listicle "${topic}": only ${finalProducts.length} real products available (requested ${itemCount}). Rendering fewer cards instead of placeholders.`);
     }
-    console.log(`Selected ${finalProducts.length} final unique real products`);
+    console.log(`Selected ${finalProducts.length} final unique real products (+ ${sparePool.length} spare(s) for refill)`);
+
 
     // OPTIMIZED: Run intro, product descriptions+titles, and Google Image ALL in parallel
     console.log('Step 2: Generating intro + products + featured image in PARALLEL...');

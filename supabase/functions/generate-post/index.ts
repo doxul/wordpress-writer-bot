@@ -543,7 +543,8 @@ Reply with ONLY the rewritten title, nothing else.`;
     try {
       const result = await generateWithAI(prompt);
       const cleaned = result
-        .replace(/["'`\n]/g, '')
+        .replace(/[*#`]/g, '')
+        .replace(/["'\n]/g, '')
         .replace(/\s+/g, ' ')
         .trim();
       if (cleaned && cleaned.length <= 60) return cleaned;

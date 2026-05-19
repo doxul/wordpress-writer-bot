@@ -1,32 +1,28 @@
-## Plan: permanently strip markdown from listicle product titles
+## Plan
 
-### Problem
-The live post still shows product titles like `**Hawaiian Tropic Broad Spectrum Sunscreen**`. The current fix cleans most AI title-generation paths, but the final render step still trusts `displayTitle` directly when building:
-- product heading text
-- image `alt` text
-- generated WordPress anchor/TOC text derived from headings
+Fix the listicle cleanup so future posts never publish visible markdown asterisks anywhere in the content, including intro paragraphs, product titles, product descriptions, excerpts, and republish paths.
 
-### Fix
-Update `supabase/functions/generate-post/index.ts` only.
+### 1. Add one final content sanitizer in `generate-post`
+- Create a shared helper in `supabase/functions/generate-post/index.ts` that removes markdown emphasis markers globally:
+  - `**text**` → `text`
+  - `*text*` → `text`
+  - leftover standalone `*` characters → removed
+- Keep the cleanup focused on asterisks only, since the user said asterisks are not needed anywhere.
 
-1. Add/strengthen one shared title sanitizer for listicle product display titles.
-   - Strip markdown characters: `*`, `#`, backticks
-   - Strip leaked labels like `TITLE_TASK:` / `TASK 2:`
-   - Strip leading numbering if present
-   - Collapse whitespace
+### 2. Apply it at final listicle assembly
+- Sanitize `introContent` before it is inserted into the listicle HTML.
+- Sanitize every `productDescription` paragraph before it is rendered.
+- Keep the existing product title guard, but route title output through the same final cleanup as a backstop.
+- Build `excerpt` from the sanitized intro so saved excerpts do not contain `**` either.
 
-2. Use that sanitizer at every final assignment boundary:
-   - batched parsed title
-   - combined per-product title
-   - spare refill title
-   - last-ditch refill title
-   - deterministic fallback title
-   - final `productBlocks` render step before inserting into `<h3>` and `<img alt>`
+### 3. Add publish-time protection
+- In `supabase/functions/bulk-generate/index.ts`, sanitize `generateResult.content` and `generateResult.excerpt` before saving to the database.
+- Sanitize `savedPost.content` / `savedPost.excerpt` before auto-publishing to WordPress.
+- Sanitize the retry/republish content path in the same file so posts retried from publish errors are cleaned too.
 
-3. Add HTML escaping at the final render point for product titles/descriptions where needed, so raw AI/product text cannot leak markup into the post HTML.
+### 4. Add manual republish protection
+- In `supabase/functions/publish-post/index.ts`, sanitize `post.content` and `post.excerpt` before sending to WordPress.
+- In `supabase/functions/republish-posts/index.ts`, sanitize rendered content and excerpt before updating WordPress.
 
 ### Result
-Future listicle posts will not render `**`, `#`, or backticks in product headings, image alt text, or the auto-generated table of contents, even if the AI returns markdown or a fallback path is used.
-
-### Note
-This will fix future generated posts. The already-published WordPress article at the URL you shared will still need to be republished or cleaned separately if you want that existing page corrected too.
+Future listicle posts and any future publish/republish action will strip visible `*` / `**` from the entire HTML content, not just product titles. Existing already-published WordPress pages will need to be republished through the app to be cleaned on the live site.

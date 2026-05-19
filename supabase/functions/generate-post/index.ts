@@ -5405,18 +5405,26 @@ ${fullContent}
     // Step 1: Search Amazon by exact topic/title and collect top 50 results
     console.log('Step 1: Searching Amazon top results by title...');
 
-    const refinedQuery = await refineAmazonSearchQuery(title);
-    console.log(`Amazon search refined: "${title}" → "${refinedQuery}"`);
+    // Deterministic cleaned keyword is the PRIMARY Amazon query — preserves
+    // buyer-intent words like "for" (e.g. "face wash for seborrheic dermatitis")
+    // that the AI refiner would otherwise drop.
+    const cleanedKeyword = cleanTopicToAmazonKeyword(title) || cleanTopicToAmazonKeyword(topic);
+    console.log(`Amazon primary keyword (cleaned): "${title}" → "${cleanedKeyword}"`);
 
-    const searchIndex = pickSearchIndex(`${topic} ${title} ${refinedQuery}`);
+    const refinedQuery = await refineAmazonSearchQuery(title);
+    console.log(`Amazon search refined (secondary): "${title}" → "${refinedQuery}"`);
+
+    const searchIndex = pickSearchIndex(`${topic} ${title} ${cleanedKeyword}`);
     console.log(`Amazon SearchIndex selected: ${searchIndex}`);
 
     // Build candidate pool from multiple query variations until we have enough
     const stopwords = new Set(['the','a','an','for','and','of','in','on','to','best','top','guide','review','ultimate','2024','2025','2026']);
     const topicQuery = topic.toLowerCase().split(/\s+/).filter(w => w && !stopwords.has(w)).join(' ').trim() || topic;
 
-    let queryVariants: string[] = [refinedQuery];
-    if (topicQuery && topicQuery !== refinedQuery) queryVariants.push(topicQuery);
+    // Primary: cleaned exact keyword. Secondary: AI-refined. Tertiary: stripped topic words.
+    let queryVariants: string[] = [cleanedKeyword];
+    if (refinedQuery && refinedQuery !== cleanedKeyword) queryVariants.push(refinedQuery);
+    if (topicQuery && !queryVariants.includes(topicQuery)) queryVariants.push(topicQuery);
     try {
       const variantPrompt = `Generate 3 distinct short Amazon search queries (3-6 words each, lowercase, no punctuation, no quotes) for the article titled "${title}" (topic: "${topic}"). Each query should approach the product from a different angle (e.g. style, audience, product noun). Output strict JSON only: {"queries":["q1","q2","q3"]}`;
       const variantRaw = await generateWithAI(variantPrompt, true);

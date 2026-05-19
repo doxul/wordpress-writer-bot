@@ -1,20 +1,28 @@
-## Replace Mistral model choices in Bulk Generate
+## Revert listicle to single-model behavior
 
-**File:** `src/components/bulk/BulkGenerator.tsx` (lines 18-21)
+**File:** `supabase/functions/generate-post/index.ts` (line 720)
 
-Replace the `mistralModels` array with exactly the 4 models you specified — no others.
+The listicle currently forces `mistral-small-latest` for batched product descriptions whenever the user picks any Mistral model. Remove that override so the whole template — intro + product titles + product descriptions + any refill/fallback calls — uses the exact model selected on the Bulk Generate page.
+
+### Change
 
 ```ts
-const mistralModels = [
-  { value: 'mistral-large-2512', label: 'mistral-large-2512 (mistral large 3)' },
-  { value: 'open-mistral-nemo', label: 'Mistral Nemo 12B v24.07' },
-  { value: 'ministral-3b-latest', label: 'Ministral 3 3B v25.12' },
-  { value: 'mistral-small-latest', label: 'Mistral Small 4 v26.03' },
-];
+// Before
+const batchModelOverride = currentProvider === "mistral" ? "mistral-small-latest" : undefined;
+
+// After
+const batchModelOverride: string | undefined = undefined;
 ```
 
-### Notes
-- Labels are exactly what you wrote.
-- `ministral-14b-2512` and any other entries removed.
-- `value` strings are the Mistral API model IDs the edge function already accepts — no backend changes.
-- Only the Bulk Generate selector is touched.
+Also update the comment above (lines 696-700) so it no longer claims a cheap-model override is used.
+
+### Result
+- Select **Mistral Large 3 (mistral-large-2512)** → intro + all product blurbs use Mistral Large.
+- Select **Mistral Small 4 (mistral-small-latest)** → intro + all product blurbs use Mistral Small.
+- Same for Nemo / Ministral 3B — whatever you pick is what runs.
+- Per-product fallback and last-ditch refill already inherit `currentModel`, so they will follow the selection automatically.
+
+### Out of scope
+- No template prompt changes (Listicle prompts stay locked).
+- No UI changes — Bulk Generate selector already updated in previous step.
+- Other templates (Recipe, Joke, Net Worth, Fashion News, Info List) untouched.

@@ -332,8 +332,8 @@ serve(async (req) => {
 
       const wpPostData: any = {
         title: post.title,
-        content: renderedContent || '',
-        excerpt: post.excerpt || '',
+        content: stripAsterisksGlobal(renderedContent || ''),
+        excerpt: stripAsterisksGlobal(post.excerpt || ''),
         status: 'publish',
       };
       if (wpMediaId) wpPostData.featured_media = wpMediaId;

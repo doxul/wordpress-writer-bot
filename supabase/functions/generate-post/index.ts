@@ -5456,10 +5456,10 @@ ${fullContent}
     const validCandidates = deduplicateProducts(finalProducts.concat(uniqueCandidates))
       .filter(p => !!p.imageUrl && /\/dp\//i.test(p.detailPageUrl || ''));
     finalProducts = validCandidates.slice(0, itemCount);
-    const sparePool: AmazonProduct[] = validCandidates.slice(itemCount, itemCount + 5);
+    const sparePool: AmazonProduct[] = validCandidates.slice(itemCount, itemCount + 10);
 
     if (finalProducts.length < itemCount) {
-      console.warn(`Listicle "${topic}": only ${finalProducts.length} real products available (requested ${itemCount}). Rendering fewer cards instead of placeholders.`);
+      console.warn(`Listicle "${topic}": only ${finalProducts.length} real products available (requested ${itemCount}). Pool=${uniqueCandidates.length}, validCandidates=${validCandidates.length}.`);
     }
     console.log(`Selected ${finalProducts.length} final unique real products (+ ${sparePool.length} spare(s) for refill)`);
 

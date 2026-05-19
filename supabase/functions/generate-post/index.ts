@@ -543,7 +543,8 @@ Reply with ONLY the rewritten title, nothing else.`;
     try {
       const result = await generateWithAI(prompt);
       const cleaned = result
-        .replace(/["'`\n]/g, '')
+        .replace(/[*#`]/g, '')
+        .replace(/["'\n]/g, '')
         .replace(/\s+/g, ' ')
         .trim();
       if (cleaned && cleaned.length <= 60) return cleaned;
@@ -643,7 +644,8 @@ Output format (strictly follow):
       displayTitle = (parts[1] || '')
         .replace(/TASK\s*2[^:]*:/gi, '')
         .replace(/REWRITE TITLE[^:]*:/gi, '')
-        .replace(/["'`\n]/g, '')
+        .replace(/[*#`]/g, '')
+        .replace(/["'\n\r]/g, '')
         .replace(/\s+/g, ' ')
         .trim();
     } else {
@@ -690,7 +692,11 @@ Output format (strictly follow):
     description = buildFallbackDescription(amazonTitle, topic);
   }
 
-  return { description, displayTitle: displayTitle || cleanAmazonTitle(amazonTitle) };
+  const finalTitle = (displayTitle || cleanAmazonTitle(amazonTitle))
+    .replace(/[*#`]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return { description, displayTitle: finalTitle };
 }
 
 // OPTIMIZED: Batched product generation — one AI call returns descriptions + rewritten titles

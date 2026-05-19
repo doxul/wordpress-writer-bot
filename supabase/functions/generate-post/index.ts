@@ -644,7 +644,8 @@ Output format (strictly follow):
       displayTitle = (parts[1] || '')
         .replace(/TASK\s*2[^:]*:/gi, '')
         .replace(/REWRITE TITLE[^:]*:/gi, '')
-        .replace(/["'`\n]/g, '')
+        .replace(/[*#`]/g, '')
+        .replace(/["'\n\r]/g, '')
         .replace(/\s+/g, ' ')
         .trim();
     } else {

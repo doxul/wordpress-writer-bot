@@ -5706,14 +5706,18 @@ ${cleanIntro}
 
 ${productBlocks.join('\n')}`;
 
-    const excerpt = cleanIntro.substring(0, 160).replace(/\n/g, ' ').trim() + '...';
+    // FINAL backstop: strip any remaining markdown asterisks anywhere in the assembled HTML.
+    // This guarantees no `**` or `*` characters survive in the final payload, regardless of
+    // which upstream path produced the text.
+    const finalContent = stripAsterisks(content);
+    const excerpt = stripAsterisks(cleanIntro).substring(0, 160).replace(/\n/g, ' ').trim() + '...';
     console.log('Listicle image URL:', listicleImageUrl || 'none found');
 
     return new Response(
       JSON.stringify({
         success: true,
-        title,
-        content,
+        title: stripAsterisks(title),
+        content: finalContent,
         excerpt,
         featuredImageUrl: null,
         products: finalProducts.map(p => ({ title: p.title, asin: p.asin })),

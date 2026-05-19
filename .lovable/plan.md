@@ -1,33 +1,36 @@
-## Goal
-The active-job "Skipped" and "Failed" lists currently render every entry at once (one `<p>` per topic). Long lists slow the frontend. Show the latest 5 immediately and paginate the rest in groups of 5.
+## Why these posts have 7 products
 
-## Scope
-Frontend only — `src/components/bulk/BulkGenerator.tsx`, the real-time issues block (lines ~524–572). No backend or job-data changes.
+Listicle generation in `supabase/functions/generate-post/index.ts` builds 10 products in three stages:
 
-## Changes
+1. **Amazon candidate pool** (line 5417–5437): runs query variants in waves of 2, 30 results each, **stops as soon as `pool.length >= itemCount * 2` (=20)**. For niche topics like *dual voltage hair dryer*, *hair mousse for volume*, *hair ties for thin hair*, the relevance filter prunes aggressively, so the pool often barely clears 20.
+2. **Valid filter** (line 5454–5457): keeps only items with image + `/dp/` URL, takes the top `itemCount` as final, and reserves only **5 spares**.
+3. **Batched AI description step** (line 5476): if the model "skips" some products (truncated output, missing fields, etc.), those slots get refilled from the **5-item spare pool** (line 5486–5518). If skips > spares OR if the validCandidates list had fewer than 10 to begin with, the post ships with 7–9 cards instead of 10 (`Rendering fewer cards instead of placeholders` warning at line 5460).
 
-1. Extract the per-job issues block into a small inner component `JobIssuesList` (kept inside the same file) that accepts `skippedPosts` and `failedPosts` arrays. Per-job local pagination state is needed and inline IIFE can't hold hooks, so a component is required.
+So the 7/10 outcome happens when either the relevance-filtered pool is thin, or batched generation skips ≥3 slots and the 5 spares can't cover all of them.
 
-2. Inside `JobIssuesList`:
-   - `const PAGE_SIZE = 5;`
-   - Show newest first: `[...posts].reverse()` for each list.
-   - `useState(0)` for `skippedPage` and `failedPage`.
-   - `visibleSkipped = reversedSkipped.slice(skippedPage*5, skippedPage*5+5)` (same for failed).
-   - Render the visible slice (max 5 rows) inside the existing bordered container; drop the `max-h-40 overflow-y-auto` since the list is now bounded.
+## Fix plan (edge function only — no template/layout changes)
 
-3. Add a compact pagination footer under each list, only when `posts.length > 5`:
-   - "Showing X–Y of N (newest first)"
-   - Prev / Next buttons with `ChevronLeft` / `ChevronRight` (already imported in this file after the previous change)
-   - "Page A of B"
-   - Match the styling already used in the topics pagination bar for visual consistency.
+**File:** `supabase/functions/generate-post/index.ts`
 
-4. Replace the existing inline IIFE block (lines 525–572) with a single `<JobIssuesList skippedPosts={...} failedPosts={...} />` call, keeping the same "hide entirely when no issues" behavior.
+### 1. Larger candidate pool and always exhaust variants when short
+- Change `targetPool` from `itemCount * 2` to `itemCount * 4` (line 5417), so we keep fetching variants until we have ~40 unique relevant candidates.
+- Keep the early-exit but raise the threshold accordingly, so niche topics that under-deliver get all 4 query variants run.
 
-5. Keep the colors, icons, and labels exactly as today (amber "⏭ Skipped (N)", destructive "✕ Failed (N)").
+### 2. Bigger spare buffer
+- Change spare pool from `+5` to `+10` items (lines 5454–5457). Keep `finalProducts = validCandidates.slice(0, itemCount)` unchanged; just widen the reserve.
 
-## Out of scope
-- The completed bulk-job history view in `BulkJobHistory.tsx` (user asked about the running job's list).
-- Backend, job data shape, generation pipeline.
+### 3. Last-ditch Amazon refill round
+- After the batched step + first spare refill (after line 5518), if `keptResults.length < itemCount`, run one extra `searchAmazonTopResults` call with the broadest/simplest query variant (or the original topic) to fetch fresh ASINs, dedupe against already-used ASINs, and run the per-product AI fill (`generateProductContentCombined`) to plug remaining slots. Cap this extra round to one Amazon call to stay under the 50s edge function budget.
 
-## Expected outcome
-Even with hundreds of skipped/failed entries on a running job, only 5 DOM rows per list are mounted at a time, so the Bulk Generate page stays responsive. Users can page through the rest with prev/next.
+### 4. Slightly more tolerant relevance filter for thin pools
+- In `filterRelevantProducts` (around line 311), when `kept.length < itemCount * 2`, already falls back to hard-reject-only. Lower the `minKeep` floor from `Math.max(5, ...)` to `Math.max(itemCount, ...)` so we never strip below 10 candidates when the pool is small to begin with.
+
+### 5. Observability
+- Add a single warn log when the final post ships with `< itemCount` cards including: pool size, validCandidates size, skipped slots, spares used, refill round used (yes/no). Makes future short-counts diagnosable from `generate-post` logs.
+
+### Out of scope
+- Listicle template layout/structure/prompts (locked per project rules).
+- Republish behavior — once these fixes land, you can republish the 3 short posts to backfill them.
+
+### Expected outcome
+Niche topics like "dual voltage hair dryer" reliably produce 10 products. Worst-case fallback path costs one extra Amazon call + up to 3 per-product AI calls, well within the 50s budget.

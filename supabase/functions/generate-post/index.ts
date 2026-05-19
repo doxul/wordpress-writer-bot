@@ -5659,6 +5659,7 @@ ${fullContent}
     const productBlocks = keptResults.map((r, idx) => {
       const { product, productDescription } = r;
       const displayTitle = finalizeTitle(r.displayTitle);
+      const cleanDesc = stripAsterisks(productDescription);
       const num = idx + 1;
       return `
 <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 25px 40px 25px 25px; margin: 30px 0;">
@@ -5666,7 +5667,7 @@ ${fullContent}
   <div class="product-block-flex" style="display: flex; gap: 25px; align-items: flex-start;">
     <div class="product-img-col" style="flex: 0 0 33%; text-align: center;">${product.imageUrl ? `<a href="${product.detailPageUrl}" target="_blank" rel="noopener noreferrer nofollow"><img class="amznimage" src="${product.imageUrl}" alt="${displayTitle}" style="max-width: 100%; height: auto; border-radius: 6px; box-shadow: none !important; transition: transform 0.3s ease;" onmouseover="this.style.transform='scale(1.05)'" onmouseout="this.style.transform='scale(1)'" /></a>` : ''}</div>
     <div class="product-desc-col" style="flex: 0 0 67%;">
-      <div style="margin-bottom: 20px;">${productDescription.split('\n\n').filter(p => p.trim()).map(p => `<p style="margin: 0 0 15px 0;">${p.trim()}</p>`).join('')}</div>
+      <div style="margin-bottom: 20px;">${cleanDesc.split('\n\n').filter(p => p.trim()).map(p => `<p style="margin: 0 0 15px 0;">${p.trim()}</p>`).join('')}</div>
       <a href="${product.detailPageUrl}" target="_blank" rel="noopener noreferrer nofollow" class="amzbutton">Buy on Amazon</a>
     </div>
   </div>

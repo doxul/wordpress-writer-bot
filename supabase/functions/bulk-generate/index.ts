@@ -678,8 +678,8 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         .insert({
           user_id: job.user_id,
           title: generateResult.title,
-          content: generateResult.content,
-          excerpt: generateResult.excerpt,
+          content: stripAsterisks(generateResult.content),
+          excerpt: stripAsterisks(generateResult.excerpt),
           keywords: [],
           status: job.auto_publish ? 'ready' : 'draft',
           ai_provider: job.ai_provider || 'mistral',

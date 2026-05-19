@@ -826,11 +826,29 @@ Now produce the output for all ${products.length} products in order, using the s
     }
     // Strip trailing ===END=== and anything after it
     const cleaned = block.split(/===END===/i)[0];
-    const parts = cleaned.split(/---TITLE---/i);
-    let desc = cleanDescription(parts[0] || '');
-    let title = sanitizeBatchedTitle(parts[1] || '');
+    // Tolerant separator: ---TITLE--- OR a line that's just Title/TITLE (optionally
+    // with markdown/colon) OR Title:/TITLE: at line start. Use the FIRST match.
+    const sepRegex = /(?:^|\n)[ \t]*(?:-{2,}\s*title\s*-{2,}|(?:\*\*|#+\s*)?title(?:\*\*)?\s*[:\-]?\s*)\n?/i;
+    const sepMatch = cleaned.match(sepRegex);
+    let descRaw: string;
+    let titleRaw: string;
+    if (sepMatch && sepMatch.index !== undefined) {
+      descRaw = cleaned.slice(0, sepMatch.index);
+      titleRaw = cleaned.slice(sepMatch.index + sepMatch[0].length);
+    } else {
+      descRaw = cleaned;
+      titleRaw = '';
+    }
+    let desc = cleanDescription(descRaw);
+    let title = sanitizeBatchedTitle(titleRaw);
 
     if (!desc || desc.length < MIN_DESC_LEN) {
+      needsFallback.push(i);
+      continue;
+    }
+    // Enforce 2-paragraph minimum — regenerate per-product if batched output is too thin
+    const paraCount = desc.split(/\n\s*\n/).filter(p => p.trim().length > 0).length;
+    if (paraCount < 2) {
       needsFallback.push(i);
       continue;
     }

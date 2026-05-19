@@ -308,7 +308,9 @@ function filterRelevantProducts(products: AmazonProduct[], topic: string, search
   });
 
   // If filter is too aggressive, fall back to unfiltered list (still drop hard-rejects).
-  const minKeep = Math.max(5, Math.floor(products.length * 0.2));
+  // Never strip below 10 candidates when the source pool is already thin — niche topics
+  // (e.g. "dual voltage hair dryer") relevance-prune hard and we need ≥10 to ship a full listicle.
+  const minKeep = Math.max(10, Math.floor(products.length * 0.2));
   if (kept.length < minKeep) {
     console.warn(`Relevance filter kept only ${kept.length}/${products.length}; falling back to hard-reject only.`);
     return products.filter(p => {

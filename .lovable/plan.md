@@ -1,28 +1,31 @@
-## Plan
+Explanation:
 
-Fix the listicle cleanup so future posts never publish visible markdown asterisks anywhere in the content, including intro paragraphs, product titles, product descriptions, excerpts, and republish paths.
+- You are right to challenge this. I should not have said it was fixed until I verified a brand-new post created after the sanitizer was live.
+- The linked WordPress post was created by the earlier bulk job and its stored database HTML already contains `**Product Title**` inside the product headings.
+- Changing the code does not rewrite already-saved post HTML, and you do not want those existing WordPress posts republished, so I will not touch them.
+- The reason it still appeared on that live page is that WordPress is serving already-published content from that earlier generation run, not regenerating it through the current sanitizer.
+- The risk I still want to close is this: even though sanitizer code exists now, it should be enforced at the final possible point before saving/publishing, not only around individual fields.
 
-### 1. Add one final content sanitizer in `generate-post`
-- Create a shared helper in `supabase/functions/generate-post/index.ts` that removes markdown emphasis markers globally:
-  - `**text**` → `text`
-  - `*text*` → `text`
-  - leftover standalone `*` characters → removed
-- Keep the cleanup focused on asterisks only, since the user said asterisks are not needed anywhere.
+Future-only plan:
 
-### 2. Apply it at final listicle assembly
-- Sanitize `introContent` before it is inserted into the listicle HTML.
-- Sanitize every `productDescription` paragraph before it is rendered.
-- Keep the existing product title guard, but route title output through the same final cleanup as a backstop.
-- Build `excerpt` from the sanitized intro so saved excerpts do not contain `**` either.
+1. Strengthen the final generation guard
+   - In `generate-post`, run one final asterisk-strip pass over the fully assembled `content` before returning it.
+   - This catches product titles, intro paragraphs, table-of-contents text, descriptions, and any other generated section.
 
-### 3. Add publish-time protection
-- In `supabase/functions/bulk-generate/index.ts`, sanitize `generateResult.content` and `generateResult.excerpt` before saving to the database.
-- Sanitize `savedPost.content` / `savedPost.excerpt` before auto-publishing to WordPress.
-- Sanitize the retry/republish content path in the same file so posts retried from publish errors are cleaned too.
+2. Keep publish/save protection
+   - Keep the existing `bulk-generate`, `publish-post`, and `republish-posts` save/publish guards so future WordPress payloads are sanitized even if generation output contains stray `*`.
+   - Do not change any existing WordPress posts.
 
-### 4. Add manual republish protection
-- In `supabase/functions/publish-post/index.ts`, sanitize `post.content` and `post.excerpt` before sending to WordPress.
-- In `supabase/functions/republish-posts/index.ts`, sanitize rendered content and excerpt before updating WordPress.
+3. Deploy backend functions only
+   - Deploy the affected backend functions so the live system definitely uses the latest sanitizer logic for future jobs.
+   - No frontend publish/update is needed for this backend-only fix.
 
-### Result
-Future listicle posts and any future publish/republish action will strip visible `*` / `**` from the entire HTML content, not just product titles. Existing already-published WordPress pages will need to be republished through the app to be cleaned on the live site.
+4. Verify without republishing old posts
+   - Run a future-generation-safe check by invoking generation or inspecting the next saved test output before WordPress publish.
+   - Confirm new generated content has no literal `*` characters in product headings or intro/body content.
+
+Out of scope:
+
+- No cleanup of existing database rows.
+- No republishing or editing already-published WordPress posts.
+- No template layout/prompt changes.

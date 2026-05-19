@@ -695,9 +695,8 @@ Output format (strictly follow):
 
 // OPTIMIZED: Batched product generation — one AI call returns descriptions + rewritten titles
 // for ALL products at once. Cuts ~10 calls per listicle post down to 1.
-// Uses a cheaper model (mistral-small-latest) by default for product descriptions, since
-// product blurbs are short and formulaic. Falls back to per-product generation for any
-// product that comes back malformed or too short.
+// Uses the user-selected model throughout (no cheap-model override).
+// Falls back to per-product generation for any product that comes back malformed or too short.
 interface BatchedProductResult {
   index: number;
   skipped: boolean;
@@ -714,10 +713,8 @@ async function generateProductsBatched(
   const MIN_DESC_LEN = 40;
   const batchEnabled = (Deno.env.get("LISTICLE_BATCH_MODE") ?? "1") !== "0";
 
-  // Decide a cheap model override for the batched product call. Only override
-  // when the user-selected provider is Mistral (cheap-tier mapping is well known
-  // there); other providers keep their selected model.
-  const batchModelOverride = currentProvider === "mistral" ? "mistral-small-latest" : undefined;
+  // No model override — use whatever model the user selected for the whole template.
+  const batchModelOverride: string | undefined = undefined;
 
   // Per-product fallback used when batching fails or yields a weak result.
   const fallbackOne = async (product: AmazonProduct, i: number): Promise<BatchedProductResult> => {

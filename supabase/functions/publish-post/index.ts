@@ -205,8 +205,8 @@ serve(async (req) => {
     // Prepare the post data for WordPress
     const wpPostData: any = {
       title: post.title,
-      content: post.content || '',
-      excerpt: post.excerpt || '',
+      content: stripAsterisks(post.content || ''),
+      excerpt: stripAsterisks(post.excerpt || ''),
       status: 'publish',
     };
 

@@ -560,16 +560,31 @@ Reply with ONLY the rewritten title, nothing else.`;
 }
 
 function cleanDescription(s: string): string {
-  return (s || '')
+  let out = (s || '')
     .replace(/\b(TASK\s*\d+|DESCRIPTION_TASK|TITLE_TASK|PRODUCT\s*\d+|PRODUCT DESCRIPTION)[^:\n]{0,40}:/gi, '')
     .replace(/\*\*/g, '')
     .replace(/\*/g, '')
     .replace(/^#+\s*/gm, '')
     .replace(/\r\n/g, '\n')
+    // Strip any line that is a leaked "Title" label (with or without colon / content after)
+    .replace(/^[ \t]*title[ \t]*:?.*$/gim, '')
     .replace(/\n\s*\n/g, '\n\n')
     .replace(/\n{3,}/g, '\n\n')
     .replace(/[ \t]+/g, ' ')
     .trim();
+
+  // Drop a trailing short line that looks like a leaked rewritten product title
+  // (no sentence punctuation, ≤ 60 chars, ≤ 8 words).
+  const paras = out.split(/\n\s*\n/);
+  if (paras.length > 1) {
+    const last = paras[paras.length - 1].trim();
+    const wordCount = last.split(/\s+/).length;
+    if (last.length <= 60 && wordCount <= 8 && !/[.!?]$/.test(last)) {
+      paras.pop();
+      out = paras.join('\n\n').trim();
+    }
+  }
+  return out;
 }
 
 // Sanitize a rewritten product title: strip markdown, leaked label prefixes,
@@ -779,6 +794,8 @@ STRICT OUTPUT FORMAT — repeat this block for each product, in order, with NO e
 [short rewritten title only, no quotes]
 ===END===
 
+The description MUST contain exactly TWO paragraphs separated by a blank line, following the per-product DESCRIPTION_TASK instructions exactly. Do not include any label like "Title" or "Description" inside the description body. Use ONLY the literal separator ---TITLE--- between the description and the rewritten title.
+
 Topic: ${topic}
 
 Products and per-product instructions:
@@ -809,11 +826,29 @@ Now produce the output for all ${products.length} products in order, using the s
     }
     // Strip trailing ===END=== and anything after it
     const cleaned = block.split(/===END===/i)[0];
-    const parts = cleaned.split(/---TITLE---/i);
-    let desc = cleanDescription(parts[0] || '');
-    let title = sanitizeBatchedTitle(parts[1] || '');
+    // Tolerant separator: ---TITLE--- OR a line that's just Title/TITLE (optionally
+    // with markdown/colon) OR Title:/TITLE: at line start. Use the FIRST match.
+    const sepRegex = /(?:^|\n)[ \t]*(?:-{2,}\s*title\s*-{2,}|(?:\*\*|#+\s*)?title(?:\*\*)?\s*[:\-]?\s*)\n?/i;
+    const sepMatch = cleaned.match(sepRegex);
+    let descRaw: string;
+    let titleRaw: string;
+    if (sepMatch && sepMatch.index !== undefined) {
+      descRaw = cleaned.slice(0, sepMatch.index);
+      titleRaw = cleaned.slice(sepMatch.index + sepMatch[0].length);
+    } else {
+      descRaw = cleaned;
+      titleRaw = '';
+    }
+    let desc = cleanDescription(descRaw);
+    let title = sanitizeBatchedTitle(titleRaw);
 
     if (!desc || desc.length < MIN_DESC_LEN) {
+      needsFallback.push(i);
+      continue;
+    }
+    // Enforce 2-paragraph minimum — regenerate per-product if batched output is too thin
+    const paraCount = desc.split(/\n\s*\n/).filter(p => p.trim().length > 0).length;
+    if (paraCount < 2) {
       needsFallback.push(i);
       continue;
     }

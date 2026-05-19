@@ -5594,13 +5594,41 @@ ${fullContent}
       }
     }
 
+    // ===== LISTICLE-SAFETY-V2: HARD product-count guarantee =====
+    // If any slot is still skipped after batching, spare-refill, and last-ditch,
+    // synthesize a deterministic fallback so we NEVER ship fewer products than
+    // requested when valid Amazon products exist.
+    let deterministicFillCount = 0;
+    for (let i = 0; i < sortedResults.length; i++) {
+      const r = sortedResults[i];
+      if (r && !r.skipped && r.product && r.productDescription && r.displayTitle) continue;
+      // Try to use the product already assigned to this slot from finalProducts.
+      const candidate = (r && r.product) || finalProducts[i];
+      if (!candidate || !candidate.imageUrl || !/\/dp\//i.test(candidate.detailPageUrl || '')) {
+        // No valid Amazon product for this slot — leave it skipped.
+        continue;
+      }
+      const description = buildFallbackDescription(candidate.title, topic);
+      const displayTitle = cleanAmazonTitle(candidate.title);
+      sortedResults[i] = {
+        index: i,
+        skipped: false,
+        product: candidate,
+        productDescription: description,
+        displayTitle,
+      };
+      deterministicFillCount++;
+      console.warn(`LISTICLE-SAFETY-V2: deterministic fill slot ${i} → "${displayTitle}"`);
+    }
+
     const keptResults = sortedResults.filter((r): r is Required<BatchedProductResult> & { skipped: false } => !r.skipped && !!r.product && !!r.productDescription && !!r.displayTitle);
     const skippedCount = sortedResults.length - keptResults.length;
     if (skippedCount > 0) {
-      console.warn(`Dropped ${skippedCount} product(s) with unusable AI descriptions; rendering ${keptResults.length}.`);
+      console.warn(`Dropped ${skippedCount} product(s) with no valid Amazon candidate; rendering ${keptResults.length}.`);
     }
+    console.log(`LISTICLE-SAFETY-V2 summary "${topic}": requested=${itemCount}, amazonPool=${uniqueCandidates.length}, valid=${validCandidates.length}, rendered=${keptResults.length}, deterministicFill=${deterministicFillCount}, lastDitchUsed=${lastDitchUsed}, primaryQuery="${queryVariants[0]}"`);
     if (keptResults.length < itemCount) {
-      console.warn(`SHORT-LISTICLE "${topic}": shipping ${keptResults.length}/${itemCount}. primaryQuery="${queryVariants[0]}", pool=${uniqueCandidates.length}, validCandidates=${validCandidates.length}, lastDitchUsed=${lastDitchUsed}.`);
+      console.warn(`SHORT-LISTICLE "${topic}": shipping ${keptResults.length}/${itemCount}. Amazon did not return enough valid products.`);
     }
 
 

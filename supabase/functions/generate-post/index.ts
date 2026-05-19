@@ -5695,17 +5695,18 @@ ${fullContent}
 }
 </style>`;
 
+    const cleanIntro = stripAsterisks(introContent);
     const content = `${mobileStyles}
 
 <div style="margin-bottom: 30px;">
-${introContent}
+${cleanIntro}
 </div>
 
 <h2 style="font-size: 1.75rem; font-weight: 700; color: #1a202c; margin: 40px 0 30px 0; text-align: center;">Top ${keptResults.length} ${topic} in 2026</h2>
 
 ${productBlocks.join('\n')}`;
 
-    const excerpt = introContent.substring(0, 160).replace(/\n/g, ' ').trim() + '...';
+    const excerpt = cleanIntro.substring(0, 160).replace(/\n/g, ' ').trim() + '...';
     console.log('Listicle image URL:', listicleImageUrl || 'none found');
 
     return new Response(

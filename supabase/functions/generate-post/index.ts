@@ -5636,11 +5636,22 @@ ${fullContent}
 
 
 
+    // Strip markdown asterisks (**bold**, *italic*, stray *) from any text content.
+    // Safe for HTML — only removes literal * chars, leaves tags untouched.
+    const stripAsterisks = (s: string): string => {
+      if (!s) return s;
+      return s
+        .replace(/\*\*([^*]+)\*\*/g, '$1')
+        .replace(/\*([^*\n]+)\*/g, '$1')
+        .replace(/\*/g, '');
+    };
+
     // Final guard: strip markdown (*, #, `) and leaked labels from any displayTitle
     // before it hits the HTML, regardless of which path produced it.
     const finalizeTitle = (t: string): string => {
       let s = sanitizeBatchedTitle(t || '');
       if (!s) s = 'Featured Product';
+      s = stripAsterisks(s);
       // Escape for safe HTML attribute/text use
       return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
     };

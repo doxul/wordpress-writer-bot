@@ -5600,7 +5600,7 @@ ${fullContent}
       console.warn(`Dropped ${skippedCount} product(s) with unusable AI descriptions; rendering ${keptResults.length}.`);
     }
     if (keptResults.length < itemCount) {
-      console.warn(`SHORT-LISTICLE "${topic}": shipping ${keptResults.length}/${itemCount}. pool=${uniqueCandidates.length}, validCandidates=${finalProducts.length}, lastDitchUsed=${lastDitchUsed}.`);
+      console.warn(`SHORT-LISTICLE "${topic}": shipping ${keptResults.length}/${itemCount}. primaryQuery="${queryVariants[0]}", pool=${uniqueCandidates.length}, validCandidates=${validCandidates.length}, lastDitchUsed=${lastDitchUsed}.`);
     }
 
 

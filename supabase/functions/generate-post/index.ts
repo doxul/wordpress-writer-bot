@@ -5519,10 +5519,60 @@ ${fullContent}
       }
     }
 
+    // Last-ditch refill: if we still have skipped slots AND no spares left, fetch one more
+    // Amazon round with the broadest query and AI-fill any remaining slots. One Amazon call
+    // + up to N per-product AI calls — safely within the 50s budget.
+    let lastDitchUsed = false;
+    const stillSkipped = sortedResults.map((r, i) => (r.skipped ? i : -1)).filter(i => i >= 0);
+    if (stillSkipped.length > 0) {
+      try {
+        lastDitchUsed = true;
+        const broadQuery = (queryVariants[0] || topic).trim();
+        const usedAsins = new Set(
+          sortedResults.filter(r => !r.skipped && r.product).map(r => r.product!.asin.toUpperCase())
+        );
+        console.log(`Last-ditch refill: ${stillSkipped.length} slot(s) still empty. Fetching extra Amazon round for "${broadQuery}".`);
+        const extraRaw = await searchAmazonTopResults(broadQuery, 30, amazonAffiliateTag, searchIndex);
+        const extraValid = deduplicateProducts(extraRaw)
+          .filter(p => !!p.imageUrl && /\/dp\//i.test(p.detailPageUrl || '') && !usedAsins.has(p.asin.toUpperCase()));
+        for (const idx of stillSkipped) {
+          const candidate = extraValid.shift();
+          if (!candidate) break;
+          try {
+            const filled = productPrompt
+              .replace(/\{\{PRODUCT_TITLE\}\}/g, candidate.title)
+              .replace(/\{\{TOPIC\}\}/g, topic)
+              .replace(/\{product_title\}/g, candidate.title)
+              .replace(/\{topic\}/g, topic);
+            const { description, displayTitle } = await generateProductContentCombined(candidate.title, topic, filled);
+            if (description) {
+              sortedResults[idx] = {
+                index: idx,
+                skipped: false,
+                product: candidate,
+                productDescription: description,
+                displayTitle: displayTitle || cleanAmazonTitle(candidate.title),
+              };
+              finalProducts[idx] = candidate;
+              usedAsins.add(candidate.asin.toUpperCase());
+              console.log(`Last-ditch refilled slot ${idx} with "${candidate.title.substring(0, 50)}..."`);
+            }
+          } catch (e) {
+            console.warn(`Last-ditch refill failed for slot ${idx}:`, e instanceof Error ? e.message : e);
+          }
+        }
+      } catch (e) {
+        console.warn('Last-ditch refill round failed:', e instanceof Error ? e.message : e);
+      }
+    }
+
     const keptResults = sortedResults.filter((r): r is Required<BatchedProductResult> & { skipped: false } => !r.skipped && !!r.product && !!r.productDescription && !!r.displayTitle);
     const skippedCount = sortedResults.length - keptResults.length;
     if (skippedCount > 0) {
       console.warn(`Dropped ${skippedCount} product(s) with unusable AI descriptions; rendering ${keptResults.length}.`);
+    }
+    if (keptResults.length < itemCount) {
+      console.warn(`SHORT-LISTICLE "${topic}": shipping ${keptResults.length}/${itemCount}. pool=${uniqueCandidates.length}, validCandidates=${finalProducts.length}, lastDitchUsed=${lastDitchUsed}.`);
     }
 
 

@@ -771,8 +771,8 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
 
           const wpPostData: any = {
             title: savedPost.title,
-            content: savedPost.content || '',
-            excerpt: savedPost.excerpt || '',
+            content: stripAsterisks(savedPost.content || ''),
+            excerpt: stripAsterisks(savedPost.excerpt || ''),
             status: wpPostStatus,
           };
           

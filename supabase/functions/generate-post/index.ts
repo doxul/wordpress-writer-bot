@@ -560,16 +560,31 @@ Reply with ONLY the rewritten title, nothing else.`;
 }
 
 function cleanDescription(s: string): string {
-  return (s || '')
+  let out = (s || '')
     .replace(/\b(TASK\s*\d+|DESCRIPTION_TASK|TITLE_TASK|PRODUCT\s*\d+|PRODUCT DESCRIPTION)[^:\n]{0,40}:/gi, '')
     .replace(/\*\*/g, '')
     .replace(/\*/g, '')
     .replace(/^#+\s*/gm, '')
     .replace(/\r\n/g, '\n')
+    // Strip any line that is a leaked "Title" label (with or without colon / content after)
+    .replace(/^[ \t]*title[ \t]*:?.*$/gim, '')
     .replace(/\n\s*\n/g, '\n\n')
     .replace(/\n{3,}/g, '\n\n')
     .replace(/[ \t]+/g, ' ')
     .trim();
+
+  // Drop a trailing short line that looks like a leaked rewritten product title
+  // (no sentence punctuation, ≤ 60 chars, ≤ 8 words).
+  const paras = out.split(/\n\s*\n/);
+  if (paras.length > 1) {
+    const last = paras[paras.length - 1].trim();
+    const wordCount = last.split(/\s+/).length;
+    if (last.length <= 60 && wordCount <= 8 && !/[.!?]$/.test(last)) {
+      paras.pop();
+      out = paras.join('\n\n').trim();
+    }
+  }
+  return out;
 }
 
 // Sanitize a rewritten product title: strip markdown, leaked label prefixes,

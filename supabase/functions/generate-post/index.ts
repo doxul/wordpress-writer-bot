@@ -222,12 +222,32 @@ async function searchAmazon(
   }
 }
 
+// Deterministically clean a topic/title into the true Amazon buyer keyword.
+// Strips editorial/ranking prefixes ("best", "top 10", "ultimate guide to", years)
+// but PRESERVES words like "for" that are part of the real product search phrase.
+// Examples:
+//   "Best Face Wash for Seborrheic Dermatitis" -> "face wash for seborrheic dermatitis"
+//   "Top 10 Hair Mousse for Volume 2025"       -> "hair mousse for volume"
+//   "Best Dual Voltage Hair Dryer"             -> "dual voltage hair dryer"
+function cleanTopicToAmazonKeyword(input: string): string {
+  let s = (input || '').toLowerCase().replace(/[^\w\s-]/g, ' ').replace(/\s+/g, ' ').trim();
+  // Strip leading editorial prefixes (repeatedly)
+  const leadStrip = /^(the\s+|our\s+|my\s+|best\s+|top\s+\d+\s+|top\s+|ultimate\s+(guide\s+to\s+)?|complete\s+(guide\s+to\s+)?|definitive\s+(guide\s+to\s+)?|essential\s+|must[-\s]?have\s+|review\s+of\s+|reviews\s+of\s+|guide\s+to\s+|\d+\s+best\s+|\d+\s+top\s+)/i;
+  let prev = '';
+  while (prev !== s) { prev = s; s = s.replace(leadStrip, ''); }
+  // Remove standalone years anywhere
+  s = s.replace(/\b(19|20)\d{2}\b/g, ' ');
+  // Drop trailing filler
+  s = s.replace(/\b(review|reviews|guide|list|roundup|edition)\b\s*$/i, '');
+  return s.replace(/\s+/g, ' ').trim() || (input || '').toLowerCase().trim();
+}
+
 // Map a topic/query to an Amazon SearchIndex via simple keyword heuristics.
 function pickSearchIndex(input: string): string {
   const t = (input || '').toLowerCase();
   const map: Array<[RegExp, string]> = [
     [/\b(jewelry|jewellery|necklace|earring|earrings|bracelet|ring|rings|pendant|charm|anklet|brooch)\b/, 'Jewelry'],
-    [/\b(makeup|skincare|perfume|cologne|fragrance|cosmetic|cosmetics|lipstick|mascara|beauty)\b/, 'Beauty'],
+    [/\b(face wash|cleanser|cleansers|moisturizer|moisturiser|serum|toner|sunscreen|spf|exfoliant|exfoliator|retinol|eye cream|face cream|night cream|dermatitis|seborrheic|eczema|psoriasis|rosacea|acne|blemish|blackhead|whitehead|pimple|dark spot|hyperpigmentation|shampoo|conditioner|hair mask|hair mousse|hair gel|hair spray|hairspray|hair dryer|hair tie|hair ties|hair oil|dry scalp|dandruff|nail polish|cuticle|makeup|skincare|skin care|hair care|haircare|perfume|cologne|fragrance|cosmetic|cosmetics|lipstick|lip balm|mascara|eyeliner|eyeshadow|foundation|concealer|blush|primer|beauty)\b/, 'Beauty'],
     [/\b(clothing|outfit|outfits|dress|dresses|shirt|tee|t-?shirt|jacket|coat|hoodie|sweater|jeans|pants|skirt|shoes|sneaker|sneakers|boots|handbag|bag|purse|wallet|belt|hat|scarf|sunglasses|fashion|apparel|accessory|accessories)\b/, 'Fashion'],
     [/\b(book|books|novel|novels|journal|planner|notebook|cookbook)\b/, 'Books'],
     [/\b(toy|toys|game|games|puzzle|lego|plush|figurine|figurines|doll|dolls)\b/, 'ToysAndGames'],
@@ -241,7 +261,7 @@ function pickSearchIndex(input: string): string {
     [/\b(office|stationery|desk|pen|pens|notebook)\b/, 'OfficeProducts'],
     [/\b(automotive|car|cars|motorcycle|truck|tire)\b/, 'Automotive'],
     [/\b(grocery|food|snack|coffee|tea|wine|beverage)\b/, 'GroceryAndGourmetFood'],
-    [/\b(health|vitamin|vitamins|supplement|supplements|wellness)\b/, 'HealthPersonalCare'],
+    [/\b(health|vitamin|vitamins|supplement|supplements|wellness|deodorant|toothpaste|mouthwash|floss|razor|shaving)\b/, 'HealthPersonalCare'],
   ];
   for (const [rx, idx] of map) if (rx.test(t)) return idx;
   return 'All';
@@ -5385,18 +5405,26 @@ ${fullContent}
     // Step 1: Search Amazon by exact topic/title and collect top 50 results
     console.log('Step 1: Searching Amazon top results by title...');
 
-    const refinedQuery = await refineAmazonSearchQuery(title);
-    console.log(`Amazon search refined: "${title}" → "${refinedQuery}"`);
+    // Deterministic cleaned keyword is the PRIMARY Amazon query — preserves
+    // buyer-intent words like "for" (e.g. "face wash for seborrheic dermatitis")
+    // that the AI refiner would otherwise drop.
+    const cleanedKeyword = cleanTopicToAmazonKeyword(title) || cleanTopicToAmazonKeyword(topic);
+    console.log(`Amazon primary keyword (cleaned): "${title}" → "${cleanedKeyword}"`);
 
-    const searchIndex = pickSearchIndex(`${topic} ${title} ${refinedQuery}`);
+    const refinedQuery = await refineAmazonSearchQuery(title);
+    console.log(`Amazon search refined (secondary): "${title}" → "${refinedQuery}"`);
+
+    const searchIndex = pickSearchIndex(`${topic} ${title} ${cleanedKeyword}`);
     console.log(`Amazon SearchIndex selected: ${searchIndex}`);
 
     // Build candidate pool from multiple query variations until we have enough
     const stopwords = new Set(['the','a','an','for','and','of','in','on','to','best','top','guide','review','ultimate','2024','2025','2026']);
     const topicQuery = topic.toLowerCase().split(/\s+/).filter(w => w && !stopwords.has(w)).join(' ').trim() || topic;
 
-    let queryVariants: string[] = [refinedQuery];
-    if (topicQuery && topicQuery !== refinedQuery) queryVariants.push(topicQuery);
+    // Primary: cleaned exact keyword. Secondary: AI-refined. Tertiary: stripped topic words.
+    let queryVariants: string[] = [cleanedKeyword];
+    if (refinedQuery && refinedQuery !== cleanedKeyword) queryVariants.push(refinedQuery);
+    if (topicQuery && !queryVariants.includes(topicQuery)) queryVariants.push(topicQuery);
     try {
       const variantPrompt = `Generate 3 distinct short Amazon search queries (3-6 words each, lowercase, no punctuation, no quotes) for the article titled "${title}" (topic: "${topic}"). Each query should approach the product from a different angle (e.g. style, audience, product noun). Output strict JSON only: {"queries":["q1","q2","q3"]}`;
       const variantRaw = await generateWithAI(variantPrompt, true);
@@ -5572,7 +5600,7 @@ ${fullContent}
       console.warn(`Dropped ${skippedCount} product(s) with unusable AI descriptions; rendering ${keptResults.length}.`);
     }
     if (keptResults.length < itemCount) {
-      console.warn(`SHORT-LISTICLE "${topic}": shipping ${keptResults.length}/${itemCount}. pool=${uniqueCandidates.length}, validCandidates=${finalProducts.length}, lastDitchUsed=${lastDitchUsed}.`);
+      console.warn(`SHORT-LISTICLE "${topic}": shipping ${keptResults.length}/${itemCount}. primaryQuery="${queryVariants[0]}", pool=${uniqueCandidates.length}, validCandidates=${validCandidates.length}, lastDitchUsed=${lastDitchUsed}.`);
     }
 
 

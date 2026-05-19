@@ -1,40 +1,74 @@
-## What I found
+Investigation result
 
-- The database confirms `best face wash for seborrheic dermatitis` was published with **7 Amazon product links**.
-- Recent function logs do not retain/match that exact generation run, so the post content is the reliable signal here.
-- The current Amazon query flow still relies on AI to refine the title. For this title it can turn:
-  - `best face wash for seborrheic dermatitis`
-  - into something like `face wash seborrheic dermatitis`
-- That is close, but it does **not preserve the true buyer keyword** you want: `face wash for seborrheic dermatitis`.
-- The search category picker also does not explicitly recognize `face wash`, `cleanser`, `dermatitis`, etc., so these topics can fall back to broader `All` instead of a better Beauty/Health category.
+The short posts are not caused by Amazon lacking products.
 
-## Plan
+For the affected live posts:
+- `best rated mascara for volume and length` rendered Top 9.
+- `best hairdryer for curly hair` rendered Top 9.
+- `best body lotion for sensitive skin` rendered Top 8.
 
-1. **Add deterministic Amazon keyword cleanup**
-   - Create a small helper in `supabase/functions/generate-post/index.ts` that removes only ranking/editorial words from the beginning of a topic/title.
-   - Examples:
-     - `best face wash for seborrheic dermatitis` → `face wash for seborrheic dermatitis`
-     - `top 10 hair mousse for volume` → `hair mousse for volume`
-     - `best dual voltage hair dryer` → `dual voltage hair dryer`
-   - This keeps important words like `for`, because they can be part of the actual Amazon search phrase.
+The saved post records were created around 11:25-11:28, and the nearby generator logs show repeated Mistral 429 rate-limit errors plus product-generation failures like:
 
-2. **Prioritize the cleaned exact keyword over AI-refined queries**
-   - Build `queryVariants` with the deterministic cleaned keyword first.
-   - Keep the AI-refined query as a secondary fallback/variant, not the primary search.
-   - The last-ditch refill should also use the cleaned exact keyword, not the AI-shortened query.
+```text
+Mistral AI 429 after retries
+Description-only retry failed: Rate limits exceeded
+Skipping product — could not generate description
+```
 
-3. **Improve category detection for beauty/skin topics**
-   - Extend `pickSearchIndex` so terms like `face wash`, `cleanser`, `dermatitis`, `acne`, `eczema`, `shampoo`, `conditioner`, `hair mousse`, and similar personal-care terms route to a better Amazon search index.
-   - This should help the Amazon API return product-heavy results instead of noisy broad results.
+So the flow was:
 
-4. **Make fallback logging accurate**
-   - Fix the short-listicle warning so it reports the real `validCandidates.length`, not the already-sliced `finalProducts.length`.
-   - Add the exact primary Amazon query to the warning log so future short posts show whether the keyword cleanup worked.
+```text
+Amazon search found/selected products
+        ↓
+AI generated descriptions/titles for each product
+        ↓
+Mistral rate-limited some product description calls
+        ↓
+Those products were marked skipped
+        ↓
+Final HTML rendered only the kept products: 8 or 9 instead of 10
+```
 
-5. **Validation after implementation**
-   - Test the cleanup behavior against the exact examples above.
-   - Deploy/test the updated edge function path and verify logs show Amazon searching `face wash for seborrheic dermatitis` as the primary query.
+There is also strong evidence those runs used the older deployed generator path, not the latest safety changes:
+- The logs show the old message `Selected 10 final unique real products`.
+- The current source now logs spare/refill details, but those logs are absent in the affected run.
+- The logs do not show the newer deterministic fallback message.
+- The affected posts were created before/while the latest product-fill safeguards were not active for those runs.
 
-## Expected result
+Plan to make this impossible going forward
 
-Future generated/republished posts for this topic should search Amazon with the true product keyword and have a much better chance of filling all **10** product slots.
+1. Enforce a hard 10-product render guarantee
+   - In `generate-post`, after batched AI generation and refill attempts, if any product slot is still skipped, fill it from the already-selected Amazon product using deterministic fallback content.
+   - This means AI rate limits can reduce description quality, but never reduce the product count when valid Amazon products exist.
+
+2. Add a final pre-render guard
+   - Right before building `productBlocks`, check `keptResults.length`.
+   - If it is below `itemCount`, convert remaining valid `finalProducts` into renderable results with:
+     - cleaned Amazon title
+     - deterministic fallback description
+     - original Amazon image/link
+
+3. Reduce product AI rate-limit pressure
+   - Lower concurrent per-product fallback calls for Mistral from 4 to a safer value.
+   - Keep the batched product call, but prevent fallback retries from stampeding Mistral when the provider is already rate-limited.
+
+4. Add unmistakable version logging
+   - Add a startup/listicle log like `LISTICLE-SAFETY-V2 active`.
+   - Add a final count log showing:
+     - requested count
+     - Amazon candidates
+     - valid candidates
+     - AI-generated count
+     - deterministic fallback count
+     - rendered count
+
+5. Verify with the same keywords
+   - Test generation for:
+     - `best rated mascara for volume and length`
+     - `best hairdryer for curly hair`
+     - `best body lotion for sensitive skin`
+   - Confirm logs show the cleaned Amazon query and final rendered count is 10.
+
+Expected outcome
+
+Future listicle posts should publish 10 products as long as Amazon returns at least 10 valid product results. If Mistral rate-limits again, the affected slots will use safe fallback descriptions instead of disappearing.

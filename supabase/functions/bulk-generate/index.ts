@@ -10,6 +10,15 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
 
+// Strip markdown asterisks anywhere in content/excerpt before saving or publishing.
+function stripAsterisks(s: string | null | undefined): string {
+  if (!s) return s || '';
+  return s
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/\*([^*\n]+)\*/g, '$1')
+    .replace(/\*/g, '');
+}
+
 // Maximum time to run before self-continuing (50 seconds to leave buffer before wall clock)
 const MAX_EXECUTION_TIME = 50000;
 // Maximum topics to process per invocation

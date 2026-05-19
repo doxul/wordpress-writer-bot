@@ -690,14 +690,13 @@ Output format (strictly follow):
   if (!description || description.length < MIN_DESC_LEN) {
     console.warn(`Using deterministic fallback description for "${amazonTitle}" (AI unavailable / rate-limited)`);
     description = buildFallbackDescription(amazonTitle, topic);
+  }
+
   const finalTitle = (displayTitle || cleanAmazonTitle(amazonTitle))
     .replace(/[*#`]/g, '')
     .replace(/\s+/g, ' ')
     .trim();
   return { description, displayTitle: finalTitle };
-}
-
-  return { description, displayTitle: displayTitle || cleanAmazonTitle(amazonTitle) };
 }
 
 // OPTIMIZED: Batched product generation — one AI call returns descriptions + rewritten titles

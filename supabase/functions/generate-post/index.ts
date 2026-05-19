@@ -5416,7 +5416,7 @@ ${fullContent}
     queryVariants = queryVariants.slice(0, 4);
     console.log(`Search query variants (${queryVariants.length}): ${JSON.stringify(queryVariants)}`);
 
-    const targetPool = itemCount * 2;
+    const targetPool = itemCount * 4;
     let pool: AmazonProduct[] = [];
     let usedQueries = 0;
     // Run query variants in parallel waves of 2 to cut Amazon fetch latency.

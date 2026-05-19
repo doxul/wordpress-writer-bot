@@ -794,6 +794,8 @@ STRICT OUTPUT FORMAT — repeat this block for each product, in order, with NO e
 [short rewritten title only, no quotes]
 ===END===
 
+The description MUST contain exactly TWO paragraphs separated by a blank line, following the per-product DESCRIPTION_TASK instructions exactly. Do not include any label like "Title" or "Description" inside the description body. Use ONLY the literal separator ---TITLE--- between the description and the rewritten title.
+
 Topic: ${topic}
 
 Products and per-product instructions:

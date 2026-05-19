@@ -10,6 +10,15 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
 
+// Strip markdown asterisks anywhere in content/excerpt before saving or publishing.
+function stripAsterisks(s: string | null | undefined): string {
+  if (!s) return s || '';
+  return s
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/\*([^*\n]+)\*/g, '$1')
+    .replace(/\*/g, '');
+}
+
 // Maximum time to run before self-continuing (50 seconds to leave buffer before wall clock)
 const MAX_EXECUTION_TIME = 50000;
 // Maximum topics to process per invocation
@@ -370,8 +379,8 @@ async function processJob(jobId: string, supabaseUrl: string, serviceRoleKey: st
           
           const wpPostData: any = {
             title: post.title,
-            content: post.content || '',
-            excerpt: post.excerpt || '',
+            content: stripAsterisks(post.content || ''),
+            excerpt: stripAsterisks(post.excerpt || ''),
             status: 'publish',
           };
           
@@ -669,8 +678,8 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         .insert({
           user_id: job.user_id,
           title: generateResult.title,
-          content: generateResult.content,
-          excerpt: generateResult.excerpt,
+          content: stripAsterisks(generateResult.content),
+          excerpt: stripAsterisks(generateResult.excerpt),
           keywords: [],
           status: job.auto_publish ? 'ready' : 'draft',
           ai_provider: job.ai_provider || 'mistral',
@@ -762,8 +771,8 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
 
           const wpPostData: any = {
             title: savedPost.title,
-            content: savedPost.content || '',
-            excerpt: savedPost.excerpt || '',
+            content: stripAsterisks(savedPost.content || ''),
+            excerpt: stripAsterisks(savedPost.excerpt || ''),
             status: wpPostStatus,
           };
           

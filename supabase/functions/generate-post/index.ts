@@ -5636,11 +5636,22 @@ ${fullContent}
 
 
 
+    // Strip markdown asterisks (**bold**, *italic*, stray *) from any text content.
+    // Safe for HTML — only removes literal * chars, leaves tags untouched.
+    const stripAsterisks = (s: string): string => {
+      if (!s) return s;
+      return s
+        .replace(/\*\*([^*]+)\*\*/g, '$1')
+        .replace(/\*([^*\n]+)\*/g, '$1')
+        .replace(/\*/g, '');
+    };
+
     // Final guard: strip markdown (*, #, `) and leaked labels from any displayTitle
     // before it hits the HTML, regardless of which path produced it.
     const finalizeTitle = (t: string): string => {
       let s = sanitizeBatchedTitle(t || '');
       if (!s) s = 'Featured Product';
+      s = stripAsterisks(s);
       // Escape for safe HTML attribute/text use
       return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
     };
@@ -5648,6 +5659,7 @@ ${fullContent}
     const productBlocks = keptResults.map((r, idx) => {
       const { product, productDescription } = r;
       const displayTitle = finalizeTitle(r.displayTitle);
+      const cleanDesc = stripAsterisks(productDescription);
       const num = idx + 1;
       return `
 <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 25px 40px 25px 25px; margin: 30px 0;">
@@ -5655,7 +5667,7 @@ ${fullContent}
   <div class="product-block-flex" style="display: flex; gap: 25px; align-items: flex-start;">
     <div class="product-img-col" style="flex: 0 0 33%; text-align: center;">${product.imageUrl ? `<a href="${product.detailPageUrl}" target="_blank" rel="noopener noreferrer nofollow"><img class="amznimage" src="${product.imageUrl}" alt="${displayTitle}" style="max-width: 100%; height: auto; border-radius: 6px; box-shadow: none !important; transition: transform 0.3s ease;" onmouseover="this.style.transform='scale(1.05)'" onmouseout="this.style.transform='scale(1)'" /></a>` : ''}</div>
     <div class="product-desc-col" style="flex: 0 0 67%;">
-      <div style="margin-bottom: 20px;">${productDescription.split('\n\n').filter(p => p.trim()).map(p => `<p style="margin: 0 0 15px 0;">${p.trim()}</p>`).join('')}</div>
+      <div style="margin-bottom: 20px;">${cleanDesc.split('\n\n').filter(p => p.trim()).map(p => `<p style="margin: 0 0 15px 0;">${p.trim()}</p>`).join('')}</div>
       <a href="${product.detailPageUrl}" target="_blank" rel="noopener noreferrer nofollow" class="amzbutton">Buy on Amazon</a>
     </div>
   </div>
@@ -5683,17 +5695,18 @@ ${fullContent}
 }
 </style>`;
 
+    const cleanIntro = stripAsterisks(introContent);
     const content = `${mobileStyles}
 
 <div style="margin-bottom: 30px;">
-${introContent}
+${cleanIntro}
 </div>
 
 <h2 style="font-size: 1.75rem; font-weight: 700; color: #1a202c; margin: 40px 0 30px 0; text-align: center;">Top ${keptResults.length} ${topic} in 2026</h2>
 
 ${productBlocks.join('\n')}`;
 
-    const excerpt = introContent.substring(0, 160).replace(/\n/g, ' ').trim() + '...';
+    const excerpt = cleanIntro.substring(0, 160).replace(/\n/g, ' ').trim() + '...';
     console.log('Listicle image URL:', listicleImageUrl || 'none found');
 
     return new Response(

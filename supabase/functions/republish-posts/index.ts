@@ -6,6 +6,14 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-supabase-client-platform, x-supabase-client-platform-version, x-supabase-client-runtime, x-supabase-client-runtime-version',
 };
 
+function stripAsterisksGlobal(s: string | null | undefined): string {
+  if (!s) return s || '';
+  return s
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/\*([^*\n]+)\*/g, '$1')
+    .replace(/\*/g, '');
+}
+
 // ----- Joke HTML normalizer (kept in sync with generate-post renderJokesHtml) -----
 
 function escapeHtml(s: string): string {
@@ -332,8 +340,8 @@ serve(async (req) => {
 
       const wpPostData: any = {
         title: post.title,
-        content: renderedContent || '',
-        excerpt: post.excerpt || '',
+        content: stripAsterisksGlobal(renderedContent || ''),
+        excerpt: stripAsterisksGlobal(post.excerpt || ''),
         status: 'publish',
       };
       if (wpMediaId) wpPostData.featured_media = wpMediaId;

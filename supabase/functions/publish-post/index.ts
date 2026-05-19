@@ -6,6 +6,14 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
 
+function stripAsterisks(s: string | null | undefined): string {
+  if (!s) return s || '';
+  return s
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/\*([^*\n]+)\*/g, '$1')
+    .replace(/\*/g, '');
+}
+
 interface PublishRequest {
   postId: string;
   siteId: string;
@@ -197,8 +205,8 @@ serve(async (req) => {
     // Prepare the post data for WordPress
     const wpPostData: any = {
       title: post.title,
-      content: post.content || '',
-      excerpt: post.excerpt || '',
+      content: stripAsterisks(post.content || ''),
+      excerpt: stripAsterisks(post.excerpt || ''),
       status: 'publish',
     };
 

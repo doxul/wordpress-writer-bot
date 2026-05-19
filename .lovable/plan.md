@@ -1,56 +1,32 @@
-## Strip `**` and other markdown from product titles in listicle posts
+## Plan: permanently strip markdown from listicle product titles
 
 ### Problem
-On the latest listicle (e.g. https://www.indiefashiondaily.com/best-shaving-kits-for-men/), some product H2 titles render with leading/trailing `**` (markdown bold leaked from the AI output).
+The live post still shows product titles like `**Hawaiian Tropic Broad Spectrum Sunscreen**`. The current fix cleans most AI title-generation paths, but the final render step still trusts `displayTitle` directly when building:
+- product heading text
+- image `alt` text
+- generated WordPress anchor/TOC text derived from headings
 
-The batched generation path already strips `*`, `#`, `` ` `` via `sanitizeBatchedTitle()` (line 576). But two other paths that produce `displayTitle` do **not** strip them:
+### Fix
+Update `supabase/functions/generate-post/index.ts` only.
 
-1. `generateProductContentCombined()` — lines 643–648 (the per-product combined call) only strips quotes/backticks/newlines.
-2. `rewriteProductTitle()` — lines 545–548 (the dedicated rewrite call) same gap.
+1. Add/strengthen one shared title sanitizer for listicle product display titles.
+   - Strip markdown characters: `*`, `#`, backticks
+   - Strip leaked labels like `TITLE_TASK:` / `TASK 2:`
+   - Strip leading numbering if present
+   - Collapse whitespace
 
-When the listicle falls back to either of these (e.g. batched call failed for one item, rate-limit retry, refill), titles with `**Brand Name**` slip through.
+2. Use that sanitizer at every final assignment boundary:
+   - batched parsed title
+   - combined per-product title
+   - spare refill title
+   - last-ditch refill title
+   - deterministic fallback title
+   - final `productBlocks` render step before inserting into `<h3>` and `<img alt>`
 
-### Change
-
-**File:** `supabase/functions/generate-post/index.ts`
-
-**Edit 1 — line 643–648** (`generateProductContentCombined`, displayTitle cleanup):
-Add `*`, `#`, `` ` `` stripping so it matches `sanitizeBatchedTitle`.
-
-```ts
-displayTitle = (parts[1] || '')
-  .replace(/TASK\s*2[^:]*:/gi, '')
-  .replace(/REWRITE TITLE[^:]*:/gi, '')
-  .replace(/[*#`]/g, '')          // NEW: strip markdown
-  .replace(/["'\n\r]/g, '')
-  .replace(/\s+/g, ' ')
-  .trim();
-```
-
-**Edit 2 — line 545–548** (`rewriteProductTitle` cleanup):
-
-```ts
-const cleaned = result
-  .replace(/[*#`]/g, '')          // NEW: strip markdown
-  .replace(/["'\n]/g, '')
-  .replace(/\s+/g, ' ')
-  .trim();
-```
-
-**Edit 3 — defensive final pass.** Right before `generateProductContentCombined` returns (line 693), normalize once more so any future code path is safe:
-
-```ts
-const finalTitle = (displayTitle || cleanAmazonTitle(amazonTitle))
-  .replace(/[*#`]/g, '')
-  .replace(/\s+/g, ' ')
-  .trim();
-return { description, displayTitle: finalTitle };
-```
+3. Add HTML escaping at the final render point for product titles/descriptions where needed, so raw AI/product text cannot leak markup into the post HTML.
 
 ### Result
-- Future listicle posts: no `**` (or `#`, `` ` ``) ever appears in product H2 titles, regardless of which generation path (batched, combined, single rewrite, fallback) produced them.
-- Descriptions are already safe — `cleanDescription()` (line 564–565) already strips `**` and `*`.
+Future listicle posts will not render `**`, `#`, or backticks in product headings, image alt text, or the auto-generated table of contents, even if the AI returns markdown or a fallback path is used.
 
-### Out of scope
-- No prompt changes (Listicle prompts stay locked).
-- No fix-up for the already-published post — only future generations are affected. If you want, I can also write a one-off SQL/script pass to clean existing `posts.content` rows, but say the word first.
+### Note
+This will fix future generated posts. The already-published WordPress article at the URL you shared will still need to be republished or cleaned separately if you want that existing page corrected too.

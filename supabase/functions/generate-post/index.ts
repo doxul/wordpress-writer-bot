@@ -5636,8 +5636,18 @@ ${fullContent}
 
 
 
+    // Final guard: strip markdown (*, #, `) and leaked labels from any displayTitle
+    // before it hits the HTML, regardless of which path produced it.
+    const finalizeTitle = (t: string): string => {
+      let s = sanitizeBatchedTitle(t || '');
+      if (!s) s = 'Featured Product';
+      // Escape for safe HTML attribute/text use
+      return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    };
+
     const productBlocks = keptResults.map((r, idx) => {
-      const { product, productDescription, displayTitle } = r;
+      const { product, productDescription } = r;
+      const displayTitle = finalizeTitle(r.displayTitle);
       const num = idx + 1;
       return `
 <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 25px 40px 25px 25px; margin: 30px 0;">

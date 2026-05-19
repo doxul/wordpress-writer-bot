@@ -28,7 +28,7 @@ async function mapWithConcurrency<T, R>(
   await Promise.all(workers);
   return results;
 }
-const MAX_CONCURRENT_PRODUCT_AI = 4;
+const MAX_CONCURRENT_PRODUCT_AI = 2;
 
 interface AmazonProduct {
   asin: string;

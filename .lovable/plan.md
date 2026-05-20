@@ -1,57 +1,50 @@
 ## Problem
 
-Two related bugs in `generate-post`'s batched product generation path:
+When bulk-adding topics in the Topics tab, the order you paste them in is lost. The Topics tab reloads them from the database in a different sequence.
 
-1. **Only 1 paragraph appears** even when the user's `productPrompt` asks for 2.
-   - The batched call wraps each user prompt inside a larger structured prompt. The model sometimes returns only one paragraph and we never check/retry.
-   - `cleanDescription` collapses whitespace but doesn't validate paragraph count.
+**Root cause:** All rows in a bulk insert get the same `created_at = now()` (one transaction, same millisecond). `useCloudSync.ts` (line 116) sorts topics with `.order('created_at', { ascending: true })` only — no stable tiebreaker. Topic IDs are random UUIDs, so when timestamps tie, Postgres returns them in an unpredictable order. That's why a freshly pasted block of joke topics comes back shuffled.
 
-2. **The word "Title" appears inside the product description.**
-   - The batched parser splits each product block on the literal token `---TITLE---`. When the model returns a different separator (e.g. `Title:`, `TITLE:`, `**Title**`, a new line that just says `Title`), the title line stays glued to the description.
-   - `cleanDescription` only strips `TASK N`, `DESCRIPTION_TASK`, `TITLE_TASK`, `PRODUCT N`, `PRODUCT DESCRIPTION` — it does NOT strip a standalone `Title:` / `TITLE` label.
+Previous "fix" was for the *processing* order in `bulk-generate` (preserved via `topics` JSONB array index), not the display order in the Topics tab.
 
-Both happen only in the new batched path (`generateProductsBatched`), which is why earlier per-product code looked clean.
+## Fix
 
-## Fix (future generations only — no DB/WP changes)
+Add a stable per-row ordering signal so paste order is preserved end-to-end.
 
-### 1. Robust parser for batched output (`generateProductsBatched`, around line 800-830)
+### 1. Database — add a `sort_order` column to `topics`
 
-Replace the single `split(/---TITLE---/i)` with a tolerant splitter that also accepts:
-- `---TITLE---`
-- a line whose content is just `Title` / `TITLE` (optionally with `:` or markdown)
-- `Title:` / `TITLE:` / `**Title**` / `### Title`
+- Migration adds `sort_order bigint` (nullable, default null).
+- Backfill existing rows with `extract(epoch from created_at) * 1000000 + row_number()` so current data keeps roughly current order.
+- Add index on `(user_id, sort_order)` for fast ordered reads.
 
-Use the FIRST matching separator in the block. Description = text before it, title = text after.
+### 2. Bulk insert — assign monotonically increasing `sort_order`
 
-### 2. Strengthen `cleanDescription` (line 562)
+In `src/stores/appStore.ts` `addTopicsBulk`:
+- Before inserting each batch, compute a base value = `Date.now() * 1000`.
+- Assign `sort_order = base + index` to each row in paste order.
+- Single `addTopic` also sets `sort_order = Date.now() * 1000`.
 
-Add a strip rule for stray `Title` / `TITLE` labels that may still appear at the start of a line or end of the description:
-- Remove lines that match `^\s*(?:\*\*|#+\s*)?title\b[:\-]?\s*.*$` (case-insensitive) at the end of the description.
-- Remove a trailing single line if it has no spaces or is ≤ 60 chars and looks like a leaked product title.
+This guarantees: later additions sort after earlier additions, and within one bulk paste, line 1 sorts before line 2.
 
-### 3. Enforce 2-paragraph minimum
+### 3. Load — order by `sort_order` then `created_at` as fallback
 
-After `cleanDescription`, count paragraphs (`split(/\n\s*\n/)`). If the user's `productPrompt` mentions "2 paragraph"/"two paragraph" (or always, since templates request it), and we have only 1 paragraph:
-- Mark that product for `needsFallback` so `fallbackOne` (per-product `generateProductContentCombined`) regenerates it with the full user prompt verbatim, which is more reliable than the batched envelope.
-- Keep MIN_DESC_LEN check as-is.
+In `src/hooks/useCloudSync.ts` (topics paginated read):
+- Change `.order('created_at', { ascending: true })` to `.order('sort_order', { ascending: true, nullsFirst: false }).order('created_at', { ascending: true })`.
 
-### 4. Tighten batched prompt instructions (line 772-788)
+### 4. Local state — append in given order
 
-In the strict format block, add one line: `The description MUST contain exactly TWO paragraphs separated by a blank line, following the per-product DESCRIPTION_TASK exactly.` This reduces how often #3 has to fire.
-
-### 5. Deploy
-
-Deploy `generate-post` only. No DB writes, no WP republish, no template changes.
+`addTopicsBulk` and `addTopic` already append in array order to local state, so no change needed there; the fix matters on reload.
 
 ## Out of scope
 
-- Existing posts on WordPress and existing DB rows (user explicitly excluded).
-- Other edge functions, templates, prompts.
-- Frontend.
+- Joke generation order (already preserved separately in `bulk-generate`).
+- Topics tab grouping by site (kept as-is).
+- Keyword-chip order inside a single topic (not the reported issue).
+- Any template/prompt/layout changes.
 
 ## Verification
 
-After deploy, generate one new test listicle and check:
-- Each product description has 2 paragraphs.
-- No occurrence of the literal word `Title` as a stray label inside descriptions.
-- No `*`/`**` characters (existing sanitizer still runs).
+After deploy:
+1. Bulk-paste 5 topics into the Joke Factory site in a known order.
+2. Reload the page.
+3. Confirm the Topics tab lists them in the exact pasted order.
+4. Add 2 more, reload, confirm they appear at the end in paste order.

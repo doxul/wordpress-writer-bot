@@ -336,6 +336,7 @@ export type Database = {
           name: string
           posts_count: number | null
           site_id: string | null
+          sort_order: number | null
           updated_at: string
           user_id: string
         }
@@ -346,6 +347,7 @@ export type Database = {
           name: string
           posts_count?: number | null
           site_id?: string | null
+          sort_order?: number | null
           updated_at?: string
           user_id: string
         }
@@ -356,6 +358,7 @@ export type Database = {
           name?: string
           posts_count?: number | null
           site_id?: string | null
+          sort_order?: number | null
           updated_at?: string
           user_id?: string
         }

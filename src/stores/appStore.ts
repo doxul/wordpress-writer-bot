@@ -568,6 +568,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
         keywords: topic.keywords,
         posts_count: topic.postsCount,
         site_id: topic.siteId || null,
+        sort_order: Date.now() * 1000,
       })
       .select()
       .single();
@@ -594,12 +595,14 @@ export const useAppStore = create<AppState>()((set, get) => ({
 
     for (let i = 0; i < topicsToAdd.length; i += batchSize) {
       const batch = topicsToAdd.slice(i, i + batchSize);
-      const insertData = batch.map(topic => ({
+      const base = Date.now() * 1000 + i;
+      const insertData = batch.map((topic, idx) => ({
         user_id: userId,
         name: topic.name,
         keywords: topic.keywords,
         posts_count: topic.postsCount,
         site_id: topic.siteId || null,
+        sort_order: base + idx,
       }));
 
       const { data, error } = await supabase

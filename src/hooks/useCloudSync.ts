@@ -113,6 +113,7 @@ export function useCloudSync(user: User | null) {
           const { data: cloudTopics } = await supabase
             .from('topics')
             .select('*')
+            .order('sort_order', { ascending: true, nullsFirst: false })
             .order('created_at', { ascending: true })
             .range(topicsPage * topicsPageSize, (topicsPage + 1) * topicsPageSize - 1);
 

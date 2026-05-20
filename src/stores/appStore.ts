@@ -568,6 +568,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
         keywords: topic.keywords,
         posts_count: topic.postsCount,
         site_id: topic.siteId || null,
+        sort_order: Date.now() * 1000,
       })
       .select()
       .single();

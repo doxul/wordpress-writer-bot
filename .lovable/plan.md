@@ -1,40 +1,72 @@
-## Why it's slow
+# Add OpenAI provider with multiple API keys
 
-For the current job (`c347930b…`, joke template, paused at 4/10):
+Let you store a list of OpenAI API keys in Settings → AI (one per line), pick a default model, and select OpenAI as the provider in Bulk Generate. The edge functions will rotate through your OpenAI keys round-robin per request so multiple keys distribute load and dodge per-key rate limits.
 
-- **Serial processing**: previous fix set `effectiveBatchSize = 1` for joke templates in `bulk-generate`. Posts run one at a time.
-- **Round 2 is wasted**: `generate-post` runs up to 2 rounds, but logs show round 1 already returns 44, 83, 119 jokes — well past the 50-joke target. Round 2 adds ~8–10s with no real benefit.
-- **Inter-batch delay fires every post**: `INTER_BATCH_DELAY = 4000ms` was tuned for batches of 2. With batch size 1, it adds 4s between every single post.
-- **Self-continue overhead**: function hits its internal 344s wall-clock window, shuts down, recovery re-claims the job, re-runs duplicate scan (~5–10s).
+## What you'll see
 
-## Proposed speedup (joke template only — other templates untouched)
+**Settings → AI Settings**
+- New "OpenAI" card alongside Mistral/Claude/DeepSeek/Perplexity
+- Textarea to paste API keys, one per line (saved as a list, not a single string)
+- Default model dropdown: GPT-5, GPT-5 Mini, GPT-5 Nano, GPT-5.4, GPT-5.4 Mini, GPT-5.5
+- "Default AI Provider" dropdown gains "🟢 OpenAI" option
 
-### 1. `supabase/functions/generate-post/index.ts` — joke loop
-- Add an **early exit after round 1** when `allJokes.length >= 40` (close enough to the 50 target). Round 2 only runs if round 1 fell short.
-- Keeps the 2-round cap and 100s wall-clock as a safety net. No prompt, layout, or output changes.
+**Bulk Generate**
+- Provider dropdown gains "🟢 OpenAI" option
+- Model dropdown shows OpenAI models when selected
+- Everything else (topics, scheduling, auto-publish) unchanged
 
-Expected: most joke posts finish in **8–12s** instead of 20–25s.
+**Behavior**
+- When OpenAI is selected, the edge function picks the next key from your list per generation call (round-robin, cycles back to start).
+- If a key returns 401/429, it's skipped and the next key is tried (within the same call).
+- Generated posts are saved with `ai_provider = 'openai'`.
 
-### 2. `supabase/functions/bulk-generate/index.ts` — pacing for joke jobs
-- Restore **parallelism = 2** for joke templates (safe now that each post is ~10s with a 45s per-call timeout — two in parallel still finish in ~15s, well under the 150s idle limit).
-- Reduce `INTER_BATCH_DELAY` to **1000ms** when template type is `joke` (no rate-limit concern at this throughput; Mistral handled 2-parallel fine before).
-- Keep `INTER_TOPIC_DELAY = 1500ms` (light pacing within a batch).
+## Out of scope (not changing)
 
-Expected throughput for a 10-topic joke job: **~60–90s total** instead of 5+ minutes. Function finishes within one invocation, no self-continue / re-scan overhead.
+- Locked templates (Listicle, Article, Recipe, Info List, Joke, Fashion News) — prompts and layouts untouched
+- Bulk job orchestration (parallelism, delays, retries, recovery)
+- Other providers' behavior
+- Per-key usage tracking/analytics (just rotation, no dashboards)
 
-### 3. Unstick / restart the current job
-- Job is `paused` at index 4. After deploying the changes, restart it from the UI; it resumes at index 4 and processes the remaining 6 topics under the new pacing.
-- No DB migration needed — `paused` is a normal resumable state.
+## Technical details
 
-## Out of scope (untouched)
-- Locked Joke Template prompt, card markup, voting, theme colors, fonts.
-- All other templates (Listicle, Recipe, Article, Info List, Fashion News) — their parallelism, delays, retry logic, and generation pipelines remain exactly as they are.
-- AI provider/model selection — still Mistral `open-mistral-nemo` as configured on the job.
-- The 45s per-call AI timeout added in the previous fix stays in place.
+**DB migration**
+- Add columns to `ai_settings`: `openai_api_keys text[]` (default `'{}'`), `default_openai_model text` (default `'openai/gpt-5-mini'`)
+- Update `ai_settings.default_provider` CHECK to allow `'openai'` (currently only `mistral|gemini`)
+- Update `posts.ai_provider` CHECK to allow `'openai'`
+
+**Types (`src/types/index.ts`)**
+- `AIProvider` += `'openai'`
+- New `OpenAIModel` union
+- `AISettings` += `openaiApiKeys: string[]`, `defaultOpenAIModel: OpenAIModel`
+
+**Store (`src/stores/appStore.ts`)**
+- Default AI settings include empty `openaiApiKeys` array and default model
+- `setAISettings` and `setAISettingsFromCloud` persist/read the new columns
+
+**Settings UI (`src/components/settings/AISettings.tsx`)**
+- New OpenAI card with `<Textarea>` (one key per line, parsed `split('\n').map(s=>s.trim()).filter(Boolean)` on save)
+- Show count of keys configured + masked previews
+- Model `<Select>` with OpenAI model list
+- Default-provider `<Select>` adds OpenAI option
+
+**Bulk Generate (`src/components/bulk/BulkGenerator.tsx`)**
+- Add `openaiModels` list
+- Provider `<Select>` adds OpenAI option
+- `handleProviderChange` and initial `model` state handle `'openai'`
+- `models` ternary chain includes OpenAI
+
+**Edge function (`supabase/functions/generate-post/index.ts`)**
+- Add `currentProvider === "openai"` branch in `generateWithAI` and `generateWithAIMulti` (the two call sites at lines ~1393 and ~1574)
+- Use OpenAI Chat Completions API: `https://api.openai.com/v1/chat/completions`, strip `openai/` prefix from model id when sending
+- Pull `openai_api_keys` array from the user's `ai_settings` row at request start; keep a module-level round-robin index that advances per call; on 401/429, retry with next key (cap retries at `keys.length`)
+- Existing prompt logic, output parsing, joke rounds, timeouts — unchanged
+
+**No changes needed in `bulk-generate/index.ts`** — it just passes `ai_provider` / `ai_model` through to `generate-post`.
 
 ## Verification
-- Trigger a fresh 10-topic joke job, watch `bulk-generate` logs:
-  - `PARALLEL_BATCH_SIZE=2` lines for joke template
-  - Each post log shows `Joke round 1: +N` and no round 2 (when N ≥ 40)
-  - Job completes in a single function invocation (no `Self-continuing job` / no `Successfully recovered stuck running job`)
-- Confirm published posts on `thejokefactory.org` still render the full card grid with 40–80 jokes and voting works.
+
+1. Add 2+ OpenAI keys in Settings, pick GPT-5 Mini default → reload, keys persist.
+2. Bulk Generate: pick OpenAI + a model, start a 3-topic job on the Article template.
+3. Confirm in DB that the 3 posts have `ai_provider='openai'` and content rendered correctly.
+4. Check edge function logs show "Using AI provider: openai" and round-robin key index advancing (`key #1`, `key #2`, `key #1`…).
+5. Temporarily add one bogus key first in the list → next post should log the 401 skip and succeed on the next key.

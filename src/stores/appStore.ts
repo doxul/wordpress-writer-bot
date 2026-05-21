@@ -98,11 +98,13 @@ const defaultAISettings: AISettings = {
   mistralApiKey: '',
   claudeApiKey: '',
   deepseekApiKey: '',
+  openaiApiKeys: [],
   defaultProvider: 'mistral',
   defaultMistralModel: 'mistral-large-2512',
   defaultClaudeModel: 'claude-sonnet-4-20250514',
   defaultDeepSeekModel: 'deepseek-chat',
   defaultPerplexityModel: 'sonar',
+  defaultOpenAIModel: 'openai/gpt-5-mini',
 };
 
 const getUserId = async () => {
@@ -702,11 +704,13 @@ export const useAppStore = create<AppState>()((set, get) => ({
         mistral_api_key: newSettings.mistralApiKey,
         claude_api_key: newSettings.claudeApiKey,
         deepseek_api_key: newSettings.deepseekApiKey,
+        openai_api_keys: newSettings.openaiApiKeys,
         default_provider: newSettings.defaultProvider,
         default_mistral_model: newSettings.defaultMistralModel,
         default_claude_model: newSettings.defaultClaudeModel,
         default_deepseek_model: newSettings.defaultDeepSeekModel,
-      }, {
+        default_openai_model: newSettings.defaultOpenAIModel,
+      } as any, {
         onConflict: 'user_id',
       });
 

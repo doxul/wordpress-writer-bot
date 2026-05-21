@@ -7,7 +7,8 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useAppStore } from '@/stores/appStore';
 import { useToast } from '@/hooks/use-toast';
-import type { AIProvider, MistralModel, ClaudeModel, DeepSeekModel, PerplexityModel } from '@/types';
+import { Textarea } from '@/components/ui/textarea';
+import type { AIProvider, MistralModel, ClaudeModel, DeepSeekModel, PerplexityModel, OpenAIModel } from '@/types';
 
 const mistralModels = [
   { value: 'mistral-large-2512', label: 'Mistral Large 3 v25.12 (Most Capable)' },
@@ -35,6 +36,15 @@ const perplexityModels = [
   { value: 'sonar-pro', label: 'Sonar Pro (Multi-Step Reasoning)' },
 ];
 
+const openaiModels = [
+  { value: 'openai/gpt-5', label: 'GPT-5 (Most Capable)' },
+  { value: 'openai/gpt-5-mini', label: 'GPT-5 Mini (Balanced)' },
+  { value: 'openai/gpt-5-nano', label: 'GPT-5 Nano (Fastest)' },
+  { value: 'openai/gpt-5.4', label: 'GPT-5.4 (Reasoning)' },
+  { value: 'openai/gpt-5.4-mini', label: 'GPT-5.4 Mini' },
+  { value: 'openai/gpt-5.5', label: 'GPT-5.5 (Latest)' },
+];
+
 export function AISettings() {
   const { aiSettings, setAISettings } = useAppStore();
   const { toast } = useToast();
@@ -45,12 +55,19 @@ export function AISettings() {
   const [mistralKey, setMistralKey] = useState(aiSettings.mistralApiKey);
   const [claudeKey, setClaudeKey] = useState(aiSettings.claudeApiKey);
   const [deepseekKey, setDeepseekKey] = useState(aiSettings.deepseekApiKey);
+  const [openaiKeysText, setOpenaiKeysText] = useState((aiSettings.openaiApiKeys || []).join('\n'));
+
+  const parsedOpenaiKeys = openaiKeysText
+    .split('\n')
+    .map((s) => s.trim())
+    .filter(Boolean);
 
   const handleSave = () => {
     setAISettings({
       mistralApiKey: mistralKey,
       claudeApiKey: claudeKey,
       deepseekApiKey: deepseekKey,
+      openaiApiKeys: parsedOpenaiKeys,
     });
     toast({
       title: 'Settings saved',
@@ -202,6 +219,54 @@ export function AISettings() {
         </CardContent>
       </Card>
 
+      {/* OpenAI */}
+      <Card variant="glow" className="animate-fade-in" style={{ animationDelay: '175ms' }}>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <div className="w-8 h-8 rounded-lg bg-success/20 flex items-center justify-center">🟢</div>
+            OpenAI
+          </CardTitle>
+          <CardDescription>
+            Paste multiple OpenAI API keys (one per line). Generations will rotate through them to spread load and avoid per-key rate limits.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-6">
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <Label htmlFor="openaiKeys">API Keys (one per line)</Label>
+              {parsedOpenaiKeys.length > 0 && (
+                <span className="flex items-center gap-1 text-xs text-success">
+                  <CheckCircle2 className="w-3 h-3" />
+                  {parsedOpenaiKeys.length} key{parsedOpenaiKeys.length === 1 ? '' : 's'} configured
+                </span>
+              )}
+            </div>
+            <Textarea
+              id="openaiKeys"
+              placeholder={'sk-proj-...\nsk-proj-...\nsk-proj-...'}
+              value={openaiKeysText}
+              onChange={(e) => setOpenaiKeysText(e.target.value)}
+              className="bg-input font-mono text-xs min-h-[120px]"
+              rows={5}
+            />
+            <p className="text-xs text-muted-foreground">
+              Get keys from{' '}
+              <a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">
+                platform.openai.com
+              </a>. Each line is treated as a separate key.
+            </p>
+          </div>
+
+          <div className="space-y-2">
+            <Label>Default Model</Label>
+            <Select value={aiSettings.defaultOpenAIModel} onValueChange={(v) => setAISettings({ defaultOpenAIModel: v as OpenAIModel })}>
+              <SelectTrigger className="bg-input"><SelectValue /></SelectTrigger>
+              <SelectContent>{openaiModels.map((model) => (<SelectItem key={model.value} value={model.value}>{model.label}</SelectItem>))}</SelectContent>
+            </Select>
+          </div>
+        </CardContent>
+      </Card>
+
       {/* Perplexity */}
       <Card variant="glow" className="animate-fade-in" style={{ animationDelay: '200ms' }}>
         <CardHeader>
@@ -236,6 +301,7 @@ export function AISettings() {
                 <SelectItem value="mistral">🔷 Mistral AI</SelectItem>
                 <SelectItem value="claude">🧠 Anthropic Claude</SelectItem>
                 <SelectItem value="deepseek">🐋 DeepSeek AI</SelectItem>
+                <SelectItem value="openai">🟢 OpenAI</SelectItem>
                 <SelectItem value="perplexity">🔍 Perplexity (Web Search)</SelectItem>
               </SelectContent>
             </Select>

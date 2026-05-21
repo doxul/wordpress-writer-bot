@@ -47,6 +47,15 @@ const perplexityModels = [
   { value: 'sonar-pro', label: 'Sonar Pro (Multi-Step Reasoning)' },
 ];
 
+const openaiModels = [
+  { value: 'openai/gpt-5', label: 'GPT-5 (Most Capable)' },
+  { value: 'openai/gpt-5-mini', label: 'GPT-5 Mini (Balanced)' },
+  { value: 'openai/gpt-5-nano', label: 'GPT-5 Nano (Fastest)' },
+  { value: 'openai/gpt-5.4', label: 'GPT-5.4 (Reasoning)' },
+  { value: 'openai/gpt-5.4-mini', label: 'GPT-5.4 Mini' },
+  { value: 'openai/gpt-5.5', label: 'GPT-5.5 (Latest)' },
+];
+
 interface TopicStatus {
   id: string;
   name: string;
@@ -94,6 +103,7 @@ export function BulkGenerator() {
     provider === 'deepseek' ? aiSettings.defaultDeepSeekModel :
     provider === 'lovable-ai' ? 'google/gemini-3-flash-preview' :
     provider === 'perplexity' ? aiSettings.defaultPerplexityModel :
+    provider === 'openai' ? aiSettings.defaultOpenAIModel :
     aiSettings.defaultClaudeModel
   );
   const [autoPublish, setAutoPublish] = useState(true);
@@ -206,6 +216,7 @@ export function BulkGenerator() {
     else if (newProvider === 'deepseek') setModel(aiSettings.defaultDeepSeekModel);
     else if (newProvider === 'lovable-ai') setModel('google/gemini-3-flash-preview');
     else if (newProvider === 'perplexity') setModel(aiSettings.defaultPerplexityModel);
+    else if (newProvider === 'openai') setModel(aiSettings.defaultOpenAIModel);
     else setModel(aiSettings.defaultClaudeModel);
   };
 
@@ -388,7 +399,7 @@ export function BulkGenerator() {
     }
   };
 
-  const models = provider === 'mistral' ? mistralModels : provider === 'deepseek' ? deepseekModels : provider === 'lovable-ai' ? googleModels : provider === 'perplexity' ? perplexityModels : claudeModels;
+  const models = provider === 'mistral' ? mistralModels : provider === 'deepseek' ? deepseekModels : provider === 'lovable-ai' ? googleModels : provider === 'perplexity' ? perplexityModels : provider === 'openai' ? openaiModels : claudeModels;
   const selectedCount = topicStatuses.filter(t => t.selected).length;
 
   const getSiteName = (siteId: string | null) => {
@@ -727,6 +738,7 @@ export function BulkGenerator() {
                   <SelectItem value="deepseek">🐋 DeepSeek AI</SelectItem>
                   <SelectItem value="lovable-ai">🌐 Google Gemini (Lovable AI)</SelectItem>
                   <SelectItem value="perplexity">🔍 Perplexity (Web Search)</SelectItem>
+                  <SelectItem value="openai">🟢 OpenAI</SelectItem>
                 </SelectContent>
               </Select>
             </div>

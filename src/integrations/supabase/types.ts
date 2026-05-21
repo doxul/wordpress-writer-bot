@@ -22,9 +22,11 @@ export type Database = {
           default_claude_model: string | null
           default_deepseek_model: string | null
           default_mistral_model: string | null
+          default_openai_model: string | null
           default_provider: string | null
           id: string
           mistral_api_key: string | null
+          openai_api_keys: string[]
           updated_at: string
           user_id: string
         }
@@ -35,9 +37,11 @@ export type Database = {
           default_claude_model?: string | null
           default_deepseek_model?: string | null
           default_mistral_model?: string | null
+          default_openai_model?: string | null
           default_provider?: string | null
           id?: string
           mistral_api_key?: string | null
+          openai_api_keys?: string[]
           updated_at?: string
           user_id: string
         }
@@ -48,9 +52,11 @@ export type Database = {
           default_claude_model?: string | null
           default_deepseek_model?: string | null
           default_mistral_model?: string | null
+          default_openai_model?: string | null
           default_provider?: string | null
           id?: string
           mistral_api_key?: string | null
+          openai_api_keys?: string[]
           updated_at?: string
           user_id?: string
         }

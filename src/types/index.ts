@@ -1,4 +1,12 @@
-export type AIProvider = 'mistral' | 'claude' | 'deepseek' | 'lovable-ai' | 'perplexity';
+export type AIProvider = 'mistral' | 'claude' | 'deepseek' | 'lovable-ai' | 'perplexity' | 'openai';
+
+export type OpenAIModel =
+  | 'openai/gpt-5'
+  | 'openai/gpt-5-mini'
+  | 'openai/gpt-5-nano'
+  | 'openai/gpt-5.4'
+  | 'openai/gpt-5.4-mini'
+  | 'openai/gpt-5.5';
 
 export type MistralModel = 
   | 'mistral-large-2512'
@@ -70,11 +78,13 @@ export interface AISettings {
   mistralApiKey: string;
   claudeApiKey: string;
   deepseekApiKey: string;
+  openaiApiKeys: string[];
   defaultProvider: AIProvider;
   defaultMistralModel: MistralModel;
   defaultClaudeModel: ClaudeModel;
   defaultDeepSeekModel: DeepSeekModel;
   defaultPerplexityModel: PerplexityModel;
+  defaultOpenAIModel: OpenAIModel;
 }
 
 export interface ContentTemplate {

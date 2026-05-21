@@ -103,6 +103,7 @@ export function BulkGenerator() {
     provider === 'deepseek' ? aiSettings.defaultDeepSeekModel :
     provider === 'lovable-ai' ? 'google/gemini-3-flash-preview' :
     provider === 'perplexity' ? aiSettings.defaultPerplexityModel :
+    provider === 'openai' ? aiSettings.defaultOpenAIModel :
     aiSettings.defaultClaudeModel
   );
   const [autoPublish, setAutoPublish] = useState(true);

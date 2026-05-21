@@ -2379,8 +2379,9 @@ serve(async (req) => {
       let lastRefusalRaw = '';
       const looksLikeRefusal = (s: string) => /\b(i can'?t|i cannot|i'?m unable|i am unable|as an ai|i won'?t|cannot help|can'?t help|not able to|against my|inappropriate|i apologize)\b/i.test(s);
 
-      for (let round = 1; round <= 8; round++) {
-        if (Date.now() - startMs > 40000) break;
+      // Capped to 2 rounds + 100s wall-clock so a joke post always returns well under the 150s idle limit.
+      for (let round = 1; round <= 2; round++) {
+        if (Date.now() - startMs > 100000) break;
 
         // Round 1 gets up to 3 attempts (transient model refusals are common on edgy topics).
         // Round >= 2 still attempts once.

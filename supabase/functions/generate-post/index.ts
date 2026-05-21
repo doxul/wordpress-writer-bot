@@ -1682,31 +1682,70 @@ function normalizeJoke(j: JokeItem | string): string {
 
 function parseJokesResponse(raw: string): JokeItem[] | 'DONE' | null {
   if (!raw) return null;
-  const cleaned = raw.replace(/```json|```/gi, '').trim();
+  let cleaned = raw.replace(/```json|```/gi, '').trim();
   if (/^"?DONE"?$/i.test(cleaned)) return 'DONE';
   if (cleaned.toUpperCase().includes('"DONE"') && !cleaned.startsWith('[')) return 'DONE';
-  const arrMatch = cleaned.match(/\[[\s\S]*\]/);
-  if (!arrMatch) return null;
-  try {
-    const parsed = JSON.parse(arrMatch[0]);
-    if (!Array.isArray(parsed)) return null;
-    const jokes: JokeItem[] = [];
-    for (const item of parsed) {
-      if (typeof item === 'string') {
-        const s = item.trim();
-        if (s.length > 5 && s.length <= 500) jokes.push({ setup: 'Click to reveal the punchline', punchline: s });
-      } else if (item && typeof item === 'object') {
-        const setup = typeof item.setup === 'string' ? item.setup.trim() : '';
-        const punchline = typeof item.punchline === 'string' ? item.punchline.trim() : '';
-        if (setup.length > 2 && (setup.length + punchline.length) <= 500) {
-          jokes.push({ setup, punchline: punchline || setup });
+
+  // Accept { "jokes": [...] } shape
+  const objMatch = cleaned.match(/\{[\s\S]*"jokes"\s*:\s*(\[[\s\S]*)/i);
+  if (objMatch) cleaned = objMatch[1];
+
+  const startIdx = cleaned.indexOf('[');
+  if (startIdx < 0) return null;
+  const body = cleaned.slice(startIdx);
+
+  const tryParse = (s: string): JokeItem[] | null => {
+    try {
+      const parsed = JSON.parse(s);
+      if (!Array.isArray(parsed)) return null;
+      const jokes: JokeItem[] = [];
+      for (const item of parsed) {
+        if (typeof item === 'string') {
+          const t = item.trim();
+          if (t.length > 5 && t.length <= 500) jokes.push({ setup: 'Click to reveal the punchline', punchline: t });
+        } else if (item && typeof item === 'object') {
+          const setup = typeof item.setup === 'string' ? item.setup.trim() : '';
+          const punchline = typeof item.punchline === 'string' ? item.punchline.trim() : '';
+          if (setup.length > 2 && (setup.length + punchline.length) <= 500) {
+            jokes.push({ setup, punchline: punchline || setup });
+          }
         }
       }
-    }
-    return jokes;
-  } catch {
-    return null;
+      return jokes.length ? jokes : null;
+    } catch { return null; }
+  };
+
+  // Fast path: full body
+  const endIdx = body.lastIndexOf(']');
+  if (endIdx > 0) {
+    const direct = tryParse(body.slice(0, endIdx + 1));
+    if (direct) return direct;
   }
+
+  // Tolerant recovery for truncated arrays: find the last complete `}` and close the array there.
+  const lastObjEnd = body.lastIndexOf('}');
+  if (lastObjEnd > 0) {
+    const truncated = body.slice(0, lastObjEnd + 1) + ']';
+    const recovered = tryParse(truncated);
+    if (recovered) return recovered;
+  }
+
+  // Last resort: extract every {"setup":"...","punchline":"..."} pair via regex
+  const pairs: JokeItem[] = [];
+  const re = /\{\s*"setup"\s*:\s*"((?:[^"\\]|\\.)*)"\s*,\s*"punchline"\s*:\s*"((?:[^"\\]|\\.)*)"\s*\}/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(body)) !== null) {
+    try {
+      const setup = JSON.parse(`"${m[1]}"`);
+      const punchline = JSON.parse(`"${m[2]}"`);
+      if (setup.length > 2 && (setup.length + punchline.length) <= 500) {
+        pairs.push({ setup, punchline: punchline || setup });
+      }
+    } catch { /* skip */ }
+  }
+  if (pairs.length > 0) return pairs;
+
+  return null;
 }
 
 function renderJokesHtml(topic: string, jokes: JokeItem[], fontFamily?: string): string {
@@ -2482,6 +2521,8 @@ serve(async (req) => {
         }
         console.log(`Joke round ${round}: +${added} (total ${allJokes.length})`);
         if (added < 5 && round > 1) break;
+        // If round 1 produced nothing usable, fail fast — outer bulk-generate retry handles it.
+        if (round === 1 && allJokes.length === 0) break;
         // Early exit: round 1 typically returns 40-119 jokes — close enough to the 50 target. Skip round 2.
         if (round === 1 && allJokes.length >= 40) break;
         messages.push({ role: 'assistant', content: raw });

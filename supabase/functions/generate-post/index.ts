@@ -1541,74 +1541,68 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
 // Sends a full message history so each provider sees prior rounds.
 async function generateWithAIMessages(messages: Array<{ role: string; content: string }>): Promise<string> {
   const temperature = 0.9;
-
-  if (currentProvider === "lovable-ai") {
-    const apiKey = Deno.env.get("LOVABLE_API_KEY");
-    if (!apiKey) throw new Error("LOVABLE_API_KEY is not configured");
-    const r = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ model: currentModel || "google/gemini-3-flash-preview", messages, temperature }),
-    });
-    if (!r.ok) throw new Error(`Lovable AI failed: ${await r.text()}`);
-    return (await r.json()).choices?.[0]?.message?.content || "";
-  }
-
-  if (currentProvider === "perplexity") {
-    const apiKey = Deno.env.get("PERPLEXITY_API_KEY");
-    if (!apiKey) throw new Error("PERPLEXITY_API_KEY is not configured");
-    const r = await fetch("https://api.perplexity.ai/chat/completions", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ model: currentModel || "sonar", messages, temperature }),
-    });
-    if (!r.ok) throw new Error(`Perplexity failed: ${await r.text()}`);
-    return (await r.json()).choices?.[0]?.message?.content || "";
-  }
-
-  if (currentProvider === "deepseek") {
-    const apiKey = Deno.env.get("DEEPSEEK_API_KEY");
-    if (!apiKey) throw new Error("DEEPSEEK_API_KEY is not configured");
-    const r = await fetch("https://api.deepseek.com/v1/chat/completions", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ model: currentModel, messages, temperature }),
-    });
-    if (!r.ok) throw new Error(`DeepSeek failed: ${await r.text()}`);
-    return (await r.json()).choices?.[0]?.message?.content || "";
-  }
-
-  if (currentProvider === "claude") {
-    const apiKey = Deno.env.get("CLAUDE_API_KEY");
-    if (!apiKey) throw new Error("CLAUDE_API_KEY is not configured");
-    // Claude uses user/assistant alternation only (no system in messages array)
-    const claudeMessages = messages
-      .filter(m => m.role === 'user' || m.role === 'assistant')
-      .map(m => ({ role: m.role, content: m.content }));
-    const r = await fetch("https://api.anthropic.com/v1/messages", {
-      method: "POST",
-      headers: { "x-api-key": apiKey, "anthropic-version": "2023-06-01", "Content-Type": "application/json" },
-      body: JSON.stringify({
-        model: currentModel || "claude-sonnet-4-20250514",
-        max_tokens: 8192,
-        messages: claudeMessages,
-        temperature,
-      }),
-    });
-    if (!r.ok) throw new Error(`Claude failed: ${await r.text()}`);
-    return (await r.json()).content?.[0]?.text || "";
-  }
-
-  // Default: Mistral
-  const apiKey = Deno.env.get("MISTRAL_API_KEY");
-  if (!apiKey) throw new Error("MISTRAL_API_KEY is not configured");
-  const r = await fetch("https://api.mistral.ai/v1/chat/completions", {
+  // Per-call hard timeout so a hung upstream cannot stall the joke loop past the 150s idle limit.
+  const AI_CALL_TIMEOUT_MS = 45000;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), AI_CALL_TIMEOUT_MS);
+  const fetchOpts = (body: any, headers: Record<string, string>) => ({
     method: "POST",
-    headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ model: currentModel || "mistral-large-2512", messages, temperature }),
+    headers: { "Content-Type": "application/json", ...headers },
+    body: JSON.stringify(body),
+    signal: ctrl.signal,
   });
-  if (!r.ok) throw new Error(`Mistral failed: ${await r.text()}`);
-  return (await r.json()).choices?.[0]?.message?.content || "";
+
+  try {
+    if (currentProvider === "lovable-ai") {
+      const apiKey = Deno.env.get("LOVABLE_API_KEY");
+      if (!apiKey) throw new Error("LOVABLE_API_KEY is not configured");
+      const r = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions",
+        fetchOpts({ model: currentModel || "google/gemini-3-flash-preview", messages, temperature }, { Authorization: `Bearer ${apiKey}` }));
+      if (!r.ok) throw new Error(`Lovable AI failed: ${await r.text()}`);
+      return (await r.json()).choices?.[0]?.message?.content || "";
+    }
+
+    if (currentProvider === "perplexity") {
+      const apiKey = Deno.env.get("PERPLEXITY_API_KEY");
+      if (!apiKey) throw new Error("PERPLEXITY_API_KEY is not configured");
+      const r = await fetch("https://api.perplexity.ai/chat/completions",
+        fetchOpts({ model: currentModel || "sonar", messages, temperature }, { Authorization: `Bearer ${apiKey}` }));
+      if (!r.ok) throw new Error(`Perplexity failed: ${await r.text()}`);
+      return (await r.json()).choices?.[0]?.message?.content || "";
+    }
+
+    if (currentProvider === "deepseek") {
+      const apiKey = Deno.env.get("DEEPSEEK_API_KEY");
+      if (!apiKey) throw new Error("DEEPSEEK_API_KEY is not configured");
+      const r = await fetch("https://api.deepseek.com/v1/chat/completions",
+        fetchOpts({ model: currentModel, messages, temperature }, { Authorization: `Bearer ${apiKey}` }));
+      if (!r.ok) throw new Error(`DeepSeek failed: ${await r.text()}`);
+      return (await r.json()).choices?.[0]?.message?.content || "";
+    }
+
+    if (currentProvider === "claude") {
+      const apiKey = Deno.env.get("CLAUDE_API_KEY");
+      if (!apiKey) throw new Error("CLAUDE_API_KEY is not configured");
+      const claudeMessages = messages
+        .filter(m => m.role === 'user' || m.role === 'assistant')
+        .map(m => ({ role: m.role, content: m.content }));
+      const r = await fetch("https://api.anthropic.com/v1/messages",
+        fetchOpts({ model: currentModel || "claude-sonnet-4-20250514", max_tokens: 8192, messages: claudeMessages, temperature },
+          { "x-api-key": apiKey, "anthropic-version": "2023-06-01" }));
+      if (!r.ok) throw new Error(`Claude failed: ${await r.text()}`);
+      return (await r.json()).content?.[0]?.text || "";
+    }
+
+    // Default: Mistral
+    const apiKey = Deno.env.get("MISTRAL_API_KEY");
+    if (!apiKey) throw new Error("MISTRAL_API_KEY is not configured");
+    const r = await fetch("https://api.mistral.ai/v1/chat/completions",
+      fetchOpts({ model: currentModel || "mistral-large-2512", messages, temperature }, { Authorization: `Bearer ${apiKey}` }));
+    if (!r.ok) throw new Error(`Mistral failed: ${await r.text()}`);
+    return (await r.json()).choices?.[0]?.message?.content || "";
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function escapeHtml(s: string): string {

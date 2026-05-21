@@ -575,7 +575,8 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       let attempt = 0;
       while (true) {
         const wasRateLimit = isRateLimitError(lastError?.message);
-        const cap = wasRateLimit ? RATE_LIMIT_MAX_RETRIES : MAX_RETRIES;
+        const nonRateCap = template.type === 'joke' ? 1 : MAX_RETRIES;
+        const cap = wasRateLimit ? RATE_LIMIT_MAX_RETRIES : nonRateCap;
         if (attempt > cap) break;
 
         if (attempt > 0) {

@@ -1338,7 +1338,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         return;
       }
 
-      const genEnd = Math.min(genStart + PARALLEL_BATCH_SIZE, nonDuplicateTopics.length);
+      const genEnd = Math.min(genStart + effectiveBatchSize, nonDuplicateTopics.length);
       let genBatch = nonDuplicateTopics.slice(genStart, genEnd);
 
       // SAFETY NET: skip topics already published to WordPress in a prior attempt of this job
@@ -1459,7 +1459,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       }
 
       // Cooldown between generation batches to give the AI Gateway rate-limit window time to recover.
-      if (INTER_BATCH_DELAY > 0 && genStart + PARALLEL_BATCH_SIZE < nonDuplicateTopics.length) {
+      if (INTER_BATCH_DELAY > 0 && genStart + effectiveBatchSize < nonDuplicateTopics.length) {
         await new Promise(r => setTimeout(r, INTER_BATCH_DELAY));
       }
     }

@@ -1,50 +1,57 @@
-## Problem
+## Why the job is stuck
 
-When bulk-adding topics in the Topics tab, the order you paste them in is lost. The Topics tab reloads them from the database in a different sequence.
+The `bulk-generate` job for the Joke Factory is not actually frozen — it's caught in a timeout/retry loop:
 
-**Root cause:** All rows in a bulk insert get the same `created_at = now()` (one transaction, same millisecond). `useCloudSync.ts` (line 116) sorts topics with `.order('created_at', { ascending: true })` only — no stable tiebreaker. Topic IDs are random UUIDs, so when timestamps tie, Postgres returns them in an unpredictable order. That's why a freshly pasted block of joke topics comes back shuffled.
+1. The Joke Template (locked) uses sequential joke-generation rounds against Mistral `open-mistral-nemo`. Each round returns ~19–35 jokes and takes ~8–15s.
+2. Reaching the 50-joke target often requires 3+ rounds → frequently exceeds the **150s idle timeout** of `generate-post`.
+3. `bulk-generate` processes **2 topics in parallel**, so both joke topics time out simultaneously → 3 retries each → wall-clock shutdown of `bulk-generate` → recovery invocation re-claims the job → same pattern repeats.
 
-Previous "fix" was for the *processing* order in `bulk-generate` (preserved via `topics` JSONB array index), not the display order in the Topics tab.
+Evidence from logs:
+```
+Joke round 1: +19 (total 19)
+Joke round 2: +19 (total 38)   ← still under 50, would need round 3
+... 150s passes ...
+Generate-post returned 504: IDLE_TIMEOUT (150s)
+Retrying topic "dad jokes" (attempt 2/3)...
+Function shutdown triggered: wall_clock
+```
 
-## Fix
+## Fix plan
 
-Add a stable per-row ordering signal so paste order is preserved end-to-end.
+Two-part fix, keeping the locked Joke Template output (50 jokes, card layout, prompts) **unchanged**.
 
-### 1. Database — add a `sort_order` column to `topics`
+### Part A — Unstick the current job (immediate)
 
-- Migration adds `sort_order bigint` (nullable, default null).
-- Backfill existing rows with `extract(epoch from created_at) * 1000000 + row_number()` so current data keeps roughly current order.
-- Add index on `(user_id, sort_order)` for fast ordered reads.
+1. Mark the active stuck job (`e4c43cf5-...`) as `failed` with a clear error so auto-recovery stops re-claiming it.
+2. User can then restart it from the UI after Part B is deployed.
 
-### 2. Bulk insert — assign monotonically increasing `sort_order`
+### Part B — Prevent the timeout loop (joke template only)
 
-In `src/stores/appStore.ts` `addTopicsBulk`:
-- Before inserting each batch, compute a base value = `Date.now() * 1000`.
-- Assign `sort_order = base + index` to each row in paste order.
-- Single `addTopic` also sets `sort_order = Date.now() * 1000`.
+In `supabase/functions/generate-post/index.ts`, joke branch only:
 
-This guarantees: later additions sort after earlier additions, and within one bulk paste, line 1 sorts before line 2.
+1. **Ask for more jokes per round** — bump the per-round request from ~50 to a higher number (e.g. 80) so we typically finish in **1 round** instead of 3+. Mistral Nemo handles this within ~15–20s.
+2. **Cap total rounds at 2** (hard ceiling) and break the loop as soon as `total >= target`, even mid-round, so the function returns in <60s in the worst case.
+3. **No prompt/structure/layout changes** — only the requested count and loop bound. Output (50 final jokes, dadjokes card layout, theme colors) stays identical.
 
-### 3. Load — order by `sort_order` then `created_at` as fallback
+In `supabase/functions/bulk-generate/index.ts`:
 
-In `src/hooks/useCloudSync.ts` (topics paginated read):
-- Change `.order('created_at', { ascending: true })` to `.order('sort_order', { ascending: true, nullsFirst: false }).order('created_at', { ascending: true })`.
+4. **Reduce parallelism to 1 when template type is `joke`** (other templates keep current `PARALLEL_BATCH_SIZE=2`). Joke posts are heavier per call; serial processing keeps each well under the 150s window and prevents both slots stalling at once.
 
-### 4. Local state — append in given order
+### Out of scope (locked / untouched)
 
-`addTopicsBulk` and `addTopic` already append in array order to local state, so no change needed there; the fix matters on reload.
+- Joke prompt text, card markup, theme colors, voting, layout — all locked.
+- Other templates' parallelism, retry logic, or generation pipeline.
+- Bulk job scheduling, duplicate check, and auto-recovery behavior.
 
-## Out of scope
+### Verification
 
-- Joke generation order (already preserved separately in `bulk-generate`).
-- Topics tab grouping by site (kept as-is).
-- Keyword-chip order inside a single topic (not the reported issue).
-- Any template/prompt/layout changes.
+1. Restart the Joke Factory bulk job (14 topics).
+2. In `generate-post` logs: each post should complete in 1–2 rounds, well under 150s, no `IDLE_TIMEOUT` 504s.
+3. In `bulk-generate` logs: batches show `1 topic(s)` for joke template, no `wall_clock` shutdowns mid-batch.
+4. Confirm published posts on `thejokefactory` still show full 50-joke layout with cards and voting (locked output preserved).
 
-## Verification
+### Technical notes
 
-After deploy:
-1. Bulk-paste 5 topics into the Joke Factory site in a known order.
-2. Reload the page.
-3. Confirm the Topics tab lists them in the exact pasted order.
-4. Add 2 more, reload, confirm they appear at the end in paste order.
+- Current joke loop in `generate-post` runs `while (jokes.length < target && rounds < MAX)`; change is just `MAX = 2` + bigger per-round `count` in the joke prompt parameter (the `{topic}` and structural prompt stay the same).
+- `bulk-generate` already reads `template.type`; gate parallelism with `const batchSize = template.type === 'joke' ? 1 : PARALLEL_BATCH_SIZE`.
+- The stuck-job unstick is a one-off `UPDATE bulk_generation_jobs SET status='failed', error='...' WHERE id='e4c43cf5-...'` (done via migration or direct admin write — no schema change).

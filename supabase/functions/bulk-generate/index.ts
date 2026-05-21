@@ -19,8 +19,8 @@ function stripAsterisks(s: string | null | undefined): string {
     .replace(/\*/g, '');
 }
 
-// Maximum time to run before self-continuing (50 seconds to leave buffer before wall clock)
-const MAX_EXECUTION_TIME = 50000;
+// Maximum time to run before self-continuing (raised from 50s — edge functions have headroom)
+const MAX_EXECUTION_TIME = 120000;
 // Maximum topics to process per invocation
 const MAX_TOPICS_PER_RUN = 18;
 // Timeout for generate-post calls (5 minutes = 300000ms)
@@ -30,11 +30,11 @@ const MAX_RETRIES = 2;
 // Maximum retries per topic specifically for AI Gateway rate-limit errors
 const RATE_LIMIT_MAX_RETRIES = 5;
 // Number of topics to process per batch (parallel with stagger)
-const PARALLEL_BATCH_SIZE = 2;
+const PARALLEL_BATCH_SIZE = 5;
 // Delay between parallel topics in a batch (ms) to stagger API calls
-const INTER_TOPIC_DELAY = 1500;
+const INTER_TOPIC_DELAY = 400;
 // Cooldown between generation batches to let AI Gateway rate-limit window recover (ms)
-const INTER_BATCH_DELAY = 4000;
+const INTER_BATCH_DELAY = 1500;
 // Wait before retrying a topic that hit an AI Gateway rate limit (ms)
 const RATE_LIMIT_RETRY_DELAY = 45000;
 // Wait before resuming after 5 consecutive rate-limit failures (ms). One reset allowed per run.

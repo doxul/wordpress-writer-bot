@@ -301,6 +301,7 @@ export function AISettings() {
                 <SelectItem value="mistral">🔷 Mistral AI</SelectItem>
                 <SelectItem value="claude">🧠 Anthropic Claude</SelectItem>
                 <SelectItem value="deepseek">🐋 DeepSeek AI</SelectItem>
+                <SelectItem value="openai">🟢 OpenAI</SelectItem>
                 <SelectItem value="perplexity">🔍 Perplexity (Web Search)</SelectItem>
               </SelectContent>
             </Select>

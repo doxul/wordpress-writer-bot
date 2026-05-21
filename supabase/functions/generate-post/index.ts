@@ -1394,6 +1394,57 @@ async function searchYouTube(query: string): Promise<string> {
 let currentProvider = "mistral";
 let currentModel = "mistral-large-2512";
 
+// OpenAI multi-key rotation state (set per request)
+let openaiKeys: string[] = [];
+let openaiKeyIndex = 0;
+
+function nextOpenAIKey(): string | null {
+  if (openaiKeys.length === 0) return null;
+  const key = openaiKeys[openaiKeyIndex % openaiKeys.length];
+  openaiKeyIndex = (openaiKeyIndex + 1) % openaiKeys.length;
+  return key;
+}
+
+async function callOpenAI(model: string, messages: any[], temperature: number, signal?: AbortSignal): Promise<string> {
+  if (openaiKeys.length === 0) {
+    throw new Error("No OpenAI API keys configured. Add at least one key in Settings → AI Settings.");
+  }
+  // Strip "openai/" prefix if present (Lovable AI catalog notation)
+  const modelId = model.startsWith("openai/") ? model.slice("openai/".length) : model;
+
+  let lastErr = "";
+  // Try each key at most once per call
+  for (let attempt = 0; attempt < openaiKeys.length; attempt++) {
+    const key = nextOpenAIKey()!;
+    const keyTag = `key #${(openaiKeyIndex === 0 ? openaiKeys.length : openaiKeyIndex)}`;
+    try {
+      const resp = await fetch("https://api.openai.com/v1/chat/completions", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ model: modelId, messages, temperature }),
+        signal,
+      });
+      if (resp.ok) {
+        const data = await resp.json();
+        return data.choices?.[0]?.message?.content || "";
+      }
+      const errText = await resp.text();
+      lastErr = `${resp.status} ${errText.substring(0, 200)}`;
+      if (resp.status === 401 || resp.status === 429 || resp.status === 403) {
+        console.warn(`OpenAI ${keyTag} failed with ${resp.status}, trying next key. ${errText.substring(0, 120)}`);
+        continue;
+      }
+      console.error(`OpenAI ${keyTag} hard error:`, resp.status, errText);
+      throw new Error(`OpenAI generation failed: ${errText.substring(0, 300)}`);
+    } catch (e) {
+      if ((e as any)?.name === 'AbortError') throw e;
+      lastErr = e instanceof Error ? e.message : String(e);
+      console.warn(`OpenAI ${keyTag} threw, trying next key:`, lastErr);
+    }
+  }
+  throw new Error(`OpenAI generation failed after trying all ${openaiKeys.length} key(s): ${lastErr}`);
+}
+
 async function generateWithAI(prompt: string, strictUserPrompt: boolean = false, modelOverride?: string): Promise<string> {
   const messages = [{ role: "user", content: prompt }];
   const temperature = strictUserPrompt ? 0.3 : 0.7;

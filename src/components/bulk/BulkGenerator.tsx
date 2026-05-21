@@ -738,6 +738,7 @@ export function BulkGenerator() {
                   <SelectItem value="deepseek">🐋 DeepSeek AI</SelectItem>
                   <SelectItem value="lovable-ai">🌐 Google Gemini (Lovable AI)</SelectItem>
                   <SelectItem value="perplexity">🔍 Perplexity (Web Search)</SelectItem>
+                  <SelectItem value="openai">🟢 OpenAI</SelectItem>
                 </SelectContent>
               </Select>
             </div>

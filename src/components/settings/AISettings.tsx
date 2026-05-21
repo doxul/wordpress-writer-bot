@@ -219,6 +219,54 @@ export function AISettings() {
         </CardContent>
       </Card>
 
+      {/* OpenAI */}
+      <Card variant="glow" className="animate-fade-in" style={{ animationDelay: '175ms' }}>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <div className="w-8 h-8 rounded-lg bg-success/20 flex items-center justify-center">🟢</div>
+            OpenAI
+          </CardTitle>
+          <CardDescription>
+            Paste multiple OpenAI API keys (one per line). Generations will rotate through them to spread load and avoid per-key rate limits.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-6">
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <Label htmlFor="openaiKeys">API Keys (one per line)</Label>
+              {parsedOpenaiKeys.length > 0 && (
+                <span className="flex items-center gap-1 text-xs text-success">
+                  <CheckCircle2 className="w-3 h-3" />
+                  {parsedOpenaiKeys.length} key{parsedOpenaiKeys.length === 1 ? '' : 's'} configured
+                </span>
+              )}
+            </div>
+            <Textarea
+              id="openaiKeys"
+              placeholder={'sk-proj-...\nsk-proj-...\nsk-proj-...'}
+              value={openaiKeysText}
+              onChange={(e) => setOpenaiKeysText(e.target.value)}
+              className="bg-input font-mono text-xs min-h-[120px]"
+              rows={5}
+            />
+            <p className="text-xs text-muted-foreground">
+              Get keys from{' '}
+              <a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">
+                platform.openai.com
+              </a>. Each line is treated as a separate key.
+            </p>
+          </div>
+
+          <div className="space-y-2">
+            <Label>Default Model</Label>
+            <Select value={aiSettings.defaultOpenAIModel} onValueChange={(v) => setAISettings({ defaultOpenAIModel: v as OpenAIModel })}>
+              <SelectTrigger className="bg-input"><SelectValue /></SelectTrigger>
+              <SelectContent>{openaiModels.map((model) => (<SelectItem key={model.value} value={model.value}>{model.label}</SelectItem>))}</SelectContent>
+            </Select>
+          </div>
+        </CardContent>
+      </Card>
+
       {/* Perplexity */}
       <Card variant="glow" className="animate-fade-in" style={{ animationDelay: '200ms' }}>
         <CardHeader>

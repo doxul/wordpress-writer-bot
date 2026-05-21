@@ -240,6 +240,18 @@ async function processJob(jobId: string, supabaseUrl: string, serviceRoleKey: st
   let currentIndex = job.current_index || 0;
   
   console.log(`Job ${jobId}: Starting from index ${currentIndex}, total topics: ${topics.length}`);
+
+  // Fetch the user's OpenAI keys (if any) so generate-post can rotate through them
+  let openaiApiKeys: string[] = [];
+  if (job.ai_provider === 'openai') {
+    const { data: aiRow } = await supabase
+      .from('ai_settings')
+      .select('openai_api_keys')
+      .eq('user_id', job.user_id)
+      .maybeSingle();
+    openaiApiKeys = ((aiRow as any)?.openai_api_keys || []).filter((k: string) => k && k.trim().length > 0);
+    console.log(`Job ${jobId}: loaded ${openaiApiKeys.length} OpenAI key(s) for rotation`);
+  }
   
   // Check if already done
   if (currentIndex >= topics.length) {

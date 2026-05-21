@@ -704,11 +704,13 @@ export const useAppStore = create<AppState>()((set, get) => ({
         mistral_api_key: newSettings.mistralApiKey,
         claude_api_key: newSettings.claudeApiKey,
         deepseek_api_key: newSettings.deepseekApiKey,
+        openai_api_keys: newSettings.openaiApiKeys,
         default_provider: newSettings.defaultProvider,
         default_mistral_model: newSettings.defaultMistralModel,
         default_claude_model: newSettings.defaultClaudeModel,
         default_deepseek_model: newSettings.defaultDeepSeekModel,
-      }, {
+        default_openai_model: newSettings.defaultOpenAIModel,
+      } as any, {
         onConflict: 'user_id',
       });
 

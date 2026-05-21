@@ -1472,6 +1472,10 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
     return data.choices?.[0]?.message?.content || "";
   }
 
+  if (currentProvider === "openai") {
+    return await callOpenAI(effectiveModel || "gpt-5-mini", messages, temperature);
+  }
+
   if (currentProvider === "perplexity") {
     const apiKey = Deno.env.get("PERPLEXITY_API_KEY");
     if (!apiKey) throw new Error("PERPLEXITY_API_KEY is not configured. Connect Perplexity in your project settings.");

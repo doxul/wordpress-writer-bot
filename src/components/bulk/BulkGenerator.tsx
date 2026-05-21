@@ -216,6 +216,7 @@ export function BulkGenerator() {
     else if (newProvider === 'deepseek') setModel(aiSettings.defaultDeepSeekModel);
     else if (newProvider === 'lovable-ai') setModel('google/gemini-3-flash-preview');
     else if (newProvider === 'perplexity') setModel(aiSettings.defaultPerplexityModel);
+    else if (newProvider === 'openai') setModel(aiSettings.defaultOpenAIModel);
     else setModel(aiSettings.defaultClaudeModel);
   };
 

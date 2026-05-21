@@ -2521,6 +2521,8 @@ serve(async (req) => {
         }
         console.log(`Joke round ${round}: +${added} (total ${allJokes.length})`);
         if (added < 5 && round > 1) break;
+        // If round 1 produced nothing usable, fail fast — outer bulk-generate retry handles it.
+        if (round === 1 && allJokes.length === 0) break;
         // Early exit: round 1 typically returns 40-119 jokes — close enough to the 50 target. Skip round 2.
         if (round === 1 && allJokes.length >= 40) break;
         messages.push({ role: 'assistant', content: raw });

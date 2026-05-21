@@ -2420,6 +2420,8 @@ serve(async (req) => {
         }
         console.log(`Joke round ${round}: +${added} (total ${allJokes.length})`);
         if (added < 5 && round > 1) break;
+        // Early exit: round 1 typically returns 40-119 jokes — close enough to the 50 target. Skip round 2.
+        if (round === 1 && allJokes.length >= 40) break;
         messages.push({ role: 'assistant', content: raw });
         messages.push({ role: 'user', content: `Write 50 MORE original jokes about ${topic}. Same JSON array format. If no more, return "DONE".` });
       }

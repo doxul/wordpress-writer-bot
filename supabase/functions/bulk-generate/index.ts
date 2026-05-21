@@ -655,7 +655,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           console.error(`Attempt ${attempt + 1} failed for topic "${topic.name}":`, lastError.message);
 
           // Recompute cap with the new error, so a rate-limit failure can extend the budget.
-          const newCap = isRateLimitError(lastError.message) ? RATE_LIMIT_MAX_RETRIES : MAX_RETRIES;
+          const newCap = isRateLimitError(lastError.message) ? RATE_LIMIT_MAX_RETRIES : (template.type === 'joke' ? 1 : MAX_RETRIES);
           if (attempt >= newCap) {
             console.log(`All ${newCap + 1} attempts failed for topic "${topic.name}"`);
           }

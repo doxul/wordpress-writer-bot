@@ -55,12 +55,19 @@ export function AISettings() {
   const [mistralKey, setMistralKey] = useState(aiSettings.mistralApiKey);
   const [claudeKey, setClaudeKey] = useState(aiSettings.claudeApiKey);
   const [deepseekKey, setDeepseekKey] = useState(aiSettings.deepseekApiKey);
+  const [openaiKeysText, setOpenaiKeysText] = useState((aiSettings.openaiApiKeys || []).join('\n'));
+
+  const parsedOpenaiKeys = openaiKeysText
+    .split('\n')
+    .map((s) => s.trim())
+    .filter(Boolean);
 
   const handleSave = () => {
     setAISettings({
       mistralApiKey: mistralKey,
       claudeApiKey: claudeKey,
       deepseekApiKey: deepseekKey,
+      openaiApiKeys: parsedOpenaiKeys,
     });
     toast({
       title: 'Settings saved',

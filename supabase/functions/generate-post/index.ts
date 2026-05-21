@@ -56,8 +56,9 @@ interface GenerateRequest {
   includeImages: boolean;
   includeAffiliateLinks: boolean;
   amazonAffiliateTag?: string; // Site-specific Amazon affiliate tag
-  aiProvider?: string; // 'mistral' | 'claude' | 'deepseek'
+  aiProvider?: string; // 'mistral' | 'claude' | 'deepseek' | 'openai' | ...
   aiModel?: string;
+  openaiApiKeys?: string[]; // List of OpenAI keys to rotate through (used when aiProvider === 'openai')
   customTopImageUrl?: string; // Custom top image for infolist template
   jokePrompt?: string; // For joke type - looped joke generation prompt
 }

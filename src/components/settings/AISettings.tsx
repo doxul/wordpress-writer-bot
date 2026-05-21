@@ -7,7 +7,8 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useAppStore } from '@/stores/appStore';
 import { useToast } from '@/hooks/use-toast';
-import type { AIProvider, MistralModel, ClaudeModel, DeepSeekModel, PerplexityModel } from '@/types';
+import { Textarea } from '@/components/ui/textarea';
+import type { AIProvider, MistralModel, ClaudeModel, DeepSeekModel, PerplexityModel, OpenAIModel } from '@/types';
 
 const mistralModels = [
   { value: 'mistral-large-2512', label: 'Mistral Large 3 v25.12 (Most Capable)' },

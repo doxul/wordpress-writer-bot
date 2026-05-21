@@ -1311,7 +1311,9 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
     }
 
     // === PHASE 2: GENERATE non-duplicate topics in batches of PARALLEL_BATCH_SIZE ===
-    for (let genStart = 0; genStart < nonDuplicateTopics.length; genStart += PARALLEL_BATCH_SIZE) {
+    // Joke posts are heavy (looped multi-round AI calls) — run them serially to stay under the 150s idle limit.
+    const effectiveBatchSize = template.type === 'joke' ? 1 : PARALLEL_BATCH_SIZE;
+    for (let genStart = 0; genStart < nonDuplicateTopics.length; genStart += effectiveBatchSize) {
       // Check time again before each generation batch
       const genElapsed = Date.now() - startTime;
       if (genElapsed > MAX_EXECUTION_TIME || topicsProcessedThisRun >= MAX_TOPICS_PER_RUN) {

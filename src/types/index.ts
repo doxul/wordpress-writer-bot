@@ -1,4 +1,12 @@
-export type AIProvider = 'mistral' | 'claude' | 'deepseek' | 'lovable-ai' | 'perplexity';
+export type AIProvider = 'mistral' | 'claude' | 'deepseek' | 'lovable-ai' | 'perplexity' | 'openai';
+
+export type OpenAIModel =
+  | 'openai/gpt-5'
+  | 'openai/gpt-5-mini'
+  | 'openai/gpt-5-nano'
+  | 'openai/gpt-5.4'
+  | 'openai/gpt-5.4-mini'
+  | 'openai/gpt-5.5';
 
 export type MistralModel = 
   | 'mistral-large-2512'

@@ -2164,7 +2164,9 @@ serve(async (req) => {
     // Set the AI provider/model for this request
     currentProvider = request.aiProvider || "mistral";
     currentModel = request.aiModel || "mistral-large-2512";
-    console.log(`Using AI provider: ${currentProvider}, model: ${currentModel}`);
+    openaiKeys = Array.isArray(request.openaiApiKeys) ? request.openaiApiKeys.filter((k) => typeof k === 'string' && k.trim().length > 0) : [];
+    openaiKeyIndex = 0;
+    console.log(`Using AI provider: ${currentProvider}, model: ${currentModel}${currentProvider === 'openai' ? ` (${openaiKeys.length} key(s) for rotation)` : ''}`);
     
     // Use provided prompts or fall back to sensible defaults
     const introPrompt = request.introPrompt?.trim() || 

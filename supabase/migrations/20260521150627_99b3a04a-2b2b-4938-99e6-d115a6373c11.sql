@@ -1,0 +1,1 @@
+UPDATE public.bulk_generation_jobs SET status='failed', error='Auto-failed: hit 150s idle timeout loop on joke generation. Fix deployed — restart the job.', updated_at=now() WHERE id='e4c43cf5-7d9c-4824-acaf-38ba4c0bb562' AND status IN ('running','pending');

@@ -1618,6 +1618,10 @@ async function generateWithAIMessages(messages: Array<{ role: string; content: s
       return (await r.json()).choices?.[0]?.message?.content || "";
     }
 
+    if (currentProvider === "openai") {
+      return await callOpenAI(currentModel || "gpt-5-mini", messages, temperature, ctrl.signal);
+    }
+
     if (currentProvider === "perplexity") {
       const apiKey = Deno.env.get("PERPLEXITY_API_KEY");
       if (!apiKey) throw new Error("PERPLEXITY_API_KEY is not configured");

@@ -1325,8 +1325,8 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
 
     // === PHASE 2: GENERATE non-duplicate topics in batches of PARALLEL_BATCH_SIZE ===
     // Joke posts now finish in ~10s (round-1 early exit + 45s per-call timeout) — safe to run 2 in parallel.
-    const effectiveBatchSize = PARALLEL_BATCH_SIZE;
-    const effectiveInterBatchDelay = template.type === 'joke' ? 1000 : INTER_BATCH_DELAY;
+    const effectiveBatchSize = template.type === 'joke' ? 4 : PARALLEL_BATCH_SIZE;
+    const effectiveInterBatchDelay = template.type === 'joke' ? 500 : INTER_BATCH_DELAY;
     for (let genStart = 0; genStart < nonDuplicateTopics.length; genStart += effectiveBatchSize) {
       // Check time again before each generation batch
       const genElapsed = Date.now() - startTime;

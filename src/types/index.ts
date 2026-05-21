@@ -78,11 +78,13 @@ export interface AISettings {
   mistralApiKey: string;
   claudeApiKey: string;
   deepseekApiKey: string;
+  openaiApiKeys: string[];
   defaultProvider: AIProvider;
   defaultMistralModel: MistralModel;
   defaultClaudeModel: ClaudeModel;
   defaultDeepSeekModel: DeepSeekModel;
   defaultPerplexityModel: PerplexityModel;
+  defaultOpenAIModel: OpenAIModel;
 }
 
 export interface ContentTemplate {

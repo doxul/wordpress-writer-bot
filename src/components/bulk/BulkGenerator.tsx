@@ -47,6 +47,15 @@ const perplexityModels = [
   { value: 'sonar-pro', label: 'Sonar Pro (Multi-Step Reasoning)' },
 ];
 
+const openaiModels = [
+  { value: 'openai/gpt-5', label: 'GPT-5 (Most Capable)' },
+  { value: 'openai/gpt-5-mini', label: 'GPT-5 Mini (Balanced)' },
+  { value: 'openai/gpt-5-nano', label: 'GPT-5 Nano (Fastest)' },
+  { value: 'openai/gpt-5.4', label: 'GPT-5.4 (Reasoning)' },
+  { value: 'openai/gpt-5.4-mini', label: 'GPT-5.4 Mini' },
+  { value: 'openai/gpt-5.5', label: 'GPT-5.5 (Latest)' },
+];
+
 interface TopicStatus {
   id: string;
   name: string;

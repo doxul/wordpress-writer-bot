@@ -5785,6 +5785,16 @@ ${fullContent}
       console.warn(`SHORT-LISTICLE "${topic}": shipping ${keptResults.length}/${itemCount}. Amazon did not return enough valid products.`);
     }
 
+    // HARD GUARD: never ship a listicle with too few products. Throw so bulk-generate retries.
+    const minRequired = Math.max(3, Math.ceil(itemCount / 3));
+    if (keptResults.length < minRequired) {
+      throw new Error(
+        `LISTICLE-EMPTY: only ${keptResults.length}/${itemCount} valid products found ` +
+        `(min ${minRequired}). Amazon pool=${uniqueCandidates.length}, valid=${validCandidates.length}. ` +
+        `Likely PA-API throttling — bulk-generate will retry.`
+      );
+    }
+
 
 
     // Strip markdown asterisks (**bold**, *italic*, stray *) from any text content.

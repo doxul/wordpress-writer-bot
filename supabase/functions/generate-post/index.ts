@@ -541,6 +541,15 @@ function cleanAmazonTitle(amazonTitle: string): string {
   return fallback || 'Featured Product';
 }
 
+// Cost-saver: shorten Amazon SEO-junk titles before sending to the LLM.
+// Only used for prompt text — original p.title is still used everywhere else.
+function compactAmazonTitle(t: string, maxChars = 90, maxWords = 14): string {
+  const cleaned = (t || '').replace(/\s+/g, ' ').trim();
+  if (!cleaned) return '';
+  const words = cleaned.split(' ').slice(0, maxWords).join(' ');
+  return words.length > maxChars ? words.slice(0, maxChars).trimEnd() + '…' : words;
+}
+
 // AI-powered product title rewriting - generates a short, generic, relevant title
 async function rewriteProductTitle(amazonTitle: string, topic: string): Promise<string> {
   const prompt = `Rewrite this Amazon product title into a short product title (3-6 words). Start with the brand name (capitalize first letter), then add the product type and 1-2 relevant descriptive words. Remove numbers, years, sizes, model numbers, and unnecessary details. Do NOT include the topic or occasion in the title.

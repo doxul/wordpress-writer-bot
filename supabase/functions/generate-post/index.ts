@@ -1470,8 +1470,10 @@ async function callOpenAI(model: string, messages: any[], temperature: number, s
   throw new Error(`OpenAI generation failed after trying all ${openaiKeys.length} key(s): ${lastErr}`);
 }
 
-async function generateWithAI(prompt: string, strictUserPrompt: boolean = false, modelOverride?: string): Promise<string> {
-  const messages = [{ role: "user", content: prompt }];
+async function generateWithAI(prompt: string, strictUserPrompt: boolean = false, modelOverride?: string, systemPrompt?: string): Promise<string> {
+  const messages = systemPrompt
+    ? [{ role: "system", content: systemPrompt }, { role: "user", content: prompt }]
+    : [{ role: "user", content: prompt }];
   const temperature = strictUserPrompt ? 0.3 : 0.7;
   const effectiveModel = modelOverride || currentModel;
 

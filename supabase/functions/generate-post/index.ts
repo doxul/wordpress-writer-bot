@@ -188,35 +188,51 @@ async function searchAmazon(
 
     console.log(`Searching Amazon for: "${query}" in category: ${searchIndex}`);
 
-    const response = await fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json; charset=utf-8',
-        'Content-Encoding': 'amz-1.0',
-        'Host': host,
-        'X-Amz-Date': amzDate,
-        'X-Amz-Target': 'com.amazon.paapi5.v1.ProductAdvertisingAPIv1.SearchItems',
-        'Authorization': authorizationHeader,
-      },
-      body: payload,
-    });
+    // Retry on PA-API throttling (allows ~1 req/sec; bulk runs often hit 429/503).
+    const MAX_AMAZON_ATTEMPTS = 3;
+    let lastErrPayload: any = null;
+    for (let attempt = 1; attempt <= MAX_AMAZON_ATTEMPTS; attempt++) {
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Content-Encoding': 'amz-1.0',
+          'Host': host,
+          'X-Amz-Date': amzDate,
+          'X-Amz-Target': 'com.amazon.paapi5.v1.ProductAdvertisingAPIv1.SearchItems',
+          'Authorization': authorizationHeader,
+        },
+        body: payload,
+      });
 
-    const data = await response.json();
+      const data = await response.json();
 
-    if (!response.ok) {
-      console.error('Amazon API error:', data);
-      return [];
+      if (response.ok) {
+        return (data.SearchResult?.Items || []).map((item: any) => ({
+          asin: item.ASIN,
+          title: item.ItemInfo?.Title?.DisplayValue || 'Unknown Product',
+          imageUrl: item.Images?.Primary?.Large?.URL || '',
+          detailPageUrl: item.DetailPageURL || '',
+          price: item.Offers?.Listings?.[0]?.Price?.DisplayAmount || 'Price not available',
+          features: item.ItemInfo?.Features?.DisplayValues || [],
+          isPrime: item.Offers?.Listings?.[0]?.DeliveryInfo?.IsPrimeEligible || false,
+        }));
+      }
+
+      lastErrPayload = data;
+      const errBlob = JSON.stringify(data || '');
+      const isThrottle = response.status === 429 || response.status === 503 ||
+        /TooManyRequests|RequestThrottled|Throttl/i.test(errBlob);
+      if (!isThrottle || attempt === MAX_AMAZON_ATTEMPTS) {
+        console.error(`Amazon API error (attempt ${attempt}/${MAX_AMAZON_ATTEMPTS}, status ${response.status}):`, data);
+        return [];
+      }
+      const backoff = 1200 * attempt + Math.floor(Math.random() * 400);
+      console.warn(`Amazon throttled (attempt ${attempt}/${MAX_AMAZON_ATTEMPTS}) for "${query}". Backing off ${backoff}ms.`);
+      await new Promise(r => setTimeout(r, backoff));
     }
-
-    return (data.SearchResult?.Items || []).map((item: any) => ({
-      asin: item.ASIN,
-      title: item.ItemInfo?.Title?.DisplayValue || 'Unknown Product',
-      imageUrl: item.Images?.Primary?.Large?.URL || '',
-      detailPageUrl: item.DetailPageURL || '',
-      price: item.Offers?.Listings?.[0]?.Price?.DisplayAmount || 'Price not available',
-      features: item.ItemInfo?.Features?.DisplayValues || [],
-      isPrime: item.Offers?.Listings?.[0]?.DeliveryInfo?.IsPrimeEligible || false,
-    }));
+    console.error('Amazon API exhausted retries:', lastErrPayload);
+    return [];
   } catch (error) {
     console.error('Error searching Amazon:', error);
     return [];
@@ -5767,6 +5783,16 @@ ${fullContent}
     console.log(`LISTICLE-SAFETY-V2 summary "${topic}": requested=${itemCount}, amazonPool=${uniqueCandidates.length}, valid=${validCandidates.length}, rendered=${keptResults.length}, deterministicFill=${deterministicFillCount}, lastDitchUsed=${lastDitchUsed}, primaryQuery="${queryVariants[0]}"`);
     if (keptResults.length < itemCount) {
       console.warn(`SHORT-LISTICLE "${topic}": shipping ${keptResults.length}/${itemCount}. Amazon did not return enough valid products.`);
+    }
+
+    // HARD GUARD: never ship a listicle with too few products. Throw so bulk-generate retries.
+    const minRequired = Math.max(3, Math.ceil(itemCount / 3));
+    if (keptResults.length < minRequired) {
+      throw new Error(
+        `LISTICLE-EMPTY: only ${keptResults.length}/${itemCount} valid products found ` +
+        `(min ${minRequired}). Amazon pool=${uniqueCandidates.length}, valid=${validCandidates.length}. ` +
+        `Likely PA-API throttling — bulk-generate will retry.`
+      );
     }
 
 

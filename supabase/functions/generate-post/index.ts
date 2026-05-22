@@ -793,24 +793,26 @@ async function generateProductsBatched(
     return mapWithConcurrency(products, MAX_CONCURRENT_PRODUCT_AI, fallbackOne);
   }
 
-  // Build one combined prompt enumerating every product with the filled template.
-  const productSections = products.map((p, i) => {
-    const filled = productPromptTemplate
-      .replace(/\{\{PRODUCT_TITLE\}\}/g, p.title)
-      .replace(/\{\{TOPIC\}\}/g, topic)
-      .replace(/\{product_title\}/g, p.title)
-      .replace(/\{topic\}/g, topic);
-    return `===PRODUCT ${i + 1}===
-AMAZON_TITLE: ${p.title}
+  // COST-OPTIMIZED prompt: instructions appear ONCE in the system block,
+  // per-product entries carry only the (compacted) Amazon title.
+  // Reduces input tokens ~60-75% vs. repeating template per product.
+  // Mistral prefix-caches identical system blocks across calls in the same job
+  // for an additional discount on subsequent topics in a bulk run.
 
-DESCRIPTION_TASK:
-${filled}
+  // Fill template ONCE using a placeholder the model will substitute per product.
+  const sharedDescriptionRules = productPromptTemplate
+    .replace(/\{\{PRODUCT_TITLE\}\}/g, '__PRODUCT_TITLE__')
+    .replace(/\{product_title\}/g, '__PRODUCT_TITLE__')
+    .replace(/\{\{TOPIC\}\}/g, topic)
+    .replace(/\{topic\}/g, topic);
 
-TITLE_TASK:
-Rewrite the Amazon title above into a short product title (3-6 words). Start with the brand name (capitalized), then product type and 1-2 descriptive words. Remove numbers, years, sizes, model numbers. Do NOT include the topic or occasion.`;
-  }).join('\n\n');
+  const systemPrompt = `You generate product descriptions and short rewritten titles in a single strict-format response.
 
-  const batchedPrompt = `You will generate content for ${products.length} products. For EACH product, output a description and a rewritten short title.
+GLOBAL DESCRIPTION RULES — apply to EVERY product below. Wherever you see the token __PRODUCT_TITLE__, substitute that product's AMAZON_TITLE value:
+${sharedDescriptionRules}
+
+GLOBAL TITLE RULES — apply to EVERY product below:
+Rewrite the AMAZON_TITLE into a short product title (3-6 words). Start with the brand name (capitalized), then product type and 1-2 descriptive words. Remove numbers, years, sizes, model numbers. Do NOT include the topic or occasion. No quotes.
 
 STRICT OUTPUT FORMAT — repeat this block for each product, in order, with NO extra commentary before, between, or after:
 
@@ -820,20 +822,24 @@ STRICT OUTPUT FORMAT — repeat this block for each product, in order, with NO e
 [short rewritten title only, no quotes]
 ===END===
 
-The description MUST contain exactly TWO paragraphs separated by a blank line, following the per-product DESCRIPTION_TASK instructions exactly. Do not include any label like "Title" or "Description" inside the description body. Use ONLY the literal separator ---TITLE--- between the description and the rewritten title.
+The description MUST contain exactly TWO paragraphs separated by a blank line, following the GLOBAL DESCRIPTION RULES exactly. Do not include any label like "Title" or "Description" inside the description body. Use ONLY the literal separator ---TITLE--- between the description and the rewritten title.`;
 
-Topic: ${topic}
+  const productList = products.map((p, i) =>
+    `===PRODUCT ${i + 1}===\nAMAZON_TITLE: ${compactAmazonTitle(p.title)}`
+  ).join('\n\n');
 
-Products and per-product instructions:
+  const batchedPrompt = `Topic: ${topic}
 
-${productSections}
+Products (${products.length}):
 
-Now produce the output for all ${products.length} products in order, using the strict format above.`;
+${productList}
+
+Produce the output for all ${products.length} products in order, using the strict format from the system instructions.`;
 
   let raw = '';
   try {
-    console.log(`Batched product call: ${products.length} products, model=${batchModelOverride || currentModel}`);
-    raw = await generateWithAI(batchedPrompt, true, batchModelOverride);
+    console.log(`Batched product call: ${products.length} products, model=${batchModelOverride || currentModel}, sys=${systemPrompt.length}c, user=${batchedPrompt.length}c`);
+    raw = await generateWithAI(batchedPrompt, true, batchModelOverride, systemPrompt);
   } catch (e) {
     console.warn('Batched product call failed, falling back per-product:', e instanceof Error ? e.message : e);
     return mapWithConcurrency(products, MAX_CONCURRENT_PRODUCT_AI, fallbackOne);

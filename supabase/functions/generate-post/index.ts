@@ -1562,6 +1562,7 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
       body: JSON.stringify({
         model: claudeModel,
         max_tokens: 8192,
+        ...(systemPrompt ? { system: systemPrompt } : {}),
         messages: [{ role: "user", content: prompt }],
         temperature,
       }),

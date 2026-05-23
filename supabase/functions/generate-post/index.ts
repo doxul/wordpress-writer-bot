@@ -842,23 +842,19 @@ async function generateProductsBatched(
     .replace(/\{\{TOPIC\}\}/g, topic)
     .replace(/\{topic\}/g, topic);
 
-  const systemPrompt = `You generate product descriptions and short rewritten titles in a single strict-format response.
+  const systemPrompt = `Generate product descriptions and short rewritten titles.
 
-GLOBAL DESCRIPTION RULES — apply to EVERY product below. Wherever you see the token __PRODUCT_TITLE__, substitute that product's AMAZON_TITLE value:
+DESCRIPTION RULES (substitute the product's AMAZON_TITLE wherever you see __PRODUCT_TITLE__):
 ${sharedDescriptionRules}
 
-GLOBAL TITLE RULES — apply to EVERY product below:
-Rewrite the AMAZON_TITLE into a short product title (3-6 words). Start with the brand name (capitalized), then product type and 1-2 descriptive words. Remove numbers, years, sizes, model numbers. Do NOT include the topic or occasion. No quotes.
+TITLE RULES: rewrite AMAZON_TITLE into 3-6 words starting with the capitalized brand, then product type + 1-2 descriptors. No numbers, years, sizes, models, quotes, topic, or occasion.
 
-STRICT OUTPUT FORMAT — repeat this block for each product, in order, with NO extra commentary before, between, or after:
-
+OUTPUT FORMAT — repeat per product, in order, nothing else:
 ===PRODUCT N===
-[description paragraphs]
+<two description paragraphs separated by a blank line>
 ---TITLE---
-[short rewritten title only, no quotes]
-===END===
-
-The description MUST contain exactly TWO paragraphs separated by a blank line, following the GLOBAL DESCRIPTION RULES exactly. Do not include any label like "Title" or "Description" inside the description body. Use ONLY the literal separator ---TITLE--- between the description and the rewritten title.`;
+<short rewritten title>
+===END===`;
 
   const productList = products.map((p, i) =>
     `===PRODUCT ${i + 1}===\nAMAZON_TITLE: ${compactAmazonTitle(p.title)}`

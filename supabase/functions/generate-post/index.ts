@@ -259,13 +259,25 @@ function cleanTopicToAmazonKeyword(input: string): string {
   return s.replace(/\s+/g, ' ').trim() || (input || '').toLowerCase().trim();
 }
 
+// Valid US PA-API SearchIndex values.
+// Reference: https://webservices.amazon.com/paapi5/documentation/locale-reference/united-states.html#search-index
+const VALID_US_SEARCH_INDEXES = new Set<string>([
+  'All','Apparel','Appliances','ArtsAndCrafts','Automotive','Baby','Beauty','Books','Classical',
+  'Computers','DigitalMusic','Electronics','EverythingElse','Fashion','ForeignBooks','GardenAndOutdoor',
+  'GiftCards','GroceryAndGourmetFood','HealthPersonalCare','HomeAndKitchen','Industrial','Jewelry',
+  'KindleStore','LawnAndGarden','Luggage','MagazineSubscriptions','Movies','MoviesAndTV','Music',
+  'MusicalInstruments','OfficeProducts','PetSupplies','Photo','Shoes','Software','SportsAndOutdoors',
+  'ToolsAndHomeImprovement','ToysAndGames','VHS','VideoGames','Watches',
+]);
+
 // Map a topic/query to an Amazon SearchIndex via simple keyword heuristics.
 function pickSearchIndex(input: string): string {
   const t = (input || '').toLowerCase();
   const map: Array<[RegExp, string]> = [
     [/\b(jewelry|jewellery|necklace|earring|earrings|bracelet|ring|rings|pendant|charm|anklet|brooch)\b/, 'Jewelry'],
     [/\b(face wash|cleanser|cleansers|moisturizer|moisturiser|serum|toner|sunscreen|spf|exfoliant|exfoliator|retinol|eye cream|face cream|night cream|dermatitis|seborrheic|eczema|psoriasis|rosacea|acne|blemish|blackhead|whitehead|pimple|dark spot|hyperpigmentation|shampoo|conditioner|hair mask|hair mousse|hair gel|hair spray|hairspray|hair dryer|hair tie|hair ties|hair oil|dry scalp|dandruff|nail polish|cuticle|makeup|skincare|skin care|hair care|haircare|perfume|cologne|fragrance|cosmetic|cosmetics|lipstick|lip balm|mascara|eyeliner|eyeshadow|foundation|concealer|blush|primer|beauty)\b/, 'Beauty'],
-    [/\b(clothing|outfit|outfits|dress|dresses|shirt|tee|t-?shirt|jacket|coat|hoodie|sweater|jeans|pants|skirt|shoes|sneaker|sneakers|boots|handbag|bag|purse|wallet|belt|hat|scarf|sunglasses|fashion|apparel|accessory|accessories)\b/, 'Fashion'],
+    [/\b(clothing|outfit|outfits|dress|dresses|shirt|tee|t-?shirt|jacket|coat|hoodie|sweater|jeans|pants|skirt|handbag|bag|purse|wallet|belt|hat|scarf|sunglasses|fashion|apparel|accessory|accessories)\b/, 'Fashion'],
+    [/\b(shoes|sneaker|sneakers|boots|heels|sandals|loafer|loafers)\b/, 'Shoes'],
     [/\b(book|books|novel|novels|journal|planner|notebook|cookbook)\b/, 'Books'],
     [/\b(toy|toys|game|games|puzzle|lego|plush|figurine|figurines|doll|dolls)\b/, 'ToysAndGames'],
     [/\b(kitchen|cookware|mug|knife|knives|blender|cookbook|appliance|home decor|bedding|pillow|pillows|rug|rugs|furniture|lamp)\b/, 'HomeAndKitchen'],
@@ -273,14 +285,32 @@ function pickSearchIndex(input: string): string {
     [/\b(tool|tools|drill|hardware|wrench|screwdriver)\b/, 'ToolsAndHomeImprovement'],
     [/\b(pet|pets|dog|dogs|cat|cats|puppy|kitten|aquarium)\b/, 'PetSupplies'],
     [/\b(sport|sports|fitness|yoga|gym|running|hiking|camping|cycling|bike)\b/, 'SportsAndOutdoors'],
-    [/\b(garden|gardening|plant|plants|outdoor|patio)\b/, 'Garden'],
+    [/\b(garden|gardening|plant|plants|outdoor|patio|lawn|backyard|greenhouse|succulent|succulents|herb|herbs)\b/, 'LawnAndGarden'],
     [/\b(baby|babies|toddler|infant|nursery|stroller|diaper)\b/, 'Baby'],
     [/\b(office|stationery|desk|pen|pens|notebook)\b/, 'OfficeProducts'],
     [/\b(automotive|car|cars|motorcycle|truck|tire)\b/, 'Automotive'],
     [/\b(grocery|food|snack|coffee|tea|wine|beverage)\b/, 'GroceryAndGourmetFood'],
     [/\b(health|vitamin|vitamins|supplement|supplements|wellness|deodorant|toothpaste|mouthwash|floss|razor|shaving)\b/, 'HealthPersonalCare'],
+    [/\b(art|arts|crafts|craft|painting|drawing|knitting|crochet|sewing|scrapbook)\b/, 'ArtsAndCrafts'],
+    [/\b(watch|watches)\b/, 'Watches'],
+    [/\b(luggage|suitcase|travel bag|duffel)\b/, 'Luggage'],
+    [/\b(musical instrument|guitar|piano|keyboard|drum|drums|violin)\b/, 'MusicalInstruments'],
+    [/\b(video game|videogame|xbox|playstation|nintendo|switch)\b/, 'VideoGames'],
   ];
-  for (const [rx, idx] of map) if (rx.test(t)) return idx;
+  for (const [rx, idx] of map) {
+    if (rx.test(t)) {
+      // Safety: if a mapping ever yields an invalid value, fall back to 'All'.
+      return VALID_US_SEARCH_INDEXES.has(idx) ? idx : 'All';
+    }
+  }
+  return 'All';
+}
+
+// Coerce any caller-provided SearchIndex to a valid US value, or 'All' as fallback.
+function safeSearchIndex(idx: string | undefined | null): string {
+  if (!idx) return 'All';
+  if (VALID_US_SEARCH_INDEXES.has(idx)) return idx;
+  console.warn(`Invalid SearchIndex "${idx}" — coercing to "All".`);
   return 'All';
 }
 

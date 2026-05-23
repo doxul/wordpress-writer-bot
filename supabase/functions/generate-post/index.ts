@@ -905,7 +905,7 @@ Produce the output for all ${products.length} products in order, using the stric
     const cleaned = block.split(/===END===/i)[0];
     // Tolerant separator: ---TITLE--- OR a line that's just Title/TITLE (optionally
     // with markdown/colon) OR Title:/TITLE: at line start. Use the FIRST match.
-    const sepRegex = /(?:^|\n)[ \t]*(?:-{2,}\s*title\s*-{2,}|(?:\*\*|#+\s*)?title(?:\*\*)?\s*[:\-]?\s*)\n?/i;
+    const sepRegex = /(?:^|\n)[ \t]*(?:-{2,}\s*title\s*-{2,}|(?:\*\*|#+\s*)?title(?:\*\*)?\s*[:\-]?\s*|[—–\-]{1,3}\s*[A-Z][A-Z0-9 '&\-]{1,40}\s*[—–\-]{1,3}[ \t]*)\n?/i;
     const sepMatch = cleaned.match(sepRegex);
     let descRaw: string;
     let titleRaw: string;

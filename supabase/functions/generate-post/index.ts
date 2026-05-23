@@ -157,7 +157,7 @@ async function searchAmazon(
         'Offers.Listings.Price',
         'Offers.Listings.DeliveryInfo.IsPrimeEligible'
       ],
-      SearchIndex: searchIndex,
+      SearchIndex: safeSearchIndex(searchIndex),
       ItemCount: Math.min(itemCount, 10),
       ItemPage: Math.max(1, Math.min(itemPage, 10))
     });

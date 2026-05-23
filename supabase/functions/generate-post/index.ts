@@ -459,33 +459,32 @@ async function selectUniqueProductsWithAI(
   candidates: AmazonProduct[],
   targetCount: number
 ): Promise<AmazonProduct[]> {
-  const uniqueCandidates = deduplicateProducts(candidates).slice(0, 50);
-  if (uniqueCandidates.length <= targetCount) {
-    return uniqueCandidates;
+  // Token-cost optimization: cap at 30 (relevance filter already ranks upstream),
+  // drop Price/Features (unused by diversity selector), compact titles.
+  const uniqueCandidates = deduplicateProducts(candidates).slice(0, 30);
+  // Skip the AI selection call entirely for thin pools — deterministic dedup is enough.
+  if (uniqueCandidates.length <= Math.max(targetCount, 15)) {
+    return uniqueCandidates.slice(0, Math.max(targetCount, uniqueCandidates.length));
   }
 
   const candidateMap = new Map(uniqueCandidates.map(product => [product.asin.toUpperCase(), product]));
   const candidateList = uniqueCandidates
-    .map((product, index) => {
-      const shortFeatures = (product.features || []).slice(0, 2).join('; ');
-      return `${index + 1}. ASIN:${product.asin} | Title:${product.title} | Price:${product.price} | Features:${shortFeatures}`;
-    })
+    .map((product, index) => `${index + 1}. ${product.asin} ${compactAmazonTitle(product.title)}`)
     .join('\n');
 
-  const selectionPrompt = `Select exactly ${targetCount} UNIQUE products for the topic "${topic}" from the candidate list below.
-
-Rules:
-- Only select ASINs from this list
-- Return exactly ${targetCount} different ASINs
-- Prioritize product diversity (different product types/styles)
-- Never repeat an ASIN
-- Output strict JSON only in this format: {"asins":["ASIN1","ASIN2",...]} 
+  // Static rules go in the system block → Mistral prefix-cache hits across topics in bulk runs.
+  const selectionSystem = `You pick diverse Amazon products by ASIN. Output STRICT JSON ONLY: {"asins":["ASIN1","ASIN2",...]}. No commentary. Pick only ASINs that appear in the user's candidate list. Never repeat an ASIN. Prefer different product types/styles.`;
+  const selectionPrompt = `Topic: ${topic}
+Pick exactly ${targetCount} ASINs.
 
 Candidates:
 ${candidateList}`;
 
+  // Cheap model for pure ASIN-picking task; only override when provider is mistral.
+  const selectionModelOverride = currentProvider === 'mistral' ? 'ministral-3b-latest' : undefined;
+
   try {
-    const aiResult = await generateWithAI(selectionPrompt, true);
+    const aiResult = await generateWithAI(selectionPrompt, true, selectionModelOverride, selectionSystem);
 
     let rawAsins: string[] = [];
     const cleaned = aiResult.replace(/```json|```/gi, '').trim();

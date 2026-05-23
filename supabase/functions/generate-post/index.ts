@@ -223,6 +223,13 @@ async function searchAmazon(
       const errBlob = JSON.stringify(data || '');
       const isThrottle = response.status === 429 || response.status === 503 ||
         /TooManyRequests|RequestThrottled|Throttl/i.test(errBlob);
+      // If Amazon rejects the SearchIndex value, retry once with 'All' instead of failing the topic.
+      const isInvalidSearchIndex = response.status === 400 &&
+        /InvalidParameterValue/i.test(errBlob) && /SearchIndex/i.test(errBlob);
+      if (isInvalidSearchIndex && searchIndex !== 'All') {
+        console.warn(`Amazon rejected SearchIndex "${searchIndex}" for "${query}" — retrying with "All".`);
+        return await searchAmazon(query, itemCount, customTag, 'All', itemPage);
+      }
       if (!isThrottle || attempt === MAX_AMAZON_ATTEMPTS) {
         console.error(`Amazon API error (attempt ${attempt}/${MAX_AMAZON_ATTEMPTS}, status ${response.status}):`, data);
         return [];
@@ -265,7 +272,7 @@ const VALID_US_SEARCH_INDEXES = new Set<string>([
   'All','Apparel','Appliances','ArtsAndCrafts','Automotive','Baby','Beauty','Books','Classical',
   'Computers','DigitalMusic','Electronics','EverythingElse','Fashion','ForeignBooks','GardenAndOutdoor',
   'GiftCards','GroceryAndGourmetFood','HealthPersonalCare','HomeAndKitchen','Industrial','Jewelry',
-  'KindleStore','LawnAndGarden','Luggage','MagazineSubscriptions','Movies','MoviesAndTV','Music',
+  'KindleStore','Luggage','MagazineSubscriptions','Movies','MoviesAndTV','Music',
   'MusicalInstruments','OfficeProducts','PetSupplies','Photo','Shoes','Software','SportsAndOutdoors',
   'ToolsAndHomeImprovement','ToysAndGames','VHS','VideoGames','Watches',
 ]);
@@ -285,7 +292,7 @@ function pickSearchIndex(input: string): string {
     [/\b(tool|tools|drill|hardware|wrench|screwdriver)\b/, 'ToolsAndHomeImprovement'],
     [/\b(pet|pets|dog|dogs|cat|cats|puppy|kitten|aquarium)\b/, 'PetSupplies'],
     [/\b(sport|sports|fitness|yoga|gym|running|hiking|camping|cycling|bike)\b/, 'SportsAndOutdoors'],
-    [/\b(garden|gardening|plant|plants|outdoor|patio|lawn|backyard|greenhouse|succulent|succulents|herb|herbs)\b/, 'LawnAndGarden'],
+    [/\b(garden|gardening|plant|plants|outdoor|patio|lawn|backyard|greenhouse|succulent|succulents|herb|herbs)\b/, 'GardenAndOutdoor'],
     [/\b(baby|babies|toddler|infant|nursery|stroller|diaper)\b/, 'Baby'],
     [/\b(office|stationery|desk|pen|pens|notebook)\b/, 'OfficeProducts'],
     [/\b(automotive|car|cars|motorcycle|truck|tire)\b/, 'Automotive'],

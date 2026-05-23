@@ -865,7 +865,9 @@ OUTPUT FORMAT — repeat per product, in order, nothing else:
 <two description paragraphs separated by a blank line>
 ---TITLE---
 <short rewritten title>
-===END===`;
+===END===
+
+Do NOT add category labels, headings, taglines, or dash-wrapped section names. The description is plain prose only.`;
 
   const productList = products.map((p, i) =>
     `===PRODUCT ${i + 1}===\nAMAZON_TITLE: ${compactAmazonTitle(p.title)}`

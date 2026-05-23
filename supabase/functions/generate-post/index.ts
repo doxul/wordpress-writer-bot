@@ -629,23 +629,34 @@ function cleanDescription(s: string): string {
     .replace(/^#+\s*/gm, '')
     .replace(/\r\n/g, '\n')
     // Strip any line that is a leaked "Title" label (with or without colon / content after)
-    .replace(/^[ \t]*title[ \t]*:?.*$/gim, '')
+    .replace(/^[ \t]*title[ \t]*:?.*$/gim, '');
+
+  // Cut at the first dash-wrapped LABEL line (e.g. "—FABRIC FOCUS—", "--SECTION--", "–HEADING–").
+  // The model occasionally emits these as a custom delimiter before the rewritten title.
+  const labelCutRe = /\n[ \t]*[—–\-]{1,3}\s*[A-Z][A-Z0-9 '&\-]{1,40}\s*[—–\-]{1,3}[ \t]*(?=\n|$)/;
+  const cutIdx = out.search(labelCutRe);
+  if (cutIdx >= 0) out = out.slice(0, cutIdx);
+
+  out = out
     .replace(/\n\s*\n/g, '\n\n')
     .replace(/\n{3,}/g, '\n\n')
     .replace(/[ \t]+/g, ' ')
     .trim();
 
-  // Drop a trailing short line that looks like a leaked rewritten product title
-  // (no sentence punctuation, ≤ 60 chars, ≤ 8 words).
+  // Drop trailing short lines that look like leaked label/title/tagline fragments
+  // (no sentence punctuation, ≤ 60 chars, ≤ 8 words). Iterate, but cap at 3 pops
+  // so we never eat a legitimately short final sentence.
   const paras = out.split(/\n\s*\n/);
-  if (paras.length > 1) {
+  let pops = 0;
+  while (paras.length > 1 && pops < 3) {
     const last = paras[paras.length - 1].trim();
-    const wordCount = last.split(/\s+/).length;
-    if (last.length <= 60 && wordCount <= 8 && !/[.!?]$/.test(last)) {
-      paras.pop();
-      out = paras.join('\n\n').trim();
-    }
+    const wordCount = last.split(/\s+/).filter(Boolean).length;
+    const isFragment = last.length <= 60 && wordCount <= 8 && !/[.!?]$/.test(last);
+    if (!isFragment) break;
+    paras.pop();
+    pops++;
   }
+  out = paras.join('\n\n').trim();
   return out;
 }
 

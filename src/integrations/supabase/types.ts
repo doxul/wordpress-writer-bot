@@ -64,15 +64,18 @@ export type Database = {
       }
       bulk_generation_jobs: {
         Row: {
+          ai_calls_count: number
           ai_model: string | null
           ai_provider: string | null
           auto_publish: boolean
           completed_posts: Json
+          completion_tokens: number
           created_at: string
           current_index: number
           error: string | null
           failed_posts: Json
           id: string
+          prompt_tokens: number
           schedule_first_immediate: boolean | null
           schedule_interval_hours: number | null
           site_id: string | null
@@ -81,19 +84,23 @@ export type Database = {
           template_id: string
           topics: Json
           total_count: number
+          total_tokens: number
           updated_at: string
           user_id: string
         }
         Insert: {
+          ai_calls_count?: number
           ai_model?: string | null
           ai_provider?: string | null
           auto_publish?: boolean
           completed_posts?: Json
+          completion_tokens?: number
           created_at?: string
           current_index?: number
           error?: string | null
           failed_posts?: Json
           id?: string
+          prompt_tokens?: number
           schedule_first_immediate?: boolean | null
           schedule_interval_hours?: number | null
           site_id?: string | null
@@ -102,19 +109,23 @@ export type Database = {
           template_id: string
           topics?: Json
           total_count?: number
+          total_tokens?: number
           updated_at?: string
           user_id: string
         }
         Update: {
+          ai_calls_count?: number
           ai_model?: string | null
           ai_provider?: string | null
           auto_publish?: boolean
           completed_posts?: Json
+          completion_tokens?: number
           created_at?: string
           current_index?: number
           error?: string | null
           failed_posts?: Json
           id?: string
+          prompt_tokens?: number
           schedule_first_immediate?: boolean | null
           schedule_interval_hours?: number | null
           site_id?: string | null
@@ -123,6 +134,7 @@ export type Database = {
           template_id?: string
           topics?: Json
           total_count?: number
+          total_tokens?: number
           updated_at?: string
           user_id?: string
         }
@@ -228,6 +240,7 @@ export type Database = {
           ai_model: string
           ai_provider: string
           categories: string[] | null
+          completion_tokens: number | null
           content: string | null
           created_at: string
           error: string | null
@@ -235,6 +248,7 @@ export type Database = {
           featured_image_url: string | null
           id: string
           keywords: string[] | null
+          prompt_tokens: number | null
           published_at: string | null
           scheduled_time: string | null
           site_id: string | null
@@ -249,6 +263,7 @@ export type Database = {
           ai_model: string
           ai_provider: string
           categories?: string[] | null
+          completion_tokens?: number | null
           content?: string | null
           created_at?: string
           error?: string | null
@@ -256,6 +271,7 @@ export type Database = {
           featured_image_url?: string | null
           id?: string
           keywords?: string[] | null
+          prompt_tokens?: number | null
           published_at?: string | null
           scheduled_time?: string | null
           site_id?: string | null
@@ -270,6 +286,7 @@ export type Database = {
           ai_model?: string
           ai_provider?: string
           categories?: string[] | null
+          completion_tokens?: number | null
           content?: string | null
           created_at?: string
           error?: string | null
@@ -277,6 +294,7 @@ export type Database = {
           featured_image_url?: string | null
           id?: string
           keywords?: string[] | null
+          prompt_tokens?: number | null
           published_at?: string | null
           scheduled_time?: string | null
           site_id?: string | null
@@ -422,7 +440,15 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
-      [_ in never]: never
+      increment_bulk_job_tokens: {
+        Args: {
+          p_calls: number
+          p_completion_tokens: number
+          p_job_id: string
+          p_prompt_tokens: number
+        }
+        Returns: undefined
+      }
     }
     Enums: {
       [_ in never]: never

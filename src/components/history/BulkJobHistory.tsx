@@ -7,6 +7,7 @@ import { TableHead, TableHeader, TableRow, TableCell, TableBody } from '@/compon
 import { Clock, CheckCircle, XCircle, Loader2, Ban, RotateCcw, RefreshCw } from 'lucide-react';
 import { format } from 'date-fns';
 import { toast } from '@/hooks/use-toast';
+import { estimateCost, formatTokens, formatCost } from '@/lib/costEstimator';
 
 const PAGE_SIZE = 50;
 
@@ -30,6 +31,10 @@ interface JobSummary {
   failed_count: number;
   publish_error_post_ids: string[];
   failed_topics: string[];
+  prompt_tokens?: number;
+  completion_tokens?: number;
+  total_tokens?: number;
+  ai_calls_count?: number;
   template_name?: string;
   site_name?: string;
 }
@@ -148,6 +153,10 @@ async function fetchJobsPage(limit: number): Promise<JobSummary[]> {
         template_id: r.template_id,
         site_id: r.site_id,
         auto_publish: r.auto_publish,
+        prompt_tokens: r.prompt_tokens ?? 0,
+        completion_tokens: r.completion_tokens ?? 0,
+        total_tokens: r.total_tokens ?? 0,
+        ai_calls_count: r.ai_calls_count ?? 0,
         ...m,
       };
     }
@@ -336,6 +345,7 @@ export function BulkJobHistory() {
                 <TableHead>Model</TableHead>
                 <TableHead className="w-20">Progress</TableHead>
                 <TableHead className="min-w-[280px]">Results</TableHead>
+                <TableHead className="min-w-[180px]">Tokens / Cost</TableHead>
                 <TableHead>Actions</TableHead>
               </TableRow>
             </TableHeader>
@@ -377,6 +387,26 @@ export function BulkJobHistory() {
                         <span className="text-muted-foreground">·</span>
                         <span className="text-destructive font-medium">{job.failed_count} fail</span>
                       </div>
+                    </TableCell>
+                    <TableCell className="min-w-[180px]">
+                      {(() => {
+                        const pin = job.prompt_tokens || 0;
+                        const pout = job.completion_tokens || 0;
+                        const total = job.total_tokens || (pin + pout);
+                        const cost = estimateCost(job.ai_model, pin, pout);
+                        if (!total) return <span className="text-xs text-muted-foreground">—</span>;
+                        return (
+                          <div className="text-xs whitespace-nowrap leading-tight">
+                            <div>
+                              <span className="text-muted-foreground">in </span>
+                              <span className="font-medium">{formatTokens(pin)}</span>
+                              <span className="text-muted-foreground"> · out </span>
+                              <span className="font-medium">{formatTokens(pout)}</span>
+                            </div>
+                            <div className="text-emerald-600 font-medium">{formatCost(cost)}</div>
+                          </div>
+                        );
+                      })()}
                     </TableCell>
                     <TableCell>
                       <div className="flex items-center gap-1">

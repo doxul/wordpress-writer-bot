@@ -687,6 +687,11 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
     try {
       // Duplicate check disabled - always publish regardless of existing posts
       
+      const usage = generateResult?.usage || {};
+      const promptTokens = Number(usage.prompt_tokens) || 0;
+      const completionTokens = Number(usage.completion_tokens) || 0;
+      const callCount = Number(usage.calls) || 0;
+
       const { data: savedPost, error: saveError } = await supabase
         .from('posts')
         .insert({
@@ -701,12 +706,26 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           site_id: job.site_id,
           template_id: job.template_id.startsWith('default-') ? null : job.template_id,
           featured_image_url: generateResult.featuredImageUrl || null,
+          prompt_tokens: promptTokens,
+          completion_tokens: completionTokens,
         })
         .select()
         .single();
-      
+
       if (saveError) {
         throw new Error(`Failed to save post: ${saveError.message}`);
+      }
+
+      // Accumulate per-job token usage (fire-and-forget; never block the post on metrics).
+      if (promptTokens || completionTokens || callCount) {
+        supabase.rpc('increment_bulk_job_tokens', {
+          p_job_id: job.id,
+          p_prompt_tokens: promptTokens,
+          p_completion_tokens: completionTokens,
+          p_calls: callCount,
+        }).then(({ error }) => {
+          if (error) console.warn('increment_bulk_job_tokens failed:', error.message);
+        });
       }
       
       // If auto-publish is enabled, publish to WordPress directly

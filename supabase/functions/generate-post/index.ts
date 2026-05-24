@@ -1470,6 +1470,31 @@ async function searchYouTube(query: string): Promise<string> {
 let currentProvider = "mistral";
 let currentModel = "mistral-large-2512";
 
+// Per-request token usage accumulator. Reset at the start of every serve() request.
+// Captures real prompt/completion token counts from each AI provider response so the
+// bulk-generator can persist exact spend per post and per job.
+let tokenUsage = { prompt_tokens: 0, completion_tokens: 0, calls: 0 };
+function resetTokenUsage() { tokenUsage = { prompt_tokens: 0, completion_tokens: 0, calls: 0 }; }
+function recordUsage(data: any, provider: 'openai-like' | 'claude' | 'gemini') {
+  try {
+    if (provider === 'claude') {
+      const u = data?.usage || {};
+      tokenUsage.prompt_tokens += Number(u.input_tokens) || 0;
+      tokenUsage.completion_tokens += Number(u.output_tokens) || 0;
+    } else if (provider === 'gemini') {
+      const u = data?.usageMetadata || {};
+      tokenUsage.prompt_tokens += Number(u.promptTokenCount) || 0;
+      tokenUsage.completion_tokens += Number(u.candidatesTokenCount) || 0;
+    } else {
+      // OpenAI-compatible: Mistral, DeepSeek, OpenAI, Perplexity, Lovable AI
+      const u = data?.usage || {};
+      tokenUsage.prompt_tokens += Number(u.prompt_tokens) || 0;
+      tokenUsage.completion_tokens += Number(u.completion_tokens) || 0;
+    }
+    tokenUsage.calls += 1;
+  } catch { /* never let metrics break generation */ }
+}
+
 // OpenAI multi-key rotation state (set per request)
 let openaiKeys: string[] = [];
 let openaiKeyIndex = 0;
@@ -1502,6 +1527,7 @@ async function callOpenAI(model: string, messages: any[], temperature: number, s
       });
       if (resp.ok) {
         const data = await resp.json();
+        recordUsage(data, 'openai-like');
         return data.choices?.[0]?.message?.content || "";
       }
       const errText = await resp.text();
@@ -1547,6 +1573,7 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
     }
 
     const data = await response.json();
+    recordUsage(data, 'openai-like');
     return data.choices?.[0]?.message?.content || "";
   }
 
@@ -1573,6 +1600,7 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
     }
 
     const data = await response.json();
+    recordUsage(data, 'openai-like');
     return data.choices?.[0]?.message?.content || "";
   }
 
@@ -1595,6 +1623,7 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
     }
 
     const data = await response.json();
+    recordUsage(data, 'openai-like');
     return data.choices?.[0]?.message?.content || "";
   }
 
@@ -1628,6 +1657,7 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
     }
 
     const data = await response.json();
+    recordUsage(data, 'claude');
     return data.content?.[0]?.text || "";
   }
 
@@ -1647,6 +1677,7 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
 
     if (response.ok) {
       const data = await response.json();
+      recordUsage(data, 'openai-like');
       return data.choices?.[0]?.message?.content || "";
     }
 
@@ -1694,7 +1725,8 @@ async function generateWithAIMessages(messages: Array<{ role: string; content: s
       const r = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions",
         fetchOpts({ model: currentModel || "google/gemini-3-flash-preview", messages, temperature }, { Authorization: `Bearer ${apiKey}` }));
       if (!r.ok) throw new Error(`Lovable AI failed: ${await r.text()}`);
-      return (await r.json()).choices?.[0]?.message?.content || "";
+      const dj = await r.json(); recordUsage(dj, 'openai-like');
+      return dj.choices?.[0]?.message?.content || "";
     }
 
     if (currentProvider === "openai") {
@@ -1707,7 +1739,8 @@ async function generateWithAIMessages(messages: Array<{ role: string; content: s
       const r = await fetch("https://api.perplexity.ai/chat/completions",
         fetchOpts({ model: currentModel || "sonar", messages, temperature }, { Authorization: `Bearer ${apiKey}` }));
       if (!r.ok) throw new Error(`Perplexity failed: ${await r.text()}`);
-      return (await r.json()).choices?.[0]?.message?.content || "";
+      const dj = await r.json(); recordUsage(dj, 'openai-like');
+      return dj.choices?.[0]?.message?.content || "";
     }
 
     if (currentProvider === "deepseek") {
@@ -1716,7 +1749,8 @@ async function generateWithAIMessages(messages: Array<{ role: string; content: s
       const r = await fetch("https://api.deepseek.com/v1/chat/completions",
         fetchOpts({ model: currentModel, messages, temperature }, { Authorization: `Bearer ${apiKey}` }));
       if (!r.ok) throw new Error(`DeepSeek failed: ${await r.text()}`);
-      return (await r.json()).choices?.[0]?.message?.content || "";
+      const dj = await r.json(); recordUsage(dj, 'openai-like');
+      return dj.choices?.[0]?.message?.content || "";
     }
 
     if (currentProvider === "claude") {
@@ -1729,7 +1763,8 @@ async function generateWithAIMessages(messages: Array<{ role: string; content: s
         fetchOpts({ model: currentModel || "claude-sonnet-4-20250514", max_tokens: 8192, messages: claudeMessages, temperature },
           { "x-api-key": apiKey, "anthropic-version": "2023-06-01" }));
       if (!r.ok) throw new Error(`Claude failed: ${await r.text()}`);
-      return (await r.json()).content?.[0]?.text || "";
+      const dj = await r.json(); recordUsage(dj, 'claude');
+      return dj.content?.[0]?.text || "";
     }
 
     // Default: Mistral
@@ -1738,7 +1773,8 @@ async function generateWithAIMessages(messages: Array<{ role: string; content: s
     const r = await fetch("https://api.mistral.ai/v1/chat/completions",
       fetchOpts({ model: currentModel || "mistral-large-2512", messages, temperature }, { Authorization: `Bearer ${apiKey}` }));
     if (!r.ok) throw new Error(`Mistral failed: ${await r.text()}`);
-    return (await r.json()).choices?.[0]?.message?.content || "";
+    const dj = await r.json(); recordUsage(dj, 'openai-like');
+    return dj.choices?.[0]?.message?.content || "";
   } finally {
     clearTimeout(timer);
   }
@@ -2276,6 +2312,7 @@ serve(async (req) => {
   }
 
   try {
+    resetTokenUsage();
     const request: GenerateRequest = await req.json();
     const { topic, keywords, itemCount, tone, includeImages, includeAffiliateLinks, templateType, contentPrompt, amazonAffiliateTag } = request;
     
@@ -2538,6 +2575,7 @@ serve(async (req) => {
           products: [],
           tags: [],
           keywords: keywords || [],
+          usage: tokenUsage,
         }),
         { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
@@ -2630,6 +2668,7 @@ serve(async (req) => {
         products: [],
         tags: [],
         keywords: keywords || [],
+        usage: tokenUsage,
       }), { headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
     }
 
@@ -2907,6 +2946,7 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
           products: [],
           tags: [],
           keywords: keywords || [],
+          usage: tokenUsage,
         }),
         { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
@@ -5610,6 +5650,7 @@ ${fullContent}
           products: [],
           tags: [],
           keywords: keywords || [],
+          usage: tokenUsage,
         }),
         { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
@@ -5947,6 +5988,7 @@ ${productBlocks.join('\n')}`;
         products: finalProducts.map(p => ({ title: p.title, asin: p.asin })),
         tags: [],
         keywords: keywords || [],
+        usage: tokenUsage,
       }),
       { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );

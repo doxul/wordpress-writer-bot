@@ -1506,7 +1506,7 @@ function nextOpenAIKey(): string | null {
   return key;
 }
 
-async function callOpenAI(model: string, messages: any[], temperature: number, signal?: AbortSignal): Promise<string> {
+async function callOpenAI(model: string, messages: any[], temperature: number, signal?: AbortSignal, jsonMode: boolean = false): Promise<string> {
   if (openaiKeys.length === 0) {
     throw new Error("No OpenAI API keys configured. Add at least one key in Settings → AI Settings.");
   }

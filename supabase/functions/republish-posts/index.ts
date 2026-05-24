@@ -88,12 +88,13 @@ function extractJokesFromHtml(html: string): { topic: string; jokes: JokeItem[];
     if (setupMatch && punchMatch) {
       const setup = decodeHtml(stripTags(setupMatch[1]));
       const punchline = decodeHtml(stripTags(punchMatch[1]));
-      // Self-heal old broken cards where the setup was the literal placeholder
-      // and the punchline div held the entire joke.
+      // Self-heal: setup was placeholder, real joke buried in punchline div
       if (/^click to reveal the punchline\.?$/i.test(setup.trim()) && punchline) {
         jokes.push(splitJoke(punchline));
       } else if (setup) {
-        jokes.push({ setup, punchline: punchline || setup });
+        // Drop punchline if it duplicates the setup (one-liner mis-rendered)
+        const samePunch = punchline && punchline.trim().toLowerCase() === setup.trim().toLowerCase();
+        jokes.push(punchline && !samePunch ? { setup, punchline } : { setup });
       }
       continue;
     }
@@ -123,9 +124,13 @@ function renderJokesHtml(slugInput: string, jokes: JokeItem[], fontFamily?: stri
 
   const cards = jokes.map((j, idx) => {
     const setupSafe = escapeHtml(j.setup);
-    const punchSafe = escapeHtml(j.punchline || j.setup);
+    const rawPunch = (j.punchline || '').trim();
+    const hasPunch = !!rawPunch && rawPunch.toLowerCase() !== j.setup.trim().toLowerCase();
+    const punchSafe = escapeHtml(rawPunch);
     const accent = pickAccent(`${slug}-${idx}`);
-    const body = `<div style="margin:0 0 14px 0;font-size:1.05rem;line-height:1.5;color:#111827;">${setupSafe}</div><div><button type="button" data-jf-reveal style="background:#2D7FF9;color:#ffffff;border:0;padding:10px 18px;border-radius:4px;font-weight:700;font-size:0.85rem;letter-spacing:0.5px;text-transform:uppercase;cursor:pointer;font-family:inherit;">Reveal Punchline</button></div><div data-jf-punchline hidden style="margin-top:8px;background:#EAF2FE;color:#2D7FF9;padding:12px 16px;border-radius:6px;font-size:1rem;line-height:1.5;">${punchSafe}</div>`;
+    const body = hasPunch
+      ? `<div style="margin:0 0 14px 0;font-size:1.05rem;line-height:1.5;color:#111827;">${setupSafe}</div><div><button type="button" data-jf-reveal style="background:#2D7FF9;color:#ffffff;border:0;padding:10px 18px;border-radius:4px;font-weight:700;font-size:0.85rem;letter-spacing:0.5px;text-transform:uppercase;cursor:pointer;font-family:inherit;">Reveal Punchline</button></div><div data-jf-punchline hidden style="margin-top:8px;background:#EAF2FE;color:#2D7FF9;padding:12px 16px;border-radius:6px;font-size:1rem;line-height:1.5;">${punchSafe}</div>`
+      : `<div style="margin:0;font-size:1.05rem;line-height:1.5;color:#111827;">${setupSafe}</div>`;
     return `<article class="jf-card" data-jf-key="${slug}-${idx}" style="display:flex;background:#ffffff;border:0;border-left:4px solid ${accent};border-radius:8px;padding:18px 24px 18px 20px;margin:0 0 16px 0;box-shadow:0 10px 28px -4px rgba(15,23,42,0.22), 0 4px 10px -2px rgba(15,23,42,0.14);font-family:${fontStack};"><div class="jf-vote" style="display:flex;flex-direction:column;align-items:center;width:36px;flex-shrink:0;margin-right:14px;gap:0;padding-top:0;"><button type="button" data-jf-vote="up" aria-label="Upvote" style="background:none;border:0;padding:0;margin:0;cursor:pointer;line-height:0;"><svg width="22" height="22" viewBox="0 0 24 24" fill="#2D7FF9" aria-hidden="true"><path fill="#2D7FF9" d="${UP_PATH}"/></svg></button><span data-jf-score style="font-weight:700;font-size:0.95rem;color:#2D7FF9;line-height:1;margin:2px 0;display:block;">0</span><button type="button" data-jf-vote="down" aria-label="Downvote" style="background:none;border:0;padding:0;margin:0;cursor:pointer;line-height:0;"><svg width="22" height="22" viewBox="0 0 24 24" fill="#F47C7C" aria-hidden="true"><path fill="#F47C7C" d="${DN_PATH}"/></svg></button></div><div class="jf-body" style="flex:1;min-width:0;padding-top:2px;">${body}</div></article>`;
   }).join('');
 

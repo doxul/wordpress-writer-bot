@@ -1,37 +1,35 @@
-## Problem
+## What I found
 
-On both live pages (`/funny-jokes/`, `/dad-jokes/`) every joke card shows the literal text **"Click to reveal the punchline"** as the setup, and the *entire* joke is stuffed into the hidden punchline div. So the visitor sees nothing useful until they click — which defeats the whole format.
+The live pages are still rendering old HTML where some joke cards have the **same text as both setup and punchline**:
 
-## Root cause
+- Chuck Norris example: `Chuck Norris can divide by zero.` is visible, then hidden again behind **Reveal Punchline**.
+- Dark Humor has the same pattern for one-liners like `I have a fear of speed bumps, but I'm slowly getting over it.`
 
-In `supabase/functions/generate-post/index.ts`, the joke parser (`parseJokesResponse`, ~line 2078) handles two AI output shapes:
+The code still has the root cause in the generator: one-liners are converted into `{ setup: text }`, but `renderJokesHtml()` falls back to `j.punchline || j.setup`, so it creates a fake punchline equal to the setup and always shows the Reveal button.
 
-1. Array of objects `[{setup, punchline}, ...]` → works correctly.
-2. Array of plain strings `["Why did the ...? Because ...", ...]` → **broken**: line 2100 does:
-   ```ts
-   jokes.push({ setup: 'Click to reveal the punchline', punchline: t });
-   ```
-   It throws the whole joke into the punchline and uses a hardcoded placeholder as the setup.
+## Fix plan
 
-The AI for the recently saved custom joke prompt is returning the string form, which trips this fallback for every joke.
+1. **Update new joke generation** in `supabase/functions/generate-post/index.ts`
+   - In `renderJokesHtml()`, only render the Reveal button when `punchline` exists and is different from `setup`.
+   - If there is no real punchline, render the full joke visibly with no Reveal button.
+   - Also stop converting empty object punchlines into `punchline: setup` in parser paths.
 
-`supabase/functions/republish-posts/index.ts` has the same fallback inside its `splitJoke` helper for jokes that can't be cleanly split.
+2. **Update republishing/self-heal** in `supabase/functions/republish-posts/index.ts`
+   - Detect old broken cards where `setup === punchline`.
+   - Re-render those as one-line visible jokes with no Reveal button.
+   - Keep true two-part jokes exactly as they are.
 
-## Fix (no template/prompt changes — the joke template stays locked)
+3. **Deploy both backend functions**
+   - Deploy `generate-post` and `republish-posts` so new posts and republished posts use the corrected logic.
 
-1. **`supabase/functions/generate-post/index.ts`** — add a small `splitJokeText(text)` helper (same heuristic already used in `republish-posts`: split on first `?`, then on last sentence boundary). In `parseJokesResponse`, when `item` is a string, call `splitJokeText` and push the resulting `{setup, punchline}`. Only fall back to `setup: 'Click to reveal the punchline'` if the string truly can't be split (e.g. a single short clause with no terminator) — and even then prefer leaving the whole text visible with no punchline rather than hiding it.
+4. **Repair the live WordPress pages**
+   - The currently published pages will not change just from code deployment because their HTML is already saved in WordPress.
+   - After the fix is deployed, republish these posts from the queue:
+     - `dark-humor-jokes`
+     - `chuck-norris-jokes`
+   - The republish function will rewrite the saved HTML and update WordPress.
 
-2. **`supabase/functions/republish-posts/index.ts`** — change `splitJoke`'s last fallback from `{ setup: 'Click to reveal the punchline', punchline: t }` to `{ setup: t }` (no hidden punchline) so existing broken cards get re-rendered with the joke text visible when republished.
+## Expected result
 
-3. **Backfill existing published posts** — once the fixes are deployed, the user can open the affected posts in the queue and hit **Republish** on the bulk job; `republish-posts` already re-renders joke HTML via `maybeRewriteJokeContent`, so the cards on `/funny-jokes/` and `/dad-jokes/` will repaint with correct setup + punchline. No DB migration needed.
-
-## What stays untouched
-
-- The locked joke template prompt and the `renderJokesHtml` card layout/colors/voting logic.
-- All other template types.
-- The save flow, DB schema, and the `joke` check-constraint added earlier.
-
-## Verification
-
-- Trigger a new joke bulk job → inspect a generated post: setup div contains real setup text, reveal button hides only the punchline.
-- Republish one of the existing dad-jokes posts → reload `/dad-jokes/` → cards now show the setup line instead of "Click to reveal the punchline".
+- True setup/punchline jokes still show **Reveal Punchline**.
+- One-liner jokes/facts show the joke directly and do **not** display a Reveal button with duplicated text.

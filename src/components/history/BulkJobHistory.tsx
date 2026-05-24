@@ -153,6 +153,10 @@ async function fetchJobsPage(limit: number): Promise<JobSummary[]> {
         template_id: r.template_id,
         site_id: r.site_id,
         auto_publish: r.auto_publish,
+        prompt_tokens: r.prompt_tokens ?? 0,
+        completion_tokens: r.completion_tokens ?? 0,
+        total_tokens: r.total_tokens ?? 0,
+        ai_calls_count: r.ai_calls_count ?? 0,
         ...m,
       };
     }

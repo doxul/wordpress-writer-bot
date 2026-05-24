@@ -25,7 +25,8 @@ export type ClaudeModel =
 
 export type DeepSeekModel =
   | 'deepseek-chat'
-  | 'deepseek-reasoner';
+  | 'deepseek-reasoner'
+  | 'deepseek-v4-flash';
 
 export type PerplexityModel =
   | 'sonar'

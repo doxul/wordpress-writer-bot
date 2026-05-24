@@ -388,6 +388,26 @@ export function BulkJobHistory() {
                         <span className="text-destructive font-medium">{job.failed_count} fail</span>
                       </div>
                     </TableCell>
+                    <TableCell className="min-w-[180px]">
+                      {(() => {
+                        const pin = job.prompt_tokens || 0;
+                        const pout = job.completion_tokens || 0;
+                        const total = job.total_tokens || (pin + pout);
+                        const cost = estimateCost(job.ai_model, pin, pout);
+                        if (!total) return <span className="text-xs text-muted-foreground">—</span>;
+                        return (
+                          <div className="text-xs whitespace-nowrap leading-tight">
+                            <div>
+                              <span className="text-muted-foreground">in </span>
+                              <span className="font-medium">{formatTokens(pin)}</span>
+                              <span className="text-muted-foreground"> · out </span>
+                              <span className="font-medium">{formatTokens(pout)}</span>
+                            </div>
+                            <div className="text-emerald-600 font-medium">{formatCost(cost)}</div>
+                          </div>
+                        );
+                      })()}
+                    </TableCell>
                     <TableCell>
                       <div className="flex items-center gap-1">
                         {isCancelled && (

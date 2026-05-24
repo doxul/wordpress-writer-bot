@@ -1749,7 +1749,8 @@ async function generateWithAIMessages(messages: Array<{ role: string; content: s
       const r = await fetch("https://api.deepseek.com/v1/chat/completions",
         fetchOpts({ model: currentModel, messages, temperature }, { Authorization: `Bearer ${apiKey}` }));
       if (!r.ok) throw new Error(`DeepSeek failed: ${await r.text()}`);
-      return (await r.json()).choices?.[0]?.message?.content || "";
+      const dj = await r.json(); recordUsage(dj, 'openai-like');
+      return dj.choices?.[0]?.message?.content || "";
     }
 
     if (currentProvider === "claude") {

@@ -643,16 +643,50 @@ function cleanDescription(s: string): string {
     .replace(/[ \t]+/g, ' ')
     .trim();
 
-  // Drop trailing short lines that look like leaked label/title/tagline fragments
-  // (no sentence punctuation, ≤ 60 chars, ≤ 8 words). Iterate, but cap at 3 pops
-  // so we never eat a legitimately short final sentence.
-  const paras = out.split(/\n\s*\n/);
+  // Pre-pass: promote single \n soft breaks between a sentence-ending line and
+  // a short (≤8 word) follow-up line into proper \n\n paragraph breaks, so
+  // leaked "Brand Title" / tagline lines become standalone paragraphs the pop
+  // loop below can recognise.
+  const promoteSoftBreaks = (text: string): string => {
+    const lines = text.split('\n');
+    const rebuilt: string[] = [];
+    for (let i = 0; i < lines.length; i++) {
+      rebuilt.push(lines[i]);
+      const cur = lines[i].trim();
+      const next = (lines[i + 1] ?? '').trim();
+      if (!cur || !next) continue;
+      const curEndsSentence = /[.!?]["')\]]?$/.test(cur);
+      const nextWords = next.split(/\s+/).filter(Boolean).length;
+      const nextIsShort = nextWords > 0 && nextWords <= 8 && next.length <= 60;
+      if (curEndsSentence && nextIsShort) {
+        rebuilt.push('');
+      }
+    }
+    return rebuilt.join('\n').replace(/\n{3,}/g, '\n\n');
+  };
+  out = promoteSoftBreaks(out);
+
+  // Drop trailing short lines that look like leaked label/title/tagline fragments.
+  // A paragraph is a "fragment" if it is short (≤60 chars, ≤8 words) AND has no
+  // internal comma/colon/semicolon (so we don't eat a real short structured
+  // sentence). The terminal-punctuation gate is intentionally removed — taglines
+  // often end with a period. We require at least one substantive paragraph
+  // (≥12 words OR ≥80 chars) to remain after popping, and cap at 3 pops.
+  const paras = out.split(/\n\s*\n/).map(p => p.trim()).filter(Boolean);
+  const isSubstantive = (p: string) => {
+    const w = p.split(/\s+/).filter(Boolean).length;
+    return w >= 12 || p.length >= 80;
+  };
   let pops = 0;
   while (paras.length > 1 && pops < 3) {
-    const last = paras[paras.length - 1].trim();
+    const last = paras[paras.length - 1];
     const wordCount = last.split(/\s+/).filter(Boolean).length;
-    const isFragment = last.length <= 60 && wordCount <= 8 && !/[.!?]$/.test(last);
+    const isShort = last.length <= 60 && wordCount <= 8;
+    const hasInternalPunct = /[,:;]/.test(last);
+    const isFragment = isShort && !hasInternalPunct;
     if (!isFragment) break;
+    const remaining = paras.slice(0, -1);
+    if (!remaining.some(isSubstantive)) break;
     paras.pop();
     pops++;
   }
@@ -867,7 +901,7 @@ OUTPUT FORMAT — repeat per product, in order, nothing else:
 <short rewritten title>
 ===END===
 
-Do NOT add category labels, headings, taglines, or dash-wrapped section names. The description is plain prose only.`;
+Do NOT add category labels, headings, taglines, or dash-wrapped section names. The description is plain prose only. Do NOT append the product name, brand, a short tagline, a category label, a CTA, or any line shorter than 10 words after the description paragraphs. Between the last description paragraph and ---TITLE--- there must be only a single blank line — nothing else.`;
 
   const productList = products.map((p, i) =>
     `===PRODUCT ${i + 1}===\nAMAZON_TITLE: ${compactAmazonTitle(p.title)}`

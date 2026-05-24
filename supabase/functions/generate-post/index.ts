@@ -1470,6 +1470,31 @@ async function searchYouTube(query: string): Promise<string> {
 let currentProvider = "mistral";
 let currentModel = "mistral-large-2512";
 
+// Per-request token usage accumulator. Reset at the start of every serve() request.
+// Captures real prompt/completion token counts from each AI provider response so the
+// bulk-generator can persist exact spend per post and per job.
+let tokenUsage = { prompt_tokens: 0, completion_tokens: 0, calls: 0 };
+function resetTokenUsage() { tokenUsage = { prompt_tokens: 0, completion_tokens: 0, calls: 0 }; }
+function recordUsage(data: any, provider: 'openai-like' | 'claude' | 'gemini') {
+  try {
+    if (provider === 'claude') {
+      const u = data?.usage || {};
+      tokenUsage.prompt_tokens += Number(u.input_tokens) || 0;
+      tokenUsage.completion_tokens += Number(u.output_tokens) || 0;
+    } else if (provider === 'gemini') {
+      const u = data?.usageMetadata || {};
+      tokenUsage.prompt_tokens += Number(u.promptTokenCount) || 0;
+      tokenUsage.completion_tokens += Number(u.candidatesTokenCount) || 0;
+    } else {
+      // OpenAI-compatible: Mistral, DeepSeek, OpenAI, Perplexity, Lovable AI
+      const u = data?.usage || {};
+      tokenUsage.prompt_tokens += Number(u.prompt_tokens) || 0;
+      tokenUsage.completion_tokens += Number(u.completion_tokens) || 0;
+    }
+    tokenUsage.calls += 1;
+  } catch { /* never let metrics break generation */ }
+}
+
 // OpenAI multi-key rotation state (set per request)
 let openaiKeys: string[] = [];
 let openaiKeyIndex = 0;

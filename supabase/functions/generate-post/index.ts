@@ -2151,7 +2151,8 @@ function parseJokesResponse(raw: string): JokeItem[] | 'DONE' | null {
       const setup = JSON.parse(`"${m[1]}"`);
       const punchline = JSON.parse(`"${m[2]}"`);
       if (setup.length > 2 && (setup.length + punchline.length) <= 500) {
-        pairs.push({ setup, punchline: punchline || setup });
+        const samePunch = punchline && punchline.toLowerCase().trim() === setup.toLowerCase().trim();
+        pairs.push(punchline && !samePunch ? { setup, punchline } : { setup });
       }
     } catch { /* skip */ }
   }

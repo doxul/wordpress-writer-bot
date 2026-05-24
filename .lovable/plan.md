@@ -1,92 +1,89 @@
 ## Goal
 
-After a bulk job processes a topic, automatically delete that topic row from the `topics` table when the post was either:
-1. Successfully published to WordPress (has `wordpress_post_id`), OR
-2. Skipped because the slug/post already exists on WordPress
+DeepSeek caching is already on for every call (`withDeepSeekCachePreamble` wraps every DeepSeek request with a shared ~1.5K-token system preamble). The problem: it only caches the global preamble. Once the template-specific instructions start, every byte after that is a cache **miss** because each topic differs.
 
-Do NOT delete the topic when:
-- It was skipped due to being a duplicate **within the input list** ("Duplicate topic in input list" / "Duplicate topic in scan window")
-- It errored out
-- Generation failed before reaching WordPress
+We extend the cacheable prefix with a **template-specific stable block** (joke, listicle, recipe, article, infolist, fashion_news) that gets prepended right after the global preamble whenever the bulk job is running that template. This way, within a single bulk job (always one template), every DeepSeek call shares an identical prefix of **global preamble + template preamble**, so hit rate jumps from ~1.5K tokens to ~3–5K tokens per call.
 
-This keeps the Topics tab shrinking as the bulk job drains it.
+No template prompt, layout, structure, or output is changed. The blocks only restate rules the locked templates already enforce.
 
-## Where the change lives
+## Scope
 
-Only one file: `supabase/functions/bulk-generate/index.ts`.
+One file: `supabase/functions/generate-post/index.ts`.
 
-The bulk job already updates `completed_posts` whenever a topic is finalized. We hook a small helper next to each of those finalize points to also delete the matching topic row.
+No DB migration, no UI change, no template change, no other edge function touched.
 
 ## Implementation
 
-### 1. Add a helper near the top of the per-job processing scope
+### 1. Add a module-level "current template type" variable
+
+Next to the existing `currentProvider` / `currentModel` module-level vars, add:
 
 ```ts
-async function deleteTopicByName(name: string) {
-  if (!job.site_id || !job.user_id || !name) return;
-  try {
-    const { error } = await supabaseAdmin
-      .from('topics')
-      .delete()
-      .eq('user_id', job.user_id)
-      .eq('site_id', job.site_id)
-      .eq('name', name);
-    if (error) console.warn(`Topic cleanup failed for "${name}":`, error.message);
-    else console.log(`Topic cleanup: removed "${name}" from topics table`);
-  } catch (e: any) {
-    console.warn(`Topic cleanup threw for "${name}":`, e?.message || e);
-  }
+let currentTemplateType: string = '';
+```
+
+Set it once at the top of the request handler the same place `currentProvider`/`currentModel` are set, reading `template.type` from the incoming payload (it's already on the template object — values: `listicle | article | recipe | infolist | joke | fashion_news | howto | review | comparison`). Defaults to empty string.
+
+### 2. Add per-template cacheable blocks
+
+Right after the existing `DEEPSEEK_CACHE_PREAMBLE` constant (~line 1595), add a map of stable, long (target 1500–2500 chars each ≈ 400–700 tokens), purely **restate-existing-rules** blocks:
+
+```ts
+const DEEPSEEK_TEMPLATE_PREAMBLES: Record<string, string> = {
+  joke: `TEMPLATE CONTEXT: JOKE LIST GENERATION ... <restates joke rules already in the joke prompt: dadjoke style, setup/punchline shape, JSON {"jokes":[...]} when asked, 50 per round, no numbering, no emojis in setup, etc.>`,
+  listicle: `TEMPLATE CONTEXT: PRODUCT LISTICLE / GIFT GUIDE ... <restates: 10 items, brand-first naming, no fabricated specs, no prices, intro then product blocks then conclusion, etc.>`,
+  recipe: `TEMPLATE CONTEXT: RECIPE POST ... <restates: title, intro, ingredients list, step-by-step method, tips, no invented nutrition facts, US units default, etc.>`,
+  article: `TEMPLATE CONTEXT: LONG-FORM ARTICLE / NET WORTH ... <restates: H2 sections, factual discipline, no fabricated numbers, neutral tone, etc.>`,
+  infolist: `TEMPLATE CONTEXT: INFO LIST ... <restates structure rules>`,
+  fashion_news: `TEMPLATE CONTEXT: FASHION NEWS REWRITE ... <restates: editorial tone, no plagiarism of source, attribution at end handled downstream, etc.>`,
+};
+```
+
+Each block ends with the same closing sentence ("Acknowledge silently. Now follow the user message exactly.") so the byte tail is also stable.
+
+### 3. Update `withDeepSeekCachePreamble` to inject the template block
+
+```ts
+function withDeepSeekCachePreamble(messages: any[]): any[] {
+  const blocks: any[] = [{ role: 'system', content: DEEPSEEK_CACHE_PREAMBLE }];
+  const tmpl = DEEPSEEK_TEMPLATE_PREAMBLES[currentTemplateType];
+  if (tmpl) blocks.push({ role: 'system', content: tmpl });
+  return [...blocks, ...messages];
 }
 ```
 
-Uses the existing service-role `supabaseAdmin` client already used in this file, so RLS isn't a blocker.
+Order matters: global preamble is always first (so its bytes cache across all templates and all jobs ever), template block second (caches across every call in the bulk job), then the variable per-topic content.
 
-### 2. Call it at exactly the points where a post becomes "done on WP"
+### 4. Improve cache logging so we can verify
 
-**a. Pre-publish dup guard hit (~line 849–870)** — slug already exists on WP:
+Update `logDeepSeekCache` to also print the template type and the cache hit %:
+
 ```ts
-completedPosts.push({ topic: topic.name, skipped: true, reason: `Already exists on WordPress (...)` });
-await deleteTopicByName(topic.name);
+console.log(`DeepSeek cache [${label}] tmpl=${currentTemplateType || 'none'}: hit=${hit} miss=${miss} (${pct}%) model=${model}`);
 ```
 
-**b. Phase 1 duplicate scan results (~line 1298–1313)** — each `dup` in `duplicates` (these are confirmed WP slug hits, not in-list dupes):
-```ts
-for (const dup of duplicates) {
-  if (!alreadyRecorded) {
-    completedPosts.push({ topic: dup.topic.name, skipped: true, reason: `Already exists on WordPress (${dup.status})` });
-    await deleteTopicByName(dup.topic.name);
-  }
-}
-```
+### 5. Wire `currentTemplateType` from `bulk-generate`
 
-**c. Idempotent success path (~line 931–950)** — prior WP attempt actually succeeded:
-After the `completedPosts.push({ ... published/scheduled: true, wordpressPostId })`, call `await deleteTopicByName(topic.name);`
+`bulk-generate` already calls `generate-post` per topic with the template payload — no change needed in `bulk-generate` itself; `generate-post` just needs to read `body.template?.type` (already there) into `currentTemplateType` at the top of the handler. Same place `currentProvider = body.aiProvider` is set today.
 
-**d. Fresh publish success path (~line 982–1010)** — new WP post created:
-Same: after `completedPosts.push({ ... published/scheduled, wordpressPostId: wpResult.id })`, call `await deleteTopicByName(topic.name);`
+## Expected effect
 
-**e. Republish success path (~line 439–462)** — error-recovery republish:
-After the `wordpress_post_id` is set and `completedPosts` is mutated to `published: true`, call `await deleteTopicByName(post.title)` (republish loop keys off post title which equals topic name).
+For a 12K-topic DeepSeek joke bulk job:
+- **Before:** ~1500 cached tokens / call (global preamble only). Rest is miss.
+- **After:** ~3000–4000 cached tokens / call from the 2nd call onward (global + joke block). Per-topic user prompt remains a miss (unavoidable — it's the variable input).
+- **Cost impact:** DeepSeek cache hits bill at ~1/10 the input rate, so input cost drops proportionally to the cached fraction.
 
-### 3. Explicitly skip the in-list duplicate paths
+## Verification
 
-The two `completedPosts.push({ ..., skipped: true, reason: 'Duplicate topic in input list' })` and `'Duplicate topic in scan window'` paths (~lines 1220 and 1236) get **no** `deleteTopicByName` call. They are removed only when their canonical copy gets processed and triggers one of the paths above.
+1. Run a small DeepSeek bulk job (5 topics) on the joke template.
+2. Pull `generate-post` edge logs and grep for `DeepSeek cache`.
+3. Confirm: first call low hit%, calls 2–5 show ~3K+ hit tokens with `tmpl=joke`.
+4. Repeat on listicle template — verify `tmpl=listicle` and same hit pattern.
+5. Run a Mistral bulk job — confirm no behavior change (preamble only applies in the DeepSeek branch).
 
-### 4. Verification
+## Out of scope
 
-Run a small bulk job (3 topics) with a WP site:
-- Topic A: brand new → publishes → topic row deleted.
-- Topic B: slug already exists on WP → skipped as duplicate → topic row deleted.
-- Topic C: hard error during generation → topic row stays.
-
-Then check the Topics tab: A and B gone, C still listed. Also confirm edge logs show `Topic cleanup: removed "..."` lines.
-
-## Files touched
-
-- `supabase/functions/bulk-generate/index.ts` — one helper + five call sites. ~20 LOC.
-
-## Not touched
-
-- `topics` table schema, RLS, frontend Topics UI, store, or any template.
-- `generate-post` function.
-- No DB migration needed (delete uses existing RLS-friendly service-role client).
+- Template prompts, layouts, structures (LOCKED).
+- Mistral / Claude / OpenAI / Lovable AI / Perplexity branches (no cache-prefix change).
+- UI toggle for cache (cache is automatic; no toggle needed).
+- `bulk-generate/index.ts` logic.

@@ -31,6 +31,10 @@ interface JobSummary {
   failed_count: number;
   publish_error_post_ids: string[];
   failed_topics: string[];
+  prompt_tokens?: number;
+  completion_tokens?: number;
+  total_tokens?: number;
+  ai_calls_count?: number;
   template_name?: string;
   site_name?: string;
 }

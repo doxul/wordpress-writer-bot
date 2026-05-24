@@ -961,19 +961,19 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
             // Detect HTML responses (WAF/security plugin/caching layer returning HTML instead of JSON)
             if (wpResponseText.trimStart().startsWith('<')) {
               console.error('WordPress returned HTML instead of JSON — likely a WAF, security plugin, or caching layer is intercepting REST API requests');
+              const htmlErr = 'WordPress returned HTML instead of JSON — check security plugins or WAF settings';
               await supabase
                 .from('posts')
-                .update({ status: 'error', error: 'WordPress returned HTML instead of JSON — check security plugins or WAF settings' })
+                .update({ status: 'error', error: htmlErr })
                 .eq('id', savedPost.id);
-              
+
               return {
-                success: true,
-                completedPost: {
+                success: false,
+                failedPost: {
                   topic: topic.name,
                   postId: savedPost.id,
-                  published: false,
-                  error: 'WordPress returned HTML instead of JSON — check security plugins or WAF settings',
-                }
+                  error: htmlErr,
+                },
               };
             }
             const wpResult = JSON.parse(wpResponseText);
@@ -1009,36 +1009,37 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
             };
           } else {
             console.error(`WordPress API error: ${wpResponseText}`);
+            const bodySnippet = (wpResponseText || '').replace(/\s+/g, ' ').slice(0, 240);
+            const wpErr = `WordPress error: ${wpResponse.status}${bodySnippet ? ` - ${bodySnippet}` : ''}`;
             await supabase
               .from('posts')
-              .update({ status: 'error', error: `WordPress error: ${wpResponse.status}` })
+              .update({ status: 'error', error: wpErr })
               .eq('id', savedPost.id);
-            
+
             return {
-              success: true,
-              completedPost: {
+              success: false,
+              failedPost: {
                 topic: topic.name,
                 postId: savedPost.id,
-                published: false,
-                error: `WordPress error: ${wpResponse.status}`,
-              }
+                error: wpErr,
+              },
             };
           }
         } catch (publishError) {
           console.error('Publish error:', publishError);
+          const pubErr = publishError instanceof Error ? publishError.message : 'Publish failed';
           await supabase
             .from('posts')
-            .update({ status: 'error', error: publishError instanceof Error ? publishError.message : 'Publish failed' })
+            .update({ status: 'error', error: pubErr })
             .eq('id', savedPost.id);
-          
+
           return {
-            success: true,
-            completedPost: {
+            success: false,
+            failedPost: {
               topic: topic.name,
               postId: savedPost.id,
-              published: false,
-              error: publishError instanceof Error ? publishError.message : 'Publish failed',
-            }
+              error: pubErr,
+            },
           };
         }
       } else {

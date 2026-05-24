@@ -2575,6 +2575,7 @@ serve(async (req) => {
           products: [],
           tags: [],
           keywords: keywords || [],
+          usage: tokenUsage,
         }),
         { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
@@ -2667,6 +2668,7 @@ serve(async (req) => {
         products: [],
         tags: [],
         keywords: keywords || [],
+        usage: tokenUsage,
       }), { headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
     }
 
@@ -2944,6 +2946,7 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
           products: [],
           tags: [],
           keywords: keywords || [],
+          usage: tokenUsage,
         }),
         { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
@@ -5647,6 +5650,7 @@ ${fullContent}
           products: [],
           tags: [],
           keywords: keywords || [],
+          usage: tokenUsage,
         }),
         { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
@@ -5984,6 +5988,7 @@ ${productBlocks.join('\n')}`;
         products: finalProducts.map(p => ({ title: p.title, asin: p.asin })),
         tags: [],
         keywords: keywords || [],
+        usage: tokenUsage,
       }),
       { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );

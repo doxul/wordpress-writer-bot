@@ -1763,7 +1763,8 @@ async function generateWithAIMessages(messages: Array<{ role: string; content: s
         fetchOpts({ model: currentModel || "claude-sonnet-4-20250514", max_tokens: 8192, messages: claudeMessages, temperature },
           { "x-api-key": apiKey, "anthropic-version": "2023-06-01" }));
       if (!r.ok) throw new Error(`Claude failed: ${await r.text()}`);
-      return (await r.json()).content?.[0]?.text || "";
+      const dj = await r.json(); recordUsage(dj, 'claude');
+      return dj.content?.[0]?.text || "";
     }
 
     // Default: Mistral

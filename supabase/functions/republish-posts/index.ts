@@ -55,8 +55,8 @@ function splitJoke(text: string): JokeItem {
   if (m && m[1].length > 8 && m[2].length > 4) {
     return { setup: m[1].trim(), punchline: m[2].trim() };
   }
-  // Fallback: hide the whole joke behind reveal
-  return { setup: 'Click to reveal the punchline', punchline: t };
+  // Fallback: can't reliably split — show the whole joke, no hidden punchline.
+  return { setup: t };
 }
 
 function extractJokesFromHtml(html: string): { topic: string; jokes: JokeItem[]; fontFamily?: string } | null {

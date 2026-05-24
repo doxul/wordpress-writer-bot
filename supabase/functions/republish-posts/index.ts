@@ -88,12 +88,13 @@ function extractJokesFromHtml(html: string): { topic: string; jokes: JokeItem[];
     if (setupMatch && punchMatch) {
       const setup = decodeHtml(stripTags(setupMatch[1]));
       const punchline = decodeHtml(stripTags(punchMatch[1]));
-      // Self-heal old broken cards where the setup was the literal placeholder
-      // and the punchline div held the entire joke.
+      // Self-heal: setup was placeholder, real joke buried in punchline div
       if (/^click to reveal the punchline\.?$/i.test(setup.trim()) && punchline) {
         jokes.push(splitJoke(punchline));
       } else if (setup) {
-        jokes.push({ setup, punchline: punchline || setup });
+        // Drop punchline if it duplicates the setup (one-liner mis-rendered)
+        const samePunch = punchline && punchline.trim().toLowerCase() === setup.trim().toLowerCase();
+        jokes.push(punchline && !samePunch ? { setup, punchline } : { setup });
       }
       continue;
     }

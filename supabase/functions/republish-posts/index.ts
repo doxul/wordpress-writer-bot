@@ -88,7 +88,13 @@ function extractJokesFromHtml(html: string): { topic: string; jokes: JokeItem[];
     if (setupMatch && punchMatch) {
       const setup = decodeHtml(stripTags(setupMatch[1]));
       const punchline = decodeHtml(stripTags(punchMatch[1]));
-      if (setup) jokes.push({ setup, punchline: punchline || setup });
+      // Self-heal old broken cards where the setup was the literal placeholder
+      // and the punchline div held the entire joke.
+      if (/^click to reveal the punchline\.?$/i.test(setup.trim()) && punchline) {
+        jokes.push(splitJoke(punchline));
+      } else if (setup) {
+        jokes.push({ setup, punchline: punchline || setup });
+      }
       continue;
     }
     if (setupMatch) {

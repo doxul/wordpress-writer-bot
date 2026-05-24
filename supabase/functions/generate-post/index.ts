@@ -2118,7 +2118,8 @@ function parseJokesResponse(raw: string): JokeItem[] | 'DONE' | null {
           const setup = typeof item.setup === 'string' ? item.setup.trim() : '';
           const punchline = typeof item.punchline === 'string' ? item.punchline.trim() : '';
           if (setup.length > 2 && (setup.length + punchline.length) <= 500) {
-            jokes.push({ setup, punchline: punchline || setup });
+            const samePunch = punchline && punchline.toLowerCase() === setup.toLowerCase();
+            jokes.push(punchline && !samePunch ? { setup, punchline } : { setup });
           }
         }
       }

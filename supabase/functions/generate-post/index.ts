@@ -901,7 +901,7 @@ OUTPUT FORMAT — repeat per product, in order, nothing else:
 <short rewritten title>
 ===END===
 
-Do NOT add category labels, headings, taglines, or dash-wrapped section names. The description is plain prose only.`;
+Do NOT add category labels, headings, taglines, or dash-wrapped section names. The description is plain prose only. Do NOT append the product name, brand, a short tagline, a category label, a CTA, or any line shorter than 10 words after the description paragraphs. Between the last description paragraph and ---TITLE--- there must be only a single blank line — nothing else.`;
 
   const productList = products.map((p, i) =>
     `===PRODUCT ${i + 1}===\nAMAZON_TITLE: ${compactAmazonTitle(p.title)}`

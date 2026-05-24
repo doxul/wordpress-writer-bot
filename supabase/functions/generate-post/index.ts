@@ -1522,7 +1522,7 @@ async function callOpenAI(model: string, messages: any[], temperature: number, s
       const resp = await fetch("https://api.openai.com/v1/chat/completions", {
         method: "POST",
         headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ model: modelId, messages, temperature }),
+        body: JSON.stringify({ model: modelId, messages, temperature, ...(jsonMode ? { response_format: { type: 'json_object' } } : {}) }),
         signal,
       });
       if (resp.ok) {

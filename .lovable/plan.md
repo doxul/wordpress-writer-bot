@@ -1,59 +1,42 @@
-## Problem
+## Goal
 
-On posts like `browensgifts.com/gardening-gifts-for-women`, the first few products show extra lines under the description that look like a leaked rewritten title and tagline:
+Stop auto-upgrading the recipe JSON call to an expensive model up front. Use the user's selected (cheap) model for everything, retry on the same model first, and only fall back to a stronger model as a last resort when sections are actually missing.
 
-```
-A sleek, 9-piece set of heavy-duty garden tools... essentials.
+## New flow for the recipe JSON call
 
-Grenebo Garden Tools Set
+For each recipe post in `supabase/functions/generate-post/index.ts` (the recipe branch around line 2396–2467):
 
-Durable gardening essentials with style
+1. **Attempt 1** — call recipe JSON with the user-selected model (no upgrade, JSON mode on). This is also the only call running in parallel with intro / FAQ / image, so we don't slow the post down.
+2. **Validate** the parsed JSON. A post is "incomplete" if any of these are missing/empty after parsing:
+   - `ingredientGroups` empty or no items
+   - `instructions` empty
+   - `equipment` empty
+   - `nutrition` missing core fields (calories + at least 4 of the 9 fields)
+   - top-level parse failed entirely
+3. **Attempts 2, 3, 4** — if incomplete, retry up to **3 more times with the same user-selected model**, each retry using the stricter prompt suffix already used today ("Return ONLY a single valid JSON object…"). Pick the best result across attempts (most complete sections wins; ties go to the latest).
+4. **Attempt 5 (fallback)** — only if still incomplete after the 3 retries, call once with the upgraded stronger model (the existing `tinyModelRegex` → `mistral-large-latest` / `gpt-5-mini` / `gemini-2.5-flash` / `deepseek-chat` mapping). Merge: keep any sections the cheap model produced, fill the still-missing ones from the upgraded model's result.
+5. **Final fallback** — if still incomplete, use the existing skeleton defaults (unchanged).
 
-[Buy on Amazon]
-```
+Remove the unconditional upfront upgrade at line 2400. `recipeJsonModel` is now only computed and used inside the attempt-5 branch.
 
-These short lines are emitted by the AI inside the description block (before the `---TITLE---` separator) and then rendered as their own `<p>` paragraphs.
+## Edge cases / guardrails
 
-## Root cause
+- Stay within the 50s edge function limit: cap each retry to the same per-call timeout already used, and short-circuit retries as soon as the JSON is "complete" (no wasted calls when attempt 2 succeeds).
+- Keep `tinyModelRegex` as the trigger for whether a fallback model exists. If the user's selected model isn't "tiny" (e.g. they picked `mistral-large-latest` themselves), skip attempt 5 entirely — retries on their model are enough.
+- Log each attempt clearly: `Recipe JSON attempt N/4 with <model>: complete=<bool>, missing=[equipment,nutrition…]` so we can verify behaviour in edge function logs.
+- Do not change the intro / FAQ / YouTube / image / HTML assembly paths. Recipe template HTML, prompts, fonts, theme colors, and the "tiny → upgrade" mapping itself remain locked.
+- Token counting: each retry's token usage is already captured by `generateWithAI`'s accounting — no change needed.
 
-`cleanDescription()` in `supabase/functions/generate-post/index.ts` already tries to pop trailing fragment paragraphs, but the heuristic is too strict:
+## Files touched
 
-```ts
-const isFragment = last.length <= 60 && wordCount <= 8 && !/[.!?]$/.test(last);
-if (!isFragment) break;
-```
-
-As soon as the model adds a period to the tagline (e.g. `Durable gardening essentials with style.`), `isFragment` is false and the loop breaks immediately — leaving both the title line and the tagline line in the description. The terminal-punctuation check is the only thing standing between us and a clean output.
-
-Additionally, the batched-output parser passes the raw block to `cleanDescription` only after splitting on `---TITLE---`. If the model emits the title/tagline lines but never writes the separator, those lines are treated as the tail of the description and currently slip past for the same reason.
-
-## Fix
-
-Edit `supabase/functions/generate-post/index.ts` only (no other files touched).
-
-1. **Loosen `cleanDescription` trailing-fragment detection** so it removes leaked title/tagline lines even when they end with `.!?`:
-   - A paragraph is a fragment if **either**:
-     - `length <= 60 && wordCount <= 8` (regardless of terminal punctuation), **and** it contains no comma and no colon (so we don't eat a real short sentence inside the body), **or**
-     - the existing rule (short + no terminal punctuation).
-   - Keep the safety cap (max 3 pops, never pop down to zero paragraphs).
-   - Require that at least one remaining paragraph is "substantive" (≥ 12 words or ≥ 80 chars) before popping, so a legitimately short two-line description is preserved.
-
-2. **Add a pre-pass that normalises soft line breaks into paragraph breaks** for likely fragment lines. Inside the description, convert a pattern of `…sentence.\n<≤8-word Title Case line>\n<≤8-word line>` into proper `\n\n` separations so the pop logic above can see them as paragraphs. This handles models that emit the leaked title/tagline with single `\n` instead of `\n\n`.
-
-3. **Strengthen the batched-prompt system instructions** in `generateProductsBatched` to spell out exactly what NOT to include after the description:
-   - "Do NOT append the product name, a short tagline, a category label, a CTA, or any line shorter than 10 words after the description paragraphs."
-   - Re-emphasise that the only thing allowed between the description and `---TITLE---` is a blank line.
-
-4. **No layout, template, prompt-placeholder, or business-logic changes** — only the description sanitiser and one sentence in the batched system prompt are touched. Recipe / joke / fashion / article templates remain locked.
+- `supabase/functions/generate-post/index.ts` — only the recipe branch (lines ~2396–2467). No other templates, no client code, no DB.
 
 ## Verification
 
 - Deploy `generate-post`.
-- Generate a new listicle on a test topic with the same template and confirm:
-  - Each product card shows only description paragraphs, then the `Buy on Amazon` button.
-  - No stray short lines (rewritten brand title, taglines, category labels) appear under the description.
-- Spot-check that legitimately short descriptions (2 real sentences) are not over-trimmed.
-
-## Files touched
-
-- `supabase/functions/generate-post/index.ts` — update `cleanDescription` heuristic + small wording tweak in the batched system prompt inside `generateProductsBatched`.
+- Bulk-generate ~5 recipes with a tiny model (e.g. `mistral-small-3b` / `gpt-5-nano`).
+- In edge function logs, confirm:
+  - Posts that succeed on attempt 1 show no retries and no upgrade call.
+  - Posts that miss a section retry 2–4 times on the same tiny model.
+  - Only posts still incomplete after attempt 4 call the upgraded model.
+- Spot-check rendered posts: equipment, ingredients, instructions, nutrition all present.

@@ -2393,35 +2393,30 @@ serve(async (req) => {
       // Section 2 (FAQ)
       const section2Prompt = request.section2Prompt?.trim();
 
-      // RECIPE-RELIABILITY: auto-upgrade tiny/unreliable models to a stronger JSON model for the recipe call.
-      // Small/3B models frequently produce malformed JSON, causing empty Equipment/Nutrition sections.
+      // RECIPE-RELIABILITY: use the user's selected model first; retry up to 3 more times on the
+      // SAME model before falling back to a stronger model on attempt 5.
       const tinyModelRegex = /(3b|8b|nemo|mini|nano|small|flash-lite|haiku)/i;
-      let recipeJsonModel: string | undefined = undefined;
-      if (tinyModelRegex.test(currentModel || '')) {
-        if (currentProvider === 'mistral') recipeJsonModel = 'mistral-large-latest';
-        else if (currentProvider === 'openai') recipeJsonModel = 'gpt-5-mini';
-        else if (currentProvider === 'lovable-ai') recipeJsonModel = 'google/gemini-2.5-flash';
-        else if (currentProvider === 'deepseek') recipeJsonModel = 'deepseek-chat';
-        // claude: leave as-is (sonnet handles JSON well even at lower tiers)
-        if (recipeJsonModel) console.log(`Recipe JSON: upgrading model from ${currentModel} to ${recipeJsonModel} for reliability`);
-      }
+      const getFallbackModel = (): string | undefined => {
+        if (!tinyModelRegex.test(currentModel || '')) return undefined;
+        if (currentProvider === 'mistral') return 'mistral-large-latest';
+        if (currentProvider === 'openai') return 'gpt-5-mini';
+        if (currentProvider === 'lovable-ai') return 'google/gemini-2.5-flash';
+        if (currentProvider === 'deepseek') return 'deepseek-chat';
+        return undefined;
+      };
 
       // Tolerant JSON parser with multiple recovery strategies
       const parseRecipeJSON = (raw: string): any | null => {
         if (!raw || typeof raw !== 'string') return null;
         let s = raw.replace(/```json|```/gi, '').trim();
-        // Normalise smart quotes
         s = s.replace(/[\u201C\u201D]/g, '"').replace(/[\u2018\u2019]/g, "'");
-        // Find outermost {...}
         const start = s.indexOf('{');
         const end = s.lastIndexOf('}');
         if (start === -1 || end === -1 || end <= start) return null;
         let candidate = s.slice(start, end + 1);
         const attempts = [
           candidate,
-          // Remove trailing commas before } or ]
           candidate.replace(/,\s*([}\]])/g, '$1'),
-          // Also strip control chars
           candidate.replace(/,\s*([}\]])/g, '$1').replace(/[\u0000-\u001F]+/g, ' '),
         ];
         for (const a of attempts) {
@@ -2430,10 +2425,52 @@ serve(async (req) => {
         return null;
       };
 
-      // Build parallel calls — recipe call uses JSON mode + (possibly upgraded) model
+      // Evaluate which required sections are missing/empty.
+      const getMissingSections = (d: any): string[] => {
+        const missing: string[] = [];
+        if (!d || typeof d !== 'object') return ['parse'];
+        if (!Array.isArray(d.ingredientGroups) || d.ingredientGroups.length === 0 ||
+            !d.ingredientGroups.some((g: any) => Array.isArray(g?.items) && g.items.length > 0)) {
+          missing.push('ingredientGroups');
+        }
+        if (!Array.isArray(d.instructions) || d.instructions.length === 0) missing.push('instructions');
+        if (!Array.isArray(d.equipment) || d.equipment.length === 0) missing.push('equipment');
+        const n = d.nutrition || {};
+        const nutritionFields = ['calories','totalFat','saturatedFat','cholesterol','sodium','totalCarbs','dietaryFiber','sugars','protein'];
+        const presentN = nutritionFields.filter(k => n[k]).length;
+        if (!n.calories || presentN < 5) missing.push('nutrition');
+        return missing;
+      };
+
+      // Merge: keep fields the cheap model already produced, fill missing from extra.
+      const mergeRecipe = (base: any, extra: any): any => {
+        if (!base || typeof base !== 'object') return extra || {};
+        if (!extra || typeof extra !== 'object') return base;
+        const out: any = { ...base };
+        const baseMissing = new Set(getMissingSections(base));
+        for (const k of ['ingredientGroups','instructions','equipment']) {
+          if (baseMissing.has(k) && extra[k]) out[k] = extra[k];
+        }
+        if (baseMissing.has('nutrition')) {
+          const bn = base.nutrition || {};
+          const en = extra.nutrition || {};
+          out.nutrition = { ...en, ...bn };
+          for (const nk of Object.keys(en)) {
+            if (!out.nutrition[nk]) out.nutrition[nk] = en[nk];
+          }
+        }
+        for (const k of ['title','description','prepTime','cookTime','totalTime','servings','calories','notes']) {
+          if (!out[k] && extra[k]) out[k] = extra[k];
+        }
+        return out;
+      };
+
+      const retrySuffix = `\n\nIMPORTANT: Return ONLY a single valid JSON object. No prose, no markdown fences, no commentary. Ensure ingredientGroups has items, instructions are listed, equipment has 3-5 items and nutrition has all 9 fields populated with realistic numeric estimates.`;
+
+      // Parallel calls — recipe uses user's selected model (no upfront upgrade)
       const aiCalls: Promise<string>[] = [
         generateWithAI(filledBlogPrompt),
-        generateWithAI(filledRecipePrompt, true, recipeJsonModel, undefined, true),
+        generateWithAI(filledRecipePrompt, true, undefined, undefined, true),
       ];
       if (section2Prompt) {
         aiCalls.push(generateWithAI(section2Prompt.replace(/\{\{TOPIC\}\}/g, topic).replace(/\{topic\}/g, topic)));
@@ -2449,20 +2486,59 @@ serve(async (req) => {
       let recipeRaw = aiResults[1];
       const section2Content = section2Prompt ? (aiResults[2] || '').replace(/\*\*/g, '').replace(/\*/g, '').trim() : '';
 
-      // Parse recipe JSON with retry on failure
+      // Attempt 1: user-selected model
       let recipeData: any = parseRecipeJSON(recipeRaw);
-      if (!recipeData) {
-        console.warn('Recipe JSON parse failed on first attempt, retrying with stronger prompt...');
+      let missing = getMissingSections(recipeData);
+      console.log(`Recipe JSON attempt 1/4 with ${currentModel}: complete=${missing.length === 0}, missing=[${missing.join(',')}]`);
+
+      // Attempts 2-4: retry on SAME user-selected model with stricter prompt
+      for (let attempt = 2; attempt <= 4 && missing.length > 0; attempt++) {
         try {
-          const retryPrompt = `${filledRecipePrompt}\n\nIMPORTANT: Return ONLY a single valid JSON object. No prose, no markdown fences, no commentary. Ensure equipment has 3-5 items and nutrition has all 9 fields populated with realistic numeric estimates.`;
-          recipeRaw = await generateWithAI(retryPrompt, true, recipeJsonModel, undefined, true);
-          recipeData = parseRecipeJSON(recipeRaw);
+          const retryRaw = await generateWithAI(filledRecipePrompt + retrySuffix, true, undefined, undefined, true);
+          const retryData = parseRecipeJSON(retryRaw);
+          const retryMissing = getMissingSections(retryData);
+          console.log(`Recipe JSON attempt ${attempt}/4 with ${currentModel}: complete=${retryMissing.length === 0}, missing=[${retryMissing.join(',')}]`);
+          if (retryData) {
+            if (!recipeData) {
+              recipeData = retryData;
+              missing = retryMissing;
+            } else {
+              const merged = mergeRecipe(recipeData, retryData);
+              const mergedMissing = getMissingSections(merged);
+              if (mergedMissing.length < missing.length) {
+                recipeData = merged;
+                missing = mergedMissing;
+              }
+            }
+          }
         } catch (e) {
-          console.error('Recipe JSON retry threw:', e);
+          console.error(`Recipe JSON attempt ${attempt} threw:`, e);
         }
       }
+
+      // Attempt 5: stronger-model fallback (only if tiny model was selected AND still incomplete)
+      if (missing.length > 0) {
+        const fallbackModel = getFallbackModel();
+        if (fallbackModel) {
+          try {
+            console.log(`Recipe JSON attempt 5/5: fallback to ${fallbackModel} (missing=[${missing.join(',')}])`);
+            const fbRaw = await generateWithAI(filledRecipePrompt + retrySuffix, true, fallbackModel, undefined, true);
+            const fbData = parseRecipeJSON(fbRaw);
+            if (fbData) {
+              recipeData = recipeData ? mergeRecipe(recipeData, fbData) : fbData;
+              missing = getMissingSections(recipeData);
+              console.log(`Recipe JSON fallback result: complete=${missing.length === 0}, missing=[${missing.join(',')}]`);
+            }
+          } catch (e) {
+            console.error('Recipe JSON fallback threw:', e);
+          }
+        } else {
+          console.log(`Recipe JSON: no fallback model (user picked non-tiny model ${currentModel}); using skeleton for missing=[${missing.join(',')}]`);
+        }
+      }
+
       if (!recipeData) {
-        console.error('Recipe JSON parse failed after retry — using fallback skeleton');
+        console.error('Recipe JSON parse failed across all attempts — using fallback skeleton');
         recipeData = {};
       }
 

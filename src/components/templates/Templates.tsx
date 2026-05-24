@@ -54,7 +54,11 @@ export function Templates() {
 
   const handleSave = async (templateData: Omit<ContentTemplate, 'id'>) => {
     if (editingTemplate) {
-      await updateTemplate(editingTemplate.id, templateData);
+      const ok = await updateTemplate(editingTemplate.id, templateData);
+      if (!ok) {
+        // Error toast already shown by updateTemplate; keep editor open so the user doesn't lose their work.
+        return;
+      }
       toast({ title: 'Template updated' });
     } else {
       await addTemplate(templateData);

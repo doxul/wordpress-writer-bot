@@ -24,7 +24,7 @@ interface AppState {
   // Templates
   templates: ContentTemplate[];
   addTemplate: (template: Omit<ContentTemplate, 'id'>) => Promise<void>;
-  updateTemplate: (id: string, updates: Partial<ContentTemplate>) => Promise<void>;
+  updateTemplate: (id: string, updates: Partial<ContentTemplate>) => Promise<boolean>;
   removeTemplate: (id: string) => Promise<void>;
   setTemplates: (templates: ContentTemplate[]) => void;
 
@@ -370,12 +370,15 @@ export const useAppStore = create<AppState>()((set, get) => ({
 
   updateTemplate: async (id, updates) => {
     const userId = await getUserId();
-    if (!userId) return;
+    if (!userId) {
+      toast({ title: 'Not signed in', description: 'Please reload the page and try again.', variant: 'destructive' });
+      return false;
+    }
 
     // Joke-template-only edit-in-place: upsert a single is_default=true row of type='joke'
     if (id === 'default-joke') {
       const currentTemplate = get().templates.find(t => t.id === id);
-      if (!currentTemplate) return;
+      if (!currentTemplate) return false;
       const merged = { ...currentTemplate, ...updates };
 
       // Look for existing joke override row
@@ -390,7 +393,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
       if (lookupError) {
         console.error('Failed to look up joke override:', lookupError);
         toast({ title: 'Could not save joke template', description: lookupError.message, variant: 'destructive' });
-        return;
+        return false;
       }
 
       const payload: any = {
@@ -414,20 +417,39 @@ export const useAppStore = create<AppState>()((set, get) => ({
       if (writeError) {
         console.error('Failed to save joke template:', writeError);
         toast({ title: 'Could not save joke template', description: writeError.message, variant: 'destructive' });
-        return;
+        return false;
+      }
+
+      // Read-back verification — confirm the prompt actually persisted
+      const { data: confirm, error: confirmError } = await supabase
+        .from('content_templates')
+        .select('joke_prompt')
+        .eq('user_id', userId)
+        .eq('type', 'joke')
+        .eq('is_default', true)
+        .maybeSingle();
+
+      if (confirmError || !confirm || (confirm.joke_prompt || '') !== (merged.jokePrompt || '')) {
+        console.error('Joke template read-back mismatch', { confirmError, confirm });
+        toast({
+          title: 'Joke template save did not persist',
+          description: 'The backend did not store the new prompt. Please try again.',
+          variant: 'destructive',
+        });
+        return false;
       }
 
       // Keep id as 'default-joke' locally so the seed stays visible as a single entry
       set((state) => ({
         templates: state.templates.map((t) => (t.id === id ? { ...t, ...updates } : t)),
       }));
-      return;
+      return true;
     }
 
     // If it's a default template, save as NEW template to database
     if (id.startsWith('default-')) {
       const currentTemplate = get().templates.find(t => t.id === id);
-      if (!currentTemplate) return;
+      if (!currentTemplate) return false;
 
       const mergedTemplate = { ...currentTemplate, ...updates };
       
@@ -460,44 +482,42 @@ export const useAppStore = create<AppState>()((set, get) => ({
         .select()
         .single();
 
-      if (error) {
+      if (error || !data) {
         console.error('Failed to save default template to cloud:', error);
-        return;
+        toast({ title: 'Could not save template', description: error?.message || 'Unknown error', variant: 'destructive' });
+        return false;
       }
 
-      if (data) {
-        const newTemplate: ContentTemplate = {
-          id: data.id,
-          name: data.name,
-          type: data.type as ContentTemplate['type'],
-          itemCount: data.item_count ?? 10,
-          includeImages: data.include_images ?? true,
-          includeAffiliateLinks: data.include_affiliate_links ?? true,
-          tone: (data.tone ?? 'friendly') as ContentTemplate['tone'],
-          description: data.description ?? undefined,
-          introPrompt: data.intro_prompt ?? undefined,
-          productPrompt: data.product_prompt ?? undefined,
-          contentPrompt: data.content_prompt ?? undefined,
-          section1Prompt: (data as any).section_1_prompt ?? undefined,
-          section2Prompt: (data as any).section_2_prompt ?? undefined,
-          headingPrompt: (data as any).heading_prompt ?? undefined,
-          recipePrompt: (data as any).recipe_prompt ?? undefined,
-          conclusionPrompt: (data as any).conclusion_prompt ?? undefined,
-           themeColor: (data as any).theme_color ?? undefined,
-           fontFamily: (data as any).font_family ?? undefined,
-           customTopImageUrl: (data as any).custom_top_image_url ?? undefined,
-           jokePrompt: (data as any).joke_prompt ?? undefined,
-           rssFeeds: (data as any).rss_feeds ?? undefined,
-           rewritePrompt: (data as any).rewrite_prompt ?? undefined,
-         };
-         // Replace the default template with the new database-backed one
-        set((state) => ({
-          templates: state.templates.map((t) =>
-            t.id === id ? newTemplate : t
-          ),
-        }));
-      }
-      return;
+      const newTemplate: ContentTemplate = {
+        id: data.id,
+        name: data.name,
+        type: data.type as ContentTemplate['type'],
+        itemCount: data.item_count ?? 10,
+        includeImages: data.include_images ?? true,
+        includeAffiliateLinks: data.include_affiliate_links ?? true,
+        tone: (data.tone ?? 'friendly') as ContentTemplate['tone'],
+        description: data.description ?? undefined,
+        introPrompt: data.intro_prompt ?? undefined,
+        productPrompt: data.product_prompt ?? undefined,
+        contentPrompt: data.content_prompt ?? undefined,
+        section1Prompt: (data as any).section_1_prompt ?? undefined,
+        section2Prompt: (data as any).section_2_prompt ?? undefined,
+        headingPrompt: (data as any).heading_prompt ?? undefined,
+        recipePrompt: (data as any).recipe_prompt ?? undefined,
+        conclusionPrompt: (data as any).conclusion_prompt ?? undefined,
+         themeColor: (data as any).theme_color ?? undefined,
+         fontFamily: (data as any).font_family ?? undefined,
+         customTopImageUrl: (data as any).custom_top_image_url ?? undefined,
+         jokePrompt: (data as any).joke_prompt ?? undefined,
+         rssFeeds: (data as any).rss_feeds ?? undefined,
+         rewritePrompt: (data as any).rewrite_prompt ?? undefined,
+       };
+      set((state) => ({
+        templates: state.templates.map((t) =>
+          t.id === id ? newTemplate : t
+        ),
+      }));
+      return true;
     }
 
     const dbUpdates: Record<string, unknown> = {};
@@ -528,13 +548,18 @@ export const useAppStore = create<AppState>()((set, get) => ({
       .update(dbUpdates)
       .eq('id', id);
 
-    if (!error) {
-      set((state) => ({
-        templates: state.templates.map((t) =>
-          t.id === id ? { ...t, ...updates } : t
-        ),
-      }));
+    if (error) {
+      console.error('Failed to update template:', error);
+      toast({ title: 'Could not save template', description: error.message, variant: 'destructive' });
+      return false;
     }
+
+    set((state) => ({
+      templates: state.templates.map((t) =>
+        t.id === id ? { ...t, ...updates } : t
+      ),
+    }));
+    return true;
   },
 
   removeTemplate: async (id) => {

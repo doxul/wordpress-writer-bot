@@ -1725,7 +1725,8 @@ async function generateWithAIMessages(messages: Array<{ role: string; content: s
       const r = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions",
         fetchOpts({ model: currentModel || "google/gemini-3-flash-preview", messages, temperature }, { Authorization: `Bearer ${apiKey}` }));
       if (!r.ok) throw new Error(`Lovable AI failed: ${await r.text()}`);
-      return (await r.json()).choices?.[0]?.message?.content || "";
+      const dj = await r.json(); recordUsage(dj, 'openai-like');
+      return dj.choices?.[0]?.message?.content || "";
     }
 
     if (currentProvider === "openai") {

@@ -1,42 +1,59 @@
-## Goal
+## Problem
 
-Capture and display real AI token usage (input + output) per bulk job so we can see exact spend instead of estimating from the Mistral dashboard.
+On posts like `browensgifts.com/gardening-gifts-for-women`, the first few products show extra lines under the description that look like a leaked rewritten title and tagline:
 
-## Changes
+```
+A sleek, 9-piece set of heavy-duty garden tools... essentials.
 
-### 1. Database — add usage columns
-Add to `bulk_generation_jobs`:
-- `prompt_tokens` bigint default 0
-- `completion_tokens` bigint default 0
-- `total_tokens` bigint default 0
-- `ai_calls_count` int default 0
+Grenebo Garden Tools Set
 
-Add to `posts`:
-- `prompt_tokens` int
-- `completion_tokens` int
+Durable gardening essentials with style
 
-### 2. `generate-post/index.ts` — capture usage
-- In every provider branch (Mistral, DeepSeek, Claude, OpenAI, Gemini, Perplexity) of `generateWithAI`, read `usage.prompt_tokens` and `usage.completion_tokens` (Claude uses `input_tokens`/`output_tokens`; Gemini uses `usageMetadata.promptTokenCount`/`candidatesTokenCount`) and accumulate them into a per-request running total.
-- Return `{ content, promptTokens, completionTokens, calls }` from `generatePost` alongside the existing payload.
+[Buy on Amazon]
+```
 
-### 3. `bulk-generate/index.ts` — accumulate per job
-- After each successful post, atomically increment the four new job columns by the values returned from `generate-post`.
-- Pass per-post tokens through when inserting into `posts`.
+These short lines are emitted by the AI inside the description block (before the `---TITLE---` separator) and then rendered as their own `<p>` paragraphs.
 
-### 4. UI — `BulkJobHistory.tsx`
-- Add the new fields to `JobSummary` and to the `bulk_generation_jobs_summary` view.
-- Add a small "Tokens" cell next to "Results": `1.2M in · 480K out` with a tooltip showing exact numbers + estimated cost. Cost is computed client-side from a tiny per-model price table (Mistral, DeepSeek, Claude, OpenAI, Gemini); editable in one place.
+## Root cause
 
-### 5. Cost helper
-New `src/lib/costEstimator.ts` exporting `estimateCost(model, promptTokens, completionTokens)` with current per-1M prices for the models we actually use. Used only for display.
+`cleanDescription()` in `supabase/functions/generate-post/index.ts` already tries to pop trailing fragment paragraphs, but the heuristic is too strict:
 
-## What stays untouched
-- All templates, prompts, layouts, listicle batching, retry/auto-pause logic, scheduling, Amazon/YouTube/image pipelines.
-- Existing jobs: new columns default to 0; historical rows stay 0 (we can't reconstruct them — Mistral dashboard remains the source of truth for past jobs).
+```ts
+const isFragment = last.length <= 60 && wordCount <= 8 && !/[.!?]$/.test(last);
+if (!isFragment) break;
+```
+
+As soon as the model adds a period to the tagline (e.g. `Durable gardening essentials with style.`), `isFragment` is false and the loop breaks immediately — leaving both the title line and the tagline line in the description. The terminal-punctuation check is the only thing standing between us and a clean output.
+
+Additionally, the batched-output parser passes the raw block to `cleanDescription` only after splitting on `---TITLE---`. If the model emits the title/tagline lines but never writes the separator, those lines are treated as the tail of the description and currently slip past for the same reason.
+
+## Fix
+
+Edit `supabase/functions/generate-post/index.ts` only (no other files touched).
+
+1. **Loosen `cleanDescription` trailing-fragment detection** so it removes leaked title/tagline lines even when they end with `.!?`:
+   - A paragraph is a fragment if **either**:
+     - `length <= 60 && wordCount <= 8` (regardless of terminal punctuation), **and** it contains no comma and no colon (so we don't eat a real short sentence inside the body), **or**
+     - the existing rule (short + no terminal punctuation).
+   - Keep the safety cap (max 3 pops, never pop down to zero paragraphs).
+   - Require that at least one remaining paragraph is "substantive" (≥ 12 words or ≥ 80 chars) before popping, so a legitimately short two-line description is preserved.
+
+2. **Add a pre-pass that normalises soft line breaks into paragraph breaks** for likely fragment lines. Inside the description, convert a pattern of `…sentence.\n<≤8-word Title Case line>\n<≤8-word line>` into proper `\n\n` separations so the pop logic above can see them as paragraphs. This handles models that emit the leaked title/tagline with single `\n` instead of `\n\n`.
+
+3. **Strengthen the batched-prompt system instructions** in `generateProductsBatched` to spell out exactly what NOT to include after the description:
+   - "Do NOT append the product name, a short tagline, a category label, a CTA, or any line shorter than 10 words after the description paragraphs."
+   - Re-emphasise that the only thing allowed between the description and `---TITLE---` is a blank line.
+
+4. **No layout, template, prompt-placeholder, or business-logic changes** — only the description sanitiser and one sentence in the batched system prompt are touched. Recipe / joke / fashion / article templates remain locked.
 
 ## Verification
 
-1. Run a small bulk job (5 posts).
-2. Confirm `bulk_generation_jobs.prompt_tokens` / `completion_tokens` are non-zero and roughly match Mistral dashboard for the same window.
-3. Confirm `posts.prompt_tokens` is populated per row.
-4. Confirm `BulkJobHistory` shows the new Tokens cell with sensible numbers and tooltip cost.
+- Deploy `generate-post`.
+- Generate a new listicle on a test topic with the same template and confirm:
+  - Each product card shows only description paragraphs, then the `Buy on Amazon` button.
+  - No stray short lines (rewritten brand title, taglines, category labels) appear under the description.
+- Spot-check that legitimately short descriptions (2 real sentences) are not over-trimmed.
+
+## Files touched
+
+- `supabase/functions/generate-post/index.ts` — update `cleanDescription` heuristic + small wording tweak in the batched system prompt inside `generateProductsBatched`.

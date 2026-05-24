@@ -345,6 +345,7 @@ export function BulkJobHistory() {
                 <TableHead>Model</TableHead>
                 <TableHead className="w-20">Progress</TableHead>
                 <TableHead className="min-w-[280px]">Results</TableHead>
+                <TableHead className="min-w-[180px]">Tokens / Cost</TableHead>
                 <TableHead>Actions</TableHead>
               </TableRow>
             </TableHeader>

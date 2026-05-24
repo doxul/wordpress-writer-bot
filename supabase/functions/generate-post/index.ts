@@ -1527,6 +1527,7 @@ async function callOpenAI(model: string, messages: any[], temperature: number, s
       });
       if (resp.ok) {
         const data = await resp.json();
+        recordUsage(data, 'openai-like');
         return data.choices?.[0]?.message?.content || "";
       }
       const errText = await resp.text();

@@ -1503,6 +1503,7 @@ async function searchYouTube(query: string): Promise<string> {
 // Global provider/model set per request
 let currentProvider = "mistral";
 let currentModel = "mistral-large-2512";
+let currentTemplateType: string = '';
 
 // Per-request token usage accumulator. Reset at the start of every serve() request.
 // Captures real prompt/completion token counts from each AI provider response so the

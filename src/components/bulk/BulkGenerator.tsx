@@ -32,6 +32,7 @@ const claudeModels = [
 const deepseekModels = [
   { value: 'deepseek-chat', label: 'DeepSeek V3 (Chat)' },
   { value: 'deepseek-reasoner', label: 'DeepSeek R1 (Reasoner)' },
+  { value: 'deepseek-v4-flash', label: 'DeepSeek V4 Flash (Fast)' },
 ];
 
 const googleModels = [

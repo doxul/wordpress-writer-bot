@@ -2075,6 +2075,22 @@ function normalizeJoke(j: JokeItem | string): string {
   return normalizeJokeStr(j.setup) + '|' + normalizeJokeStr(j.punchline || '');
 }
 
+function splitJokeText(text: string): JokeItem {
+  const t = text.trim();
+  const qIdx = t.indexOf('?');
+  if (qIdx > 0 && qIdx < t.length - 2) {
+    const setup = t.slice(0, qIdx + 1).trim();
+    const punchline = t.slice(qIdx + 1).trim();
+    if (setup && punchline) return { setup, punchline };
+  }
+  const m = t.match(/^(.*[\.\?\!])\s+([^\.\?\!]+[\.\?\!]?)$/);
+  if (m && m[1].length > 8 && m[2].length > 4) {
+    return { setup: m[1].trim(), punchline: m[2].trim() };
+  }
+  // Can't split — show the whole joke as the setup, no hidden punchline.
+  return { setup: t };
+}
+
 function parseJokesResponse(raw: string): JokeItem[] | 'DONE' | null {
   if (!raw) return null;
   let cleaned = raw.replace(/```json|```/gi, '').trim();
@@ -2097,7 +2113,7 @@ function parseJokesResponse(raw: string): JokeItem[] | 'DONE' | null {
       for (const item of parsed) {
         if (typeof item === 'string') {
           const t = item.trim();
-          if (t.length > 5 && t.length <= 500) jokes.push({ setup: 'Click to reveal the punchline', punchline: t });
+          if (t.length > 5 && t.length <= 500) jokes.push(splitJokeText(t));
         } else if (item && typeof item === 'object') {
           const setup = typeof item.setup === 'string' ? item.setup.trim() : '';
           const punchline = typeof item.punchline === 'string' ? item.punchline.trim() : '';

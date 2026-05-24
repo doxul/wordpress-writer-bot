@@ -1612,7 +1612,7 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
     const response = await fetch("https://api.deepseek.com/v1/chat/completions", {
       method: "POST",
       headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ model: effectiveModel, messages, temperature }),
+      body: JSON.stringify({ model: effectiveModel, messages, temperature, ...(jsonMode ? { response_format: { type: 'json_object' } } : {}) }),
     });
 
     if (!response.ok) {

@@ -7,6 +7,7 @@ import { TableHead, TableHeader, TableRow, TableCell, TableBody } from '@/compon
 import { Clock, CheckCircle, XCircle, Loader2, Ban, RotateCcw, RefreshCw } from 'lucide-react';
 import { format } from 'date-fns';
 import { toast } from '@/hooks/use-toast';
+import { estimateCost, formatTokens, formatCost } from '@/lib/costEstimator';
 
 const PAGE_SIZE = 50;
 

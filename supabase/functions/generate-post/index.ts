@@ -1547,7 +1547,7 @@ async function callOpenAI(model: string, messages: any[], temperature: number, s
   throw new Error(`OpenAI generation failed after trying all ${openaiKeys.length} key(s): ${lastErr}`);
 }
 
-async function generateWithAI(prompt: string, strictUserPrompt: boolean = false, modelOverride?: string, systemPrompt?: string): Promise<string> {
+async function generateWithAI(prompt: string, strictUserPrompt: boolean = false, modelOverride?: string, systemPrompt?: string, jsonMode: boolean = false): Promise<string> {
   const messages = systemPrompt
     ? [{ role: "system", content: systemPrompt }, { role: "user", content: prompt }]
     : [{ role: "user", content: prompt }];
@@ -1561,7 +1561,7 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
     const response = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
       method: "POST",
       headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ model: effectiveModel || "google/gemini-3-flash-preview", messages, temperature }),
+      body: JSON.stringify({ model: effectiveModel || "google/gemini-3-flash-preview", messages, temperature, ...(jsonMode ? { response_format: { type: 'json_object' } } : {}) }),
     });
 
     if (!response.ok) {
@@ -1578,8 +1578,9 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
   }
 
   if (currentProvider === "openai") {
-    return await callOpenAI(effectiveModel || "gpt-5-mini", messages, temperature);
+    return await callOpenAI(effectiveModel || "gpt-5-mini", messages, temperature, undefined, jsonMode);
   }
+
 
   if (currentProvider === "perplexity") {
     const apiKey = Deno.env.get("PERPLEXITY_API_KEY");

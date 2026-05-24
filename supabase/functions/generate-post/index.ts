@@ -1657,6 +1657,7 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
     }
 
     const data = await response.json();
+    recordUsage(data, 'claude');
     return data.content?.[0]?.text || "";
   }
 

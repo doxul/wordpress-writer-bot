@@ -13,6 +13,7 @@ const PRICES: Record<string, Price> = {
   // DeepSeek
   'deepseek-v3':           { in: 0.27, out: 1.10 },
   'deepseek-chat':         { in: 0.27, out: 1.10 },
+  'deepseek-v4-flash':     { in: 0.27, out: 1.10 },
   // Claude
   'claude-sonnet-4-20250514':  { in: 3.00, out: 15.00 },
   'claude-opus-4-20250514':    { in: 15.00, out: 75.00 },

@@ -1573,6 +1573,7 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
     }
 
     const data = await response.json();
+    recordUsage(data, 'openai-like');
     return data.choices?.[0]?.message?.content || "";
   }
 

@@ -1773,7 +1773,8 @@ async function generateWithAIMessages(messages: Array<{ role: string; content: s
     const r = await fetch("https://api.mistral.ai/v1/chat/completions",
       fetchOpts({ model: currentModel || "mistral-large-2512", messages, temperature }, { Authorization: `Bearer ${apiKey}` }));
     if (!r.ok) throw new Error(`Mistral failed: ${await r.text()}`);
-    return (await r.json()).choices?.[0]?.message?.content || "";
+    const dj = await r.json(); recordUsage(dj, 'openai-like');
+    return dj.choices?.[0]?.message?.content || "";
   } finally {
     clearTimeout(timer);
   }

@@ -1852,10 +1852,12 @@ async function generateWithAIMessages(messages: Array<{ role: string; content: s
     if (currentProvider === "deepseek") {
       const apiKey = Deno.env.get("DEEPSEEK_API_KEY");
       if (!apiKey) throw new Error("DEEPSEEK_API_KEY is not configured");
+      const cachedMessages = withDeepSeekCachePreamble(messages);
       const r = await fetch("https://api.deepseek.com/v1/chat/completions",
-        fetchOpts({ model: currentModel, messages, temperature }, { Authorization: `Bearer ${apiKey}` }));
+        fetchOpts({ model: currentModel, messages: cachedMessages, temperature }, { Authorization: `Bearer ${apiKey}` }));
       if (!r.ok) throw new Error(`DeepSeek failed: ${await r.text()}`);
       const dj = await r.json(); recordUsage(dj, 'openai-like');
+      logDeepSeekCache(dj, currentModel || 'deepseek-chat', 'generateWithAIMessages');
       return dj.choices?.[0]?.message?.content || "";
     }
 

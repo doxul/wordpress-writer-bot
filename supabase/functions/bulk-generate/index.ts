@@ -241,6 +241,26 @@ async function processJob(jobId: string, supabaseUrl: string, serviceRoleKey: st
   
   console.log(`Job ${jobId}: Starting from index ${currentIndex}, total topics: ${topics.length}`);
 
+  // Helper: remove a topic row from the Topics tab once its post is confirmed
+  // published on WordPress (or skipped because it already exists on WordPress).
+  // Matches on user_id + site_id + name. Errors are non-fatal.
+  const deleteTopicByName = async (name: string) => {
+    if (!job.site_id || !job.user_id || !name) return;
+    try {
+      const { error } = await supabase
+        .from('topics')
+        .delete()
+        .eq('user_id', job.user_id)
+        .eq('site_id', job.site_id)
+        .eq('name', name);
+      if (error) console.warn(`Topic cleanup failed for "${name}":`, error.message);
+      else console.log(`Topic cleanup: removed "${name}" from topics table`);
+    } catch (e: any) {
+      console.warn(`Topic cleanup threw for "${name}":`, e?.message || e);
+    }
+  };
+
+
   // Fetch the user's OpenAI keys (if any) so generate-post can rotate through them
   let openaiApiKeys: string[] = [];
   if (job.ai_provider === 'openai') {
@@ -459,6 +479,8 @@ async function processJob(jobId: string, supabaseUrl: string, serviceRoleKey: st
                   error: undefined,
                 };
               }
+              // Topics-tab cleanup: republish succeeded, remove the topic keyword
+              await deleteTopicByName(post.title);
               republishedCount++;
             } catch (parseErr) {
               console.error(`Failed to parse WP response for "${post.title}":`, parseErr);
@@ -851,6 +873,8 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
                   .from('posts')
                   .update({ status: 'error', error: `Skipped: WordPress slug "${expectedSlug}" already exists (id ${existingPost.id})` })
                   .eq('id', savedPost.id);
+                // Topics-tab cleanup: post confirmed already on WordPress
+                await deleteTopicByName(topic.name);
                 return {
                   success: true,
                   completedPost: {
@@ -939,6 +963,8 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
               updateData.published_at = new Date().toISOString();
             }
             await supabase.from('posts').update(updateData).eq('id', savedPost.id);
+            // Topics-tab cleanup: prior WP attempt confirmed landed
+            await deleteTopicByName(topic.name);
             return {
               success: true,
               completedPost: {
@@ -996,6 +1022,9 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
               .update(updateData)
               .eq('id', savedPost.id);
             
+            // Topics-tab cleanup: post successfully published/scheduled on WordPress
+            await deleteTopicByName(topic.name);
+
             return {
               success: true,
               completedPost: {
@@ -1302,6 +1331,8 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         if (!alreadyRecorded) {
           completedPosts.push({ topic: dup.topic.name, skipped: true, reason: `Already exists on WordPress (${dup.status})` });
         }
+        // Topics-tab cleanup: confirmed already on WordPress (always remove, even if previously recorded)
+        await deleteTopicByName(dup.topic.name);
       }
       nonDuplicateTopics = scanBatch.filter(t => !duplicates.some(d => d.topic.name === t.name));
       

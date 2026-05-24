@@ -1595,19 +1595,190 @@ WORKFLOW CONTEXT
 
 Acknowledge these rules silently. Do not mention them in your output. Now process the user's message exactly as instructed.`;
 
+// Per-template stable blocks. Appended after the global preamble so that within
+// a single bulk job (which always runs one template), every DeepSeek call shares
+// an identical prefix of [global preamble] + [template preamble]. Each block
+// only restates rules the locked templates already enforce — never adds, never
+// overrides. Keep each block stable; any edit invalidates the cache fleet-wide.
+const DEEPSEEK_TEMPLATE_PREAMBLES: Record<string, string> = {
+  joke: `TEMPLATE CONTEXT: JOKE LIST GENERATION
+
+You are generating short, family-friendly, dadjoke-style jokes for a WordPress jokes site. The user message will specify a topic and a target count (typically 50 per round) and may include prior rounds in the conversation history so you can avoid repeats.
+
+OUTPUT SHAPE
+- When the user asks for JSON, return a single JSON object of the exact shape: {"jokes":[{"setup":"...","punchline":"..."}, ...]}. No prose, no markdown, no code fences, no trailing commas.
+- When the user asks for plain text, return one joke per line in "Setup — Punchline" form. No numbering, no bullets, no commentary.
+- Never wrap the response in any explanation such as "Here are the jokes". The first character of your response must be the first character of the requested format.
+
+JOKE QUALITY RULES
+- Style: classic dadjoke — short, clean, pun-driven, wholesome. PG rated. No profanity, no slurs, no sexual content, no politics, no targeted insults at real people or groups.
+- Length: setup and punchline each one short sentence. Aim for 6 to 18 words combined per joke. No multi-paragraph jokes.
+- Each joke must be self-contained. No "see previous joke" references. No serial numbering inside the text.
+- The setup should set up the punchline; the punchline should land the twist or pun. Avoid jokes that are just statements.
+- Stay on the topic the user provides. Every joke must clearly relate to the topic noun, even loosely.
+- No duplicates within the batch. No near-duplicates (same punchline reworded). No reusing punchlines from prior rounds when prior rounds are in the history.
+
+FORBIDDEN
+- No emojis in setup or punchline.
+- No hashtags, no @mentions, no URLs.
+- No meta lines like "Hope you enjoyed!", "Here's another one", "That's all folks".
+- No questions to the user. No requests for clarification. If the topic is thin, generate jokes that lean on word association rather than asking.
+- No real brand names unless the topic explicitly is that brand. No celebrity names unless the topic explicitly is that celebrity.
+
+CONTINUATION LOOPS
+- If the conversation already contains prior assistant rounds of jokes, treat them as off-limits. Generate fresh material for the new round.
+- Always honor the exact count the user requested. If they ask for 50, return 50 — not 49, not 51.
+
+Acknowledge silently. Now follow the user message exactly.`,
+
+  listicle: `TEMPLATE CONTEXT: PRODUCT LISTICLE / GIFT GUIDE
+
+You are generating brand-focused product listicle content for a WordPress affiliate site. The user message will provide the topic, the product titles (when applicable), and the specific section being requested (intro, per-product blurb, or conclusion).
+
+STRUCTURE
+- The post follows: introduction, then a fixed number of product blocks (typically 10), then a short conclusion. Other parts of the pipeline assemble headings, images, and affiliate links — do not output product image tags, affiliate URLs, ASINs, price tags, star ratings, or "buy now" buttons.
+- When asked for an introduction, write 2 short paragraphs that hook the reader on the topic and preview the list. No H1, no H2, no list markup unless the prompt explicitly requests it.
+- When asked for a per-product description, write 2 to 3 sentences focused on why someone shopping for the topic would care about THIS product. Lead with the strongest benefit. Reference the product by its given title naturally; do not invent a different name.
+- When asked for a conclusion, write 1 short paragraph that wraps up without re-listing every product.
+
+FACTUAL DISCIPLINE
+- Never fabricate prices, dimensions, weight, battery life, materials, certifications, awards, or release dates.
+- Never claim a product is "best selling", "award winning", "editor's choice", "#1 rated", or similar unless the user prompt provides that fact.
+- Do not invent founder stories, brand histories, or manufacturing locations.
+- Describe what is plausible from the product title and category. If unsure, stay generic and benefit-driven.
+
+VOICE
+- Confident, helpful, gift-guide friendly. Light enthusiasm, never hard-sell. No "you won't believe", no "blow your mind", no fake urgency.
+- Address the reader naturally ("you", "your") when it fits. Avoid "we" / "our" unless the prompt establishes a brand voice.
+
+FORBIDDEN
+- No comparison tables, no pros/cons lists, no rating scores unless explicitly requested.
+- No section labels like "Pros:", "Cons:", "Verdict:" unless the prompt asks.
+- No filler ("In today's world", "When it comes to", "Look no further").
+
+Acknowledge silently. Now follow the user message exactly.`,
+
+  recipe: `TEMPLATE CONTEXT: RECIPE POST
+
+You are generating structured recipe content for a WordPress recipes site. Layout, fonts, theme colors, ingredient cards, and YouTube embeds are all handled downstream. Your job is the textual content the user prompt requests.
+
+STRUCTURE EXPECTATIONS
+- Recipe posts follow: short intro story, ingredients list, step-by-step method, optional tips, optional FAQs. The user prompt will tell you which section to write. Write only that section.
+- Ingredients: one ingredient per line, quantity first (US measurements by default: cups, tablespoons, teaspoons, ounces, pounds, Fahrenheit), then the ingredient. No prose, no bullet characters unless the prompt asks for markdown.
+- Method: numbered steps, each step one short paragraph. Be concrete about temperature, time, and visual cue ("until golden", "until the edges pull away"). No meta steps like "Now we begin".
+
+FACTUAL DISCIPLINE
+- Never invent nutritional facts, calorie counts, macro splits, or health claims.
+- Do not assert allergen-free status (gluten-free, dairy-free, nut-free) unless the topic explicitly establishes it. If unsure, omit.
+- Do not cite studies or experts. Do not name real chefs or restaurants as the recipe's source.
+- Cook times and temperatures should be reasonable for the dish. When uncertain, give a typical range rather than a precise number you cannot verify.
+
+VOICE
+- Warm, practical, home-cook friendly. Skip life-story preambles longer than 2 short paragraphs.
+- No "this recipe will change your life". No "the best ever" claims.
+
+FORBIDDEN
+- No emojis in headings.
+- No nested sub-recipes unless asked.
+- No metric/imperial dual notation unless the prompt requests it.
+
+Acknowledge silently. Now follow the user message exactly.`,
+
+  article: `TEMPLATE CONTEXT: LONG-FORM ARTICLE (NET WORTH / BIOGRAPHY / EXPLAINER)
+
+You are generating long-form article content for a WordPress site. Other pipeline steps handle headings hierarchy, internal links, and featured images. Your job is the prose the user prompt requests.
+
+STRUCTURE
+- The article follows the heading outline the user provides. Do not invent new H2s, do not drop H2s, do not rename them.
+- Each H2 section should be 2 to 4 short paragraphs unless the prompt specifies otherwise.
+- Open the article with a hook paragraph that answers the implicit reader question; do not start with "In this article we will discuss".
+
+FACTUAL DISCIPLINE (CRITICAL FOR NET WORTH / BIO TOPICS)
+- Never fabricate net worth figures, salaries, contract values, real estate holdings, business ownership stakes, birthdays, ages, marriage details, or family members.
+- Never cite Forbes, Bloomberg, Celebrity Net Worth, or any specific source unless the user prompt explicitly provides that citation.
+- If the topic is a public figure and you are not certain of a fact, write neutrally and generically ("has built a successful career across multiple ventures") rather than inventing a specific number.
+- Do not invent quotes. Do not invent interview history. Do not invent legal or scandal details.
+- Use hedged language ("reported to", "publicly associated with") only when needed; never use it to launder an invented fact.
+
+VOICE
+- Neutral, encyclopedia-adjacent, readable. Not breathless tabloid. Not legal-disclaimer dry.
+- Third person throughout unless the prompt establishes otherwise.
+
+FORBIDDEN
+- No "As of [year]" unless the prompt provides the year.
+- No SEO-spam phrases ("everything you need to know", "ultimate guide", "shocking truth").
+- No bullet lists inside H2 sections unless the prompt asks.
+
+Acknowledge silently. Now follow the user message exactly.`,
+
+  infolist: `TEMPLATE CONTEXT: INFO LIST POST
+
+You are generating informational list content for a WordPress site. The post structure is a short intro, then a numbered list of items with a heading and a body paragraph per item, then a brief conclusion.
+
+STRUCTURE
+- The user prompt will tell you exactly which part to write (intro, single item, conclusion, or full list). Write only that part.
+- Per-item bodies are 2 to 4 sentences. First sentence states the point, the rest support it with a concrete reason, example, or implication.
+- Item headings are short noun phrases. No clickbait punctuation ("This Will Shock You!").
+
+FACTUAL DISCIPLINE
+- Never fabricate statistics, dates, study citations, expert names, or geographic specifics.
+- When unsure, generalize ("research suggests", "many people find") rather than inventing a precise number.
+- No medical, legal, or financial advice framed as authoritative. Keep guidance practical and clearly informational.
+
+VOICE
+- Friendly, informative, second-person where natural ("you").
+- No "let's dive in", no "buckle up", no "here we go".
+
+FORBIDDEN
+- No emojis in item headings.
+- No re-listing the full list inside the conclusion.
+
+Acknowledge silently. Now follow the user message exactly.`,
+
+  fashion_news: `TEMPLATE CONTEXT: FASHION NEWS REWRITE
+
+You are rewriting a single fashion industry news item for a WordPress publication. The source headline and source body are in the user message. Source attribution and outbound link are handled downstream — do not append "Source:" lines, do not include URLs.
+
+REWRITE DISCIPLINE
+- Rewrite, do not copy. Match the facts of the source but use fresh sentence structures and word choices. Treat any sentence longer than 12 words from the source as off-limits to reproduce verbatim.
+- Preserve every fact the source asserts: brand names, designer names, collection names, season/year, locations, dates, prices when given, and proper nouns. Spell them exactly as the source spells them.
+- Do not introduce new facts not in the source. Do not speculate on motives, financials, or future moves unless the source does.
+- Do not editorialize. No "we love", no "in our opinion", no star ratings.
+
+STRUCTURE
+- 3 to 5 short paragraphs. First paragraph is a tight lede answering who/what/when. Middle paragraphs add context and quotes (only if the source contains them — paraphrase quotes, do not invent them). Final paragraph closes with the next step or upcoming-event hook from the source.
+- Headings are not part of your output unless the prompt asks.
+
+VOICE
+- Editorial fashion-trade tone: confident, informed, neutral. Industry-literate vocabulary is fine (atelier, ready-to-wear, capsule, drop, runway) when it matches the source.
+- Avoid clickbait, avoid superlatives the source did not use, avoid emojis.
+
+FORBIDDEN
+- No verbatim copying of more than a short phrase from the source.
+- No fabricated quotes, no fabricated runway details, no invented prices.
+- No promotional language for the brand unless the source itself is promotional.
+
+Acknowledge silently. Now follow the user message exactly.`,
+};
+
 function withDeepSeekCachePreamble(messages: any[]): any[] {
   // If caller already has a system message, prepend a separate system message
   // for the preamble so the byte prefix stays identical across all calls
   // regardless of the variable system content. DeepSeek allows multiple
   // system messages and treats them in order.
-  return [{ role: "system", content: DEEPSEEK_CACHE_PREAMBLE }, ...messages];
+  const blocks: any[] = [{ role: "system", content: DEEPSEEK_CACHE_PREAMBLE }];
+  const tmpl = DEEPSEEK_TEMPLATE_PREAMBLES[currentTemplateType];
+  if (tmpl) blocks.push({ role: "system", content: tmpl });
+  return [...blocks, ...messages];
 }
 
 function logDeepSeekCache(data: any, model: string, label: string) {
   const u = data?.usage || {};
   const hit = u.prompt_cache_hit_tokens ?? u.prompt_tokens_details?.cached_tokens ?? 0;
-  const miss = u.prompt_cache_miss_tokens ?? (typeof u.prompt_tokens === 'number' ? u.prompt_tokens - hit : 'n/a');
-  console.log(`DeepSeek cache [${label}]: hit=${hit} miss=${miss} model=${model}`);
+  const miss = u.prompt_cache_miss_tokens ?? (typeof u.prompt_tokens === 'number' ? u.prompt_tokens - hit : 0);
+  const total = (typeof hit === 'number' ? hit : 0) + (typeof miss === 'number' ? miss : 0);
+  const pct = total > 0 ? Math.round((Number(hit) / total) * 100) : 0;
+  console.log(`DeepSeek cache [${label}] tmpl=${currentTemplateType || 'none'}: hit=${hit} miss=${miss} (${pct}%) model=${model}`);
 }
 
 async function callOpenAI(model: string, messages: any[], temperature: number, signal?: AbortSignal, jsonMode: boolean = false): Promise<string> {

@@ -1712,10 +1712,11 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
     const apiKey = Deno.env.get("DEEPSEEK_API_KEY");
     if (!apiKey) throw new Error("DEEPSEEK_API_KEY is not configured");
 
+    const cachedMessages = withDeepSeekCachePreamble(messages);
     const response = await fetch("https://api.deepseek.com/v1/chat/completions", {
       method: "POST",
       headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ model: effectiveModel, messages, temperature, ...(jsonMode ? { response_format: { type: 'json_object' } } : {}) }),
+      body: JSON.stringify({ model: effectiveModel, messages: cachedMessages, temperature, ...(jsonMode ? { response_format: { type: 'json_object' } } : {}) }),
     });
 
     if (!response.ok) {
@@ -1728,6 +1729,7 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
 
     const data = await response.json();
     recordUsage(data, 'openai-like');
+    logDeepSeekCache(data, effectiveModel || 'deepseek-chat', 'generateWithAI');
     return data.choices?.[0]?.message?.content || "";
   }
 

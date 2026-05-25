@@ -1,81 +1,68 @@
-# Speed up bulk generation (no quality/error trade-off)
+# Hot-link featured images via Lovable Cloud + WP media cleaner
 
-## Where the time actually goes today
+Stop filling Shebas/Tasty Chicken's WP disk by moving featured images to Lovable Cloud storage and hot-linking them. Backfill all existing posts on those two sites.
 
-In `supabase/functions/bulk-generate/index.ts` the per-run loop is already pipelined (generate + WP publish run together per topic, in parallel batches). The remaining slack is in **idle waits** and **how often the function self-continues**, not in the AI calls themselves. So we can shave wall time without touching prompts, models, templates, or the cache preamble.
+## Part 1 — Going forward: hot-link instead of WP upload
 
-Current tuning (lines 25–43):
+### Storage
+- Create a new public storage bucket `post-images` (public read, only edge functions write via service role).
+- Path convention: `post-images/{site_id}/{post_slug}-{timestamp}.{ext}`.
 
-```text
-PARALLEL_BATCH_SIZE        = 5
-INTER_TOPIC_DELAY          = 400 ms   (stagger inside a batch)
-INTER_BATCH_DELAY          = 1500 ms  (cooldown between batches)
-MAX_TOPICS_PER_RUN         = 18       (then self-continue)
-DUPLICATE_CHECK_BATCH_SIZE = 15
-```
+### Image flow change in `bulk-generate` (and `publish-post`)
+Replace the current "fetch image → upload to `/wp-json/wp/v2/media` → set `featured_media`" block with:
 
-Per ~18-topic run, that's ~3 batches × 1.5s inter-batch + 5 × 400ms stagger inside each batch = ~6–8s of pure waiting per run, plus a full cold-start + template-load every 18 topics.
+1. Get the image source (recipe = Google/Bing scrape URL; others = AI base64/temp URL).
+2. Fetch bytes → upload to `post-images` bucket → get public Lovable Cloud URL.
+3. Set featured image on WP using a **FIFU-first, inline-fallback** helper:
+   - **Try FIFU**: `POST /wp-json/wp/v2/posts/{id}` with `meta: { fifu_image_url: <cloud-url>, fifu_image_alt: <title> }`. If WP returns 200 and the meta sticks (verify via GET), done.
+   - **Else inline fallback**: prepend `<img src="<cloud-url>" alt="<title>" class="hotlinked-featured" />` to `content`, leave `featured_media` unset.
+4. Store the Lovable Cloud URL in `posts.featured_image_url` (already exists).
+5. **Never call `/wp-json/wp/v2/media`** for new posts.
 
-## What I want to change
+### Recipe template specifics
+Recipe currently embeds the image inside the recipe card AND uploads to WP. After change: embed the Lovable Cloud URL inside the recipe card (already external → just swap source) and use the same URL for FIFU/inline. No template layout changes (templates are locked).
 
-All edits are in `supabase/functions/bulk-generate/index.ts` constants/conditions. No changes to `generate-post`, prompts, enforcer, templates, AI provider routing, or DB schema.
+## Part 2 — Backfill cleaner for Shebas Recipe + Tasty Chicken Recipes
 
-### 1. Trim idle delays (safe defaults)
+New edge function `cleanup-wp-media` invoked from a new admin UI button (per site).
 
-- `INTER_TOPIC_DELAY`: **400 → 200 ms**. Still staggers 5 parallel AI calls over ~1s so we don't fire them in the exact same tick (which is what triggers AI Gateway 429s).
-- `INTER_BATCH_DELAY`: **1500 → 750 ms** as the *base*, but make it **adaptive** (see #2).
+### Per post loop (paginated, 20 posts at a time to stay under 50s)
+For each WP post on the target site:
 
-### 2. Adaptive inter-batch cooldown
+1. `GET /wp-json/wp/v2/posts/{id}?_embed` → read `featured_media` ID + media URL.
+2. Skip if no featured media, or if URL is already on Lovable Cloud (`*.supabase.co/storage/...`).
+3. Download the image bytes from WP.
+4. Upload to `post-images/{site_id}/wp-{post_id}.{ext}` → get cloud URL.
+5. Update WP post: set FIFU meta (with inline fallback if FIFU not active on that site) + unset `featured_media`.
+6. `DELETE /wp-json/wp/v2/media/{media_id}?force=true` → frees disk on WP.
+7. Update local `posts` row (if it exists) with new `featured_image_url`.
+8. Log result to a new `cleanup_jobs` table (status, processed_count, failed_posts).
 
-Today we always sleep `INTER_BATCH_DELAY` between batches "to give the rate-limit window time to recover" — even when the previous batch had zero rate-limit hits. Change to:
+### Resilience
+- Function processes a batch, returns progress, UI polls + re-invokes until done (same pattern as bulk-generate).
+- Failures per post are logged but don't stop the batch.
+- Idempotent: re-running skips already-migrated posts.
 
-- If the just-finished batch had **0 rate-limit failures** → skip the cooldown entirely (just continue).
-- If it had **any rate-limit failure** → keep the full cooldown (use the existing 1500 ms, not the reduced base).
-- Existing 60s `RATE_LIMIT_COOLDOWN` after 5 consecutive 429s stays untouched.
+## Part 3 — UI
 
-This is the biggest win on healthy runs: removes ~1.5s × N batches of pure idle time, and *increases* backoff exactly when we actually need it.
+- Add "Cleanup WP Media → Lovable Cloud" button on each WordPress site card (Sites page).
+- Shows confirmation modal: "This will move all featured images from <site> to Lovable Cloud and delete the originals from WordPress. Continue?"
+- Progress bar driven by `cleanup_jobs` table polling, same look as bulk generation progress.
 
-### 3. Bigger per-run topic budget
+## Part 4 — User action required
 
-- `MAX_TOPICS_PER_RUN`: **18 → 30**.
+User must install the **Featured Image from URL (FIFU)** plugin on Shebas Recipe and Tasty Chicken Recipes (free, from WP plugin directory) for the native featured-image slot to keep working in themes / RSS / OG tags. If not installed, inline fallback is used automatically — site still works, just no "featured image" thumbnail in archives.
 
-Each self-continue costs a fresh function cold start + template fetch + duplicate scan re-init (~5–10s of overhead). The 5-minute hard execution budget (`MAX_EXECUTION_TIME`) and existing mid-run time checks already protect against overrun, so raising the cap just amortizes that overhead over more topics without removing the safety net. If a run hits the time wall first, behavior is unchanged (it still pauses and self-continues from `lastCompletedIndex + 1`).
+## Technical details
 
-### 4. Larger duplicate-scan burst
+- **Bucket**: `post-images`, public, RLS: anyone can SELECT, only service role can INSERT/UPDATE/DELETE.
+- **New table** `cleanup_jobs`: `id, site_id, user_id, status, total_count, processed_count, freed_bytes, failed_posts jsonb, created_at, updated_at`.
+- **Edge function** `cleanup-wp-media`: accepts `{ site_id, batch_size?: 20, cursor?: page_number }`; returns `{ done, next_cursor, processed, freed_bytes }`.
+- **Shared helper** `setFeaturedImageHotlink(wpClient, postId, cloudUrl, title)` used by `bulk-generate`, `publish-post`, and `cleanup-wp-media` — FIFU first, inline fallback.
+- **Templates are NOT modified** — image src is just swapped from WP URL to Lovable Cloud URL inside existing markup.
+- **No prompt changes.**
 
-- `DUPLICATE_CHECK_BATCH_SIZE`: **15 → 25**.
+## Out of scope
 
-These are read-only WordPress lookups already issued via `Promise.all`. 25 parallel HEAD/search calls is well within WP REST tolerance and shortens the pre-generation phase noticeably on jobs with many already-published topics.
-
-### 5. Joke template: leave alone
-
-The joke path already runs with its own faster knobs (`effectiveBatchSize = 4`, `effectiveInterBatchDelay = 500`). I won't touch those — they were tuned around the 50-jokes-per-round loop.
-
-## What I'm explicitly NOT changing
-
-- Locked templates, prompts, cache preamble, custom user prompts.
-- `enforceDescriptionLimits` / `cleanDescription`.
-- AI provider, model, or call shape (so Mistral prompt-cache hit rate is unchanged).
-- WP publish retry logic / media upload retries.
-- Per-topic generate timeout (`GENERATE_POST_TIMEOUT = 300000`) and `MAX_EXECUTION_TIME` budget.
-- `PARALLEL_BATCH_SIZE` stays at **5**. I considered bumping to 6–7, but that materially raises 429 risk on `ministral-3b` during peak hours — outside "no errors" guarantee.
-
-## Expected impact
-
-For a typical 50-topic Browens job with low rate-limit pressure:
-
-- Idle-time savings inside a run: ~`(N_batches − 1) × 1.5s` + `~1s` of stagger = roughly **8–15 s shaved per 18-topic run**.
-- Self-continue overhead: ~`(50/18) − (50/30) ≈ 1` fewer cold start = **~5–10 s** saved.
-- Duplicate scan: a few seconds on jobs with lots of pre-existing posts.
-
-Net: roughly **15–30% faster wall time** on healthy jobs, with no change to AI output quality and no increase in concurrent load on either AI Gateway or WordPress.
-
-If rate-limit failures appear, adaptive cooldown automatically reverts to today's backoff for the affected batch, so error-rate should be the same or lower than current.
-
-## Verification after deploy
-
-- Run one bulk job and confirm in `bulk-generate` logs:
-  - "Generating batch" lines are closer together when no 429s.
-  - Full 1500 ms cooldown still appears after any rate-limit hit.
-  - Self-continue triggers later (around index 30 instead of 18).
-- Compare `published_count` / `failed_count` against a recent comparable job to confirm no regression.
+- Other sites (only Shebas Recipe + Tasty Chicken Recipes get backfilled now; new hot-link logic applies to all sites going forward).
+- Migrating inline content images (only the featured image is moved; inline images in post body stay where they are).

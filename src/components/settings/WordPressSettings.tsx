@@ -154,6 +154,9 @@ export function WordPressSettings() {
                         </button>
                       )}
                     </div>
+                    <div className="mt-3">
+                      <CleanupWpMediaButton siteId={site.id} siteName={site.name} />
+                    </div>
                   </div>
                 </div>
                 <div className="flex items-center gap-2">

@@ -938,7 +938,7 @@ async function generateProductsBatched(
       .replace(/\{topic\}/g, topic);
     try {
       const { description, displayTitle } = await generateProductContentCombined(product.title, topic, filled);
-      if (description) return { index: i, skipped: false, product, productDescription: description, displayTitle };
+      if (description) return { index: i, skipped: false, product, productDescription: enforceDescriptionLimits(description, limits), displayTitle };
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       if (/rate.?limit|429/i.test(msg)) {

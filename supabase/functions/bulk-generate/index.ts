@@ -19,6 +19,81 @@ function stripAsterisks(s: string | null | undefined): string {
     .replace(/\*/g, '');
 }
 
+// ===== Hot-link featured image helpers =====
+// Upload an image (data URL or remote URL) to the post-images Cloud bucket and
+// return the public URL. Used to avoid filling up WordPress's media disk.
+async function uploadFeaturedImageToCloud(
+  supabase: any,
+  imageUrl: string,
+  siteId: string,
+  postId: string,
+): Promise<string | null> {
+  try {
+    let bytes: Uint8Array;
+    let contentType = 'image/jpeg';
+    if (imageUrl.startsWith('data:')) {
+      const m = imageUrl.match(/^data:([^;]+);base64,(.+)$/);
+      if (!m) throw new Error('invalid data URL');
+      contentType = m[1];
+      const bin = atob(m[2]);
+      bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    } else {
+      const resp = await fetch(imageUrl);
+      if (!resp.ok) throw new Error(`fetch image ${resp.status}`);
+      contentType = resp.headers.get('content-type') || 'image/jpeg';
+      bytes = new Uint8Array(await resp.arrayBuffer());
+    }
+    const ext = contentType.includes('png') ? 'png'
+      : contentType.includes('webp') ? 'webp'
+      : contentType.includes('gif') ? 'gif' : 'jpg';
+    const path = `${siteId}/post-${postId}-${Date.now()}.${ext}`;
+    const { error } = await supabase.storage.from('post-images').upload(path, bytes, {
+      contentType, upsert: true,
+    });
+    if (error) throw error;
+    const { data } = supabase.storage.from('post-images').getPublicUrl(path);
+    return data.publicUrl;
+  } catch (e) {
+    console.error('uploadFeaturedImageToCloud failed:', e);
+    return null;
+  }
+}
+
+// After a WP post exists, verify FIFU meta took. If not, prepend inline <img>
+// to the post content. Either way the image stays on Lovable Cloud.
+async function ensureFeaturedImageHotlink(
+  wpUrl: string,
+  credentials: string,
+  wpPostId: number,
+  imageUrl: string,
+  alt: string,
+  currentContent: string,
+): Promise<'fifu' | 'inline' | 'noop'> {
+  try {
+    const verify = await fetch(`${wpUrl}wp-json/wp/v2/posts/${wpPostId}?_fields=meta`, {
+      headers: { 'Authorization': `Basic ${credentials}` },
+    });
+    if (verify.ok) {
+      const j = await verify.json();
+      if (j?.meta?.fifu_image_url === imageUrl) {
+        console.log(`FIFU meta confirmed on post ${wpPostId}`);
+        return 'fifu';
+      }
+    }
+  } catch (_) { /* fall through */ }
+  // Inline fallback
+  if (currentContent.includes(imageUrl)) return 'noop';
+  const newContent = `<img src="${imageUrl}" alt="${alt.replace(/"/g, '&quot;')}" class="hotlinked-featured" style="width:100%;height:auto;display:block;margin-bottom:1rem;" />\n${currentContent}`;
+  const resp = await fetch(`${wpUrl}wp-json/wp/v2/posts/${wpPostId}`, {
+    method: 'POST',
+    headers: { 'Authorization': `Basic ${credentials}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ content: newContent, featured_media: 0 }),
+  });
+  if (!resp.ok) console.warn(`inline fallback update failed: ${resp.status}`);
+  return 'inline';
+}
+
 // Maximum time to run before self-continuing (raised from 50s — edge functions have headroom)
 const MAX_EXECUTION_TIME = 120000;
 // Maximum topics to process per invocation
@@ -364,62 +439,32 @@ async function processJob(jobId: string, supabaseUrl: string, serviceRoleKey: st
           
           const post = postsToRepublish[i];
           
-          // Upload featured image to WordPress media library for republish
-          let republishMediaId: number | null = null;
+          // Hot-link featured image via Lovable Cloud (no WP media upload)
+          let republishCloudUrl: string | null = null;
           if (post.featured_image_url) {
-            try {
-              let imgBlob: Blob;
-              
-              if (post.featured_image_url.startsWith('data:')) {
-                const matches = post.featured_image_url.match(/^data:([^;]+);base64,(.+)$/);
-                if (matches) {
-                  const mimeType = matches[1];
-                  const base64Data = matches[2];
-                  const binaryString = atob(base64Data);
-                  const bytes = new Uint8Array(binaryString.length);
-                  for (let i = 0; i < binaryString.length; i++) {
-                    bytes[i] = binaryString.charCodeAt(i);
-                  }
-                  imgBlob = new Blob([bytes], { type: mimeType });
-                } else {
-                  throw new Error('Invalid data URL format');
-                }
-              } else {
-                const imgResp = await fetch(post.featured_image_url);
-                if (!imgResp.ok) throw new Error(`Failed to fetch image: ${imgResp.status}`);
-                imgBlob = await imgResp.blob();
+            // If it's already a cloud URL, reuse it; otherwise upload to cloud now.
+            if (/supabase\.co\/storage\/v1\/object\/public\/post-images\//.test(post.featured_image_url)) {
+              republishCloudUrl = post.featured_image_url;
+            } else {
+              republishCloudUrl = await uploadFeaturedImageToCloud(supabase, post.featured_image_url, job.site_id || 'unknown', post.id);
+              if (republishCloudUrl) {
+                await supabase.from('posts').update({ featured_image_url: republishCloudUrl }).eq('id', post.id);
               }
-              
-              const slug = post.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
-              const mediaResp = await fetch(`${wpUrl}wp-json/wp/v2/media`, {
-                method: 'POST',
-                headers: {
-                  'Authorization': `Basic ${credentials}`,
-                  'Content-Disposition': `attachment; filename="${slug}.png"`,
-                  'Content-Type': imgBlob.type || 'image/png',
-                },
-                body: imgBlob,
-              });
-              if (mediaResp.ok) {
-                const media = await mediaResp.json();
-                republishMediaId = media.id;
-                console.log(`Uploaded featured image as WP media ID: ${republishMediaId}`);
-              }
-            } catch (imgErr) {
-              console.error('Error uploading featured image for republish:', imgErr);
             }
           }
-          
+
+          const republishContent = stripAsterisks(post.content || '');
           const wpPostData: any = {
             title: post.title,
-            content: stripAsterisks(post.content || ''),
+            content: republishContent,
             excerpt: stripAsterisks(post.excerpt || ''),
             status: 'publish',
           };
-          
-          if (republishMediaId) {
-            wpPostData.featured_media = republishMediaId;
+
+          if (republishCloudUrl) {
+            wpPostData.meta = { fifu_image_url: republishCloudUrl, fifu_image_alt: post.title };
           }
+
           
           if (editorIds.length > 0) {
             wpPostData.author = editorIds[i % editorIds.length];
@@ -458,6 +503,10 @@ async function processJob(jobId: string, supabaseUrl: string, serviceRoleKey: st
             try {
               const wpResult = JSON.parse(wpResponseText);
               console.log(`Republished "${post.title}" as WP post ${wpResult.id}`);
+              if (republishCloudUrl) {
+                try { await ensureFeaturedImageHotlink(wpUrl, credentials, wpResult.id, republishCloudUrl, post.title, republishContent); }
+                catch (e) { console.error('FIFU/inline fallback (republish) error:', e); }
+              }
               
               await supabase
                 .from('posts')
@@ -783,58 +832,37 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           
           // Tags removed to save time and API credits - posts will be published without tags
           
-          // Upload featured image to WordPress media library
-          let wpMediaId: number | null = null;
+          // Hot-link featured image via Lovable Cloud storage (no WP media upload)
+          let cloudImageUrl: string | null = null;
           if (generateResult.featuredImageUrl) {
-            const MAX_MEDIA_RETRIES = 2;
-            for (let mediaAttempt = 0; mediaAttempt <= MAX_MEDIA_RETRIES; mediaAttempt++) {
-              try {
-                const imgResp = await fetch(generateResult.featuredImageUrl);
-                if (imgResp.ok) {
-                  const imgBlob = await imgResp.blob();
-                  const slug = savedPost.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
-                  const mediaResp = await fetch(`${wpUrl}wp-json/wp/v2/media`, {
-                    method: 'POST',
-                    headers: {
-                      'Authorization': `Basic ${credentials}`,
-                      'Content-Disposition': `attachment; filename="${slug}.png"`,
-                      'Content-Type': imgBlob.type || 'image/png',
-                    },
-                    body: imgBlob,
-                  });
-                  if (mediaResp.ok) {
-                    const media = await mediaResp.json();
-                    wpMediaId = media.id;
-                    console.log(`Uploaded featured image as WP media ID: ${wpMediaId}`);
-                    break; // Success, exit retry loop
-                  } else {
-                    console.error(`Failed to upload media (attempt ${mediaAttempt + 1}):`, mediaResp.status);
-                  }
-                }
-                if (mediaAttempt < MAX_MEDIA_RETRIES) {
-                  console.log(`Retrying media upload in 2s (attempt ${mediaAttempt + 2}/${MAX_MEDIA_RETRIES + 1})...`);
-                  await new Promise(r => setTimeout(r, 2000));
-                }
-              } catch (imgErr) {
-                console.error(`Error uploading featured image (attempt ${mediaAttempt + 1}):`, imgErr);
-                if (mediaAttempt < MAX_MEDIA_RETRIES) {
-                  console.log(`Retrying media upload in 2s (attempt ${mediaAttempt + 2}/${MAX_MEDIA_RETRIES + 1})...`);
-                  await new Promise(r => setTimeout(r, 2000));
-                }
+            try {
+              cloudImageUrl = await uploadFeaturedImageToCloud(
+                supabase,
+                generateResult.featuredImageUrl,
+                job.site_id || 'unknown',
+                savedPost.id,
+              );
+              if (cloudImageUrl) {
+                console.log(`Hot-linking featured image from Cloud: ${cloudImageUrl}`);
+                // Persist the cloud URL on the saved post
+                await supabase.from('posts').update({ featured_image_url: cloudImageUrl }).eq('id', savedPost.id);
               }
+            } catch (e) {
+              console.error('Failed to upload featured image to Cloud:', e);
             }
           }
 
+          let wpContent = stripAsterisks(savedPost.content || '');
           const wpPostData: any = {
             title: savedPost.title,
-            content: stripAsterisks(savedPost.content || ''),
+            content: wpContent,
             excerpt: stripAsterisks(savedPost.excerpt || ''),
             status: wpPostStatus,
           };
-          
-          if (wpMediaId) {
-            wpPostData.featured_media = wpMediaId;
-            console.log('Setting featured_media:', wpMediaId);
+
+          if (cloudImageUrl) {
+            // FIFU-first; inline fallback handled after the post is created (need WP post ID)
+            wpPostData.meta = { ...(wpPostData.meta || {}), fifu_image_url: cloudImageUrl, fifu_image_alt: savedPost.title };
           }
           
           if (editorIds.length > 0) {
@@ -1005,6 +1033,16 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
             }
             const wpResult = JSON.parse(wpResponseText);
             console.log(`WordPress post created with ID: ${wpResult.id}, status: ${wpPostStatus}`);
+
+            // Verify FIFU meta stuck; if not, fall back to inline <img> at top of content.
+            if (cloudImageUrl) {
+              try {
+                await ensureFeaturedImageHotlink(wpUrl, credentials, wpResult.id, cloudImageUrl, savedPost.title, wpContent);
+              } catch (fifuErr) {
+                console.error('FIFU/inline fallback error:', fifuErr);
+              }
+            }
+
             
             const postStatus = wpPostStatus === 'future' ? 'scheduled' : 'published';
             const updateData: any = { 

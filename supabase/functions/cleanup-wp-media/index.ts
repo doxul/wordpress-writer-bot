@@ -16,8 +16,26 @@ const corsHeaders = {
 };
 
 const BUCKET = 'post-images';
-const PER_PAGE = 20;          // WP posts per page
+const PER_PAGE = 10;          // WP posts per page (small to ease server load)
 const MAX_RUN_MS = 110_000;   // self-continue before edge cap
+
+async function fetchWithRetry(url: string, init: RequestInit, retries = 2): Promise<Response> {
+  let lastErr: any;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      const resp = await fetch(url, init);
+      if (resp.status >= 500 && attempt < retries) {
+        await new Promise(r => setTimeout(r, 3000));
+        continue;
+      }
+      return resp;
+    } catch (e) {
+      lastErr = e;
+      if (attempt < retries) await new Promise(r => setTimeout(r, 3000));
+    }
+  }
+  throw lastErr ?? new Error('fetch failed');
+}
 
 const supabase = createClient(
   Deno.env.get('SUPABASE_URL')!,
@@ -145,8 +163,8 @@ async function processBatch(jobId: string) {
   }
 
   while (Date.now() - start < MAX_RUN_MS) {
-    const listResp = await fetch(
-      `${wpUrl}wp-json/wp/v2/posts?per_page=${PER_PAGE}&page=${page}&_fields=id,title,content,featured_media,_links&_embed=wp:featuredmedia`,
+    const listResp = await fetchWithRetry(
+      `${wpUrl}wp-json/wp/v2/posts?per_page=${PER_PAGE}&page=${page}&_fields=id,title,content,featured_media`,
       { headers: { 'Authorization': `Basic ${credentials}` } }
     );
     if (!listResp.ok) {
@@ -164,7 +182,8 @@ async function processBatch(jobId: string) {
         }).eq('id', jobId);
         return;
       }
-      throw new Error(`list posts failed: ${listResp.status}`);
+      const body = (await listResp.text().catch(() => '')).slice(0, 500);
+      throw new Error(`list posts failed: ${listResp.status} ${body}`);
     }
     const posts: any[] = await listResp.json();
     if (!posts.length) {
@@ -181,18 +200,31 @@ async function processBatch(jobId: string) {
       return;
     }
 
+    // Batch-fetch media records for posts with featured_media > 0
+    const mediaIds = posts.map(p => p.featured_media).filter((id: number) => id && id > 0);
+    const mediaMap: Record<number, string> = {};
+    if (mediaIds.length) {
+      const mResp = await fetchWithRetry(
+        `${wpUrl}wp-json/wp/v2/media?include=${mediaIds.join(',')}&per_page=${mediaIds.length}&_fields=id,source_url`,
+        { headers: { 'Authorization': `Basic ${credentials}` } }
+      );
+      if (mResp.ok) {
+        const arr: any[] = await mResp.json();
+        for (const m of arr) if (m?.id && m?.source_url) mediaMap[m.id] = m.source_url;
+      }
+    }
+
     for (const post of posts) {
       processed++;
       try {
         const mediaId = post.featured_media;
-        const embedded = post?._embedded?.['wp:featuredmedia']?.[0];
-        const mediaUrl: string | undefined = embedded?.source_url;
+        const mediaUrl: string | undefined = mediaId ? mediaMap[mediaId] : undefined;
 
         if (!mediaId || !mediaUrl) { skipped++; continue; }
         if (isCloudUrl(mediaUrl)) { skipped++; continue; }
 
         // 1) download
-        const imgResp = await fetch(mediaUrl);
+        const imgResp = await fetchWithRetry(mediaUrl, {});
         if (!imgResp.ok) throw new Error(`download ${mediaUrl}: ${imgResp.status}`);
         const buf = new Uint8Array(await imgResp.arrayBuffer());
         const contentType = imgResp.headers.get('content-type') || 'image/jpeg';

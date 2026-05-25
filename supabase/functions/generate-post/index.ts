@@ -2073,11 +2073,14 @@ async function generateWithAIMessages(messages: Array<{ role: string; content: s
     // Default: Mistral
     const apiKey = Deno.env.get("MISTRAL_API_KEY");
     if (!apiKey) throw new Error("MISTRAL_API_KEY is not configured");
+    const cachedMessages = withMistralCachePreamble(messages);
     const r = await fetch("https://api.mistral.ai/v1/chat/completions",
-      fetchOpts({ model: currentModel || "mistral-large-2512", messages, temperature }, { Authorization: `Bearer ${apiKey}` }));
+      fetchOpts({ model: currentModel || "mistral-large-2512", messages: cachedMessages, temperature }, { Authorization: `Bearer ${apiKey}` }));
     if (!r.ok) throw new Error(`Mistral failed: ${await r.text()}`);
     const dj = await r.json(); recordUsage(dj, 'openai-like');
+    logMistralCache(dj, currentModel || 'mistral-large-2512', 'generateWithAIMessages');
     return dj.choices?.[0]?.message?.content || "";
+
   } finally {
     clearTimeout(timer);
   }

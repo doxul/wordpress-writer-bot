@@ -1429,6 +1429,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       }
 
       console.log(`\n=== Generating batch: ${genBatch.length} topic(s) ===`);
+      let batchHadRateLimit = false;
       
       // Pipeline: generate + save/publish in one parallel pass per topic
       const pipelinePromises = genBatch.map((topic, idx) => {

@@ -187,6 +187,23 @@ function maybeRewriteJokeContent(content: string | null | undefined, fontOverrid
   return renderJokesHtml(extracted.topic, extracted.jokes, font);
 }
 
+// Repair recipe Notes blocks where the saved HTML literally contains
+// "[object Object]" because the old generate-post code stringified an object.
+function repairRecipeNotes(content: string | null | undefined): string {
+  if (!content) return content || '';
+  if (!content.includes('[object Object]')) return content;
+  const fallback = 'For best results, read through the recipe before starting and adjust seasoning, cook time, or chilling time as needed.';
+  // Replace inside the wprm-recipe-notes div (one or more [object Object] occurrences).
+  return content.replace(
+    /(<div class="wprm-recipe-notes"[^>]*>)([\s\S]*?)(<\/div>)/g,
+    (_m, open, inner, close) => {
+      if (!inner.includes('[object Object]')) return `${open}${inner}${close}`;
+      return `${open}${fallback}${close}`;
+    }
+  // Safety net: any remaining stray "[object Object]" anywhere becomes empty.
+  ).replace(/\[object Object\]/g, '');
+}
+
 // ---------------------------------------------------------------------------
 
 serve(async (req) => {

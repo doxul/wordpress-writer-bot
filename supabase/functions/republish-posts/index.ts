@@ -189,19 +189,89 @@ function maybeRewriteJokeContent(content: string | null | undefined, fontOverrid
 
 // Repair recipe Notes blocks where the saved HTML literally contains
 // "[object Object]" because the old generate-post code stringified an object.
+function formatNotesValue(n: any): string {
+  if (n == null || n === '') return '';
+  if (typeof n === 'string') {
+    const s = n.trim();
+    if ((s.startsWith('{') && s.endsWith('}')) || (s.startsWith('[') && s.endsWith(']'))) {
+      try { return formatNotesValue(JSON.parse(s)); } catch { /* fall through */ }
+    }
+    return s;
+  }
+  const extract = (item: any): string => {
+    if (item == null) return '';
+    if (typeof item === 'string') return item.trim();
+    if (typeof item === 'object') {
+      const t = item.text || item.note || item.content || item.description || item.value || item.tip;
+      if (typeof t === 'string') return t.trim();
+      const title = typeof item.title === 'string' ? item.title.trim() : '';
+      if (title && typeof t === 'string') return `<strong>${title}:</strong> ${t}`;
+      if (title) return title;
+      try { return JSON.stringify(item); } catch { return ''; }
+    }
+    return String(item);
+  };
+  const renderList = (arr: any[]): string => {
+    const items = arr.map(extract).filter(Boolean);
+    if (!items.length) return '';
+    return `<ul style="margin:0;padding-left:20px;">${items.map(i => `<li style="margin-bottom:6px;">${i}</li>`).join('')}</ul>`;
+  };
+  if (Array.isArray(n)) return renderList(n);
+  if (typeof n === 'object') {
+    const labelMap: Record<string, string> = {
+      tips: 'Tips', tip: 'Tips',
+      substitutions: 'Substitutions', substitution: 'Substitutions', substitutes: 'Substitutions',
+      variations: 'Variations', variation: 'Variations',
+      storage: 'Storage', storing: 'Storage',
+      serving: 'Serving', servingsuggestions: 'Serving Suggestions',
+      makeahead: 'Make Ahead',
+      notes: 'Notes', note: 'Notes',
+      warnings: 'Warnings', warning: 'Warnings',
+    };
+    const titleCase = (k: string) => k.replace(/[_-]+/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+    const parts: string[] = [];
+    for (const [key, val] of Object.entries(n)) {
+      if (val == null || val === '') continue;
+      const norm = key.toLowerCase().replace(/[^a-z]/g, '');
+      const label = labelMap[norm] || titleCase(key);
+      if (Array.isArray(val)) {
+        const list = renderList(val);
+        if (list) parts.push(`<p style="margin:0 0 6px 0;"><strong>${label}</strong></p>${list}`);
+      } else if (typeof val === 'string') {
+        const s = val.trim();
+        if (s) parts.push(`<p style="margin:0 0 8px 0;"><strong>${label}:</strong> ${s}</p>`);
+      } else {
+        const s = extract(val);
+        if (s) parts.push(`<p style="margin:0 0 8px 0;"><strong>${label}:</strong> ${s}</p>`);
+      }
+    }
+    if (parts.length) return parts.join('');
+    return extract(n);
+  }
+  return String(n);
+}
+
 function repairRecipeNotes(content: string | null | undefined): string {
   if (!content) return content || '';
-  if (!content.includes('[object Object]')) return content;
-  const fallback = 'For best results, read through the recipe before starting and adjust seasoning, cook time, or chilling time as needed.';
-  // Replace inside the wprm-recipe-notes div (one or more [object Object] occurrences).
-  return content.replace(
+  const FALLBACK = 'For best results, read through the recipe before starting and adjust seasoning, cook time, or chilling time as needed.';
+  let out = content.replace(
     /(<div class="wprm-recipe-notes"[^>]*>)([\s\S]*?)(<\/div>)/g,
     (_m, open, inner, close) => {
-      if (!inner.includes('[object Object]')) return `${open}${inner}${close}`;
-      return `${open}${fallback}${close}`;
+      const trimmed = inner.trim();
+      // Handle stringified JSON notes (e.g. {"tips":[...],"substitutions":[...]}).
+      if ((trimmed.startsWith('{') && trimmed.endsWith('}')) || (trimmed.startsWith('[') && trimmed.endsWith(']'))) {
+        try {
+          const formatted = formatNotesValue(JSON.parse(trimmed));
+          if (formatted) return `${open}${formatted}${close}`;
+        } catch { /* fall through */ }
+      }
+      if (inner.includes('[object Object]')) return `${open}${FALLBACK}${close}`;
+      return `${open}${inner}${close}`;
     }
+  );
   // Safety net: any remaining stray "[object Object]" anywhere becomes empty.
-  ).replace(/\[object Object\]/g, '');
+  out = out.replace(/\[object Object\]/g, '');
+  return out;
 }
 
 // ---------------------------------------------------------------------------

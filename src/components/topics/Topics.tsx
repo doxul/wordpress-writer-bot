@@ -319,6 +319,34 @@ export function Topics() {
                 )}
               </div>
             )}
+            {topics.length > 0 && Object.keys(topicsBySite).length > 0 && (
+              <div className="flex flex-wrap items-center gap-2 pt-3 border-t mt-3">
+                <span className="text-xs text-muted-foreground mr-1">Sites:</span>
+                {Object.entries(topicsBySite).map(([siteId, siteTopics]) => {
+                  const allSelected = isAllSiteTopicsSelected(siteId);
+                  const someSelected = isSomeSiteTopicsSelected(siteId);
+                  return (
+                    <Button
+                      key={siteId}
+                      variant={allSelected ? 'default' : someSelected ? 'secondary' : 'outline'}
+                      size="sm"
+                      onClick={() =>
+                        allSelected
+                          ? deselectAllTopicsForSite(siteId)
+                          : selectAllTopicsForSite(siteId)
+                      }
+                      className="text-xs h-7"
+                    >
+                      <Globe className="w-3 h-3 mr-1" />
+                      {siteId === 'unassigned' ? 'Unassigned' : getSiteName(siteId)}
+                      <Badge variant="secondary" className="ml-2 text-[10px] px-1.5 py-0">
+                        {siteTopics.length}
+                      </Badge>
+                    </Button>
+                  );
+                })}
+              </div>
+            )}
           </CardHeader>
           <CardContent>
             <ScrollArea className="h-[300px] pr-4">

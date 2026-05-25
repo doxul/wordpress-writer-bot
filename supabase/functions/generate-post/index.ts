@@ -1967,17 +1967,20 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
   const backoffs = [800, 1800, 4000];
   let lastError = '';
   for (let attempt = 0; attempt <= backoffs.length; attempt++) {
+    const cachedMessages = withMistralCachePreamble(messages);
     const response = await fetch("https://api.mistral.ai/v1/chat/completions", {
       method: "POST",
       headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ model: effectiveModel || "mistral-large-2512", messages, temperature, ...(jsonMode ? { response_format: { type: 'json_object' } } : {}) }),
+      body: JSON.stringify({ model: effectiveModel || "mistral-large-2512", messages: cachedMessages, temperature, ...(jsonMode ? { response_format: { type: 'json_object' } } : {}) }),
     });
 
     if (response.ok) {
       const data = await response.json();
       recordUsage(data, 'openai-like');
+      logMistralCache(data, effectiveModel || 'mistral-large-2512', 'generateWithAI');
       return data.choices?.[0]?.message?.content || "";
     }
+
 
     const errorText = await response.text();
     lastError = errorText;

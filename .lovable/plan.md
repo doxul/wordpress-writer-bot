@@ -1,38 +1,29 @@
-## Goal
-Add a sticky site selector bar at the top of the "Your Topics" card so all sites are visible at once and the user can select/deselect every topic for a site with one click — without scrolling to find each site's section.
+# Fix "[object Object]" in Recipe Notes Section
 
-## Change (single file: `src/components/topics/Topics.tsx`)
+## Problem
+On posts like https://www.shebasrecipes.com/shredded-chicken-recipe/, the Notes section renders literally as `[object Object]`.
 
-Add a new row of site chips inside the `Your Topics` `CardHeader`, just under the existing Select All / Deselect / Delete buttons. One chip per site that has topics (plus "Unassigned" if any).
+Root cause: the recipe JSON returned by the AI sometimes contains `notes` as an array of strings, an array of `{text: "..."}` objects, or a single object — not always a plain string. The current code in `supabase/functions/generate-post/index.ts` (line 2985) interpolates `${recipeData.notes}` directly, which calls `.toString()` on objects and produces `[object Object]`.
 
-Each chip shows:
-- Site name
-- Topic count badge
-- Selection state styling (filled when all of that site's topics are selected, outlined when none/partial)
+## Fix (single file: `supabase/functions/generate-post/index.ts`)
 
-Click behavior:
-- If all topics for that site are already selected → deselect all of them
-- Otherwise → select all of them (additive — doesn't clear other sites' selections)
+Add a small `normalizeNotes()` helper used right before rendering the notes block (around line 2984). It handles:
 
-This reuses the existing `selectAllTopicsForSite` / `deselectAllTopicsForSite` / `isAllSiteTopicsSelected` helpers, so the per-site sections below keep working unchanged.
+- **string** → use as-is
+- **array of strings** → join into `<ul><li>…</li></ul>`
+- **array of objects** (e.g. `{text}`, `{note}`, `{title, text}`) → extract text, render as list
+- **single object** → extract its text field, or `JSON.stringify` fallback
+- **empty / falsy** → skip the section (existing `if (recipeData.notes)` guard, but also skip if normalized result is empty)
 
-### Layout
-```text
-Your Topics (1234)
-[Select All] [Deselect] [Delete N Selected]
-Sites:  [ Site A · 412 ]  [ Site B · 800 ]  [ Unassigned · 22 ]   ← new row
-────────────────────────────────────────────
-(scrollable per-site lists, unchanged)
-```
+Then render `${normalizedNotes}` instead of `${recipeData.notes}`.
 
-The chip row uses `flex flex-wrap gap-2` so all sites are always visible regardless of viewport.
-
-## Out of scope
-- No changes to the per-site sections, pagination, bulk-add card, or store.
-- No changes to template/prompt logic.
-- No DB or edge function changes.
+No prompt changes (template is locked). No DB / edge-function-config changes. Republish or regenerate the affected posts afterwards to update WordPress.
 
 ## Verification
-- Open Topics tab with 2+ sites → both site chips visible at the top without scrolling.
-- Click a site chip → all its topics get selected, "Delete N Selected" updates, per-site "Select Site" buttons reflect the new state.
-- Click the chip again → its topics are deselected; other sites' selections remain.
+- Regenerate one affected recipe (e.g. shredded chicken) and confirm the Notes section shows real text, not `[object Object]`.
+- Spot-check a recipe whose AI response returns notes as a plain string — still renders normally.
+- No regression in other sections (ingredients, instructions, nutrition).
+
+## Out of scope
+- Other templates (listicle, article, joke, etc.) — only the recipe notes path is broken.
+- Retroactively fixing already-published posts on WordPress (user can re-run republish-posts for them after the fix is deployed).

@@ -439,62 +439,32 @@ async function processJob(jobId: string, supabaseUrl: string, serviceRoleKey: st
           
           const post = postsToRepublish[i];
           
-          // Upload featured image to WordPress media library for republish
-          let republishMediaId: number | null = null;
+          // Hot-link featured image via Lovable Cloud (no WP media upload)
+          let republishCloudUrl: string | null = null;
           if (post.featured_image_url) {
-            try {
-              let imgBlob: Blob;
-              
-              if (post.featured_image_url.startsWith('data:')) {
-                const matches = post.featured_image_url.match(/^data:([^;]+);base64,(.+)$/);
-                if (matches) {
-                  const mimeType = matches[1];
-                  const base64Data = matches[2];
-                  const binaryString = atob(base64Data);
-                  const bytes = new Uint8Array(binaryString.length);
-                  for (let i = 0; i < binaryString.length; i++) {
-                    bytes[i] = binaryString.charCodeAt(i);
-                  }
-                  imgBlob = new Blob([bytes], { type: mimeType });
-                } else {
-                  throw new Error('Invalid data URL format');
-                }
-              } else {
-                const imgResp = await fetch(post.featured_image_url);
-                if (!imgResp.ok) throw new Error(`Failed to fetch image: ${imgResp.status}`);
-                imgBlob = await imgResp.blob();
+            // If it's already a cloud URL, reuse it; otherwise upload to cloud now.
+            if (/supabase\.co\/storage\/v1\/object\/public\/post-images\//.test(post.featured_image_url)) {
+              republishCloudUrl = post.featured_image_url;
+            } else {
+              republishCloudUrl = await uploadFeaturedImageToCloud(supabase, post.featured_image_url, job.site_id || 'unknown', post.id);
+              if (republishCloudUrl) {
+                await supabase.from('posts').update({ featured_image_url: republishCloudUrl }).eq('id', post.id);
               }
-              
-              const slug = post.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
-              const mediaResp = await fetch(`${wpUrl}wp-json/wp/v2/media`, {
-                method: 'POST',
-                headers: {
-                  'Authorization': `Basic ${credentials}`,
-                  'Content-Disposition': `attachment; filename="${slug}.png"`,
-                  'Content-Type': imgBlob.type || 'image/png',
-                },
-                body: imgBlob,
-              });
-              if (mediaResp.ok) {
-                const media = await mediaResp.json();
-                republishMediaId = media.id;
-                console.log(`Uploaded featured image as WP media ID: ${republishMediaId}`);
-              }
-            } catch (imgErr) {
-              console.error('Error uploading featured image for republish:', imgErr);
             }
           }
-          
+
+          const republishContent = stripAsterisks(post.content || '');
           const wpPostData: any = {
             title: post.title,
-            content: stripAsterisks(post.content || ''),
+            content: republishContent,
             excerpt: stripAsterisks(post.excerpt || ''),
             status: 'publish',
           };
-          
-          if (republishMediaId) {
-            wpPostData.featured_media = republishMediaId;
+
+          if (republishCloudUrl) {
+            wpPostData.meta = { fifu_image_url: republishCloudUrl, fifu_image_alt: post.title };
           }
+
           
           if (editorIds.length > 0) {
             wpPostData.author = editorIds[i % editorIds.length];

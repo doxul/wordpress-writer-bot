@@ -1781,6 +1781,26 @@ function logDeepSeekCache(data: any, model: string, label: string) {
   console.log(`DeepSeek cache [${label}] tmpl=${currentTemplateType || 'none'}: hit=${hit} miss=${miss} (${pct}%) model=${model}`);
 }
 
+// Mistral mirrors DeepSeek's automatic prefix cache. Reuse the same preamble
+// constants so the byte prefix is identical across calls within a bulk job,
+// which lets ministral-3b-latest and friends bill at the cached input rate.
+function withMistralCachePreamble(messages: any[]): any[] {
+  const blocks: any[] = [{ role: "system", content: DEEPSEEK_CACHE_PREAMBLE }];
+  const tmpl = DEEPSEEK_TEMPLATE_PREAMBLES[currentTemplateType];
+  if (tmpl) blocks.push({ role: "system", content: tmpl });
+  return [...blocks, ...messages];
+}
+
+function logMistralCache(data: any, model: string, label: string) {
+  const u = data?.usage || {};
+  const hit = u.prompt_cache_hit_tokens ?? u.prompt_tokens_details?.cached_tokens ?? 0;
+  const miss = u.prompt_cache_miss_tokens ?? (typeof u.prompt_tokens === 'number' ? u.prompt_tokens - hit : 0);
+  const total = (typeof hit === 'number' ? hit : 0) + (typeof miss === 'number' ? miss : 0);
+  const pct = total > 0 ? Math.round((Number(hit) / total) * 100) : 0;
+  console.log(`Mistral cache [${label}] tmpl=${currentTemplateType || 'none'}: hit=${hit} miss=${miss} (${pct}%) model=${model}`);
+}
+
+
 async function callOpenAI(model: string, messages: any[], temperature: number, signal?: AbortSignal, jsonMode: boolean = false): Promise<string> {
   if (openaiKeys.length === 0) {
     throw new Error("No OpenAI API keys configured. Add at least one key in Settings → AI Settings.");
@@ -1947,17 +1967,20 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
   const backoffs = [800, 1800, 4000];
   let lastError = '';
   for (let attempt = 0; attempt <= backoffs.length; attempt++) {
+    const cachedMessages = withMistralCachePreamble(messages);
     const response = await fetch("https://api.mistral.ai/v1/chat/completions", {
       method: "POST",
       headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ model: effectiveModel || "mistral-large-2512", messages, temperature, ...(jsonMode ? { response_format: { type: 'json_object' } } : {}) }),
+      body: JSON.stringify({ model: effectiveModel || "mistral-large-2512", messages: cachedMessages, temperature, ...(jsonMode ? { response_format: { type: 'json_object' } } : {}) }),
     });
 
     if (response.ok) {
       const data = await response.json();
       recordUsage(data, 'openai-like');
+      logMistralCache(data, effectiveModel || 'mistral-large-2512', 'generateWithAI');
       return data.choices?.[0]?.message?.content || "";
     }
+
 
     const errorText = await response.text();
     lastError = errorText;
@@ -2050,11 +2073,14 @@ async function generateWithAIMessages(messages: Array<{ role: string; content: s
     // Default: Mistral
     const apiKey = Deno.env.get("MISTRAL_API_KEY");
     if (!apiKey) throw new Error("MISTRAL_API_KEY is not configured");
+    const cachedMessages = withMistralCachePreamble(messages);
     const r = await fetch("https://api.mistral.ai/v1/chat/completions",
-      fetchOpts({ model: currentModel || "mistral-large-2512", messages, temperature }, { Authorization: `Bearer ${apiKey}` }));
+      fetchOpts({ model: currentModel || "mistral-large-2512", messages: cachedMessages, temperature }, { Authorization: `Bearer ${apiKey}` }));
     if (!r.ok) throw new Error(`Mistral failed: ${await r.text()}`);
     const dj = await r.json(); recordUsage(dj, 'openai-like');
+    logMistralCache(dj, currentModel || 'mistral-large-2512', 'generateWithAIMessages');
     return dj.choices?.[0]?.message?.content || "";
+
   } finally {
     clearTimeout(timer);
   }

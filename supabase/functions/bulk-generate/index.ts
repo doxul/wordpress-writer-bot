@@ -22,7 +22,7 @@ function stripAsterisks(s: string | null | undefined): string {
 // Maximum time to run before self-continuing (raised from 50s — edge functions have headroom)
 const MAX_EXECUTION_TIME = 120000;
 // Maximum topics to process per invocation
-const MAX_TOPICS_PER_RUN = 18;
+const MAX_TOPICS_PER_RUN = 30;
 // Timeout for generate-post calls (5 minutes = 300000ms)
 const GENERATE_POST_TIMEOUT = 300000;
 // Maximum retries per topic for non-rate-limit errors (one immediate + retries)
@@ -32,15 +32,16 @@ const RATE_LIMIT_MAX_RETRIES = 5;
 // Number of topics to process per batch (parallel with stagger)
 const PARALLEL_BATCH_SIZE = 5;
 // Delay between parallel topics in a batch (ms) to stagger API calls
-const INTER_TOPIC_DELAY = 400;
-// Cooldown between generation batches to let AI Gateway rate-limit window recover (ms)
+const INTER_TOPIC_DELAY = 200;
+// Cooldown between generation batches when a rate-limit was hit in the previous batch (ms).
+// On healthy batches (zero 429s) we skip this entirely — see adaptive logic below.
 const INTER_BATCH_DELAY = 1500;
 // Wait before retrying a topic that hit an AI Gateway rate limit (ms)
 const RATE_LIMIT_RETRY_DELAY = 45000;
 // Wait before resuming after 5 consecutive rate-limit failures (ms). One reset allowed per run.
 const RATE_LIMIT_COOLDOWN = 60000;
 // Number of topics to check for duplicates in one burst (decoupled from generation batch size)
-const DUPLICATE_CHECK_BATCH_SIZE = 15;
+const DUPLICATE_CHECK_BATCH_SIZE = 25;
 
 // Helper: detect AI Gateway rate-limit errors from error message strings
 function isRateLimitError(msg: string | undefined | null): boolean {

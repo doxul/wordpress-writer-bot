@@ -984,6 +984,16 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
             }
             const wpResult = JSON.parse(wpResponseText);
             console.log(`WordPress post created with ID: ${wpResult.id}, status: ${wpPostStatus}`);
+
+            // Verify FIFU meta stuck; if not, fall back to inline <img> at top of content.
+            if (cloudImageUrl) {
+              try {
+                await ensureFeaturedImageHotlink(wpUrl, credentials, wpResult.id, cloudImageUrl, savedPost.title, wpContent);
+              } catch (fifuErr) {
+                console.error('FIFU/inline fallback error:', fifuErr);
+              }
+            }
+
             
             const postStatus = wpPostStatus === 'future' ? 'scheduled' : 'published';
             const updateData: any = { 

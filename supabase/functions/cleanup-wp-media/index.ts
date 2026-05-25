@@ -16,8 +16,26 @@ const corsHeaders = {
 };
 
 const BUCKET = 'post-images';
-const PER_PAGE = 20;          // WP posts per page
+const PER_PAGE = 10;          // WP posts per page (small to ease server load)
 const MAX_RUN_MS = 110_000;   // self-continue before edge cap
+
+async function fetchWithRetry(url: string, init: RequestInit, retries = 2): Promise<Response> {
+  let lastErr: any;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      const resp = await fetch(url, init);
+      if (resp.status >= 500 && attempt < retries) {
+        await new Promise(r => setTimeout(r, 3000));
+        continue;
+      }
+      return resp;
+    } catch (e) {
+      lastErr = e;
+      if (attempt < retries) await new Promise(r => setTimeout(r, 3000));
+    }
+  }
+  throw lastErr ?? new Error('fetch failed');
+}
 
 const supabase = createClient(
   Deno.env.get('SUPABASE_URL')!,

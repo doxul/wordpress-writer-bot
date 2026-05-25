@@ -1,9 +1,10 @@
 // cleanup-wp-media
-// Migrates WordPress-hosted featured images to Lovable Cloud (post-images bucket),
-// rewrites the post to hot-link the Cloud URL via FIFU meta (with inline-<img>
-// fallback when FIFU isn't installed), and deletes the original WP media to
-// reclaim disk space. Processes in pages so it stays under the edge runtime limit
-// and self-continues until done.
+// For each WordPress post with a WP-hosted featured image:
+//   1. Search Google/Bing Images for a fresh image using the post title
+//   2. Hot-link that external URL via FIFU meta (inline <img> fallback)
+//   3. Delete the original WP media attachment to free disk space
+// Posts where no image is found are left alone and counted as failed.
+// No images are uploaded to Lovable Cloud.
 
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
@@ -15,9 +16,8 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
 
-const BUCKET = 'post-images';
-const PER_PAGE = 10;          // WP posts per page (small to ease server load)
-const MAX_RUN_MS = 110_000;   // self-continue before edge cap
+const PER_PAGE = 10;
+const MAX_RUN_MS = 110_000;
 
 async function fetchWithRetry(url: string, init: RequestInit, retries = 2): Promise<Response> {
   let lastErr: any;
@@ -49,34 +49,87 @@ function normalizeWpUrl(raw: string): string {
   return u;
 }
 
-function isCloudUrl(url: string | null | undefined): boolean {
-  if (!url) return false;
-  return /supabase\.co\/storage\/v1\/object\/public\/post-images\//.test(url);
+// ===== Image search (copied from generate-post) =====
+function stripTopicSuffixes(topic: string): string {
+  const suffixes = ['net worth', 'biography', 'bio', 'salary', 'wiki', 'age', 'height', 'weight', 'income', 'career', 'lifestyle', 'family', 'house', 'cars', 'awards'];
+  let cleaned = topic;
+  for (const suffix of suffixes) {
+    const regex = new RegExp(`\\s+${suffix}\\s*$`, 'i');
+    cleaned = cleaned.replace(regex, '');
+  }
+  return cleaned.trim() || topic;
 }
 
-function extFromContentType(ct: string | null): string {
-  if (!ct) return 'jpg';
-  if (ct.includes('png')) return 'png';
-  if (ct.includes('webp')) return 'webp';
-  if (ct.includes('gif')) return 'gif';
-  if (ct.includes('jpeg') || ct.includes('jpg')) return 'jpg';
-  return 'jpg';
+async function searchBingImage(query: string): Promise<string> {
+  try {
+    const searchUrl = `https://www.bing.com/images/async?q=${encodeURIComponent(query)}&first=1&mmasync=1`;
+    const response = await fetch(searchUrl, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+        'Accept-Language': 'en-US,en;q=0.9',
+      },
+    });
+    if (!response.ok) return '';
+    const html = await response.text();
+    const mAttrMatches = html.match(/m="({[^"]*murl[^"]*})"/gi);
+    if (mAttrMatches && mAttrMatches.length > 0) {
+      for (const match of mAttrMatches.slice(0, 5)) {
+        try {
+          const jsonStr = match.slice(3, -1).replace(/&quot;/g, '"').replace(/&amp;/g, '&');
+          const data = JSON.parse(jsonStr);
+          if (data.murl && /\.(jpg|jpeg|png|webp)/i.test(data.murl)) return data.murl;
+        } catch { continue; }
+      }
+    }
+    const murlMatch = html.match(/"murl"\s*:\s*"(https?:\/\/[^"]+\.(?:jpg|jpeg|png|webp)[^"]*)"/i);
+    if (murlMatch) return murlMatch[1].replace(/\\u002f/gi, '/').replace(/\\\//g, '/');
+    return '';
+  } catch { return ''; }
 }
 
-async function uploadToCloud(siteId: string, postId: number, bytes: Uint8Array, contentType: string): Promise<string> {
-  const ext = extFromContentType(contentType);
-  const path = `${siteId}/wp-${postId}-${Date.now()}.${ext}`;
-  const { error } = await supabase.storage.from(BUCKET).upload(path, bytes, {
-    contentType: contentType || 'image/jpeg',
-    upsert: true,
-  });
-  if (error) throw new Error(`storage upload: ${error.message}`);
-  const { data } = supabase.storage.from(BUCKET).getPublicUrl(path);
-  return data.publicUrl;
+async function searchGoogleImage(query: string): Promise<string> {
+  try {
+    const searchUrl = `https://www.google.com/search?q=${encodeURIComponent(query)}&tbm=isch`;
+    const response = await fetch(searchUrl, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+        'Accept-Language': 'en-US,en;q=0.9',
+      },
+    });
+    if (!response.ok) return '';
+    const html = await response.text();
+    const patterns = [
+      /\["(https?:\/\/[^"]+\.(?:jpg|jpeg|png|webp))",\d+,\d+\]/gi,
+      /"ou":"(https?:\/\/[^"]+\.(?:jpg|jpeg|png|webp)[^"]*)"/i,
+      /\["(https?:\/\/encrypted-tbn[^"]+)"/gi,
+    ];
+    for (const pattern of patterns) {
+      const matches = html.match(pattern);
+      if (matches && matches.length > 0) {
+        const urlMatch = matches[0].match(/(https?:\/\/[^"]+)/);
+        if (urlMatch && !urlMatch[1].includes('encrypted-tbn0')) return urlMatch[1];
+      }
+    }
+    return '';
+  } catch { return ''; }
 }
 
-// FIFU-first; falls back to inline <img> prepended to content.
-// Returns { method: 'fifu' | 'inline' }.
+async function searchFeaturedImage(title: string): Promise<string> {
+  const clean = stripTopicSuffixes(title);
+  const g = await searchGoogleImage(clean);
+  if (g) return g;
+  const b = await searchBingImage(clean);
+  if (b) return b;
+  if (clean !== title) {
+    const g2 = await searchGoogleImage(title);
+    if (g2) return g2;
+    const b2 = await searchBingImage(title);
+    if (b2) return b2;
+  }
+  return '';
+}
+
+// FIFU-first; inline-<img> fallback. Returns 'fifu' | 'inline'.
 async function setFeaturedImageHotlink(
   wpUrl: string,
   credentials: string,
@@ -85,8 +138,6 @@ async function setFeaturedImageHotlink(
   alt: string,
   currentContent: string,
 ): Promise<'fifu' | 'inline'> {
-  // 1) Try FIFU meta. WP only honors meta keys registered as REST-exposed,
-  //    but Featured Image from URL plugin registers fifu_image_url itself.
   try {
     const resp = await fetch(`${wpUrl}wp-json/wp/v2/posts/${postId}`, {
       method: 'POST',
@@ -100,7 +151,6 @@ async function setFeaturedImageHotlink(
       }),
     });
     if (resp.ok) {
-      // Verify the meta actually stuck
       const verify = await fetch(`${wpUrl}wp-json/wp/v2/posts/${postId}?_fields=meta`, {
         headers: { 'Authorization': `Basic ${credentials}` },
       });
@@ -111,7 +161,6 @@ async function setFeaturedImageHotlink(
     }
   } catch (_) { /* fall through */ }
 
-  // 2) Inline fallback — prepend <img> if not already present
   const marker = `class="hotlinked-featured"`;
   const newContent = currentContent.includes(imageUrl) || currentContent.includes(marker)
     ? currentContent
@@ -153,7 +202,6 @@ async function processBatch(jobId: string) {
   let total = job.total_count || 0;
   const failedPosts: any[] = Array.isArray(job.failed_posts) ? [...job.failed_posts] : [];
 
-  // Get total on first run
   if (!total) {
     const headResp = await fetch(`${wpUrl}wp-json/wp/v2/posts?per_page=1&_fields=id`, {
       headers: { 'Authorization': `Basic ${credentials}` },
@@ -169,15 +217,10 @@ async function processBatch(jobId: string) {
     );
     if (!listResp.ok) {
       if (listResp.status === 400) {
-        // past last page
         await supabase.from('cleanup_jobs').update({
           status: 'completed',
-          processed_count: processed,
-          migrated_count: migrated,
-          skipped_count: skipped,
-          failed_count: failed,
-          freed_bytes: freedBytes,
-          current_page: page,
+          processed_count: processed, migrated_count: migrated, skipped_count: skipped,
+          failed_count: failed, freed_bytes: freedBytes, current_page: page,
           failed_posts: failedPosts,
         }).eq('id', jobId);
         return;
@@ -189,28 +232,26 @@ async function processBatch(jobId: string) {
     if (!posts.length) {
       await supabase.from('cleanup_jobs').update({
         status: 'completed',
-        processed_count: processed,
-        migrated_count: migrated,
-        skipped_count: skipped,
-        failed_count: failed,
-        freed_bytes: freedBytes,
-        current_page: page,
+        processed_count: processed, migrated_count: migrated, skipped_count: skipped,
+        failed_count: failed, freed_bytes: freedBytes, current_page: page,
         failed_posts: failedPosts,
       }).eq('id', jobId);
       return;
     }
 
-    // Batch-fetch media records for posts with featured_media > 0
+    // Pre-fetch media records to know file sizes (best-effort) and confirm attachments exist
     const mediaIds = posts.map(p => p.featured_media).filter((id: number) => id && id > 0);
-    const mediaMap: Record<number, string> = {};
+    const mediaSizes: Record<number, number> = {};
     if (mediaIds.length) {
       const mResp = await fetchWithRetry(
-        `${wpUrl}wp-json/wp/v2/media?include=${mediaIds.join(',')}&per_page=${mediaIds.length}&_fields=id,source_url`,
+        `${wpUrl}wp-json/wp/v2/media?include=${mediaIds.join(',')}&per_page=${mediaIds.length}&_fields=id,source_url,media_details`,
         { headers: { 'Authorization': `Basic ${credentials}` } }
       );
       if (mResp.ok) {
         const arr: any[] = await mResp.json();
-        for (const m of arr) if (m?.id && m?.source_url) mediaMap[m.id] = m.source_url;
+        for (const m of arr) {
+          if (m?.id) mediaSizes[m.id] = Number(m?.media_details?.filesize || 0);
+        }
       }
     }
 
@@ -218,36 +259,32 @@ async function processBatch(jobId: string) {
       processed++;
       try {
         const mediaId = post.featured_media;
-        const mediaUrl: string | undefined = mediaId ? mediaMap[mediaId] : undefined;
+        if (!mediaId || mediaId <= 0) { skipped++; continue; }
 
-        if (!mediaId || !mediaUrl) { skipped++; continue; }
-        if (isCloudUrl(mediaUrl)) { skipped++; continue; }
-
-        // 1) download
-        const imgResp = await fetchWithRetry(mediaUrl, {});
-        if (!imgResp.ok) throw new Error(`download ${mediaUrl}: ${imgResp.status}`);
-        const buf = new Uint8Array(await imgResp.arrayBuffer());
-        const contentType = imgResp.headers.get('content-type') || 'image/jpeg';
-        const sizeBytes = buf.byteLength;
-
-        // 2) upload to cloud
-        const cloudUrl = await uploadToCloud(job.site_id, post.id, buf, contentType);
-
-        // 3) swap on WP (FIFU first, inline fallback)
         const title = typeof post.title === 'string' ? post.title : (post.title?.rendered || '');
         const content = typeof post.content === 'string' ? post.content : (post.content?.rendered || '');
-        await setFeaturedImageHotlink(wpUrl, credentials, post.id, cloudUrl, title, content);
 
-        // 4) delete original WP media
+        // 1) Find a fresh image via Google/Bing using the post title
+        const newImageUrl = await searchFeaturedImage(title);
+        if (!newImageUrl) {
+          failed++;
+          failedPosts.push({ post_id: post.id, error: 'no image found via Google/Bing' });
+          continue;
+        }
+
+        // 2) Hot-link on WP (FIFU first, inline fallback)
+        await setFeaturedImageHotlink(wpUrl, credentials, post.id, newImageUrl, title, content);
+
+        // 3) Delete the original WP media
         const delResp = await fetch(`${wpUrl}wp-json/wp/v2/media/${mediaId}?force=true`, {
           method: 'DELETE',
           headers: { 'Authorization': `Basic ${credentials}` },
         });
-        if (delResp.ok) freedBytes += sizeBytes;
+        if (delResp.ok) freedBytes += mediaSizes[mediaId] || 0;
 
-        // 5) update local posts row if it exists
+        // 4) Update local posts row
         await supabase.from('posts')
-          .update({ featured_image_url: cloudUrl })
+          .update({ featured_image_url: newImageUrl })
           .eq('site_id', job.site_id)
           .eq('wordpress_post_id', post.id);
 
@@ -262,12 +299,8 @@ async function processBatch(jobId: string) {
     page++;
     await supabase.from('cleanup_jobs').update({
       status: 'running',
-      processed_count: processed,
-      migrated_count: migrated,
-      skipped_count: skipped,
-      failed_count: failed,
-      freed_bytes: freedBytes,
-      current_page: page,
+      processed_count: processed, migrated_count: migrated, skipped_count: skipped,
+      failed_count: failed, freed_bytes: freedBytes, current_page: page,
       failed_posts: failedPosts.slice(-200),
     }).eq('id', jobId);
 
@@ -319,7 +352,6 @@ serve(async (req) => {
       }
     }
 
-    // Run in background; reply immediately so UI can poll.
     EdgeRuntime.waitUntil(processBatch(job_id).catch(async (e) => {
       console.error('cleanup error:', e);
       await supabase.from('cleanup_jobs').update({

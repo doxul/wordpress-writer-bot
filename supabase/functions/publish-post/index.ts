@@ -218,11 +218,50 @@ serve(async (req) => {
       console.log('Adding tag IDs to post:', tagIds);
     }
 
+    // POST to WordPress
+    console.log(`Sending to WordPress API: ${wpApiUrl}`);
+    const wpResponse = await fetch(wpApiUrl, {
+      method: 'POST',
+      headers: { 'Authorization': `Basic ${credentials}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(wpPostData),
+    });
+    const wpResponseText = await wpResponse.text();
+    if (!wpResponse.ok) {
+      console.error('WordPress API error:', wpResponse.status, wpResponseText);
+      throw new Error(`WordPress error ${wpResponse.status}: ${wpResponseText.slice(0, 240)}`);
+    }
+    const wpResult = JSON.parse(wpResponseText);
+    console.log(`WordPress post created with ID: ${wpResult.id}`);
+
+    // Verify FIFU meta; fall back to inline <img> if needed
+    if (cloudImageUrl) {
+      try {
+        const verify = await fetch(`${wpUrl}wp-json/wp/v2/posts/${wpResult.id}?_fields=meta`, {
+          headers: { 'Authorization': `Basic ${credentials}` },
+        });
+        let stuck = false;
+        if (verify.ok) {
+          const j = await verify.json();
+          if (j?.meta?.fifu_image_url === cloudImageUrl) stuck = true;
+        }
+        if (!stuck) {
+          const inline = `<img src="${cloudImageUrl}" alt="${(post.title || '').replace(/"/g, '&quot;')}" class="hotlinked-featured" style="width:100%;height:auto;display:block;margin-bottom:1rem;" />\n${stripAsterisks(post.content || '')}`;
+          await fetch(`${wpUrl}wp-json/wp/v2/posts/${wpResult.id}`, {
+            method: 'POST',
+            headers: { 'Authorization': `Basic ${credentials}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ content: inline, featured_media: 0 }),
+          });
+        }
+      } catch (e) {
+        console.error('FIFU/inline fallback error:', e);
+      }
+    }
+
     // Update post status in database
     const { error: updateError } = await supabase
       .from('posts')
-      .update({ 
-        status: 'published', 
+      .update({
+        status: 'published',
         published_at: new Date().toISOString(),
         wordpress_post_id: wpResult.id,
         site_id: siteId,
@@ -235,6 +274,7 @@ serve(async (req) => {
     }
 
     console.log('Post published successfully!');
+
 
     return new Response(
       JSON.stringify({ 

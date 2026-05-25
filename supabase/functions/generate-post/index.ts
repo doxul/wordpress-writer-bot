@@ -762,21 +762,39 @@ function enforceDescriptionLimits(desc: string, limits: ProductLimits): string {
     if (!byPara.has(s.para)) byPara.set(s.para, []);
     byPara.get(s.para)!.push(s.text);
   }
-  const result = [...byPara.entries()]
+  let paraGroups = [...byPara.entries()]
     .sort((a, b) => a[0] - b[0])
-    .map(([, arr]) => arr.join(' '))
-    .join('\n\n')
-    .trim();
+    .map(([, arr]) => arr.join(' '));
+
+  // Enforce target paragraph count by redistributing kept sentences.
+  const targetParas = limits.paragraphs ?? 0;
+  if (targetParas > 0 && kept.length >= targetParas && paraGroups.length !== targetParas) {
+    const sents = kept.map(k => k.text);
+    const perPara = Math.floor(sents.length / targetParas);
+    const remainder = sents.length % targetParas;
+    const redistributed: string[] = [];
+    let idx = 0;
+    for (let p = 0; p < targetParas; p++) {
+      const count = perPara + (p < remainder ? 1 : 0);
+      redistributed.push(sents.slice(idx, idx + count).join(' '));
+      idx += count;
+    }
+    paraGroups = redistributed.filter(Boolean);
+  }
+  const result = paraGroups.join('\n\n').trim();
 
   const beforeWords = desc.split(/\s+/).filter(Boolean).length;
   const beforeSents = sentences.length;
+  const beforeParas = paragraphs.length;
   const afterWords = result.split(/\s+/).filter(Boolean).length;
   const afterSents = kept.length;
-  if (afterSents < beforeSents || afterWords < beforeWords) {
-    console.log(`enforceDescriptionLimits trimmed: sentences ${beforeSents}->${afterSents}, words ${beforeWords}->${afterWords} (limits: ${maxS === Infinity ? '∞' : maxS}s/${maxW === Infinity ? '∞' : maxW}w)`);
+  const afterParas = paraGroups.length;
+  if (afterSents < beforeSents || afterWords < beforeWords || afterParas !== beforeParas) {
+    console.log(`enforceDescriptionLimits trimmed: sentences ${beforeSents}->${afterSents}, words ${beforeWords}->${afterWords}, paragraphs ${beforeParas}->${afterParas} (limits: ${maxS === Infinity ? '∞' : maxS}s/${maxW === Infinity ? '∞' : maxW}w/${targetParas || '∞'}p)`);
   }
   return result;
 }
+
 
 // Sanitize a rewritten product title: strip markdown, leaked label prefixes,
 // leading numbering, and collapse whitespace. Returns '' if nothing useful left.

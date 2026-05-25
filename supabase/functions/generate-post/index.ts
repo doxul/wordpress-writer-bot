@@ -1049,6 +1049,7 @@ Produce the output for all ${products.length} products in order, using the stric
       titleRaw = '';
     }
     let desc = cleanDescription(descRaw);
+    desc = enforceDescriptionLimits(desc, limits);
     let title = sanitizeBatchedTitle(titleRaw);
 
     if (!desc || desc.length < MIN_DESC_LEN) {

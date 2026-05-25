@@ -907,13 +907,30 @@ Do NOT add category labels, headings, taglines, or dash-wrapped section names. T
     `===PRODUCT ${i + 1}===\nAMAZON_TITLE: ${compactAmazonTitle(p.title)}`
   ).join('\n\n');
 
+  // Re-state any strict per-product limits the user wrote into productPromptTemplate
+  // at the END of the user message. Small models (esp. ministral-3b) weight the
+  // tail of the prompt strongest, so this counteracts the long shared cache
+  // preamble at the head of the message without breaking the cache.
+  const limitHints: string[] = [];
+  const tplLower = productPromptTemplate.toLowerCase();
+  const wordMatch = tplLower.match(/(\d{2,4})\s*words?\b/);
+  const sentMatch = tplLower.match(/(\d+\s*[-–to]+\s*\d+|\d+)\s*sentences?\b/);
+  const paraMatch = tplLower.match(/(\d+)\s*(?:small\s+|short\s+)?paragraphs?\b/);
+  if (wordMatch) limitHints.push(`max ${wordMatch[1]} words total per product (stop writing when you hit this number)`);
+  if (sentMatch) limitHints.push(`${sentMatch[1].replace(/\s+/g, '')} sentences per product`);
+  if (paraMatch) limitHints.push(`exactly ${paraMatch[1]} paragraph${paraMatch[1] === '1' ? '' : 's'} per product`);
+  const hardLimitsTail = limitHints.length
+    ? `\n\nHARD LIMITS (these override any general style guidance): ${limitHints.join('; ')}. Follow the DESCRIPTION RULES in the system message exactly for every product.`
+    : `\n\nFollow the DESCRIPTION RULES in the system message exactly for every product, including any word, sentence, or paragraph limits.`;
+
   const batchedPrompt = `Topic: ${topic}
 
 Products (${products.length}):
 
 ${productList}
 
-Produce the output for all ${products.length} products in order, using the strict format from the system instructions.`;
+Produce the output for all ${products.length} products in order, using the strict format from the system instructions.${hardLimitsTail}`;
+
 
   let raw = '';
   try {

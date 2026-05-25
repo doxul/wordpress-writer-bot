@@ -1,47 +1,33 @@
-## Plan
+## Problem
 
-Fix product descriptions so every listicle product is capped at **max 4 sentences** and **max 75 words total**, without removing the Mistral cache preamble.
+On the two linked Browens posts, several product descriptions render as a single paragraph instead of the 2 paragraphs your custom prompt asks for.
 
-## What I found
+Root cause: when the AI returns the description as one block (no blank line), the post-AI enforcer `enforceDescriptionLimits` keeps it as one paragraph. The enforcer trims sentences/words correctly, but it never re-splits a single-paragraph output into the paragraph count your prompt specifies (e.g. `2 paragraphs`).
 
-- The Browens page confirms the issue: several products exceed 4 sentences and/or 75 words.
-- The current prompt tail helps, but it still trusts the model to obey the limit.
-- The batch parser currently accepts any description that is long enough and has 2 paragraphs; it does **not** reject, trim, or repair descriptions that exceed the custom sentence/word limits.
-- Cache can stay intact because Mistral cache is based on the stable shared/system prefix; adding deterministic post-processing after the AI response does not affect cache rates.
+So whenever the model collapses everything into one paragraph (which `ministral-3b` does fairly often after we tightened sentence/word limits), the enforcer faithfully preserves that single paragraph.
 
-## Changes to make
+## Fix
 
-1. **Extract limits from the custom product prompt**
-   - Reuse the existing regex logic, but turn it into a structured helper that detects:
-     - max word count, e.g. `75 words`
-     - sentence range or sentence max, e.g. `4 sentences`, `4-5 sentences`
-     - paragraph count, e.g. `2 paragraphs`
-   - For your requested rule, enforce `max 4 sentences` and `max 75 words` for product descriptions.
+Make paragraph count a hard guarantee, the same way sentence/word count already is.
 
-2. **Deterministically trim every product description after AI generation**
-   - Add a sanitizer/enforcer that runs after `cleanDescription()`.
-   - It will:
-     - split text into sentences
-     - keep only the first allowed sentences
-     - stop before exceeding the max word count
-     - preserve paragraph breaks where possible
-     - remove extra trailing content if the model rambles
-   - This means even if the AI ignores the prompt, the final saved/published text cannot exceed the limits.
+1. In `extractProductLimits`, keep detecting `N paragraphs` from the custom prompt (already done). Treat it as the target paragraph count.
 
-3. **Apply the enforcer to both generation paths**
-   - Batched product descriptions.
-   - Per-product fallback descriptions.
-   - This matters because the logs showed batched outputs sometimes fall back per product, and those fallback calls can also overrun.
+2. In `enforceDescriptionLimits` (or a small helper called right after it), after the trim step:
+   - If the trimmed result has fewer paragraphs than `limits.paragraphs` (e.g. 1 paragraph but target is 2), redistribute the kept sentences evenly into that many paragraphs, joined by a blank line.
+   - If it has more paragraphs than the target, merge extras into the last allowed paragraph.
+   - Distribution rule: split sentences as evenly as possible (e.g. 4 sentences → 2+2, 5 sentences → 3+2, 3 sentences → 2+1).
+   - If only 1 sentence was kept (rare edge case), leave it as 1 paragraph rather than emitting an empty paragraph.
 
-4. **Keep cache rates**
-   - Do not remove or bypass the cache preamble.
-   - Keep the hard-limits tail at the end of the batched prompt.
-   - Post-processing happens after Mistral returns, so it does not reduce cache eligibility.
+3. Apply automatically in both paths where `enforceDescriptionLimits` is already called (batched success path and per-product fallback path). No new call sites needed.
 
-5. **Add logging for visibility**
-   - Log when a product description is trimmed, including before/after sentence and word counts.
-   - This confirms the guardrail is actually catching overruns.
+4. Logging: extend the existing trim log to also report `paragraphs before -> after` so we can confirm the re-split is happening.
+
+## Not changing
+
+- The locked listicle template, prompts, cache preamble, and custom user prompt are untouched.
+- Sentence/word caps remain exactly as configured (max 4 sentences, max 75 words for Browens).
+- Mistral cache rates are unaffected — this runs after the model returns.
 
 ## Expected result
 
-Future Browens listicles will still use your custom prompt and still hit the Mistral cache, but the final product description text will be mechanically capped to **no more than 4 sentences and 75 words** per product.
+Future Browens listicles will always render descriptions in exactly the paragraph count your custom prompt requests (2 for the Browens template), with sentence and word limits still enforced.

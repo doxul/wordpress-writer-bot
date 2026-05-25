@@ -128,16 +128,16 @@ export const CleanupWpMediaButton = ({ siteId, siteName }: Props) => {
             <>
               <Progress value={pct} className="h-1.5" />
               <div>
-                {job.processed_count}/{job.total_count || '?'} posts • {job.migrated_count} migrated •{' '}
-                {job.skipped_count} skipped • {job.failed_count} failed •{' '}
+                {job.processed_count}/{job.total_count || '?'} posts • {job.migrated_count} replaced •{' '}
+                {job.skipped_count} skipped • {job.failed_count} no image •{' '}
                 {formatBytes(job.freed_bytes)} freed
               </div>
             </>
           )}
           {job.status === 'completed' && (
             <div>
-              ✓ Completed: {job.migrated_count} migrated, {job.skipped_count} skipped,{' '}
-              {job.failed_count} failed, {formatBytes(job.freed_bytes)} freed
+              ✓ Completed: {job.migrated_count} replaced, {job.skipped_count} skipped,{' '}
+              {job.failed_count} no image, {formatBytes(job.freed_bytes)} freed
             </div>
           )}
           {job.status === 'failed' && (

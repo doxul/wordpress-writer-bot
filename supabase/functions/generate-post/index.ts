@@ -2983,7 +2983,13 @@ serve(async (req) => {
       // Notes Section (conditional)
       const normalizeNotes = (n: any): string => {
         if (!n) return '';
-        if (typeof n === 'string') return n.trim();
+        if (typeof n === 'string') {
+          const s = n.trim();
+          if ((s.startsWith('{') && s.endsWith('}')) || (s.startsWith('[') && s.endsWith(']'))) {
+            try { return normalizeNotes(JSON.parse(s)); } catch { /* fall through */ }
+          }
+          return s;
+        }
         const extract = (item: any): string => {
           if (item == null) return '';
           if (typeof item === 'string') return item.trim();
@@ -2997,12 +3003,43 @@ serve(async (req) => {
           }
           return String(item);
         };
-        if (Array.isArray(n)) {
-          const items = n.map(extract).filter(Boolean);
+        const renderList = (arr: any[]): string => {
+          const items = arr.map(extract).filter(Boolean);
           if (!items.length) return '';
           return `<ul style="margin:0;padding-left:20px;">${items.map(i => `<li style="margin-bottom:6px;">${i}</li>`).join('')}</ul>`;
+        };
+        if (Array.isArray(n)) return renderList(n);
+        if (typeof n === 'object') {
+          const labelMap: Record<string, string> = {
+            tips: 'Tips', tip: 'Tips',
+            substitutions: 'Substitutions', substitution: 'Substitutions', substitutes: 'Substitutions',
+            variations: 'Variations', variation: 'Variations',
+            storage: 'Storage', storing: 'Storage',
+            serving: 'Serving', servingsuggestions: 'Serving Suggestions',
+            makeahead: 'Make Ahead',
+            notes: 'Notes', note: 'Notes',
+            warnings: 'Warnings', warning: 'Warnings',
+          };
+          const titleCase = (k: string) => k.replace(/[_-]+/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+          const parts: string[] = [];
+          for (const [key, val] of Object.entries(n)) {
+            if (val == null || val === '') continue;
+            const norm = key.toLowerCase().replace(/[^a-z]/g, '');
+            const label = labelMap[norm] || titleCase(key);
+            if (Array.isArray(val)) {
+              const list = renderList(val);
+              if (list) parts.push(`<p style="margin:0 0 6px 0;"><strong>${label}</strong></p>${list}`);
+            } else if (typeof val === 'string') {
+              const s = val.trim();
+              if (s) parts.push(`<p style="margin:0 0 8px 0;"><strong>${label}:</strong> ${s}</p>`);
+            } else {
+              const s = extract(val);
+              if (s) parts.push(`<p style="margin:0 0 8px 0;"><strong>${label}:</strong> ${s}</p>`);
+            }
+          }
+          if (parts.length) return parts.join('');
+          return extract(n);
         }
-        if (typeof n === 'object') return extract(n);
         return String(n);
       };
       const notesHtml = normalizeNotes(recipeData.notes);

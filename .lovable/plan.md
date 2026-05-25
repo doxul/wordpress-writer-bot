@@ -1,35 +1,38 @@
-## What I found
+## Goal
+Add a sticky site selector bar at the top of the "Your Topics" card so all sites are visible at once and the user can select/deselect every topic for a site with one click — without scrolling to find each site's section.
 
-The live pages are still rendering old HTML where some joke cards have the **same text as both setup and punchline**:
+## Change (single file: `src/components/topics/Topics.tsx`)
 
-- Chuck Norris example: `Chuck Norris can divide by zero.` is visible, then hidden again behind **Reveal Punchline**.
-- Dark Humor has the same pattern for one-liners like `I have a fear of speed bumps, but I'm slowly getting over it.`
+Add a new row of site chips inside the `Your Topics` `CardHeader`, just under the existing Select All / Deselect / Delete buttons. One chip per site that has topics (plus "Unassigned" if any).
 
-The code still has the root cause in the generator: one-liners are converted into `{ setup: text }`, but `renderJokesHtml()` falls back to `j.punchline || j.setup`, so it creates a fake punchline equal to the setup and always shows the Reveal button.
+Each chip shows:
+- Site name
+- Topic count badge
+- Selection state styling (filled when all of that site's topics are selected, outlined when none/partial)
 
-## Fix plan
+Click behavior:
+- If all topics for that site are already selected → deselect all of them
+- Otherwise → select all of them (additive — doesn't clear other sites' selections)
 
-1. **Update new joke generation** in `supabase/functions/generate-post/index.ts`
-   - In `renderJokesHtml()`, only render the Reveal button when `punchline` exists and is different from `setup`.
-   - If there is no real punchline, render the full joke visibly with no Reveal button.
-   - Also stop converting empty object punchlines into `punchline: setup` in parser paths.
+This reuses the existing `selectAllTopicsForSite` / `deselectAllTopicsForSite` / `isAllSiteTopicsSelected` helpers, so the per-site sections below keep working unchanged.
 
-2. **Update republishing/self-heal** in `supabase/functions/republish-posts/index.ts`
-   - Detect old broken cards where `setup === punchline`.
-   - Re-render those as one-line visible jokes with no Reveal button.
-   - Keep true two-part jokes exactly as they are.
+### Layout
+```text
+Your Topics (1234)
+[Select All] [Deselect] [Delete N Selected]
+Sites:  [ Site A · 412 ]  [ Site B · 800 ]  [ Unassigned · 22 ]   ← new row
+────────────────────────────────────────────
+(scrollable per-site lists, unchanged)
+```
 
-3. **Deploy both backend functions**
-   - Deploy `generate-post` and `republish-posts` so new posts and republished posts use the corrected logic.
+The chip row uses `flex flex-wrap gap-2` so all sites are always visible regardless of viewport.
 
-4. **Repair the live WordPress pages**
-   - The currently published pages will not change just from code deployment because their HTML is already saved in WordPress.
-   - After the fix is deployed, republish these posts from the queue:
-     - `dark-humor-jokes`
-     - `chuck-norris-jokes`
-   - The republish function will rewrite the saved HTML and update WordPress.
+## Out of scope
+- No changes to the per-site sections, pagination, bulk-add card, or store.
+- No changes to template/prompt logic.
+- No DB or edge function changes.
 
-## Expected result
-
-- True setup/punchline jokes still show **Reveal Punchline**.
-- One-liner jokes/facts show the joke directly and do **not** display a Reveal button with duplicated text.
+## Verification
+- Open Topics tab with 2+ sites → both site chips visible at the top without scrolling.
+- Click a site chip → all its topics get selected, "Delete N Selected" updates, per-site "Select Site" buttons reflect the new state.
+- Click the chip again → its topics are deselected; other sites' selections remain.

@@ -2981,8 +2981,33 @@ serve(async (req) => {
       }
 
       // Notes Section (conditional)
-      if (recipeData.notes) {
-        fullContent += `<div class="wprm-recipe-notes-container" style="padding:32px;background:${colorBgLight};"><h2 class="wprm-recipe-header" style="font-size:1.2rem;font-weight:700;color:${colorTextDark};margin:0 0 12px 0;font-family:${recipeFontCss};"><span style="color:#9B59B6;margin-right:8px;">📝</span>Notes</h2><div class="wprm-recipe-notes" style="background:${colorAccentLight};border-left:4px solid ${colorAccent};padding:14px 18px;border-radius:0 6px 6px 0;font-size:0.95rem;line-height:1.7;color:${colorTextDark};font-family:${recipeFontCss};">${recipeData.notes}</div></div>\n`;
+      const normalizeNotes = (n: any): string => {
+        if (!n) return '';
+        if (typeof n === 'string') return n.trim();
+        const extract = (item: any): string => {
+          if (item == null) return '';
+          if (typeof item === 'string') return item.trim();
+          if (typeof item === 'object') {
+            const t = item.text || item.note || item.content || item.description || item.value || item.tip;
+            if (typeof t === 'string') return t.trim();
+            const title = typeof item.title === 'string' ? item.title.trim() : '';
+            if (title && typeof t === 'string') return `<strong>${title}:</strong> ${t}`;
+            if (title) return title;
+            try { return JSON.stringify(item); } catch { return ''; }
+          }
+          return String(item);
+        };
+        if (Array.isArray(n)) {
+          const items = n.map(extract).filter(Boolean);
+          if (!items.length) return '';
+          return `<ul style="margin:0;padding-left:20px;">${items.map(i => `<li style="margin-bottom:6px;">${i}</li>`).join('')}</ul>`;
+        }
+        if (typeof n === 'object') return extract(n);
+        return String(n);
+      };
+      const notesHtml = normalizeNotes(recipeData.notes);
+      if (notesHtml) {
+        fullContent += `<div class="wprm-recipe-notes-container" style="padding:32px;background:${colorBgLight};"><h2 class="wprm-recipe-header" style="font-size:1.2rem;font-weight:700;color:${colorTextDark};margin:0 0 12px 0;font-family:${recipeFontCss};"><span style="color:#9B59B6;margin-right:8px;">📝</span>Notes</h2><div class="wprm-recipe-notes" style="background:${colorAccentLight};border-left:4px solid ${colorAccent};padding:14px 18px;border-radius:0 6px 6px 0;font-size:0.95rem;line-height:1.7;color:${colorTextDark};font-family:${recipeFontCss};">${notesHtml}</div></div>\n`;
       }
 
       fullContent += `</div>\n\n`;

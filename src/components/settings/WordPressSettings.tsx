@@ -8,6 +8,7 @@ import { Badge } from '@/components/ui/badge';
 import { useAppStore } from '@/stores/appStore';
 import { useToast } from '@/hooks/use-toast';
 import type { WordPressSite } from '@/types';
+import { CleanupWpMediaButton } from './CleanupWpMediaButton';
 
 export function WordPressSettings() {
   const { wordpressConfig, addWordPressSite, updateWordPressSite, removeWordPressSite, setDefaultSite } = useAppStore();

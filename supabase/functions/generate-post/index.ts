@@ -924,6 +924,7 @@ async function generateProductsBatched(
 ): Promise<BatchedProductResult[]> {
   const MIN_DESC_LEN = 40;
   const batchEnabled = (Deno.env.get("LISTICLE_BATCH_MODE") ?? "1") !== "0";
+  const limits = extractProductLimits(productPromptTemplate);
 
   // No model override — use whatever model the user selected for the whole template.
   const batchModelOverride: string | undefined = undefined;

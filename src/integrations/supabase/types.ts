@@ -148,6 +148,60 @@ export type Database = {
           },
         ]
       }
+      cleanup_jobs: {
+        Row: {
+          created_at: string
+          current_page: number
+          error: string | null
+          failed_count: number
+          failed_posts: Json
+          freed_bytes: number
+          id: string
+          migrated_count: number
+          processed_count: number
+          site_id: string
+          skipped_count: number
+          status: string
+          total_count: number
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          created_at?: string
+          current_page?: number
+          error?: string | null
+          failed_count?: number
+          failed_posts?: Json
+          freed_bytes?: number
+          id?: string
+          migrated_count?: number
+          processed_count?: number
+          site_id: string
+          skipped_count?: number
+          status?: string
+          total_count?: number
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          current_page?: number
+          error?: string | null
+          failed_count?: number
+          failed_posts?: Json
+          freed_bytes?: number
+          id?: string
+          migrated_count?: number
+          processed_count?: number
+          site_id?: string
+          skipped_count?: number
+          status?: string
+          total_count?: number
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
       content_templates: {
         Row: {
           conclusion_prompt: string | null

@@ -1781,6 +1781,26 @@ function logDeepSeekCache(data: any, model: string, label: string) {
   console.log(`DeepSeek cache [${label}] tmpl=${currentTemplateType || 'none'}: hit=${hit} miss=${miss} (${pct}%) model=${model}`);
 }
 
+// Mistral mirrors DeepSeek's automatic prefix cache. Reuse the same preamble
+// constants so the byte prefix is identical across calls within a bulk job,
+// which lets ministral-3b-latest and friends bill at the cached input rate.
+function withMistralCachePreamble(messages: any[]): any[] {
+  const blocks: any[] = [{ role: "system", content: DEEPSEEK_CACHE_PREAMBLE }];
+  const tmpl = DEEPSEEK_TEMPLATE_PREAMBLES[currentTemplateType];
+  if (tmpl) blocks.push({ role: "system", content: tmpl });
+  return [...blocks, ...messages];
+}
+
+function logMistralCache(data: any, model: string, label: string) {
+  const u = data?.usage || {};
+  const hit = u.prompt_cache_hit_tokens ?? u.prompt_tokens_details?.cached_tokens ?? 0;
+  const miss = u.prompt_cache_miss_tokens ?? (typeof u.prompt_tokens === 'number' ? u.prompt_tokens - hit : 0);
+  const total = (typeof hit === 'number' ? hit : 0) + (typeof miss === 'number' ? miss : 0);
+  const pct = total > 0 ? Math.round((Number(hit) / total) * 100) : 0;
+  console.log(`Mistral cache [${label}] tmpl=${currentTemplateType || 'none'}: hit=${hit} miss=${miss} (${pct}%) model=${model}`);
+}
+
+
 async function callOpenAI(model: string, messages: any[], temperature: number, signal?: AbortSignal, jsonMode: boolean = false): Promise<string> {
   if (openaiKeys.length === 0) {
     throw new Error("No OpenAI API keys configured. Add at least one key in Settings → AI Settings.");

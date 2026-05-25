@@ -694,6 +694,90 @@ function cleanDescription(s: string): string {
   return out;
 }
 
+// Extract hard limits (max words, max sentences, paragraph count) from the
+// user's product prompt template. Used both to nudge the model in the prompt
+// tail AND to deterministically trim AI output afterwards.
+interface ProductLimits {
+  maxWords?: number;
+  maxSentences?: number;
+  paragraphs?: number;
+}
+function extractProductLimits(template: string): ProductLimits {
+  const t = (template || '').toLowerCase();
+  const out: ProductLimits = {};
+  const wm = t.match(/(\d{2,4})\s*words?\b/);
+  if (wm) out.maxWords = parseInt(wm[1], 10);
+  // Match "4 sentences", "4-5 sentences", "4 to 5 sentences" — use the HIGHER bound as max
+  const sm = t.match(/(\d+)\s*(?:[-–]|to)\s*(\d+)\s*sentences?\b/) || t.match(/(\d+)\s*sentences?\b/);
+  if (sm) out.maxSentences = parseInt(sm[2] ?? sm[1], 10);
+  const pm = t.match(/(\d+)\s*(?:small\s+|short\s+)?paragraphs?\b/);
+  if (pm) out.paragraphs = parseInt(pm[1], 10);
+  return out;
+}
+
+// Deterministically cap a description to maxSentences and maxWords. Preserves
+// paragraph breaks where possible. Runs AFTER the AI returns so it never
+// affects Mistral prompt caching.
+function enforceDescriptionLimits(desc: string, limits: ProductLimits): string {
+  if (!desc) return desc;
+  if (!limits.maxWords && !limits.maxSentences) return desc;
+
+  const paragraphs = desc.split(/\n\s*\n/).map(p => p.trim()).filter(Boolean);
+  // Split each paragraph into sentences while remembering paragraph index.
+  type Sent = { text: string; para: number };
+  const sentences: Sent[] = [];
+  for (let pi = 0; pi < paragraphs.length; pi++) {
+    const parts = paragraphs[pi].match(/[^.!?]+[.!?]+["')\]]?|\S[^.!?]*$/g) || [];
+    for (const s of parts) {
+      const trimmed = s.trim();
+      if (trimmed) sentences.push({ text: trimmed, para: pi });
+    }
+  }
+  if (sentences.length === 0) return desc;
+
+  const kept: Sent[] = [];
+  let words = 0;
+  const maxS = limits.maxSentences ?? Infinity;
+  const maxW = limits.maxWords ?? Infinity;
+  for (const s of sentences) {
+    if (kept.length >= maxS) break;
+    const w = s.text.split(/\s+/).filter(Boolean).length;
+    if (words + w > maxW) {
+      // If nothing kept yet, take this one truncated to word budget.
+      if (kept.length === 0) {
+        const tokens = s.text.split(/\s+/).filter(Boolean).slice(0, maxW);
+        let truncated = tokens.join(' ');
+        if (!/[.!?]$/.test(truncated)) truncated += '.';
+        kept.push({ text: truncated, para: s.para });
+      }
+      break;
+    }
+    kept.push(s);
+    words += w;
+  }
+
+  // Reassemble preserving paragraph breaks.
+  const byPara = new Map<number, string[]>();
+  for (const s of kept) {
+    if (!byPara.has(s.para)) byPara.set(s.para, []);
+    byPara.get(s.para)!.push(s.text);
+  }
+  const result = [...byPara.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([, arr]) => arr.join(' '))
+    .join('\n\n')
+    .trim();
+
+  const beforeWords = desc.split(/\s+/).filter(Boolean).length;
+  const beforeSents = sentences.length;
+  const afterWords = result.split(/\s+/).filter(Boolean).length;
+  const afterSents = kept.length;
+  if (afterSents < beforeSents || afterWords < beforeWords) {
+    console.log(`enforceDescriptionLimits trimmed: sentences ${beforeSents}->${afterSents}, words ${beforeWords}->${afterWords} (limits: ${maxS === Infinity ? '∞' : maxS}s/${maxW === Infinity ? '∞' : maxW}w)`);
+  }
+  return result;
+}
+
 // Sanitize a rewritten product title: strip markdown, leaked label prefixes,
 // leading numbering, and collapse whitespace. Returns '' if nothing useful left.
 function sanitizeBatchedTitle(s: string): string {

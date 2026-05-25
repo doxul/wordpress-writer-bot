@@ -1,28 +1,47 @@
-## Goal
+## Plan
 
-Stop the shared Mistral cache preamble from diluting your custom product prompt on `ministral-3b-latest`, while keeping the cache discount.
+Fix product descriptions so every listicle product is capped at **max 4 sentences** and **max 75 words total**, without removing the Mistral cache preamble.
 
-## Change
+## What I found
 
-**`supabase/functions/generate-post/index.ts`** — in the batched product description path (around line 906–916), append a "HARD LIMITS" tail to the user message. The tail is auto-derived from the user's `productPromptTemplate` so it works for every site, not just your current Browens prompt:
+- The Browens page confirms the issue: several products exceed 4 sentences and/or 75 words.
+- The current prompt tail helps, but it still trusts the model to obey the limit.
+- The batch parser currently accepts any description that is long enough and has 2 paragraphs; it does **not** reject, trim, or repair descriptions that exceed the custom sentence/word limits.
+- Cache can stay intact because Mistral cache is based on the stable shared/system prefix; adding deterministic post-processing after the AI response does not affect cache rates.
 
-- Regex-scan the template for `N words`, `N-M sentences`, `N paragraphs`.
-- Re-state whatever it finds at the **end** of the user message (small models weight the tail strongest).
-- If nothing is found, append a generic "follow the DESCRIPTION RULES exactly" reminder.
+## Changes to make
 
-For your current Browens prompt this would produce:
+1. **Extract limits from the custom product prompt**
+   - Reuse the existing regex logic, but turn it into a structured helper that detects:
+     - max word count, e.g. `75 words`
+     - sentence range or sentence max, e.g. `4 sentences`, `4-5 sentences`
+     - paragraph count, e.g. `2 paragraphs`
+   - For your requested rule, enforce `max 4 sentences` and `max 75 words` for product descriptions.
 
-```
-HARD LIMITS (these override any general style guidance): max 75 words total per product (stop writing when you hit this number); 4-5 sentences per product; exactly 2 paragraphs per product. Follow the DESCRIPTION RULES in the system message exactly for every product.
-```
+2. **Deterministically trim every product description after AI generation**
+   - Add a sanitizer/enforcer that runs after `cleanDescription()`.
+   - It will:
+     - split text into sentences
+     - keep only the first allowed sentences
+     - stop before exceeding the max word count
+     - preserve paragraph breaks where possible
+     - remove extra trailing content if the model rambles
+   - This means even if the AI ignores the prompt, the final saved/published text cannot exceed the limits.
 
-## What stays the same
+3. **Apply the enforcer to both generation paths**
+   - Batched product descriptions.
+   - Per-product fallback descriptions.
+   - This matters because the logs showed batched outputs sometimes fall back per product, and those fallback calls can also overrun.
 
-- Your custom product prompt: untouched.
-- The locked listicle template/layout: untouched.
-- The cache preamble: untouched — cache hit rate stays ~70–90%.
-- All other Mistral call sites (recipe, intro, conclusion, joke, etc.): untouched.
+4. **Keep cache rates**
+   - Do not remove or bypass the cache preamble.
+   - Keep the hard-limits tail at the end of the batched prompt.
+   - Post-processing happens after Mistral returns, so it does not reduce cache eligibility.
 
-## Verification
+5. **Add logging for visibility**
+   - Log when a product description is trimmed, including before/after sentence and word counts.
+   - This confirms the guardrail is actually catching overruns.
 
-After deploy: generate one Browens listicle and check 3–4 product descriptions for ≤75 words / 4–5 sentences / 2 paragraphs. Confirm `Batched product call` log still shows a `Mistral cache [...]` hit-rate line in the 70–90% range.
+## Expected result
+
+Future Browens listicles will still use your custom prompt and still hit the Mistral cache, but the final product description text will be mechanically capped to **no more than 4 sentences and 75 words** per product.

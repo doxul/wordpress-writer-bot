@@ -946,7 +946,7 @@ async function generateProductsBatched(
         await new Promise(r => setTimeout(r, 8000));
         try {
           const { description, displayTitle } = await generateProductContentCombined(product.title, topic, filled);
-          if (description) return { index: i, skipped: false, product, productDescription: description, displayTitle };
+          if (description) return { index: i, skipped: false, product, productDescription: enforceDescriptionLimits(description, limits), displayTitle };
         } catch {}
       }
     }

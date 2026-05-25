@@ -163,8 +163,8 @@ async function processBatch(jobId: string) {
   }
 
   while (Date.now() - start < MAX_RUN_MS) {
-    const listResp = await fetch(
-      `${wpUrl}wp-json/wp/v2/posts?per_page=${PER_PAGE}&page=${page}&_fields=id,title,content,featured_media,_links&_embed=wp:featuredmedia`,
+    const listResp = await fetchWithRetry(
+      `${wpUrl}wp-json/wp/v2/posts?per_page=${PER_PAGE}&page=${page}&_fields=id,title,content,featured_media`,
       { headers: { 'Authorization': `Basic ${credentials}` } }
     );
     if (!listResp.ok) {
@@ -182,7 +182,8 @@ async function processBatch(jobId: string) {
         }).eq('id', jobId);
         return;
       }
-      throw new Error(`list posts failed: ${listResp.status}`);
+      const body = (await listResp.text().catch(() => '')).slice(0, 500);
+      throw new Error(`list posts failed: ${listResp.status} ${body}`);
     }
     const posts: any[] = await listResp.json();
     if (!posts.length) {

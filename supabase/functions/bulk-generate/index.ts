@@ -1526,8 +1526,12 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         }
       }
 
-      // Cooldown between generation batches to give the AI Gateway rate-limit window time to recover.
-      if (effectiveInterBatchDelay > 0 && genStart + effectiveBatchSize < nonDuplicateTopics.length) {
+      // Adaptive cooldown: only sleep between batches if the just-finished batch had a rate-limit hit.
+      // Healthy batches continue immediately to save wall time.
+      if (batchHadRateLimit && template.type !== 'joke' && genStart + effectiveBatchSize < nonDuplicateTopics.length) {
+        console.log(`Inter-batch cooldown ${INTER_BATCH_DELAY}ms (previous batch had rate-limit hit)`);
+        await new Promise(r => setTimeout(r, INTER_BATCH_DELAY));
+      } else if (template.type === 'joke' && effectiveInterBatchDelay > 0 && genStart + effectiveBatchSize < nonDuplicateTopics.length) {
         await new Promise(r => setTimeout(r, effectiveInterBatchDelay));
       }
     }

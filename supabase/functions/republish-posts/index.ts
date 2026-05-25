@@ -286,7 +286,7 @@ serve(async (req) => {
       console.log(`Republishing [${i + 1}/${posts.length}]: "${post.title}" (${isUpdate ? `update WP id ${post.wordpress_post_id}` : 'new post'})`);
 
       // Re-render joke HTML if applicable, otherwise leave content untouched.
-      const renderedContent = maybeRewriteJokeContent(post.content, fontFamily);
+      const renderedContent = repairRecipeNotes(maybeRewriteJokeContent(post.content, fontFamily));
       // Persist the updated content back so future actions show the new HTML.
       if (renderedContent !== post.content) {
         await supabase.from('posts').update({ content: renderedContent }).eq('id', post.id);

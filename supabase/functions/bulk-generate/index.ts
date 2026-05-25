@@ -1480,14 +1480,14 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
             lastCompletedIndex = Math.max(lastCompletedIndex, saveResult.topicIndex);
           } else if (cp.error) {
             consecutiveFailures++;
-            if (isRateLimitError(cp.error)) consecutiveRateLimitFailures++;
+            if (isRateLimitError(cp.error)) { consecutiveRateLimitFailures++; batchHadRateLimit = true; }
             else consecutiveRateLimitFailures = 0;
           }
         }
         if (saveResult.failedPost) {
           failedPosts.push(saveResult.failedPost);
           consecutiveFailures++;
-          if (isRateLimitError(saveResult.failedPost.error)) consecutiveRateLimitFailures++;
+          if (isRateLimitError(saveResult.failedPost.error)) { consecutiveRateLimitFailures++; batchHadRateLimit = true; }
           else consecutiveRateLimitFailures = 0;
         }
         

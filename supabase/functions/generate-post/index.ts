@@ -4024,7 +4024,8 @@ TASK:
       console.log('Article content prompt:', filledArticlePrompt.substring(0, 100) + '...');
 
       // Inject Searlo-scraped research as ground truth for the main article call.
-      // Hard 12s budget; on timeout/empty we proceed with the unmodified prompt.
+      // Hard 28s budget; on timeout/empty we proceed with the unmodified prompt.
+      // (Searlo rate-limit retries can take up to ~15s alone, so 12s was too tight.)
       {
         console.log('Research: handler reached for topic=', topic);
         const researchSubject = topic
@@ -4033,9 +4034,9 @@ TASK:
           .trim() || topic;
         const researchPromise = gatherArticleResearch(researchSubject);
         const timeoutPromise = new Promise<string>((resolve) => setTimeout(() => {
-          console.log('Research: 12s budget exceeded, proceeding without');
+          console.log('Research: 28s budget exceeded, proceeding without');
           resolve('');
-        }, 12000));
+        }, 28000));
         const researchBlock = await Promise.race([researchPromise, timeoutPromise]);
         if (researchBlock) {
           filledArticlePrompt = researchBlock + filledArticlePrompt;

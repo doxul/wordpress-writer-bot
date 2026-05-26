@@ -3708,7 +3708,7 @@ Answer concisely and factually, based strictly on the evidence above.`;
         const filledHeading = headingPrompt
           .replace(/\{\{TOPIC\}\}/g, topic)
           .replace(/\{topic\}/g, topic);
-        console.log('PHASE 1: Running heading prompt with Perplexity Sonar for authoritative figure...');
+        console.log('PHASE 1: Running heading prompt via Searlo + main provider for authoritative figure...');
         console.log('Heading prompt:', filledHeading.substring(0, 100) + '...');
         const headingResult = await generateWithPerplexity(filledHeading);
         headingFigure = cleanAIContent((headingResult || '').replace(/["'`\n]/g, '').trim());

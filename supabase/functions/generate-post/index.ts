@@ -1805,6 +1805,12 @@ Acknowledge silently. Now follow the user message exactly.`,
 
 You are generating long-form article content for a WordPress site. Other pipeline steps handle headings hierarchy, internal links, and featured images. Your job is the prose the user prompt requests.
 
+OUTPUT FORMAT (STRICT)
+- Section headings MUST be emitted as raw HTML <h2>Section Name</h2> tags. Never use markdown hashes (#, ##, ###), never bold-as-heading, never "H2:" labels, never escaped hashes like \\###.
+- Never print the outline as a list (no "Outline" header, no numbered list of section names). The outline is a structural instruction — its items appear ONLY as the text inside each <h2> tag that opens its section.
+- Each H2 section = one <h2>...</h2> line followed by blank-line-separated plain prose paragraphs. Do NOT wrap paragraphs in <p> tags; the pipeline handles that.
+- Forbidden anywhere in output: a line beginning with #, a line containing only "Outline", or a numbered list whose items are section names.
+
 STRUCTURE
 - The article follows the heading outline the user provides. Do not invent new H2s, do not drop H2s, do not rename them.
 - Each H2 section should be 2 to 4 short paragraphs unless the prompt specifies otherwise.
@@ -3623,6 +3629,7 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
           .replace(/\[source\]/gi, '')            // [source]
           .replace(/\*\*/g, '')
           .replace(/\*/g, '')
+          .replace(/^\\#{1,6}\s+/gm, '')          // Escaped markdown headings like \###
           .replace(/\s*[—–-]+\s*$/gm, '')
           .replace(/\s*[—–-]+\s*(?=\n)/g, '')
           .replace(/Sources?:[\s\S]*$/gi, '')
@@ -3632,6 +3639,73 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
           .replace(/\n{3,}/g, '\n\n')
           .trim();
       }
+
+      // Parse outline section names from a filled article prompt. Looks for an "Outline"
+      // header (markdown or plain) followed by a numbered list, OR any contiguous numbered
+      // list of short section names. Returns [] if nothing reliable found.
+      function parseOutlineFromPrompt(prompt: string): string[] {
+        if (!prompt) return [];
+        const lines = prompt.split('\n');
+        // Find "Outline" header
+        let startIdx = -1;
+        for (let i = 0; i < lines.length; i++) {
+          if (/^\s*(?:#{1,6}\s+|\*\*)?\s*outline\b/i.test(lines[i])) { startIdx = i + 1; break; }
+        }
+        if (startIdx === -1) return [];
+        const items: string[] = [];
+        for (let i = startIdx; i < lines.length; i++) {
+          const m = lines[i].match(/^\s*\d+[.)]\s+(.+?)\s*$/);
+          if (m) {
+            items.push(m[1].replace(/[*_`#]+/g, '').trim());
+          } else if (items.length > 0 && lines[i].trim() === '') {
+            // allow blank lines within list
+            continue;
+          } else if (items.length > 0) {
+            break;
+          }
+        }
+        return items.filter(s => s.length > 0 && s.length < 120);
+      }
+
+      // Post-process article body to: strip echoed outline, convert markdown headings to <h2>,
+      // and inject missing H2s from the outline when AI left them out. Idempotent.
+      function normalizeArticleHeadings(text: string, outlineHeadings?: string[]): string {
+        if (!text) return text;
+        let out = text;
+
+        // 1) Strip echoed outline block: an "Outline" line + a contiguous numbered list.
+        out = out.replace(
+          /(^|\n)\s*(?:\\?#{1,6}\s*)?(?:\*\*)?\s*outline\s*(?:\*\*)?\s*:?\s*\n(?:\s*\d+[.)]\s+[^\n]+\n?)+/gi,
+          '\n'
+        );
+
+        // 2) Convert markdown headings (any level) to <h2>.
+        out = out.replace(/^\s*#{1,6}\s+(.+?)\s*#*\s*$/gm, (_m, title) => `<h2>${title.trim()}</h2>`);
+
+        // 3) Strip stray escaped/leftover leading hashes.
+        out = out.replace(/^\s*\\?#{1,6}\s*$/gm, '');
+
+        // 4) If outline known and body has zero <h2>, inject them before each top-level block.
+        const hasH2 = /<h2[\s>]/i.test(out);
+        if (!hasH2 && outlineHeadings && outlineHeadings.length >= 2) {
+          // Split into blocks by blank lines
+          const blocks = out.split(/\n{2,}/).map(b => b.trim()).filter(Boolean);
+          if (blocks.length >= outlineHeadings.length) {
+            const rebuilt: string[] = [];
+            for (let i = 0; i < outlineHeadings.length; i++) {
+              rebuilt.push(`<h2>${outlineHeadings[i]}</h2>\n\n${blocks[i]}`);
+            }
+            // Append any leftover blocks to the final section
+            if (blocks.length > outlineHeadings.length) {
+              rebuilt[rebuilt.length - 1] += '\n\n' + blocks.slice(outlineHeadings.length).join('\n\n');
+            }
+            out = rebuilt.join('\n\n');
+          }
+        }
+
+        return out.replace(/\n{3,}/g, '\n\n').trim();
+      }
+
 
       // Helper: Raw Searlo web search → returns { snippets: string, citations: string[] }
       // Used by data-critical calls (heading figure, bio queries). No call cap here —
@@ -5544,6 +5618,12 @@ Return JSON only.`;
       const bioCascadeSources = bioCascadeResult.sources;
 
       let articleContent = cleanAIContent(aiResults[0]);
+      // Strip echoed outline blocks + convert any markdown # headings to <h2>,
+      // and inject H2s from the outline if the model omitted them.
+      {
+        const outlineFromPrompt = parseOutlineFromPrompt(filledArticlePrompt);
+        articleContent = normalizeArticleHeadings(articleContent, outlineFromPrompt);
+      }
       let introSectionContent = introCallIndex >= 0 ? cleanAIContent(aiResults[introCallIndex] || '') : '';
       let section2Content = section2CallIndex >= 0 ? cleanAIContent(aiResults[section2CallIndex] || '') : '';
 

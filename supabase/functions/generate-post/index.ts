@@ -3859,7 +3859,7 @@ Answer concisely and factually, based strictly on the evidence above.`;
                 .replace(/\s+/g, ' ')
                 .trim();
               console.log(`Research: scraped ${text.length}ch ${u} (${Date.now() - ts}ms)`);
-              if (text.length < 200) return null;
+              if (text.length < 100) return null;
               return { url: u, text: text.slice(0, PAGE_CAP) };
             } catch (e) {
               console.log(`Research: fetch failed ${u} (${Date.now() - ts}ms):`, (e as Error)?.message || e);

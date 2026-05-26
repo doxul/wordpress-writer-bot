@@ -3703,15 +3703,106 @@ Answer concisely and factually, based strictly on the evidence above.`;
       // ========== PHASE 1: Get the heading figure first (e.g. net worth) ==========
       const headingPrompt = request.headingPrompt?.trim();
       let headingFigure = '';
-      
+
+      // Focused net-worth lookup: clean topic-based Searlo queries + on-subject filter + median.
+      async function extractNetWorthFromTopic(topicName: string): Promise<string> {
+        const t = topicName.trim();
+        if (!t) return '';
+        const tLower = t.toLowerCase();
+        const tokens = tLower.split(/\s+/).filter(Boolean);
+        const firstTok = tokens[0] || '';
+        const lastTok = tokens[tokens.length - 1] || '';
+
+        const queries = [
+          `"${t}" net worth 2025`,
+          `"${t}" net worth site:celebritynetworth.com OR site:wikipedia.org OR site:forbes.com OR site:thethings.com OR site:wealthypersons.com OR site:idolnetworth.com`,
+          `"${t}" worth`,
+        ];
+
+        async function runRound(qs: string[]): Promise<{ snippets: string; citations: string[] }> {
+          const results = await Promise.all(qs.map(q => searloWebSearch(q, 10)));
+          const seen = new Set<string>();
+          const merged: string[] = [];
+          const cites: string[] = [];
+          for (const r of results) {
+            // Split combined snippets back into per-result blocks
+            const blocks = (r.snippets || '').split(/\n\n(?=\[\d+\])/).filter(Boolean);
+            for (let i = 0; i < blocks.length; i++) {
+              const block = blocks[i];
+              const url = r.citations[i] || '';
+              const key = url || block.slice(0, 80);
+              if (seen.has(key)) continue;
+              const lower = block.toLowerCase();
+              // Keep only on-subject blocks (must mention both first AND last name token, or full name)
+              const onSubject = lower.includes(tLower)
+                || (firstTok && lastTok && firstTok !== lastTok && lower.includes(firstTok) && lower.includes(lastTok));
+              if (!onSubject) continue;
+              seen.add(key);
+              merged.push(block);
+              if (url) cites.push(url);
+            }
+          }
+          return { snippets: merged.slice(0, 20).join('\n\n'), citations: cites };
+        }
+
+        // Round 1: focused queries
+        let { snippets, citations } = await runRound([queries[0], queries[1]]);
+        console.log(`Net worth lookup R1: on-subject snippets=${snippets ? snippets.split(/\n\n(?=\[\d+\])/).length : 0}, cites=${citations.length}`);
+        if (!snippets) {
+          // Round 2: broader fallback
+          ({ snippets, citations } = await runRound([queries[2]]));
+          console.log(`Net worth lookup R2: on-subject snippets=${snippets ? snippets.split(/\n\n(?=\[\d+\])/).length : 0}`);
+        }
+        if (!snippets) return '';
+
+        const extractionPrompt = `You are a fact extractor. Use ONLY the web evidence below. The subject is: "${t}".
+
+WEB EVIDENCE:
+${snippets}
+
+TASK:
+1. List every distinct net worth dollar figure that is explicitly attributed to "${t}" (NOT to other people mentioned in the snippets). Format: "$X (Million|Billion|Thousand) — source domain".
+2. Then on a final line output: FINAL: $X Million  (or Billion / Thousand / exact dollars)
+3. Pick the MEDIAN of the on-subject figures. If a range like "$1.5–$3 million" is given, use the midpoint ($2 million).
+4. If ZERO figures are attributable to "${t}" in the evidence, output exactly: FINAL: NONE
+5. Do NOT speculate. Do NOT use figures from snippets that are about other people.`;
+
+        const raw = await generateWithAI(extractionPrompt, true);
+        const text = (raw || '').replace(/\r/g, '');
+        const m = text.match(/FINAL:\s*([^\n]+)/i);
+        if (!m) return '';
+        const finalLine = m[1].trim();
+        if (/^none$/i.test(finalLine)) {
+          console.log('Net worth extractor: no on-subject figure found, returning NONE');
+          return '';
+        }
+        // Pull just the dollar amount
+        const fig = finalLine.match(/\$[\d.,]+\s*(?:million|billion|thousand|k|m|b)?/i);
+        const picked = (fig ? fig[0] : finalLine).replace(/\bk\b/i, 'Thousand').replace(/\bm\b/i, 'Million').replace(/\bb\b/i, 'Billion');
+        console.log(`Net worth extractor candidates:\n${text.substring(0, 600)}`);
+        console.log(`Net worth extractor picked: ${picked}`);
+        return picked;
+      }
+
       if (headingPrompt) {
         const filledHeading = headingPrompt
           .replace(/\{\{TOPIC\}\}/g, topic)
           .replace(/\{topic\}/g, topic);
-        console.log('PHASE 1: Running heading prompt via Searlo + main provider for authoritative figure...');
-        console.log('Heading prompt:', filledHeading.substring(0, 100) + '...');
-        const headingResult = await generateWithPerplexity(filledHeading);
-        headingFigure = cleanAIContent((headingResult || '').replace(/["'`\n]/g, '').trim());
+        console.log('PHASE 1: Running focused Searlo net-worth lookup for topic:', topic);
+        // 1) Try focused, evidence-only path
+        let figure = '';
+        try {
+          figure = await extractNetWorthFromTopic(topic);
+        } catch (err) {
+          console.error('Focused net worth lookup error:', err);
+        }
+        // 2) Fallback to original Searlo+AI extractor (keeps heading non-empty)
+        if (!figure) {
+          console.log('PHASE 1: Focused lookup empty, falling back to original Searlo+AI heading path');
+          const headingResult = await generateWithPerplexity(filledHeading);
+          figure = (headingResult || '').replace(/["'`\n]/g, '').trim();
+        }
+        headingFigure = cleanAIContent(figure);
         console.log('Heading figure extracted:', headingFigure);
       }
 

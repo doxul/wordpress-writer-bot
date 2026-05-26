@@ -5531,7 +5531,8 @@ Return ONLY a valid JSON object:
 
 CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
 
-          const extractionResult = await generateWithPerplexity(extractionPrompt, { model: "sonar-pro" });
+          // Bio extraction: snippets already collected via Searlo above — just structure them with the main provider.
+          const extractionResult = await generateWithAI(extractionPrompt, true);
           const cleanedExtraction = cleanAIContent(extractionResult);
           const jsonMatch = cleanedExtraction.match(/\{[\s\S]*\}/);
           if (jsonMatch) {

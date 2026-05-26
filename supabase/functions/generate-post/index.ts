@@ -4014,6 +4014,7 @@ TASK:
       // Inject Searlo-scraped research as ground truth for the main article call.
       // Hard 12s budget; on timeout/empty we proceed with the unmodified prompt.
       {
+        console.log('Research: handler reached for topic=', topic);
         const researchSubject = topic
           .replace(/\b(net\s*worth|biography|bio|age|height|weight|wiki|salary|income|career|lifestyle)\b/gi, '')
           .replace(/\s+/g, ' ')

@@ -4010,7 +4010,25 @@ TASK:
       }
       
       console.log('Article content prompt:', filledArticlePrompt.substring(0, 100) + '...');
-      
+
+      // Inject Searlo-scraped research as ground truth for the main article call.
+      // Hard 12s budget; on timeout/empty we proceed with the unmodified prompt.
+      {
+        const researchSubject = topic
+          .replace(/\b(net\s*worth|biography|bio|age|height|weight|wiki|salary|income|career|lifestyle)\b/gi, '')
+          .replace(/\s+/g, ' ')
+          .trim() || topic;
+        const researchPromise = gatherArticleResearch(researchSubject);
+        const timeoutPromise = new Promise<string>((resolve) => setTimeout(() => {
+          console.log('Research: 12s budget exceeded, proceeding without');
+          resolve('');
+        }, 12000));
+        const researchBlock = await Promise.race([researchPromise, timeoutPromise]);
+        if (researchBlock) {
+          filledArticlePrompt = researchBlock + filledArticlePrompt;
+        }
+      }
+
       // Build parallel AI calls
       const aiCalls: Promise<string>[] = [];
       let introCallIndex = -1;
@@ -4019,6 +4037,7 @@ TASK:
       
       // Call 0: Main article content
       aiCalls.push(generateWithAI(filledArticlePrompt));
+
       
       // Section 1: YouTube video search
       const section1Raw = request.section1Prompt?.trim() || '';

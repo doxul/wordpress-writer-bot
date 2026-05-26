@@ -5618,6 +5618,12 @@ Return JSON only.`;
       const bioCascadeSources = bioCascadeResult.sources;
 
       let articleContent = cleanAIContent(aiResults[0]);
+      // Strip echoed outline blocks + convert any markdown # headings to <h2>,
+      // and inject H2s from the outline if the model omitted them.
+      {
+        const outlineFromPrompt = parseOutlineFromPrompt(filledArticlePrompt);
+        articleContent = normalizeArticleHeadings(articleContent, outlineFromPrompt);
+      }
       let introSectionContent = introCallIndex >= 0 ? cleanAIContent(aiResults[introCallIndex] || '') : '';
       let section2Content = section2CallIndex >= 0 ? cleanAIContent(aiResults[section2CallIndex] || '') : '';
 

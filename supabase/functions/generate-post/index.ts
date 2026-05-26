@@ -3633,37 +3633,69 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
           .trim();
       }
 
-      // Helper: Always use Perplexity for data-critical sections, fallback to main provider
-      async function generateWithPerplexity(prompt: string, options?: { model?: string; searchDomainFilter?: string[]; searchRecencyFilter?: string }): Promise<string> {
-        const perplexityKey = Deno.env.get("PERPLEXITY_API_KEY");
-        if (!perplexityKey) {
-          console.log('No PERPLEXITY_API_KEY, falling back to main provider for data call');
-          return generateWithAI(prompt, true);
+      // Helper: Raw Searlo web search → returns { snippets: string, citations: string[] }
+      // Used by data-critical calls (heading figure, bio queries). No call cap here —
+      // this is a per-article fixed-budget usage, separate from the bio-cascade Searlo cap.
+      async function searloWebSearch(query: string, limit = 10): Promise<{ snippets: string; citations: string[] }> {
+        const apiKey = Deno.env.get('SEARLO_API_KEY');
+        if (!apiKey) {
+          console.log('Searlo: SEARLO_API_KEY not set, returning empty');
+          return { snippets: '', citations: [] };
         }
         try {
-          const model = options?.model || "sonar";
-          console.log(`Using Perplexity ${model} for data-critical call...`);
-          const body: Record<string, unknown> = { model, messages: [{ role: "system", content: "You are an expert research assistant. Search the internet thoroughly and provide accurate, factual data." }, { role: "user", content: prompt }], temperature: 0.2 };
-          if (options?.searchDomainFilter?.length) {
-            body.search_domain_filter = options.searchDomainFilter;
+          const url = `https://api.searlo.tech/api/v1/search/web?q=${encodeURIComponent(query)}&limit=${limit}&gl=us&safe=off`;
+          const resp = await fetch(url, { headers: { 'x-api-key': apiKey, 'Accept': 'application/json' } });
+          if (!resp.ok) {
+            console.error(`Searlo search failed: ${resp.status} for "${query.substring(0, 80)}"`);
+            return { snippets: '', citations: [] };
           }
-          if (options?.searchRecencyFilter) {
-            body.search_recency_filter = options.searchRecencyFilter;
-          }
-          const response = await fetch("https://api.perplexity.ai/chat/completions", {
-            method: "POST",
-            headers: { Authorization: `Bearer ${perplexityKey}`, "Content-Type": "application/json" },
-            body: JSON.stringify(body),
-          });
-          if (!response.ok) {
-            const errorText = await response.text();
-            console.error("Perplexity data call failed:", response.status, errorText);
+          const j: any = await resp.json();
+          const raw: any[] = Array.isArray(j?.results) ? j.results
+            : Array.isArray(j?.data) ? j.data
+            : Array.isArray(j?.items) ? j.items
+            : Array.isArray(j) ? j : [];
+          const items = raw.map((r: any) => ({
+            title: String(r?.title || r?.name || r?.heading || ''),
+            link: String(r?.link || r?.url || r?.href || r?.displayed_link || ''),
+            snippet: String(r?.snippet || r?.description || r?.text || r?.excerpt || ''),
+          })).filter(r => r.link || r.snippet || r.title);
+          const snippets = items.map((r, i) =>
+            `[${i + 1}] ${r.title}\n${r.snippet}\nSource: ${r.link}`
+          ).join('\n\n');
+          const citations = items.map(r => r.link).filter(Boolean);
+          return { snippets, citations };
+        } catch (err) {
+          console.error('Searlo search error:', err);
+          return { snippets: '', citations: [] };
+        }
+      }
+
+      // Helper: data-critical call — Searlo web search + main-provider AI extraction.
+      // Kept the name `generateWithPerplexity` to minimize call-site churn; now Searlo-backed.
+      async function generateWithPerplexity(prompt: string, _options?: { model?: string; searchDomainFilter?: string[]; searchRecencyFilter?: string }): Promise<string> {
+        try {
+          // Use the prompt itself as the search query (truncated). This works well for short
+          // factual prompts like "What is X's net worth in 2025?". For longer prompts, the
+          // most salient terms still drive Searlo's ranking.
+          const query = prompt.replace(/\s+/g, ' ').trim().slice(0, 300);
+          console.log('Searlo data call, query:', query.substring(0, 120));
+          const { snippets, citations } = await searloWebSearch(query, 10);
+          if (!snippets) {
+            console.log('Searlo returned no snippets, falling back to main provider for data call');
             return generateWithAI(prompt, true);
           }
-          const data = await response.json();
-          return data.choices?.[0]?.message?.content || "";
+          const extractionPrompt = `You are an expert research assistant. Use ONLY the web search evidence below to answer the user's request. Prefer authoritative sources (Wikipedia, official sites, well-known publications). Do not invent figures.
+
+WEB SEARCH EVIDENCE:
+${snippets}
+
+USER REQUEST:
+${prompt}
+
+Answer concisely and factually, based strictly on the evidence above.`;
+          return await generateWithAI(extractionPrompt, true);
         } catch (err) {
-          console.error("Perplexity data call error, falling back:", err);
+          console.error('Searlo data call error, falling back:', err);
           return generateWithAI(prompt, true);
         }
       }

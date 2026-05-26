@@ -3774,7 +3774,124 @@ Answer concisely and factually, based strictly on the evidence above.`;
         }
       }
 
-      // ========== PHASE 1: Get the heading figure first (e.g. net worth) ==========
+      // Helper: Gather top Searlo results for the topic, scrape each page's main text,
+      // and return a formatted RESEARCH SOURCES block. Used to ground the main article
+      // call for lesser-known subjects. Returns '' if Searlo unavailable or all fetches fail.
+      async function gatherArticleResearch(subject: string): Promise<string> {
+        const apiKey = Deno.env.get('SEARLO_API_KEY');
+        if (!apiKey) {
+          console.log('Research: SEARLO_API_KEY not set, skipping');
+          return '';
+        }
+        const t0 = Date.now();
+        try {
+          const queries = [
+            `"${subject}" net worth biography career`,
+            `"${subject}" wiki age born`,
+          ];
+          const results = await Promise.all(queries.map(q => searloWebSearch(q, 10)));
+          const seen = new Set<string>();
+          const skipHosts = /(?:^|\.)(pinterest|facebook|instagram|tiktok|x\.com|twitter|amazon|ebay|reddit|quora)\.com$/i;
+          const urls: string[] = [];
+          for (const r of results) {
+            for (const link of r.citations) {
+              try {
+                const u = new URL(link);
+                const host = u.hostname.replace(/^www\./, '');
+                if (skipHosts.test(host)) continue;
+                if (seen.has(u.href)) continue;
+                seen.add(u.href);
+                urls.push(u.href);
+                if (urls.length >= 5) break;
+              } catch { /* ignore bad URL */ }
+            }
+            if (urls.length >= 5) break;
+          }
+          console.log(`Research: ${urls.length} unique URLs to scrape for "${subject}"`);
+          if (urls.length === 0) return '';
+
+          const PAGE_CAP = 3500;
+          const TOTAL_CAP = 14000;
+          const pages = await Promise.all(urls.map(async (u) => {
+            const ts = Date.now();
+            try {
+              const ctl = new AbortController();
+              const timer = setTimeout(() => ctl.abort(), 8000);
+              const resp = await fetch(u, {
+                signal: ctl.signal,
+                headers: {
+                  'User-Agent': 'Mozilla/5.0 (compatible; ResearchBot/1.0)',
+                  'Accept': 'text/html,application/xhtml+xml',
+                },
+                redirect: 'follow',
+              });
+              clearTimeout(timer);
+              if (!resp.ok) {
+                console.log(`Research: HTTP ${resp.status} ${u} (${Date.now() - ts}ms)`);
+                return null;
+              }
+              const html = await resp.text();
+              const text = html
+                .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+                .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+                .replace(/<noscript[\s\S]*?<\/noscript>/gi, ' ')
+                .replace(/<header[\s\S]*?<\/header>/gi, ' ')
+                .replace(/<footer[\s\S]*?<\/footer>/gi, ' ')
+                .replace(/<nav[\s\S]*?<\/nav>/gi, ' ')
+                .replace(/<[^>]+>/g, ' ')
+                .replace(/&nbsp;/g, ' ')
+                .replace(/&amp;/g, '&')
+                .replace(/&lt;/g, '<')
+                .replace(/&gt;/g, '>')
+                .replace(/&#\d+;/g, ' ')
+                .replace(/\s+/g, ' ')
+                .trim();
+              console.log(`Research: scraped ${text.length}ch ${u} (${Date.now() - ts}ms)`);
+              if (text.length < 200) return null;
+              return { url: u, text: text.slice(0, PAGE_CAP) };
+            } catch (e) {
+              console.log(`Research: fetch failed ${u} (${Date.now() - ts}ms):`, (e as Error)?.message || e);
+              return null;
+            }
+          }));
+
+          const good = pages.filter((p): p is { url: string; text: string } => !!p);
+          if (good.length === 0) {
+            console.log(`Research: 0 pages scraped successfully (${Date.now() - t0}ms)`);
+            return '';
+          }
+          let total = 0;
+          const blocks: string[] = [];
+          for (let i = 0; i < good.length; i++) {
+            const piece = `[${i + 1}] ${good[i].url}\n${good[i].text}`;
+            if (total + piece.length > TOTAL_CAP) {
+              const remaining = TOTAL_CAP - total;
+              if (remaining > 400) blocks.push(piece.slice(0, remaining));
+              break;
+            }
+            blocks.push(piece);
+            total += piece.length;
+          }
+          console.log(`Research: injected ${blocks.length} pages, ${total}ch total (${Date.now() - t0}ms)`);
+          return [
+            'You will write the article below using the user\'s instructions.',
+            'Use the following web research as your factual ground truth.',
+            'Prefer facts that appear in multiple sources. If a fact is missing, omit it rather than invent.',
+            'Do NOT quote the sources verbatim and do NOT mention them.',
+            '',
+            'RESEARCH SOURCES:',
+            blocks.join('\n\n'),
+            '',
+            '---',
+            'USER PROMPT:',
+            '',
+          ].join('\n');
+        } catch (err) {
+          console.error('Research: gather failed:', err);
+          return '';
+        }
+      }
+
       const headingPrompt = request.headingPrompt?.trim();
       let headingFigure = '';
 

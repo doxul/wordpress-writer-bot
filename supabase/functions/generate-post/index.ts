@@ -3795,9 +3795,11 @@ Answer concisely and factually, based strictly on the evidence above.`;
           for (const q of queries) {
             try {
               const r = await searloWebSearch(q, 10);
+              console.log(`Research: query "${q}" → ${r.citations?.length || 0} citations`);
+              if (r.citations?.length) console.log(`Research: sample citation: ${r.citations[0]}`);
               results.push(r);
             } catch (e) {
-              console.log('Research: searlo query failed', q, (e as Error)?.message);
+              console.log(`Research: query "${q}" FAILED: ${(e as Error)?.message}`);
               results.push({ citations: [] } as any);
             }
             await new Promise((r) => setTimeout(r, 400));
@@ -3805,12 +3807,13 @@ Answer concisely and factually, based strictly on the evidence above.`;
           const seen = new Set<string>();
           const skipHosts = /(?:^|\.)(pinterest|facebook|instagram|tiktok|x\.com|twitter|amazon|ebay|reddit|quora)\.com$/i;
           const urls: string[] = [];
+          let filtered = 0;
           for (const r of results) {
-            for (const link of r.citations) {
+            for (const link of (r.citations || [])) {
               try {
                 const u = new URL(link);
                 const host = u.hostname.replace(/^www\./, '');
-                if (skipHosts.test(host)) continue;
+                if (skipHosts.test(host)) { filtered++; continue; }
                 if (seen.has(u.href)) continue;
                 seen.add(u.href);
                 urls.push(u.href);
@@ -3819,7 +3822,7 @@ Answer concisely and factually, based strictly on the evidence above.`;
             }
             if (urls.length >= 5) break;
           }
-          console.log(`Research: ${urls.length} unique URLs to scrape for "${subject}"`);
+          console.log(`Research: ${urls.length} unique URLs (${filtered} filtered by host) for "${subject}"`);
           if (urls.length === 0) return '';
 
           const PAGE_CAP = 3500;

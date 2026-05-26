@@ -3789,7 +3789,19 @@ Answer concisely and factually, based strictly on the evidence above.`;
             `"${subject}" net worth biography career`,
             `"${subject}" wiki age born`,
           ];
-          const results = await Promise.all(queries.map(q => searloWebSearch(q, 10)));
+          // Run sequentially with a small gap to avoid hammering Searlo rate-limits
+          // (parallel calls were triggering back-to-back 429 retries that blew the budget).
+          const results: Array<{ citations: string[] }> = [];
+          for (const q of queries) {
+            try {
+              const r = await searloWebSearch(q, 10);
+              results.push(r);
+            } catch (e) {
+              console.log('Research: searlo query failed', q, (e as Error)?.message);
+              results.push({ citations: [] } as any);
+            }
+            await new Promise((r) => setTimeout(r, 400));
+          }
           const seen = new Set<string>();
           const skipHosts = /(?:^|\.)(pinterest|facebook|instagram|tiktok|x\.com|twitter|amazon|ebay|reddit|quora)\.com$/i;
           const urls: string[] = [];
@@ -3847,7 +3859,7 @@ Answer concisely and factually, based strictly on the evidence above.`;
                 .replace(/\s+/g, ' ')
                 .trim();
               console.log(`Research: scraped ${text.length}ch ${u} (${Date.now() - ts}ms)`);
-              if (text.length < 200) return null;
+              if (text.length < 100) return null;
               return { url: u, text: text.slice(0, PAGE_CAP) };
             } catch (e) {
               console.log(`Research: fetch failed ${u} (${Date.now() - ts}ms):`, (e as Error)?.message || e);
@@ -4012,7 +4024,8 @@ TASK:
       console.log('Article content prompt:', filledArticlePrompt.substring(0, 100) + '...');
 
       // Inject Searlo-scraped research as ground truth for the main article call.
-      // Hard 12s budget; on timeout/empty we proceed with the unmodified prompt.
+      // Hard 28s budget; on timeout/empty we proceed with the unmodified prompt.
+      // (Searlo rate-limit retries can take up to ~15s alone, so 12s was too tight.)
       {
         console.log('Research: handler reached for topic=', topic);
         const researchSubject = topic
@@ -4021,9 +4034,9 @@ TASK:
           .trim() || topic;
         const researchPromise = gatherArticleResearch(researchSubject);
         const timeoutPromise = new Promise<string>((resolve) => setTimeout(() => {
-          console.log('Research: 12s budget exceeded, proceeding without');
+          console.log('Research: 28s budget exceeded, proceeding without');
           resolve('');
-        }, 12000));
+        }, 28000));
         const researchBlock = await Promise.race([researchPromise, timeoutPromise]);
         if (researchBlock) {
           filledArticlePrompt = researchBlock + filledArticlePrompt;

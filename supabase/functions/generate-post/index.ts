@@ -3786,30 +3786,11 @@ Answer concisely and factually, based strictly on the evidence above.`;
         .trim() || topic;
       console.log('Bio search: cleaned name =', bioSearchName);
 
-      // Helper: run a Perplexity search query and return the content + citations
+      // Helper: run a Searlo web-search query and return { content, citations }
+      // Same return shape as the old Perplexity helper so downstream code is unchanged.
       async function perplexitySearch(query: string): Promise<{ content: string; citations: string[] }> {
-        const perplexityKey = Deno.env.get("PERPLEXITY_API_KEY");
-        if (!perplexityKey) return { content: '', citations: [] };
-        try {
-          const resp = await fetch("https://api.perplexity.ai/chat/completions", {
-            method: "POST",
-            headers: { Authorization: `Bearer ${perplexityKey}`, "Content-Type": "application/json" },
-            body: JSON.stringify({
-              model: "sonar",
-              messages: [
-                { role: "system", content: "You are a research assistant. Return all facts and data you find from web search results. Include exact dates, years, numbers, and locations mentioned in search results." },
-                { role: "user", content: query }
-              ],
-              temperature: 0.1,
-            }),
-          });
-          if (!resp.ok) return { content: '', citations: [] };
-          const data = await resp.json();
-          return {
-            content: data.choices?.[0]?.message?.content || '',
-            citations: data.citations || [],
-          };
-        } catch { return { content: '', citations: [] }; }
+        const { snippets, citations } = await searloWebSearch(query, 10);
+        return { content: snippets, citations };
       }
 
       // Helper: scrape Google Knowledge Panel directly (primary bio source)

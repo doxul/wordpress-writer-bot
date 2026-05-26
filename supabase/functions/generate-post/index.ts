@@ -1805,6 +1805,12 @@ Acknowledge silently. Now follow the user message exactly.`,
 
 You are generating long-form article content for a WordPress site. Other pipeline steps handle headings hierarchy, internal links, and featured images. Your job is the prose the user prompt requests.
 
+OUTPUT FORMAT (STRICT)
+- Section headings MUST be emitted as raw HTML <h2>Section Name</h2> tags. Never use markdown hashes (#, ##, ###), never bold-as-heading, never "H2:" labels, never escaped hashes like \\###.
+- Never print the outline as a list (no "Outline" header, no numbered list of section names). The outline is a structural instruction — its items appear ONLY as the text inside each <h2> tag that opens its section.
+- Each H2 section = one <h2>...</h2> line followed by blank-line-separated plain prose paragraphs. Do NOT wrap paragraphs in <p> tags; the pipeline handles that.
+- Forbidden anywhere in output: a line beginning with #, a line containing only "Outline", or a numbered list whose items are section names.
+
 STRUCTURE
 - The article follows the heading outline the user provides. Do not invent new H2s, do not drop H2s, do not rename them.
 - Each H2 section should be 2 to 4 short paragraphs unless the prompt specifies otherwise.

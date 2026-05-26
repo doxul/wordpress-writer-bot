@@ -3789,7 +3789,19 @@ Answer concisely and factually, based strictly on the evidence above.`;
             `"${subject}" net worth biography career`,
             `"${subject}" wiki age born`,
           ];
-          const results = await Promise.all(queries.map(q => searloWebSearch(q, 10)));
+          // Run sequentially with a small gap to avoid hammering Searlo rate-limits
+          // (parallel calls were triggering back-to-back 429 retries that blew the budget).
+          const results: Array<{ citations: string[] }> = [];
+          for (const q of queries) {
+            try {
+              const r = await searloWebSearch(q, 10);
+              results.push(r);
+            } catch (e) {
+              console.log('Research: searlo query failed', q, (e as Error)?.message);
+              results.push({ citations: [] } as any);
+            }
+            await new Promise((r) => setTimeout(r, 400));
+          }
           const seen = new Set<string>();
           const skipHosts = /(?:^|\.)(pinterest|facebook|instagram|tiktok|x\.com|twitter|amazon|ebay|reddit|quora)\.com$/i;
           const urls: string[] = [];

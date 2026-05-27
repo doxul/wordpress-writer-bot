@@ -1,0 +1,1 @@
+ALTER TABLE public.bulk_generation_jobs ADD COLUMN IF NOT EXISTS use_research boolean NOT NULL DEFAULT false;

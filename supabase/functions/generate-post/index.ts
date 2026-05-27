@@ -5150,13 +5150,21 @@ TASK:
           return new RegExp(`\\b${escaped}\\b`, 'i').test(win);
         };
         const out: Record<string, string> = {};
+        // Page-title / SEO artifact words that frequently get glued to scraped snippets.
+        const ARTIFACT_RE = /\b(Biography|Bio|Wiki(?:pedia)?|Net\s*Worth|Networth|Career|Height|Age|Family|Children|Parents|Husband|Wife|Spouse|Profile|IMDb|Fandom|Facts|Lifestyle|Salary|Quotes)\b/i;
+        const subjLastLower = subjLast.toLowerCase();
+        const containsSubjectLast = (v: string): boolean => {
+          if (!subjLastLower) return false;
+          const escaped = subjLastLower.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          return new RegExp(`\\b${escaped}\\b`, 'i').test(v);
+        };
         // Spouse: require an explicit label or "(m. YYYY)" proximity to avoid false positives.
         const spouseStop = /\b(where|what|when|shall|will|can|the|a|an|and|or|but|for|with)\b/i;
         const spouseMatch =
           text.match(/\bSpouse(?:\(s\))?\s*[:\-]\s*([A-Z][A-Za-z'’\-.]+(?:\s+[A-Z][A-Za-z'’\-.]+){1,3})(?:\s*\(m\.\s*\d{4}\))?/) ||
           text.match(/\b(?:wife|husband)\s+(?:is|was)\s+([A-Z][A-Za-z'’\-.]+(?:\s+[A-Z][A-Za-z'’\-.]+){1,3})/i) ||
           text.match(/\b(?:and his|and her)\s+(?:wife|husband|spouse)\s+([A-Z][A-Za-z'’\-.]+(?:\s+[A-Z][A-Za-z'’\-.]+){1,3})/i) ||
-          text.match(/\bmarried\s+(?:to\s+)?([A-Z][A-Za-z'’\-.]+(?:\s+[A-Z][A-Za-z'’\-.]+){1,3})/i) ||
+          text.match(/\bmarried\s+to\s+([A-Z][A-Za-z'’\-.]+(?:\s+[A-Z][A-Za-z'’\-.]+){1,3})/i) ||
           text.match(/([A-Z][A-Za-z'’\-.]+(?:\s+[A-Z][A-Za-z'’\-.]+){1,3})\s*\(m\.\s*\d{4}\)/);
         if (spouseMatch && !spouseStop.test(spouseMatch[1])) {
           let sv = spouseMatch[1].trim().replace(/^(?:to|the|a|an|his|her)\s+/i, '').trim();
@@ -5167,6 +5175,10 @@ TASK:
             console.log(`Bio: rejected self-as-spouse value="${sv}" subject="${subject}" (snippets)`);
           } else if (!nearSubj) {
             console.log(`Bio: rejected spouse "${sv}" — snippet does not mention subject "${subject}"`);
+          } else if (ARTIFACT_RE.test(sv)) {
+            console.log(`Bio: rejected spouse "${sv}" — page-title artifact word`);
+          } else if (containsSubjectLast(sv)) {
+            console.log(`Bio: rejected spouse "${sv}" — contains subject's own last name`);
           } else if (sv && !commonNoun.test(sv) && hasCapName) {
             out.spouse = sv;
           }
@@ -5186,6 +5198,10 @@ TASK:
           const nearSubjC = matchNearSubject(childrenM.index ?? 0, childrenM[0]?.length || 0);
           if (!nearSubjC) {
             console.log(`Bio: rejected children "${cv}" — snippet does not mention subject "${subject}"`);
+          } else if (!pureInt && ARTIFACT_RE.test(cv)) {
+            console.log(`Bio: rejected children "${cv}" — page-title artifact word`);
+          } else if (!pureInt && containsSubjectLast(cv)) {
+            console.log(`Bio: rejected children "${cv}" — contains subject's own last name`);
           } else {
             if (!pureInt) {
               const filtered = filterSelfFromList(cv, subject);
@@ -5213,6 +5229,14 @@ TASK:
           }
           if (pv && !matchNearSubject(parents.index ?? 0, parents[0]?.length || 0)) {
             console.log(`Bio: rejected parents "${pv}" — snippet does not mention subject "${subject}"`);
+            pv = '';
+          }
+          if (pv && ARTIFACT_RE.test(pv)) {
+            console.log(`Bio: rejected parents "${pv}" — page-title artifact word`);
+            pv = '';
+          }
+          if (pv && containsSubjectLast(pv)) {
+            console.log(`Bio: rejected parents "${pv}" — contains subject's own last name`);
             pv = '';
           }
           if (pv) {

@@ -1,41 +1,40 @@
+## What the logs prove
+
+From your last regenerate (Pepi Sonuga):
+
+- Bio cascade finished correctly at 03:56:55 — all socials, age, birthplace etc. populated. **Bio path = working.**
+- Three `Research: 28s budget exceeded` lines fired at 03:57:06–08. **Research path = timing out at the hard cap.**
+- `Research: handler reached for topic=…` (a log we added 2 rounds ago, **at line 4041, the FIRST statement in the same block that contains the 28s timeout**) does **not appear anywhere** in the logs.
+- `Research: query "…" → N citations`, `Research: N unique URLs…`, `Research: scraped …` — also **none appear**.
+
+Two statements inside the same `{ … }` block. The timeout one fires; the synchronous one above it does not. That is only possible if **the deployed bundle is older than the source file in the repo** — every `deploy_edge_functions` "success" the last 3 rounds has not actually shipped the new code.
+
+So the Searlo parser fix I just pushed is also probably not live yet.
+
 ## Goal
 
-Stop guessing. Prove whether Searlo is returning 429 (rate-limited), returning empty results, or something else — without another full regenerate cycle.
-
-## Why this step first
-
-The last 3 rounds all assumed something and shipped a "fix." The current `searloWebSearch` only logs `Searlo search failed: <status>` on non-200 responses, and only logs `0 citations` on empty 200 responses. Either way, the existing logs already contain the answer — we just haven't isolated it. And we can additionally hit Searlo directly from the sandbox to get a clean, current signal independent of the edge function.
+Stop debugging code paths until we prove which bundle is actually running. Then ship the parser fix for real.
 
 ## Plan
 
-1. **Pull the existing Searlo error/citation logs from the last regenerate** (no new run needed):
-   - `supabase--edge_function_logs` for `generate-post` with search `Searlo search failed` → tells us if any non-200 (429/403/5xx) happened.
-   - Same function with search `Research: query` → tells us per-query citation counts for the article research path.
-   - Same function with search `Searlo data call` → tells us bio-cascade Searlo usage just before research runs.
-   If logs are empty (current state suggests the log window may have rolled), proceed to step 2 — it's independent.
+1. **Add a build-version banner** at the top of `supabase/functions/generate-post/index.ts` — `console.log('generate-post BUILD=' + 'v2026-05-27-searlo-organic-fix')`. This logs once at module load (cold start) or first invocation, before any branching.
 
-2. **Hit Searlo directly from the sandbox** using the same `SEARLO_API_KEY`, same endpoint, same query the research path uses:
-   ```
-   curl -s -o /tmp/searlo.json -w "HTTP %{http_code}\n" \
-     -H "x-api-key: $SEARLO_API_KEY" -H "Accept: application/json" \
-     'https://api.searlo.tech/api/v1/search/web?q=%22Pepi+Sonuga%22+net+worth+biography+career&limit=10&gl=us&safe=off'
-   ```
-   Then immediately fire 8 more in rapid succession to mimic the bio cascade + research burst, and watch for the first 429. Also dump response headers (`-D`) to capture any `Retry-After` / `X-RateLimit-*` headers Searlo emits.
+2. **Add a hard 8s timeout inside `searloWebSearch`** (lines 3719–3744). Right now the `fetch` has no `AbortController`, so if any single Searlo call hangs, the whole research blocks for the full 28s budget. Even though my direct probe was fast, defense-in-depth makes the timeout meaningful.
 
-3. **Interpret the result**:
-   - **All 200, non-empty results** → Searlo is fine. The bug is downstream (filter, scraper, or prompt injection). Fix target: research helper logic, not rate-limiting.
-   - **200 but empty `results` array** → Searlo doesn't know this person under these queries. Fix target: better queries (drop quotes, add "actress", "Famous in Love").
-   - **429 after N calls** → confirmed rate-limit theory. Fix target: cache bio Searlo results so research reuses them, or move research to Perplexity (key already present).
-   - **Other (403/5xx)** → key/account issue. Surface to you for action.
+3. **Deploy `generate-post`.**
 
-4. **Report findings back to you** with the exact HTTP codes, citation counts, and any rate-limit headers — then propose a single targeted fix based on what we actually found, not a guess.
+4. **Regenerate one topic** (you do this — Pepi Sonuga again, same settings).
 
-## Out of scope
-
-- No code changes in this step.
-- No edge function redeploy.
-- No regenerate request to you until we have the probe results.
+5. **Pull logs.** Two outcomes:
+   - **Banner `BUILD=v2026-05-27-searlo-organic-fix` appears** → deploy is current. The `handler reached` log will now also appear, the `query → N citations` lines will show real numbers, and the parser fix should make research succeed. If it still fails, we have concrete log lines that point at the exact failure (host filter eating everything, scraper hanging, etc.).
+   - **Banner does NOT appear** → the deploy tool is reporting success but the runtime is serving a stale bundle. That's a platform-level issue, not a code issue — we surface it to you with proof (banner string + timestamp + deploy "success" response) so it can be escalated. No more code changes until that's resolved.
 
 ## Files
 
-None modified.
+- `supabase/functions/generate-post/index.ts` — add banner near module top (~line 1–50 area, after imports). Add `AbortController` + 8s timeout inside `searloWebSearch`. No other changes.
+
+## Out of scope
+
+- No template/prompt changes.
+- No new fallback to Perplexity yet — only justified once we confirm research is even running.
+- No retry logic — adds complexity that hides the underlying problem.

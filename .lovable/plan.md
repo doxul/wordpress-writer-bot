@@ -1,32 +1,41 @@
-## Problem
+## Goal
 
-I just confirmed: searching `generate-post` edge logs for "Research:" returns **zero matches**, across all recent runs (Pepi Sonuga, Mamoudou Athie, etc.). The helper is in the repo at `supabase/functions/generate-post/index.ts` lines 3780–3893 and called at lines 4014–4030, but it isn't executing in production. Every branch of the helper logs at least one "Research:" line (even the `SEARLO_API_KEY not set` early return), so total absence means the deployed function does not run this code path.
+Stop guessing. Prove whether Searlo is returning 429 (rate-limited), returning empty results, or something else — without another full regenerate cycle.
 
-Two likely causes:
-1. The last deploy of `generate-post` predates the edit (edge function auto-deploy may have silently failed, or the file was edited but never deployed).
-2. The article template branch is exiting before reaching line 4014 for these specific topics (unlikely given "Article generation complete!" appears in logs, but worth ruling out).
+## Why this step first
+
+The last 3 rounds all assumed something and shipped a "fix." The current `searloWebSearch` only logs `Searlo search failed: <status>` on non-200 responses, and only logs `0 citations` on empty 200 responses. Either way, the existing logs already contain the answer — we just haven't isolated it. And we can additionally hit Searlo directly from the sandbox to get a clean, current signal independent of the edge function.
 
 ## Plan
 
-1. Add an unconditional `console.log('Research: handler reached for topic=', topic)` at line ~4015, **before** the existing block, so the next run tells us definitively whether the article branch reaches the research code at all.
-2. Redeploy `generate-post` (touch + save forces a redeploy).
-3. Ask you to regenerate Pepi Sonuga from Bulk Generate (one topic, Mistral Small 3B, same as before).
-4. Pull fresh logs and look for, in order:
-   - `Research: handler reached for topic=Pepi Sonuga` — confirms branch is hit.
-   - `Research: N unique URLs to scrape for "Pepi Sonuga"` — confirms Searlo returned results.
-   - `Research: scraped Xch <url> (Yms)` — per-page scrape outcomes.
-   - `Research: injected K pages, Tch total` — confirms block was prepended to the prompt.
-5. Based on what's missing, apply the targeted fix:
-   - **No "handler reached" line** → deploy issue or wrong branch. Inspect the surrounding code to find why the article branch skips past it.
-   - **0 URLs** → Searlo returning irrelevant results for `"Pepi Sonuga" net worth biography career`. Add a third query (`"Pepi Sonuga" Nigerian actress Famous in Love`) and loosen the skip-host filter.
-   - **URLs but 0 pages scraped** → most sites blocked the `ResearchBot/1.0` UA or returned <200 chars after strip. Use a real-browser UA, lower the 200ch floor to 80ch, and accept text from `<main>`/`<article>` only.
-   - **Pages injected but content still wrong** → Mistral Small 3B is ignoring the block when it sits *above* its instructions. Move the `RESEARCH SOURCES` block to *after* the user prompt as a "GROUND TRUTH — use these facts" footer.
+1. **Pull the existing Searlo error/citation logs from the last regenerate** (no new run needed):
+   - `supabase--edge_function_logs` for `generate-post` with search `Searlo search failed` → tells us if any non-200 (429/403/5xx) happened.
+   - Same function with search `Research: query` → tells us per-query citation counts for the article research path.
+   - Same function with search `Searlo data call` → tells us bio-cascade Searlo usage just before research runs.
+   If logs are empty (current state suggests the log window may have rolled), proceed to step 2 — it's independent.
 
-## Files
+2. **Hit Searlo directly from the sandbox** using the same `SEARLO_API_KEY`, same endpoint, same query the research path uses:
+   ```
+   curl -s -o /tmp/searlo.json -w "HTTP %{http_code}\n" \
+     -H "x-api-key: $SEARLO_API_KEY" -H "Accept: application/json" \
+     'https://api.searlo.tech/api/v1/search/web?q=%22Pepi+Sonuga%22+net+worth+biography+career&limit=10&gl=us&safe=off'
+   ```
+   Then immediately fire 8 more in rapid succession to mimic the bio cascade + research burst, and watch for the first 429. Also dump response headers (`-D`) to capture any `Retry-After` / `X-RateLimit-*` headers Searlo emits.
 
-- `supabase/functions/generate-post/index.ts` — add the one diagnostic log line. No other changes until we see the next run's logs.
+3. **Interpret the result**:
+   - **All 200, non-empty results** → Searlo is fine. The bug is downstream (filter, scraper, or prompt injection). Fix target: research helper logic, not rate-limiting.
+   - **200 but empty `results` array** → Searlo doesn't know this person under these queries. Fix target: better queries (drop quotes, add "actress", "Famous in Love").
+   - **429 after N calls** → confirmed rate-limit theory. Fix target: cache bio Searlo results so research reuses them, or move research to Perplexity (key already present).
+   - **Other (403/5xx)** → key/account issue. Surface to you for action.
+
+4. **Report findings back to you** with the exact HTTP codes, citation counts, and any rate-limit headers — then propose a single targeted fix based on what we actually found, not a guess.
 
 ## Out of scope
 
-- Changing the AI model, prompt, or template.
-- Backfilling existing posts (you'll re-run Pepi once to test).
+- No code changes in this step.
+- No edge function redeploy.
+- No regenerate request to you until we have the probe results.
+
+## Files
+
+None modified.

@@ -765,6 +765,19 @@ export function BulkGenerator() {
             <div className="space-y-4 pt-4 border-t border-border">
               <div className="flex items-center justify-between">
                 <div>
+                  <Label>Scrape Google for lesser-known people</Label>
+                  <p className="text-xs text-muted-foreground mt-1">
+                    Slower but pulls real facts (net worth, bio, socials) from Google via Searlo. Leave off for general topics.
+                  </p>
+                </div>
+                <Switch
+                  checked={useResearch}
+                  onCheckedChange={setUseResearch}
+                />
+              </div>
+
+              <div className="flex items-center justify-between">
+                <div>
                   <Label>Skip Duplicate Check</Label>
                   <p className="text-xs text-muted-foreground mt-1">
                     Skip checking WordPress for existing posts

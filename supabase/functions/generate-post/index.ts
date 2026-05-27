@@ -3765,6 +3765,10 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
       // Helper: data-critical call — Searlo web search + main-provider AI extraction.
       // Kept the name `generateWithPerplexity` to minimize call-site churn; now Searlo-backed.
       async function generateWithPerplexity(prompt: string, _options?: { model?: string; searchDomainFilter?: string[]; searchRecencyFilter?: string }): Promise<string> {
+        if (!useResearch) {
+          console.log('Searlo data call skipped (useResearch=false), using AI directly');
+          return generateWithAI(prompt, true);
+        }
         try {
           // Use the prompt itself as the search query (truncated). This works well for short
           // factual prompts like "What is X's net worth in 2025?". For longer prompts, the

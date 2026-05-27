@@ -6171,6 +6171,10 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       // PRIMARY SOURCE: Searlo (structured Google search) → outbound social profile links.
       // Falls back to raw Google HTML scrape if Searlo returns nothing.
       try {
+        if (!useResearch) {
+          console.log('Socials: useResearch=false, skipping Searlo + Google social scrape');
+          throw new Error('__SKIP_SOCIALS__');
+        }
         const fcSocials = await searchSocialsViaSearlo(bioSearchName);
         const fcCount = (['instagram','facebook','twitter','youtube','tiktok'] as const)
           .filter((k) => !!fcSocials[k]).length;

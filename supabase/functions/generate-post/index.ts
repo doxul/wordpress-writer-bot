@@ -1,5 +1,8 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 
+const BUILD_TAG = 'v2026-05-27-searlo-organic-fix';
+console.log(`generate-post BUILD=${BUILD_TAG} (module load)`);
+
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',

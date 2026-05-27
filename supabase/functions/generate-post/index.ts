@@ -2778,6 +2778,8 @@ serve(async (req) => {
     openaiKeys = Array.isArray(request.openaiApiKeys) ? request.openaiApiKeys.filter((k) => typeof k === 'string' && k.trim().length > 0) : [];
     openaiKeyIndex = 0;
     console.log(`Using AI provider: ${currentProvider}, model: ${currentModel}, templateType: ${currentTemplateType || 'none'}${currentProvider === 'openai' ? ` (${openaiKeys.length} key(s) for rotation)` : ''}`);
+    const useResearch = request.useResearch === true;
+    console.log(`Research mode: ${useResearch ? 'ON (Searlo Google scrape)' : 'OFF (AI only)'}`);
     
     // Use provided prompts or fall back to sensible defaults
     const introPrompt = request.introPrompt?.trim() || 

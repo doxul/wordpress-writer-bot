@@ -6629,7 +6629,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       }).join('');
       
       fullContent += `<div style="border: 1px solid rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.25); border-radius: 12px; overflow: hidden; margin: 0 0 30px 0;">` +
-        `<h5 style="background: ${articleThemeColor}; color: #fff; margin: 0; padding: 12px 16px; font-size: 1.1rem; font-weight: 700;">${glanceName} at a Glance</h5>` +
+        `<h2 style="background: ${articleThemeColor}; color: #fff; margin: 0; padding: 12px 16px; font-size: 1.1rem; font-weight: 700;">${glanceName} at a Glance</h2>` +
         `<table style="width: 100%; border-collapse: collapse;">${glanceRowsHtml}</table>` +
         `</div>\n\n`;
 
@@ -6671,7 +6671,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
           `</a>`
         )).join('');
         fullContent += `<div style="border: 1px solid rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.25); border-radius: 12px; overflow: hidden; margin: 0 0 30px 0;">` +
-          `<h5 style="background: ${articleThemeColor}; color: #fff; margin: 0; padding: 12px 16px; font-size: 1.1rem; font-weight: 700;">Profiles</h5>` +
+          `<h2 style="background: ${articleThemeColor}; color: #fff; margin: 0; padding: 12px 16px; font-size: 1.1rem; font-weight: 700;">Profiles</h2>` +
           `<div style="display: flex; flex-wrap: wrap; gap: 16px; padding: 18px 16px; justify-content: flex-start; align-items: flex-start;">${socialsHtml}</div>` +
           `</div>\n\n`;
       }

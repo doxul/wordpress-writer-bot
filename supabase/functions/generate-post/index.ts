@@ -1,6 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 
-const BUILD_TAG = 'v2026-05-27-searlo-organic-fix';
+const BUILD_TAG = 'v2026-05-27-subject-proximity-guard';
 console.log(`generate-post BUILD=${BUILD_TAG} (module load)`);
 
 const corsHeaders = {

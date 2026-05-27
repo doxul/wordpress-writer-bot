@@ -4059,6 +4059,7 @@ TASK:
       // Inject Searlo-scraped research as ground truth for the main article call.
       // Hard 28s budget; on timeout/empty we proceed with the unmodified prompt.
       // (Searlo rate-limit retries can take up to ~15s alone, so 12s was too tight.)
+      let researchBlock = '';
       {
         console.log('Research: handler reached for topic=', topic);
         const researchSubject = topic
@@ -4070,7 +4071,7 @@ TASK:
           console.log('Research: 28s budget exceeded, proceeding without');
           resolve('');
         }, 28000));
-        const researchBlock = await Promise.race([researchPromise, timeoutPromise]);
+        researchBlock = await Promise.race([researchPromise, timeoutPromise]);
         if (researchBlock) {
           filledArticlePrompt = researchBlock + filledArticlePrompt;
         }
@@ -4105,6 +4106,9 @@ TASK:
         if (headingFigure) {
           filledIntro += `\n\nIMPORTANT: The net worth is exactly ${headingFigure}. Use this exact figure consistently. Do NOT mention any other net worth figure.`;
         }
+        if (researchBlock) {
+          filledIntro = researchBlock + filledIntro;
+        }
         console.log('Intro section prompt:', filledIntro.substring(0, 100) + '...');
         introCallIndex = aiCalls.length;
         aiCalls.push(generateWithAI(filledIntro));
@@ -4121,11 +4125,15 @@ TASK:
         if (headingFigure) {
           filledSection2 += `\n\nIMPORTANT: The net worth is exactly ${headingFigure}. Use this exact figure consistently in all answers. Do NOT mention any other net worth figure or range.`;
         }
+        if (researchBlock) {
+          filledSection2 = researchBlock + filledSection2;
+        }
         
         console.log('Section 2 prompt:', filledSection2.substring(0, 100) + '...');
         section2CallIndex = aiCalls.length;
         aiCalls.push(generateWithAI(filledSection2));
       }
+      console.log(`Research block applied to: main${researchBlock ? ' + intro' : ''}${researchBlock && section2Prompt ? ' + section2' : ''}`);
       
       // "At a Glance" biographical data — multi-step live search extraction pipeline
       const bioSearchName = topic

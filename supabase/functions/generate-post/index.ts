@@ -64,6 +64,7 @@ interface GenerateRequest {
   openaiApiKeys?: string[]; // List of OpenAI keys to rotate through (used when aiProvider === 'openai')
   customTopImageUrl?: string; // Custom top image for infolist template
   jokePrompt?: string; // For joke type - looped joke generation prompt
+  useResearch?: boolean; // When true, run Searlo Google-scrape research + bio cascade for lesser-known subjects. Default false.
 }
 
 function normalizeProductTitle(title: string): string {
@@ -2777,6 +2778,8 @@ serve(async (req) => {
     openaiKeys = Array.isArray(request.openaiApiKeys) ? request.openaiApiKeys.filter((k) => typeof k === 'string' && k.trim().length > 0) : [];
     openaiKeyIndex = 0;
     console.log(`Using AI provider: ${currentProvider}, model: ${currentModel}, templateType: ${currentTemplateType || 'none'}${currentProvider === 'openai' ? ` (${openaiKeys.length} key(s) for rotation)` : ''}`);
+    const useResearch = request.useResearch === true;
+    console.log(`Research mode: ${useResearch ? 'ON (Searlo Google scrape)' : 'OFF (AI only)'}`);
     
     // Use provided prompts or fall back to sensible defaults
     const introPrompt = request.introPrompt?.trim() || 
@@ -3714,6 +3717,9 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
       // Used by data-critical calls (heading figure, bio queries). No call cap here —
       // this is a per-article fixed-budget usage, separate from the bio-cascade Searlo cap.
       async function searloWebSearch(query: string, limit = 10): Promise<{ snippets: string; citations: string[] }> {
+        if (!useResearch) {
+          return { snippets: '', citations: [] };
+        }
         const apiKey = Deno.env.get('SEARLO_API_KEY');
         if (!apiKey) {
           console.log('Searlo: SEARLO_API_KEY not set, returning empty');
@@ -3762,6 +3768,10 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
       // Helper: data-critical call — Searlo web search + main-provider AI extraction.
       // Kept the name `generateWithPerplexity` to minimize call-site churn; now Searlo-backed.
       async function generateWithPerplexity(prompt: string, _options?: { model?: string; searchDomainFilter?: string[]; searchRecencyFilter?: string }): Promise<string> {
+        if (!useResearch) {
+          console.log('Searlo data call skipped (useResearch=false), using AI directly');
+          return generateWithAI(prompt, true);
+        }
         try {
           // Use the prompt itself as the search query (truncated). This works well for short
           // factual prompts like "What is X's net worth in 2025?". For longer prompts, the
@@ -3793,6 +3803,10 @@ Answer concisely and factually, based strictly on the evidence above.`;
       // and return a formatted RESEARCH SOURCES block. Used to ground the main article
       // call for lesser-known subjects. Returns '' if Searlo unavailable or all fetches fail.
       async function gatherArticleResearch(subject: string): Promise<string> {
+        if (!useResearch) {
+          console.log('Research: useResearch=false, skipping Searlo research gather');
+          return '';
+        }
         const apiKey = Deno.env.get('SEARLO_API_KEY');
         if (!apiKey) {
           console.log('Research: SEARLO_API_KEY not set, skipping');
@@ -3927,6 +3941,7 @@ Answer concisely and factually, based strictly on the evidence above.`;
 
       // Focused net-worth lookup: clean topic-based Searlo queries + on-subject filter + median.
       async function extractNetWorthFromTopic(topicName: string): Promise<string> {
+        if (!useResearch) return '';
         const t = topicName.trim();
         if (!t) return '';
         const tLower = t.toLowerCase();
@@ -4872,6 +4887,7 @@ TASK:
 
       let lastSearloAt = 0;
       async function fetchSearloWeb(query: string, opts: { timeoutMs?: number; retries?: number } = {}): Promise<any | null> {
+        if (!useResearch) return null;
         if (!SEARLO_API_KEY) return null;
         if (searloCallCount >= SEARLO_MAX_CALLS) {
           console.log('Searlo: cap reached, skipping query:', query);
@@ -6159,6 +6175,10 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       // PRIMARY SOURCE: Searlo (structured Google search) → outbound social profile links.
       // Falls back to raw Google HTML scrape if Searlo returns nothing.
       try {
+        if (!useResearch) {
+          console.log('Socials: useResearch=false, skipping Searlo + Google social scrape');
+          throw new Error('__SKIP_SOCIALS__');
+        }
         const fcSocials = await searchSocialsViaSearlo(bioSearchName);
         const fcCount = (['instagram','facebook','twitter','youtube','tiktok'] as const)
           .filter((k) => !!fcSocials[k]).length;

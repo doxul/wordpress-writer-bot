@@ -109,6 +109,7 @@ export function BulkGenerator() {
   );
   const [autoPublish, setAutoPublish] = useState(true);
   const [skipDuplicateCheck, setSkipDuplicateCheck] = useState(false);
+  const [useResearch, setUseResearch] = useState(false);
   const [scheduleEnabled, setScheduleEnabled] = useState(false);
   const [scheduleIntervalHours, setScheduleIntervalHours] = useState(4);
   const [activeJobs, setActiveJobs] = useState<BulkJob[]>([]);
@@ -274,6 +275,7 @@ export function BulkGenerator() {
           ai_provider: provider,
           ai_model: model,
           skip_duplicate_check: skipDuplicateCheck,
+          use_research: useResearch,
         })
         .select()
         .single();
@@ -761,6 +763,19 @@ export function BulkGenerator() {
             </div>
 
             <div className="space-y-4 pt-4 border-t border-border">
+              <div className="flex items-center justify-between">
+                <div>
+                  <Label>Scrape Google for lesser-known people</Label>
+                  <p className="text-xs text-muted-foreground mt-1">
+                    Slower but pulls real facts (net worth, bio, socials) from Google via Searlo. Leave off for general topics.
+                  </p>
+                </div>
+                <Switch
+                  checked={useResearch}
+                  onCheckedChange={setUseResearch}
+                />
+              </div>
+
               <div className="flex items-center justify-between">
                 <div>
                   <Label>Skip Duplicate Check</Label>

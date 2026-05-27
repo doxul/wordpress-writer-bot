@@ -86,6 +86,7 @@ export type Database = {
           total_count: number
           total_tokens: number
           updated_at: string
+          use_research: boolean
           user_id: string
         }
         Insert: {
@@ -111,6 +112,7 @@ export type Database = {
           total_count?: number
           total_tokens?: number
           updated_at?: string
+          use_research?: boolean
           user_id: string
         }
         Update: {
@@ -136,6 +138,7 @@ export type Database = {
           total_count?: number
           total_tokens?: number
           updated_at?: string
+          use_research?: boolean
           user_id?: string
         }
         Relationships: [

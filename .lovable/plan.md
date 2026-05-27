@@ -1,40 +1,34 @@
-## What the logs prove
-
-From your last regenerate (Pepi Sonuga):
-
-- Bio cascade finished correctly at 03:56:55 — all socials, age, birthplace etc. populated. **Bio path = working.**
-- Three `Research: 28s budget exceeded` lines fired at 03:57:06–08. **Research path = timing out at the hard cap.**
-- `Research: handler reached for topic=…` (a log we added 2 rounds ago, **at line 4041, the FIRST statement in the same block that contains the 28s timeout**) does **not appear anywhere** in the logs.
-- `Research: query "…" → N citations`, `Research: N unique URLs…`, `Research: scraped …` — also **none appear**.
-
-Two statements inside the same `{ … }` block. The timeout one fires; the synchronous one above it does not. That is only possible if **the deployed bundle is older than the source file in the repo** — every `deploy_edge_functions` "success" the last 3 rounds has not actually shipped the new code.
-
-So the Searlo parser fix I just pushed is also probably not live yet.
-
 ## Goal
+Add a per-job toggle in **Bulk Generate** labeled "Scrape Google for lesser-known people". When ON, `generate-post` runs the existing Searlo Google-scrape research + bio cascade. When OFF (default), generation skips all Searlo calls and produces content purely from the AI model — same as a normal article write.
 
-Stop debugging code paths until we prove which bundle is actually running. Then ship the parser fix for real.
+## UI (src/components/bulk/BulkGenerator.tsx)
+- Add a `Switch` + label "Scrape Google for lesser-known people" near the AI provider/template controls.
+- Helper text: "Slower but pulls real facts (net worth, bio, socials) from Google via Searlo. Leave off for general topics."
+- Default: OFF.
+- Persist the value into the `bulk_generation_jobs` row on job creation.
 
-## Plan
+## Database
+Add column `use_research boolean not null default false` to `public.bulk_generation_jobs`.
 
-1. **Add a build-version banner** at the top of `supabase/functions/generate-post/index.ts` — `console.log('generate-post BUILD=' + 'v2026-05-27-searlo-organic-fix')`. This logs once at module load (cold start) or first invocation, before any branching.
+## Bulk worker (supabase/functions/bulk-generate/index.ts)
+- Read `job.use_research` and forward it in the `generate-post` POST body as `useResearch: boolean`.
 
-2. **Add a hard 8s timeout inside `searloWebSearch`** (lines 3719–3744). Right now the `fetch` has no `AbortController`, so if any single Searlo call hangs, the whole research blocks for the full 28s budget. Even though my direct probe was fast, defense-in-depth makes the timeout meaningful.
+## Generate-post (supabase/functions/generate-post/index.ts)
+- Accept `useResearch` from request body (default `false`).
+- Gate all Searlo-driven paths behind it. When `useResearch === false`:
+  - Skip `searloWebSearch` research injection (the "Inject Searlo-scraped research as ground truth" block).
+  - Skip the focused net-worth Searlo lookup (PHASE 1 net-worth path falls straight through to AI heading generation).
+  - Skip the bio cascade's Searlo bio-fill / Mistral-refine step (spouse/children/parents extraction).
+  - Skip `searchSocialsViaSearlo` for outbound social links.
+  - Keep joke harvester (`fetchSearloJokes`) on its existing template-type gating — unrelated to people lookups; do not touch.
+- When `useResearch === true`: behavior unchanged from today (subject-proximity guard still active).
+- Add a one-line log at entry: `Research mode: ${useResearch ? 'ON (Searlo)' : 'OFF (AI only)'}`.
 
-3. **Deploy `generate-post`.**
+## Scope guarantees
+- No template/prompt edits.
+- No changes to single-post `GenerateForm` (toggle lives only in Bulk Generate as requested).
+- No changes to joke / recipe / fashion-news / listicle pipelines beyond the bio/research gating already shared with article+networth.
 
-4. **Regenerate one topic** (you do this — Pepi Sonuga again, same settings).
-
-5. **Pull logs.** Two outcomes:
-   - **Banner `BUILD=v2026-05-27-searlo-organic-fix` appears** → deploy is current. The `handler reached` log will now also appear, the `query → N citations` lines will show real numbers, and the parser fix should make research succeed. If it still fails, we have concrete log lines that point at the exact failure (host filter eating everything, scraper hanging, etc.).
-   - **Banner does NOT appear** → the deploy tool is reporting success but the runtime is serving a stale bundle. That's a platform-level issue, not a code issue — we surface it to you with proof (banner string + timestamp + deploy "success" response) so it can be escalated. No more code changes until that's resolved.
-
-## Files
-
-- `supabase/functions/generate-post/index.ts` — add banner near module top (~line 1–50 area, after imports). Add `AbortController` + 8s timeout inside `searloWebSearch`. No other changes.
-
-## Out of scope
-
-- No template/prompt changes.
-- No new fallback to Perplexity yet — only justified once we confirm research is even running.
-- No retry logic — adds complexity that hides the underlying problem.
+## Verification
+1. Create a bulk job with toggle OFF → confirm logs show `Research mode: OFF` and zero `Searlo` fetch lines for that topic.
+2. Create a bulk job with toggle ON for "Pepi Sonuga Net worth" → confirm Searlo research runs and subject-proximity guard still rejects bad spouse/children.

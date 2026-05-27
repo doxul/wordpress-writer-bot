@@ -695,6 +695,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
                 aiProvider: job.ai_provider || 'mistral',
                 aiModel: job.ai_model || 'mistral-large-2512',
                 openaiApiKeys,
+                useResearch: (job as any).use_research === true,
               }),
               signal: controller.signal,
             });

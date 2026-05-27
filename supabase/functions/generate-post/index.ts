@@ -6607,19 +6607,113 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         .replace(/\s+/g, ' ')
         .trim();
       const glanceName = celebrityNameForGlance || topic;
-      
+
+      // ---- Glance value normalization ----
+      // [regex over birthPlace text, full country name, demonym]
+      const COUNTRY_TABLE: Array<[RegExp, string, string]> = [
+        [/\b(?:United States|U\.?S\.?A?\.?|America|Alabama|Alaska|Arizona|Arkansas|California|Colorado|Connecticut|Delaware|Florida|Georgia|Hawaii|Idaho|Illinois|Indiana|Iowa|Kansas|Kentucky|Louisiana|Maine|Maryland|Massachusetts|Michigan|Minnesota|Mississippi|Missouri|Montana|Nebraska|Nevada|New Hampshire|New Jersey|New Mexico|New York|North Carolina|North Dakota|Ohio|Oklahoma|Oregon|Pennsylvania|Rhode Island|South Carolina|South Dakota|Tennessee|Texas|Utah|Vermont|Virginia|Washington|West Virginia|Wisconsin|Wyoming)\b/i, 'United States', 'American'],
+        [/\b(?:United Kingdom|U\.?K\.?|Britain|Great Britain|England|London|Manchester|Liverpool|Birmingham)\b/i, 'United Kingdom', 'British'],
+        [/\bScotland\b|\bGlasgow\b|\bEdinburgh\b/i, 'Scotland', 'Scottish'],
+        [/\bWales\b|\bCardiff\b/i, 'Wales', 'Welsh'],
+        [/\bNorthern Ireland\b|\bBelfast\b/i, 'Northern Ireland', 'Northern Irish'],
+        [/\bCanad(?:a|ian)\b|\b(?:Ontario|Quebec|Alberta|British Columbia|Manitoba|Saskatchewan|Nova Scotia|Toronto|Montreal|Vancouver)\b/i, 'Canada', 'Canadian'],
+        [/\bAustralia\b|\b(?:Sydney|Melbourne|Brisbane|Perth|Queensland|Victoria|New South Wales)\b/i, 'Australia', 'Australian'],
+        [/\bNew Zealand\b|\bAuckland\b|\bWellington\b/i, 'New Zealand', 'New Zealander'],
+        [/\bIndia\b|\b(?:Mumbai|Delhi|Bangalore|Chennai|Kolkata|Hyderabad)\b/i, 'India', 'Indian'],
+        [/\bPakistan\b|\bKarachi\b|\bLahore\b|\bIslamabad\b/i, 'Pakistan', 'Pakistani'],
+        [/\bBangladesh\b|\bDhaka\b/i, 'Bangladesh', 'Bangladeshi'],
+        [/\bChina\b|\b(?:Beijing|Shanghai|Guangzhou)\b/i, 'China', 'Chinese'],
+        [/\bJapan\b|\bTokyo\b|\bOsaka\b/i, 'Japan', 'Japanese'],
+        [/\bFrance\b|\bParis\b/i, 'France', 'French'],
+        [/\bGermany\b|\bBerlin\b|\bMunich\b/i, 'Germany', 'German'],
+        [/\bItaly\b|\bRome\b|\bMilan\b/i, 'Italy', 'Italian'],
+        [/\bSpain\b|\bMadrid\b|\bBarcelona\b/i, 'Spain', 'Spanish'],
+        [/\bPortugal\b|\bLisbon\b/i, 'Portugal', 'Portuguese'],
+        [/\bBrazil\b|\b(?:Rio de Janeiro|S[ãa]o Paulo)\b/i, 'Brazil', 'Brazilian'],
+        [/\bMexico\b/i, 'Mexico', 'Mexican'],
+        [/\bArgentina\b|\bBuenos Aires\b/i, 'Argentina', 'Argentine'],
+        [/\bRussia\b|\bMoscow\b/i, 'Russia', 'Russian'],
+        [/\b(?:South )?Korea\b|\bSeoul\b/i, 'South Korea', 'Korean'],
+        [/\bNigeria\b|\bLagos\b/i, 'Nigeria', 'Nigerian'],
+        [/\bSouth Africa\b|\bJohannesburg\b|\bCape Town\b/i, 'South Africa', 'South African'],
+        [/\bIsrael\b|\bTel Aviv\b/i, 'Israel', 'Israeli'],
+        [/\bTurkey\b|\bIstanbul\b/i, 'Turkey', 'Turkish'],
+        [/\bSweden\b|\bStockholm\b/i, 'Sweden', 'Swedish'],
+        [/\bNetherlands\b|\bAmsterdam\b/i, 'Netherlands', 'Dutch'],
+        [/\bSwitzerland\b/i, 'Switzerland', 'Swiss'],
+        [/\bIreland\b|\bDublin\b/i, 'Ireland', 'Irish'],
+        [/\bNorway\b|\bOslo\b/i, 'Norway', 'Norwegian'],
+        [/\bDenmark\b|\bCopenhagen\b/i, 'Denmark', 'Danish'],
+        [/\bFinland\b|\bHelsinki\b/i, 'Finland', 'Finnish'],
+        [/\bBelgium\b|\bBrussels\b/i, 'Belgium', 'Belgian'],
+        [/\bAustria\b|\bVienna\b/i, 'Austria', 'Austrian'],
+        [/\bPoland\b|\bWarsaw\b/i, 'Poland', 'Polish'],
+        [/\bGreece\b|\bAthens\b/i, 'Greece', 'Greek'],
+        [/\bPhilippines\b|\bManila\b/i, 'Philippines', 'Filipino'],
+        [/\bIndonesia\b|\bJakarta\b/i, 'Indonesia', 'Indonesian'],
+        [/\bThailand\b|\bBangkok\b/i, 'Thailand', 'Thai'],
+        [/\bVietnam\b|\bHanoi\b/i, 'Vietnam', 'Vietnamese'],
+        [/\bMalaysia\b/i, 'Malaysia', 'Malaysian'],
+        [/\bSingapore\b/i, 'Singapore', 'Singaporean'],
+        [/\bEgypt\b|\bCairo\b/i, 'Egypt', 'Egyptian'],
+        [/\bUnited Arab Emirates\b|\bUAE\b|\bDubai\b|\bAbu Dhabi\b/i, 'United Arab Emirates', 'Emirati'],
+        [/\bSaudi Arabia\b|\bRiyadh\b/i, 'Saudi Arabia', 'Saudi'],
+        [/\bIran\b|\bTehran\b/i, 'Iran', 'Iranian'],
+        [/\bIraq\b|\bBaghdad\b/i, 'Iraq', 'Iraqi'],
+      ];
+
+      // Ensure birthPlace contains a country (append if missing)
+      if (bioData.birthPlace && bioData.birthPlace !== 'Unknown') {
+        const bp = bioData.birthPlace;
+        const matched = COUNTRY_TABLE.find(([re]) => re.test(bp));
+        if (matched) {
+          const [, country] = matched;
+          const hasCountry = new RegExp(`\\b${country.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(bp);
+          if (!hasCountry) {
+            bioData.birthPlace = `${bp.replace(/[,\s]+$/, '')}, ${country}`;
+          }
+        }
+      }
+
+      // Normalize nationality to demonym if it looks like a country name
+      if (bioData.nationality && bioData.nationality !== 'Unknown') {
+        const nat = bioData.nationality.trim();
+        const matched = COUNTRY_TABLE.find(([re]) => re.test(nat));
+        if (matched) {
+          const [, , demonym] = matched;
+          // Only replace if current value contains the country word (not already a demonym)
+          if (nat.toLowerCase() !== demonym.toLowerCase()) {
+            bioData.nationality = demonym;
+          }
+        }
+      }
+
+      // Title-case helper: capitalize each word but preserve digits/units/punctuation tokens
+      const titleCaseGlance = (s: string): string => {
+        if (!s || s === 'Unknown') return s;
+        const SMALL = new Set(['of','the','and','de','la','le','von','van','der','den','di','du','y']);
+        return s.split(/(\s+|[,\/\-])/).map((tok, idx) => {
+          if (/^\s+$/.test(tok) || /^[,\/\-]$/.test(tok)) return tok;
+          if (/\d/.test(tok)) return tok; // dates, heights, cm
+          if (/^[A-Z]{2,}$/.test(tok)) return tok; // acronyms
+          const lower = tok.toLowerCase();
+          if (idx > 0 && SMALL.has(lower)) return lower;
+          return lower.charAt(0).toUpperCase() + lower.slice(1);
+        }).join('');
+      };
+
       const glanceRows: { label: string; value: string }[] = [
         { label: 'Net Worth', value: headingFigure || 'Unknown' },
-        { label: 'Full Name', value: bioData.fullName === 'Unknown' ? glanceName : (bioData.fullName || glanceName) },
+        { label: 'Full Name', value: titleCaseGlance(bioData.fullName === 'Unknown' ? glanceName : (bioData.fullName || glanceName)) },
         { label: 'Date of Birth', value: bioData.birthDate || 'Unknown' },
-        { label: 'Birth Place', value: bioData.birthPlace || 'Unknown' },
-        { label: 'Nationality', value: bioData.nationality || 'Unknown' },
+        { label: 'Birth Place', value: titleCaseGlance(bioData.birthPlace || 'Unknown') },
+        { label: 'Nationality', value: titleCaseGlance(bioData.nationality || 'Unknown') },
         { label: 'Height', value: bioData.height || 'Unknown' },
-        { label: 'Profession', value: bioData.profession || 'Unknown' },
-        { label: 'Spouse', value: bioData.spouse || 'Unknown' },
-        { label: 'Children', value: bioData.children || 'Unknown' },
-        { label: 'Parents', value: bioData.parents || 'Unknown' },
-        { label: 'Gender', value: bioData.gender || 'Unknown' },
+        { label: 'Profession', value: titleCaseGlance(bioData.profession || 'Unknown') },
+        { label: 'Spouse', value: titleCaseGlance(bioData.spouse || 'Unknown') },
+        { label: 'Children', value: titleCaseGlance(bioData.children || 'Unknown') },
+        { label: 'Parents', value: titleCaseGlance(bioData.parents || 'Unknown') },
+        { label: 'Gender', value: titleCaseGlance(bioData.gender || 'Unknown') },
       ];
       
       const glanceRowsHtml = glanceRows.map((row, i) => {

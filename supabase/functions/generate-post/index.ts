@@ -3796,6 +3796,10 @@ Answer concisely and factually, based strictly on the evidence above.`;
       // and return a formatted RESEARCH SOURCES block. Used to ground the main article
       // call for lesser-known subjects. Returns '' if Searlo unavailable or all fetches fail.
       async function gatherArticleResearch(subject: string): Promise<string> {
+        if (!useResearch) {
+          console.log('Research: useResearch=false, skipping Searlo research gather');
+          return '';
+        }
         const apiKey = Deno.env.get('SEARLO_API_KEY');
         if (!apiKey) {
           console.log('Research: SEARLO_API_KEY not set, skipping');

@@ -4884,6 +4884,7 @@ TASK:
 
       let lastSearloAt = 0;
       async function fetchSearloWeb(query: string, opts: { timeoutMs?: number; retries?: number } = {}): Promise<any | null> {
+        if (!useResearch) return null;
         if (!SEARLO_API_KEY) return null;
         if (searloCallCount >= SEARLO_MAX_CALLS) {
           console.log('Searlo: cap reached, skipping query:', query);

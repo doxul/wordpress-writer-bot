@@ -5187,6 +5187,10 @@ TASK:
               pv = '';
             }
           }
+          if (pv && !matchNearSubject(parents.index ?? 0, parents[0]?.length || 0)) {
+            console.log(`Bio: rejected parents "${pv}" — snippet does not mention subject "${subject}"`);
+            pv = '';
+          }
           if (pv) {
           const filteredP = filterSelfFromList(pv, subject);
           if (filteredP !== pv) console.log(`Bio: stripped self from parents "${pv}" -> "${filteredP}" subject="${subject}"`);

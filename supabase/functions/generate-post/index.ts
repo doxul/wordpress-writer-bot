@@ -4106,6 +4106,9 @@ TASK:
         if (headingFigure) {
           filledIntro += `\n\nIMPORTANT: The net worth is exactly ${headingFigure}. Use this exact figure consistently. Do NOT mention any other net worth figure.`;
         }
+        if (researchBlock) {
+          filledIntro = researchBlock + filledIntro;
+        }
         console.log('Intro section prompt:', filledIntro.substring(0, 100) + '...');
         introCallIndex = aiCalls.length;
         aiCalls.push(generateWithAI(filledIntro));
@@ -4122,11 +4125,15 @@ TASK:
         if (headingFigure) {
           filledSection2 += `\n\nIMPORTANT: The net worth is exactly ${headingFigure}. Use this exact figure consistently in all answers. Do NOT mention any other net worth figure or range.`;
         }
+        if (researchBlock) {
+          filledSection2 = researchBlock + filledSection2;
+        }
         
         console.log('Section 2 prompt:', filledSection2.substring(0, 100) + '...');
         section2CallIndex = aiCalls.length;
         aiCalls.push(generateWithAI(filledSection2));
       }
+      console.log(`Research block applied to: main${researchBlock ? ' + intro' : ''}${researchBlock && section2Prompt ? ' + section2' : ''}`);
       
       // "At a Glance" biographical data — multi-step live search extraction pipeline
       const bioSearchName = topic

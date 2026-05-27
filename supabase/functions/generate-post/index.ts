@@ -3724,10 +3724,18 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
             return { snippets: '', citations: [] };
           }
           const j: any = await resp.json();
-          const raw: any[] = Array.isArray(j?.results) ? j.results
-            : Array.isArray(j?.data) ? j.data
-            : Array.isArray(j?.items) ? j.items
-            : Array.isArray(j) ? j : [];
+          // Searlo's actual response uses `organic` (verified via direct probe).
+          // Keep other shapes as fallbacks for safety.
+          const candidates: any[] = [
+            j?.organic, j?.organic_results, j?.results, j?.items,
+            j?.data?.organic, j?.data?.results, j?.data?.items,
+            j?.web?.results, j?.web?.items, j?.search?.results,
+            Array.isArray(j) ? j : null,
+          ];
+          let raw: any[] = [];
+          for (const c of candidates) {
+            if (Array.isArray(c) && c.length > 0) { raw = c; break; }
+          }
           const items = raw.map((r: any) => ({
             title: String(r?.title || r?.name || r?.heading || ''),
             link: String(r?.link || r?.url || r?.href || r?.displayed_link || ''),

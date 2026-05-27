@@ -1,5 +1,8 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 
+const BUILD_TAG = 'v2026-05-27-searlo-organic-fix';
+console.log(`generate-post BUILD=${BUILD_TAG} (module load)`);
+
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
@@ -3716,9 +3719,12 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
           console.log('Searlo: SEARLO_API_KEY not set, returning empty');
           return { snippets: '', citations: [] };
         }
+        const ctl = new AbortController();
+        const timer = setTimeout(() => ctl.abort(), 8000);
         try {
           const url = `https://api.searlo.tech/api/v1/search/web?q=${encodeURIComponent(query)}&limit=${limit}&gl=us&safe=off`;
-          const resp = await fetch(url, { headers: { 'x-api-key': apiKey, 'Accept': 'application/json' } });
+          const resp = await fetch(url, { signal: ctl.signal, headers: { 'x-api-key': apiKey, 'Accept': 'application/json' } });
+          clearTimeout(timer);
           if (!resp.ok) {
             console.error(`Searlo search failed: ${resp.status} for "${query.substring(0, 80)}"`);
             return { snippets: '', citations: [] };
@@ -3747,7 +3753,8 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
           const citations = items.map(r => r.link).filter(Boolean);
           return { snippets, citations };
         } catch (err) {
-          console.error('Searlo search error:', err);
+          clearTimeout(timer);
+          console.error(`Searlo search error for "${query.substring(0, 80)}":`, (err as Error)?.message || err);
           return { snippets: '', citations: [] };
         }
       }

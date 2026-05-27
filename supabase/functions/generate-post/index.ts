@@ -1,6 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 
-const BUILD_TAG = 'v2026-05-27-searlo-organic-fix';
+const BUILD_TAG = 'v2026-05-27-subject-proximity-guard';
 console.log(`generate-post BUILD=${BUILD_TAG} (module load)`);
 
 const corsHeaders = {
@@ -5112,6 +5112,19 @@ TASK:
         const text = items.slice(0, 10)
           .map((r: any) => `${r?.title || ''}. ${r?.snippet || r?.description || ''}`)
           .join('\n');
+        // Subject-proximity guard: ensure regex matches for spouse/children/parents
+        // come from a snippet that actually mentions the subject. Prevents pulling
+        // family values from unrelated search hits (a major source of hallucinations).
+        const subjTokens = (subject || '').trim().split(/\s+/).filter(t => t.length >= 3);
+        const subjLast = subjTokens[subjTokens.length - 1] || '';
+        const matchNearSubject = (matchIndex: number, matchLen: number): boolean => {
+          if (!subjLast) return true;
+          const winStart = Math.max(0, matchIndex - 250);
+          const winEnd = Math.min(text.length, matchIndex + matchLen + 250);
+          const win = text.slice(winStart, winEnd);
+          const escaped = subjLast.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          return new RegExp(`\\b${escaped}\\b`, 'i').test(win);
+        };
         const out: Record<string, string> = {};
         // Spouse: require an explicit label or "(m. YYYY)" proximity to avoid false positives.
         const spouseStop = /\b(where|what|when|shall|will|can|the|a|an|and|or|but|for|with)\b/i;
@@ -5125,8 +5138,11 @@ TASK:
           let sv = spouseMatch[1].trim().replace(/^(?:to|the|a|an|his|her)\s+/i, '').trim();
           const commonNoun = /^(husband|wife|spouse|partner|boyfriend|girlfriend|ex|fiance|fiancee)$/i;
           const hasCapName = /\b[A-Z][a-z]+\b/.test(sv);
+          const nearSubj = matchNearSubject(spouseMatch.index ?? 0, spouseMatch[0]?.length || 0);
           if (sv && isSelfName(sv, subject)) {
             console.log(`Bio: rejected self-as-spouse value="${sv}" subject="${subject}" (snippets)`);
+          } else if (!nearSubj) {
+            console.log(`Bio: rejected spouse "${sv}" — snippet does not mention subject "${subject}"`);
           } else if (sv && !commonNoun.test(sv) && hasCapName) {
             out.spouse = sv;
           }
@@ -5143,12 +5159,17 @@ TASK:
           const intWithNames = /^\d+\s*\([A-Z][^)]+\)$/.test(cv);
           const nameList = /^[A-Z][A-Za-z'’\-]+(?:(?:,\s*|\s+and\s+)[A-Z][A-Za-z'’\-]+){0,5}$/.test(cv);
           const intIncluding = /^\d+\s*,?\s*including\s+[A-Z]/i.test(cv);
-          if (!pureInt) {
-            const filtered = filterSelfFromList(cv, subject);
-            if (filtered !== cv) console.log(`Bio: stripped self from children list "${cv}" -> "${filtered}" subject="${subject}"`);
-            cv = filtered;
+          const nearSubjC = matchNearSubject(childrenM.index ?? 0, childrenM[0]?.length || 0);
+          if (!nearSubjC) {
+            console.log(`Bio: rejected children "${cv}" — snippet does not mention subject "${subject}"`);
+          } else {
+            if (!pureInt) {
+              const filtered = filterSelfFromList(cv, subject);
+              if (filtered !== cv) console.log(`Bio: stripped self from children list "${cv}" -> "${filtered}" subject="${subject}"`);
+              cv = filtered;
+            }
+            if (cv && (pureInt || intWithNames || nameList || intIncluding)) out.children = cv;
           }
-          if (cv && (pureInt || intWithNames || nameList || intIncluding)) out.children = cv;
         }
         // Parents
         const parents =
@@ -5165,6 +5186,10 @@ TASK:
               console.log(`Bio: rejected parents from-context "${pv}" subject="${subject}" (spouse-context)`);
               pv = '';
             }
+          }
+          if (pv && !matchNearSubject(parents.index ?? 0, parents[0]?.length || 0)) {
+            console.log(`Bio: rejected parents "${pv}" — snippet does not mention subject "${subject}"`);
+            pv = '';
           }
           if (pv) {
           const filteredP = filterSelfFromList(pv, subject);
@@ -5556,8 +5581,8 @@ TASK:
           const MISTRAL_API_KEY = Deno.env.get('MISTRAL_API_KEY');
           if (stillMissingBio.length > 0 && searloRawSnippets.length > 0 && MISTRAL_API_KEY) {
             const blob = searloRawSnippets.join('\n\n').slice(0, 12000);
-            const sys = `You extract biographical facts about a public figure. Reply with ONLY a JSON object. For factual stats (birth date, birthplace, height, gender, full legal name, profession) only use what is explicitly stated in the snippets — do not guess. For family fields (spouse, children, parents) of clearly public figures (musicians, actors, athletes, politicians, well-known internet personalities), if the snippets don't say it but the information is widely-reported public knowledge, you may fill it in from your training. Use "Unknown" only if uncertain or if the person keeps that detail private. CRITICAL: "spouse", "children", and "parents" must NEVER equal or contain the subject's own name (e.g. for subject "Dreka Gates", spouse must NOT be "Dreka Gates"). If the only candidate for those fields is the subject themselves, return "Unknown". CRITICAL: "spouse", "parents", and "children" must be PROPER-NOUN PERSON NAMES ONLY (e.g. "Kevin Gates"). NEVER return status descriptions like "Legally Married to Another", "Separated", "Currently Single", "Undisclosed", "Reportedly Married", "Not Disclosed", "Private". If you don't know the actual name(s), return "Unknown".`;
-            const usr = `Subject: ${name}\n\nMissing fields: ${stillMissingBio.join(', ')}\n\nReturn JSON with exactly these keys (only the missing ones above):\n- fullName: legal/full name (snippets only)\n- birthDate: "Month DD, YYYY" (snippets only)\n- birthPlace: "City, Region/Country" (snippets only)\n- nationality: demonym (e.g. "American", "British"). If snippets state a country/region/state, infer the demonym. Use "Unknown" only if no country/region is mentioned.\n- height: "X'Y\\" (Z cm)" (snippets only)\n- profession: short comma list, lowercase (snippets only)\n- spouse: list ALL spouses (current + ex), comma-separated. Snippets first; for public figures, widely-reported public knowledge is allowed.\n- children: number or comma-separated names. Same rule as spouse.\n- parents: "Father Name, Mother Name". Same rule as spouse.\n- gender: "Male" or "Female" (snippets or obvious from context)\n\nSnippets:\n${blob}`;
+            const sys = `You extract biographical facts about a public figure. Reply with ONLY a JSON object. Use ONLY what the provided snippets explicitly state about THIS subject. Do NOT use training-memory or guesses for ANY field, especially spouse, children, or parents — hallucinating family is the #1 failure mode. If a snippet mentions a name but does not clearly tie it to this subject as their spouse/child/parent, return "Unknown" for that field. CRITICAL: "spouse", "children", and "parents" must NEVER equal or contain the subject's own name. If the only candidate is the subject themselves, return "Unknown". CRITICAL: "spouse", "parents", and "children" must be PROPER-NOUN PERSON NAMES ONLY. NEVER return status descriptions like "Legally Married to Another", "Separated", "Currently Single", "Undisclosed", "Reportedly Married", "Not Disclosed", "Private", or generic words. If snippets are about a different person with a similar name, return "Unknown" for everything. When in doubt, return "Unknown".`;
+            const usr = `Subject: ${name}\n\nMissing fields: ${stillMissingBio.join(', ')}\n\nReturn JSON with exactly these keys (only the missing ones above):\n- fullName: legal/full name (snippets only)\n- birthDate: "Month DD, YYYY" (snippets only)\n- birthPlace: "City, Region/Country" (snippets only)\n- nationality: demonym (e.g. "American", "British"). If snippets state a country/region/state, infer the demonym. Use "Unknown" only if no country/region is mentioned.\n- height: "X'Y\\" (Z cm)" (snippets only)\n- profession: short comma list, lowercase (snippets only)\n- spouse: ONLY if the snippets explicitly identify a spouse of THIS subject by name. Otherwise "Unknown". No training memory.\n- children: ONLY if the snippets explicitly identify children of THIS subject (number or names). Otherwise "Unknown". No training memory.\n- parents: ONLY if the snippets explicitly identify a parent of THIS subject by name. Otherwise "Unknown". No training memory.\n- gender: "Male" or "Female" (snippets or obvious from context)\n\nSnippets:\n${blob}`;
             try {
               const ctrl = new AbortController();
               const to = setTimeout(() => ctrl.abort(), 12000);

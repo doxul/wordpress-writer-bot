@@ -64,6 +64,7 @@ interface GenerateRequest {
   openaiApiKeys?: string[]; // List of OpenAI keys to rotate through (used when aiProvider === 'openai')
   customTopImageUrl?: string; // Custom top image for infolist template
   jokePrompt?: string; // For joke type - looped joke generation prompt
+  useResearch?: boolean; // When true, run Searlo Google-scrape research + bio cascade for lesser-known subjects. Default false.
 }
 
 function normalizeProductTitle(title: string): string {

@@ -5159,12 +5159,17 @@ TASK:
           const intWithNames = /^\d+\s*\([A-Z][^)]+\)$/.test(cv);
           const nameList = /^[A-Z][A-Za-z'’\-]+(?:(?:,\s*|\s+and\s+)[A-Z][A-Za-z'’\-]+){0,5}$/.test(cv);
           const intIncluding = /^\d+\s*,?\s*including\s+[A-Z]/i.test(cv);
-          if (!pureInt) {
-            const filtered = filterSelfFromList(cv, subject);
-            if (filtered !== cv) console.log(`Bio: stripped self from children list "${cv}" -> "${filtered}" subject="${subject}"`);
-            cv = filtered;
+          const nearSubjC = matchNearSubject(childrenM.index ?? 0, childrenM[0]?.length || 0);
+          if (!nearSubjC) {
+            console.log(`Bio: rejected children "${cv}" — snippet does not mention subject "${subject}"`);
+          } else {
+            if (!pureInt) {
+              const filtered = filterSelfFromList(cv, subject);
+              if (filtered !== cv) console.log(`Bio: stripped self from children list "${cv}" -> "${filtered}" subject="${subject}"`);
+              cv = filtered;
+            }
+            if (cv && (pureInt || intWithNames || nameList || intIncluding)) out.children = cv;
           }
-          if (cv && (pureInt || intWithNames || nameList || intIncluding)) out.children = cv;
         }
         // Parents
         const parents =

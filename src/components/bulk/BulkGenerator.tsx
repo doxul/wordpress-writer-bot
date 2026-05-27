@@ -275,6 +275,7 @@ export function BulkGenerator() {
           ai_provider: provider,
           ai_model: model,
           skip_duplicate_check: skipDuplicateCheck,
+          use_research: useResearch,
         })
         .select()
         .single();

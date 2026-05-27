@@ -5231,6 +5231,14 @@ TASK:
             console.log(`Bio: rejected parents "${pv}" — snippet does not mention subject "${subject}"`);
             pv = '';
           }
+          if (pv && ARTIFACT_RE.test(pv)) {
+            console.log(`Bio: rejected parents "${pv}" — page-title artifact word`);
+            pv = '';
+          }
+          if (pv && containsSubjectLast(pv)) {
+            console.log(`Bio: rejected parents "${pv}" — contains subject's own last name`);
+            pv = '';
+          }
           if (pv) {
           const filteredP = filterSelfFromList(pv, subject);
           if (filteredP !== pv) console.log(`Bio: stripped self from parents "${pv}" -> "${filteredP}" subject="${subject}"`);

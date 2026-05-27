@@ -3717,6 +3717,9 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
       // Used by data-critical calls (heading figure, bio queries). No call cap here —
       // this is a per-article fixed-budget usage, separate from the bio-cascade Searlo cap.
       async function searloWebSearch(query: string, limit = 10): Promise<{ snippets: string; citations: string[] }> {
+        if (!useResearch) {
+          return { snippets: '', citations: [] };
+        }
         const apiKey = Deno.env.get('SEARLO_API_KEY');
         if (!apiKey) {
           console.log('Searlo: SEARLO_API_KEY not set, returning empty');

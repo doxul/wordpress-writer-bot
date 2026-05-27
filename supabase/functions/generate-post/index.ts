@@ -5138,8 +5138,11 @@ TASK:
           let sv = spouseMatch[1].trim().replace(/^(?:to|the|a|an|his|her)\s+/i, '').trim();
           const commonNoun = /^(husband|wife|spouse|partner|boyfriend|girlfriend|ex|fiance|fiancee)$/i;
           const hasCapName = /\b[A-Z][a-z]+\b/.test(sv);
+          const nearSubj = matchNearSubject(spouseMatch.index ?? 0, spouseMatch[0]?.length || 0);
           if (sv && isSelfName(sv, subject)) {
             console.log(`Bio: rejected self-as-spouse value="${sv}" subject="${subject}" (snippets)`);
+          } else if (!nearSubj) {
+            console.log(`Bio: rejected spouse "${sv}" — snippet does not mention subject "${subject}"`);
           } else if (sv && !commonNoun.test(sv) && hasCapName) {
             out.spouse = sv;
           }

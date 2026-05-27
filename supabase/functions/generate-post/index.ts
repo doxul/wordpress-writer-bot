@@ -5112,6 +5112,19 @@ TASK:
         const text = items.slice(0, 10)
           .map((r: any) => `${r?.title || ''}. ${r?.snippet || r?.description || ''}`)
           .join('\n');
+        // Subject-proximity guard: ensure regex matches for spouse/children/parents
+        // come from a snippet that actually mentions the subject. Prevents pulling
+        // family values from unrelated search hits (a major source of hallucinations).
+        const subjTokens = (subject || '').trim().split(/\s+/).filter(t => t.length >= 3);
+        const subjLast = subjTokens[subjTokens.length - 1] || '';
+        const matchNearSubject = (matchIndex: number, matchLen: number): boolean => {
+          if (!subjLast) return true;
+          const winStart = Math.max(0, matchIndex - 250);
+          const winEnd = Math.min(text.length, matchIndex + matchLen + 250);
+          const win = text.slice(winStart, winEnd);
+          const escaped = subjLast.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          return new RegExp(`\\b${escaped}\\b`, 'i').test(win);
+        };
         const out: Record<string, string> = {};
         // Spouse: require an explicit label or "(m. YYYY)" proximity to avoid false positives.
         const spouseStop = /\b(where|what|when|shall|will|can|the|a|an|and|or|but|for|with)\b/i;

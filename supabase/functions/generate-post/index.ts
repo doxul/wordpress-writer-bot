@@ -3753,7 +3753,8 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
           const citations = items.map(r => r.link).filter(Boolean);
           return { snippets, citations };
         } catch (err) {
-          console.error('Searlo search error:', err);
+          clearTimeout(timer);
+          console.error(`Searlo search error for "${query.substring(0, 80)}":`, (err as Error)?.message || err);
           return { snippets: '', citations: [] };
         }
       }

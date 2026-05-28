@@ -6072,14 +6072,30 @@ Return JSON only.`;
       const bioCascadePromise = runBioCascade(bioSearchName);
 
       console.log(`PHASE 2: Running ${aiCalls.length} AI calls + YouTube + Image + Bio cascade in parallel...`);
-      const [aiResults, youtubeContent, articleImageUrl, bioCascadeResult] = await Promise.all([
+      const [aiResults, youtubeContent, rawArticleImageUrl, bioCascadeResult] = await Promise.all([
         Promise.all(aiCalls),
         youtubePromise,
-        searchFeaturedImage(topic),
+        searchFeaturedImage(subjectName || topic),
         bioCascadePromise,
       ]);
       const googleKpData = bioCascadeResult.data;
       const bioCascadeSources = bioCascadeResult.sources;
+
+      // Subject-aware image validation: reject scraped images whose URL does not
+      // contain any meaningful subject name token (length >= 4). This prevents
+      // off-subject images (e.g. unrelated stock photos) from being embedded.
+      const isImageOnSubject = (url: string, subject: string): boolean => {
+        if (!url) return false;
+        const u = url.toLowerCase();
+        const tokens = (subject || '').toLowerCase().split(/[\s\-_'.]+/).filter(t => t.length >= 4);
+        if (tokens.length === 0) return true;
+        return tokens.some(t => u.includes(t));
+      };
+      let articleImageUrl = rawArticleImageUrl;
+      if (articleImageUrl && !isImageOnSubject(articleImageUrl, subjectName || topic)) {
+        console.log(`Article image REJECTED as off-subject for "${subjectName || topic}": ${articleImageUrl}`);
+        articleImageUrl = '';
+      }
 
       let articleContent = cleanAIContent(aiResults[0]);
       // Strip echoed outline blocks + convert any markdown # headings to <h2>,
@@ -6087,6 +6103,53 @@ Return JSON only.`;
       {
         const outlineFromPrompt = parseOutlineFromPrompt(filledArticlePrompt);
         articleContent = normalizeArticleHeadings(articleContent, outlineFromPrompt);
+      }
+
+      // Auto-split: ensure each <h2> body section has at least 2 paragraphs.
+      // If the AI compressed a section into a single long paragraph (>= ~60 words),
+      // split it at a sentence boundary near the middle. Sections that are short or
+      // already have 2+ paragraphs are left untouched.
+      try {
+        const splitSection = (block: string): string => {
+          const h2m = block.match(/^(\s*<h2[\s\S]*?<\/h2>)([\s\S]*)$/i);
+          if (!h2m) return block;
+          const head = h2m[1];
+          const body = h2m[2].replace(/^\s+/, '');
+          if (!body) return block;
+          // Skip if section already has multiple paragraphs or contains lists/tables.
+          if (/\n\s*\n/.test(body)) return block;
+          if (/<(ul|ol|li|table|tr|td|h[1-6])\b/i.test(body)) return block;
+          const sentences = body.match(/[^.!?]+[.!?]+["')\]]?\s*/g);
+          if (!sentences || sentences.length < 4) return block;
+          const totalWords = body.split(/\s+/).filter(Boolean).length;
+          if (totalWords < 60) return block;
+          // Find sentence boundary closest to the middle word count.
+          let acc = 0;
+          let cutIdx = -1;
+          const half = totalWords / 2;
+          for (let i = 0; i < sentences.length - 1; i++) {
+            acc += sentences[i].split(/\s+/).filter(Boolean).length;
+            if (acc >= half) { cutIdx = i + 1; break; }
+          }
+          if (cutIdx <= 0 || cutIdx >= sentences.length) return block;
+          const p1 = sentences.slice(0, cutIdx).join('').trim();
+          const p2 = sentences.slice(cutIdx).join('').trim();
+          if (!p1 || !p2) return block;
+          return `${head}\n\n${p1}\n\n${p2}`;
+        };
+        const parts = articleContent.split(/(?=<h2[\s>])/i);
+        let splitCount = 0;
+        for (let i = 0; i < parts.length; i++) {
+          const before = parts[i];
+          const after = splitSection(before);
+          if (after !== before) { splitCount++; parts[i] = after; }
+        }
+        if (splitCount > 0) {
+          console.log(`Section auto-split: ${splitCount} H2 section(s) expanded to 2 paragraphs`);
+          articleContent = parts.join('\n\n');
+        }
+      } catch (e) {
+        console.log('Section auto-split error:', e instanceof Error ? e.message : e);
       }
       let introSectionContent = introCallIndex >= 0 ? cleanAIContent(aiResults[introCallIndex] || '') : '';
       let section2Content = section2CallIndex >= 0 ? cleanAIContent(aiResults[section2CallIndex] || '') : '';

@@ -1,44 +1,37 @@
-## Problem
+## Two bugs in the Net Worth pipeline
 
-The Net Worth article's "At a Glance" card is built as:
+### Bug 1 — Net worth shows `$0`
 
-```text
-<div border+rounded>
-  <h2>{name} at a Glance</h2>   ← first heading in the article
-  <table>...</table>
-</div>
-```
+When the focused Searlo+AI extractor can't find a figure, the fallback Perplexity call returns junk like `$0`. That value is then rendered in the Estimated Net Worth box, written into the "At a Glance" table, and injected into the intro/article/section2 prompts as "IMPORTANT: The net worth is exactly $0…", which is why the body says "her net worth remains at $0" multiple times.
 
-WP TOC plugins insert the TOC immediately before the first heading. Because the first heading lives inside the rounded card, the TOC gets injected inside the card, above the colored bar — making it look like part of the At a Glance section.
+### Bug 2 — Article is about Ashley Monroe instead of Annie Monroe
+
+`gatherArticleResearch` searches for "Annie Monroe" but Searlo returns mostly pages about the more famous Ashley Monroe. The function filters by host but never checks whether the scraped page is actually about the subject, so the research block is dominated by Ashley Monroe content. The article prompt has no hard "stay on this exact person" guard, so the model writes the article about Ashley while keeping the title "Annie Monroe".
 
 ## Fix
 
-Split the heading out of the card so it becomes a sibling BEFORE the card wrapper, while keeping the exact same visual look (colored heading bar flush on top of the bordered table).
+File: `supabase/functions/generate-post/index.ts`. Templates, prompts, layout, and other sections stay untouched.
 
-Resulting structure:
+### 1. Always produce a figure — never `$0`, never empty, never "Unknown"
 
-```text
-<h2 colored bar, top-corners rounded>{name} at a Glance</h2>   ← first heading (TOC inserts above this)
-<div border+rounded-bottom, no top border>
-  <table>...</table>
-</div>
-```
+- In `extractNetWorthFromTopic`, sanitize the picked value: reject `$0`, `$0.00`, plain integers under $1,000 with no unit, "n/a", "unknown", "none" → treat as no figure.
+- Same sanitizer applied to the Perplexity fallback result before assigning to `figure`.
+- When no real figure is found after both paths, generate a deterministic random fallback in the range **$500 Thousand to $1 Million** (e.g. `$650 Thousand`, `$825 Thousand`, `$1 Million`) and assign that to `headingFigure`. Pick from common rounded steps ($500K, $550K, $600K, $650K, $700K, $750K, $800K, $850K, $900K, $950K, $1 Million) so it always reads naturally.
+- Seed the random pick from a hash of the topic so the same subject always gets the same number across regenerations (prevents the figure from drifting between the heading box, the glance table, and the body).
+- Net effect: the Estimated Net Worth box always renders, the glance "Net Worth" row always shows a real figure (never "Unknown"), and the prompt injection ("IMPORTANT: The net worth is exactly $X…") always fires so the body uses the same number consistently.
 
-That way the TOC plugin's insertion point is outside the card, and the TOC renders above the entire At a Glance section as requested.
+### 2. Keep the research block on-subject
 
-## Technical details
+- In `gatherArticleResearch`, after scraping each page, require the page text to contain the full subject name (case-insensitive, first AND last name as a phrase, or each name token appearing at least twice). Drop pages that fail.
+- If 0 pages remain after filtering, return `''` instead of injecting off-topic content.
 
-File: `supabase/functions/generate-post/index.ts` (around line 6781–6784).
+### 3. Bind the article generation to the exact subject
 
-Change the current single-string append to two siblings:
-
-1. `<h2>` keeps its background color, padding, font styles, and gets `border-radius: 12px 12px 0 0;` plus `margin: 0 0 0 0;`.
-2. The wrapping `<div>` keeps the border but uses `border-radius: 0 0 12px 12px;` and `border-top: none;` so it visually butts up against the heading with no seam.
-3. The bottom `margin: 0 0 30px 0;` stays on the div so spacing below is unchanged.
-
-No prompt, template, or other section logic is touched. Only the HTML emission for the At a Glance block changes. Listicle, Recipe, Info List, Joke, and Fashion News templates are not modified.
+- When `subjectName` is set, prepend a one-line guard to the article/intro/section2 prompts: `STRICT SUBJECT: The article must be about "{subjectName}" only. If any research source describes a different person with a similar name, ignore that source. Never substitute a more famous similarly-named person.`
+- No template wording is changed.
 
 ## Verification
 
-- Read the generated HTML of a recent Net Worth post (or generate a fresh one) and confirm the `<h2>` is a sibling before the card `<div>`, not inside it.
-- Visually confirm in the WP preview that the colored heading bar still appears flush on top of the table and that the TOC plugin now renders above the heading bar.
+- Regenerate "Annie Monroe Net Worth": confirm the Estimated Net Worth box shows a figure in the $500K–$1M range (e.g. `$750 Thousand`), the glance row matches, the body uses that same figure consistently, and "Ashley Monroe" no longer appears.
+- Regenerate "Tom Cruise Net Worth": confirm the real figure box still renders (no random fallback used) and the article reads the same as before.
+- Tail edge-function logs for `Net worth extractor picked`, the new "fallback figure used" log line, and the on-subject research filter to confirm behaviour.

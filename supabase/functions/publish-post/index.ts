@@ -152,15 +152,27 @@ serve(async (req) => {
       }
     }
 
-    // Hot-link featured image via Lovable Cloud (no WP media upload)
+    // Resolve / generate featured image, upload to Cloud `post-images` bucket.
+    // Up to 3 attempts to generate; if all fail we still publish without an image.
+    const admin = createClient(supabaseUrl, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
     let cloudImageUrl: string | null = null;
+    let imageError: string | null = null;
+
+    async function uploadBytesToCloud(bytes: Uint8Array, contentType: string): Promise<string> {
+      const ext = contentType.includes('png') ? 'png'
+        : contentType.includes('webp') ? 'webp'
+        : contentType.includes('gif') ? 'gif' : 'jpg';
+      const path = `${siteId}/post-${postId}-${Date.now()}.${ext}`;
+      const { error: upErr } = await admin.storage.from('post-images').upload(path, bytes, { contentType, upsert: true });
+      if (upErr) throw upErr;
+      return admin.storage.from('post-images').getPublicUrl(path).data.publicUrl;
+    }
+
     if (post.featured_image_url) {
       try {
         if (/supabase\.co\/storage\/v1\/object\/public\/post-images\//.test(post.featured_image_url)) {
           cloudImageUrl = post.featured_image_url;
         } else {
-          // Use service-role client for storage write
-          const admin = createClient(supabaseUrl, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
           let bytes: Uint8Array;
           let contentType = 'image/jpeg';
           if (post.featured_image_url.startsWith('data:')) {
@@ -179,39 +191,82 @@ serve(async (req) => {
             contentType = r.headers.get('content-type') || 'image/jpeg';
             bytes = new Uint8Array(await r.arrayBuffer());
           }
-          const ext = contentType.includes('png') ? 'png'
-            : contentType.includes('webp') ? 'webp'
-            : contentType.includes('gif') ? 'gif' : 'jpg';
-          const path = `${siteId}/post-${postId}-${Date.now()}.${ext}`;
-          const { error: upErr } = await admin.storage.from('post-images').upload(path, bytes, { contentType, upsert: true });
-          if (upErr) throw upErr;
-          cloudImageUrl = admin.storage.from('post-images').getPublicUrl(path).data.publicUrl;
+          cloudImageUrl = await uploadBytesToCloud(bytes, contentType);
           await admin.from('posts').update({ featured_image_url: cloudImageUrl }).eq('id', postId);
         }
       } catch (e) {
-        console.error('Failed to upload featured image to Cloud:', e);
+        console.error('Failed to upload existing featured image to Cloud:', e);
       }
+    }
+
+    if (!cloudImageUrl) {
+      const lovableKey = Deno.env.get('LOVABLE_API_KEY');
+      if (!lovableKey) {
+        imageError = 'LOVABLE_API_KEY missing — cannot generate image';
+        console.error(imageError);
+      } else {
+        const imgPrompt = `Editorial featured image for an article titled "${post.title}". Cinematic, high quality, no text, no watermarks, no logos.`;
+        for (let attempt = 1; attempt <= 3; attempt++) {
+          try {
+            console.log(`Image generation attempt ${attempt}/3`);
+            const res = await fetch('https://ai.gateway.lovable.dev/v1/images/generations', {
+              method: 'POST',
+              headers: { 'Authorization': `Bearer ${lovableKey}`, 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                model: 'google/gemini-2.5-flash-image',
+                prompt: imgPrompt,
+                size: '1024x1024',
+                n: 1,
+              }),
+            });
+            if (!res.ok) {
+              const t = await res.text().catch(() => '');
+              throw new Error(`gateway ${res.status}: ${t.slice(0, 200)}`);
+            }
+            const json = await res.json();
+            const b64 = json?.data?.[0]?.b64_json;
+            if (!b64) throw new Error('no b64_json in response');
+            const bin = atob(b64);
+            const bytes = new Uint8Array(bin.length);
+            for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+            cloudImageUrl = await uploadBytesToCloud(bytes, 'image/png');
+            await admin.from('posts').update({ featured_image_url: cloudImageUrl }).eq('id', postId);
+            imageError = null;
+            console.log(`Image generated on attempt ${attempt}: ${cloudImageUrl}`);
+            break;
+          } catch (e) {
+            imageError = e instanceof Error ? e.message : String(e);
+            console.error(`Image attempt ${attempt} failed:`, imageError);
+          }
+        }
+      }
+    }
+
+    // Build content with a single inline <img> at top (idempotent). No FIFU.
+    const baseContent = stripAsterisks(post.content || '');
+    let finalContent = baseContent;
+    if (cloudImageUrl) {
+      const altSafe = (post.title || '').replace(/"/g, '&quot;');
+      const imgTag = `<img src="${cloudImageUrl}" alt="${altSafe}" class="hotlinked-featured" style="width:100%;height:auto;display:block;margin-bottom:1rem;" />`;
+      const hasTopImg = /^\s*<img[^>]*class="[^"]*hotlinked-featured[^"]*"[^>]*>/i.test(baseContent);
+      finalContent = hasTopImg ? baseContent : `${imgTag}\n${baseContent}`;
     }
 
     // Prepare the post data for WordPress
     const wpPostData: any = {
       title: post.title,
-      content: stripAsterisks(post.content || ''),
+      content: finalContent,
       excerpt: stripAsterisks(post.excerpt || ''),
       status: 'publish',
+      featured_media: 0,
     };
 
-    if (cloudImageUrl) {
-      wpPostData.meta = { fifu_image_url: cloudImageUrl, fifu_image_alt: post.title };
-    }
-
-    
     // Assign post to editor if available
     if (editorId) {
       wpPostData.author = editorId;
       console.log('Assigning post to editor ID:', editorId);
     }
-    
+
     // Add tags if we have any
     if (tagIds.length > 0) {
       wpPostData.tags = tagIds;
@@ -232,30 +287,6 @@ serve(async (req) => {
     }
     const wpResult = JSON.parse(wpResponseText);
     console.log(`WordPress post created with ID: ${wpResult.id}`);
-
-    // Verify FIFU meta; fall back to inline <img> if needed
-    if (cloudImageUrl) {
-      try {
-        const verify = await fetch(`${wpUrl}wp-json/wp/v2/posts/${wpResult.id}?_fields=meta`, {
-          headers: { 'Authorization': `Basic ${credentials}` },
-        });
-        let stuck = false;
-        if (verify.ok) {
-          const j = await verify.json();
-          if (j?.meta?.fifu_image_url === cloudImageUrl) stuck = true;
-        }
-        if (!stuck) {
-          const inline = `<img src="${cloudImageUrl}" alt="${(post.title || '').replace(/"/g, '&quot;')}" class="hotlinked-featured" style="width:100%;height:auto;display:block;margin-bottom:1rem;" />\n${stripAsterisks(post.content || '')}`;
-          await fetch(`${wpUrl}wp-json/wp/v2/posts/${wpResult.id}`, {
-            method: 'POST',
-            headers: { 'Authorization': `Basic ${credentials}`, 'Content-Type': 'application/json' },
-            body: JSON.stringify({ content: inline, featured_media: 0 }),
-          });
-        }
-      } catch (e) {
-        console.error('FIFU/inline fallback error:', e);
-      }
-    }
 
     // Update post status in database
     const { error: updateError } = await supabase

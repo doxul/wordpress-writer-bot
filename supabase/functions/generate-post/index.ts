@@ -4136,20 +4136,22 @@ TASK:
         return false;
       };
 
-      // Deterministic random fallback in $500K–$1M range, seeded by topic
-      // so the same subject always gets the same number across regenerations.
-      const randomFallbackFigure = (seed: string): string => {
-        const steps = ['$500 Thousand', '$550 Thousand', '$600 Thousand', '$650 Thousand',
-          '$700 Thousand', '$750 Thousand', '$800 Thousand', '$850 Thousand',
-          '$900 Thousand', '$950 Thousand', '$1 Million'];
-        let h = 2166136261;
-        for (let i = 0; i < seed.length; i++) {
-          h ^= seed.charCodeAt(i);
-          h = Math.imul(h, 16777619);
-        }
-        return steps[Math.abs(h) % steps.length];
+      // For unknown / weakly sourced subjects we use a single fixed range string.
+      const UNKNOWN_NET_WORTH_RANGE = '$500k – $1 Million';
+
+      // Pretty-format raw dollar values like "$1000000" -> "$1 Million".
+      const prettyFormatRawDollars = (s: string): string => {
+        return s.replace(/\$\s*(\d{4,})(?!\s*(?:million|billion|thousand|k|m|b))\b/gi, (_m, n) => {
+          const v = parseInt(n, 10);
+          if (!isFinite(v) || v <= 0) return _m;
+          if (v >= 1e9) return `$${+(v / 1e9).toFixed(2)} Billion`;
+          if (v >= 1e6) return `$${+(v / 1e6).toFixed(2)} Million`;
+          if (v >= 1e3) return `$${+(v / 1e3).toFixed(0)} Thousand`;
+          return `$${v}`;
+        });
       };
 
+      let isUnknownNetWorth = false;
       if (headingPrompt) {
         const filledHeading = headingPrompt
           .replace(/\{\{TOPIC\}\}/g, topic)
@@ -4170,14 +4172,14 @@ TASK:
           figure = (headingResult || '').replace(/["'`\n]/g, '').trim();
           if (isJunkFigure(figure)) figure = '';
         }
-        // 3) Last-resort: deterministic random figure in $500K–$1M range so the
-        // Estimated Net Worth box always renders and prompts get a consistent figure.
+        // 3) Unknown: use the fixed user-requested range so the box always renders.
         if (!figure) {
-          figure = randomFallbackFigure(topic.toLowerCase());
-          console.log('Heading figure fallback used (random $500K–$1M):', figure);
+          figure = UNKNOWN_NET_WORTH_RANGE;
+          isUnknownNetWorth = true;
+          console.log('Heading figure fallback used (unknown person):', figure);
         }
-        headingFigure = cleanAIContent(figure);
-        console.log('Heading figure extracted:', headingFigure);
+        headingFigure = prettyFormatRawDollars(cleanAIContent(figure));
+        console.log('Heading figure extracted:', headingFigure, 'unknown=', isUnknownNetWorth);
       }
 
       // ========== PHASE 2: Run remaining calls with injected figure ==========
@@ -7265,10 +7267,10 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         fullContent += `\n\n<h2 style="color: #1a202c; margin: 40px 0 20px 0;">Frequently Asked Questions About ${faqName}</h2>\n\n` + section2Content;
       }
       
-      const articleImgTag = articleImageUrl ? `<img src="${articleImageUrl}" alt="${topic}" style="width: 100%; max-width: 720px; height: auto; border-radius: 8px; margin: 0 0 24px 0; display: block;" />` : '';
-      let content = `
-${articleImgTag}
-<div style="color: #2d3748;">
+      // NOTE: Featured image is injected by the publisher (bulk-generate / publish-post)
+      // from `featuredImageUrl` returned below. We intentionally do NOT prepend an <img>
+      // here, to avoid duplicate images on the live WP page.
+      let content = `<div style="color: #2d3748;">
 ${fullContent}
 </div>`;
 
@@ -7304,18 +7306,25 @@ ${fullContent}
           });
         }
 
+        // Pretty-format any stray raw dollar values like "$1000000" -> "$1 Million"
+        // across the ENTIRE finished article so no unformatted number leaks through.
+        content = content.replace(/\$\s*(\d{4,})(?!\s*(?:million|billion|thousand|k|m|b))\b/gi, (_m, n) => {
+          const v = parseInt(n, 10);
+          if (!isFinite(v) || v <= 0) return _m;
+          if (v >= 1e9) return `$${+(v / 1e9).toFixed(2)} Billion`;
+          if (v >= 1e6) return `$${+(v / 1e6).toFixed(2)} Million`;
+          if (v >= 1e3) return `$${+(v / 1e3).toFixed(0)} Thousand`;
+          return `$${v}`;
+        });
+
         if (headingFigure) {
+          // Force every $X (Million|Billion|Thousand) figure and every "$X – $Y unit"
+          // range across the WHOLE article to match the chosen headingFigure so no
+          // outlier figure (e.g. "$10 Million") can survive anywhere in the body.
           const figRe = /\$[\d,.]+\s*(?:million|billion|thousand)/gi;
           const rangeRe = /\$[\d,.]+\s*(?:–|-|to)\s*\$?[\d,.]+\s*(?:million|billion|thousand)/gi;
-          const lines = content.split('\n');
-          for (let i = 0; i < lines.length; i++) {
-            const lc = lines[i].toLowerCase();
-            if (lc.includes('net worth') || (lc.includes('estimated') && lc.includes('worth'))) {
-              lines[i] = lines[i].replace(rangeRe, headingFigure).replace(figRe, headingFigure);
-            }
-          }
-          content = lines.join('\n');
-          console.log('Final HTML sanitizer: normalized stray net-worth figures to', headingFigure);
+          content = content.replace(rangeRe, headingFigure).replace(figRe, headingFigure);
+          console.log('Final HTML sanitizer: normalized ALL net-worth figures to', headingFigure);
         }
       } catch (e) {
         console.log('Final HTML sanitizer error:', e instanceof Error ? e.message : e);

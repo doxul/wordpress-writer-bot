@@ -1,51 +1,40 @@
-You are right. Image strategy should be: search Google / Bing / DDG and link the result as an `<img>` tag. No AI image generation. There is already a `searchFeaturedImage` function that tries Google → Bing — we need to use it as the only source of truth and remove the AI-image fallback I added.
+What actually went wrong in the last try:
 
-What actually happened for Mamoudou Athie's regenerated post:
-- `searchFeaturedImage` returned `https://ntvb.tmsimg.com/...` (a TV listings image of someone else).
-- The "on-subject" guard correctly rejected it because the URL didn't contain his name token.
-- After rejection, `articleImageUrl` became empty.
-- `bulk-generate` then did nothing useful for the image (the AI image fallback also produced nothing visible, and a previous run's FIFU-only image isn't being injected in the new path).
-- Result: no featured image, no inline `<img>` at the top of WP content.
+1. The bulk job is still crashing after WordPress creates the post because `bulk-generate/index.ts` still references `cloudImageUrl` in the final database update, even though the image variable was renamed/removed. That is why you saw `cloudImageUrl is not defined`.
+2. Pepi’s image is duplicated because the article generator already inserts an image at the top, then the bulk/publish path prepends another `<img class="hotlinked-featured">`. The fix needs to centralize image injection in one place only.
+3. Mamoudou’s live URL is still showing the old `$10 Million` content because the previous changes affected generation going forward but did not repair/update that existing WordPress post URL. Also, when duplicate checking is bypassed, WordPress can create a new suffixed post instead of replacing the original slug.
+4. The net-worth sanitizer currently formats deterministic fallback values like `$500 Thousand`, and it does not enforce the requested unknown-person range text everywhere. It also only normalizes dollar figures in lines that mention “net worth,” so stale figures can survive elsewhere.
 
 Plan:
 
-1. Remove AI image generation everywhere in the publishing path
-- In `bulk-generate/index.ts`, remove the Lovable AI Gateway image generation block (the `gemini-2.5-flash-image` calls and 3-attempt loop) and the LOVABLE_API_KEY image branch.
-- In `publish-post/index.ts`, remove the matching AI generation block. Keep only: if a Cloud image URL exists, hot-link it; otherwise publish with no image.
-- Update memory: featured images come from search-and-hotlink only, never AI generation.
+1. Fix the bulk crash
+- In `supabase/functions/bulk-generate/index.ts`, replace the remaining `cloudImageUrl` reference with the actual hotlink variable (`featuredUrl`).
+- Ensure the post status/database update never throws after WordPress returns 201.
 
-2. Add a real fallback chain using search, not AI
-- Extend `searchFeaturedImage` to also try DuckDuckGo image search as a third source after Google and Bing.
-- Replace the strict "URL must contain subject name token" guard with a softer check: prefer name-in-URL matches, but if none of Google/Bing/DDG returns a name-matching URL, accept the top result from the highest-priority source instead of returning nothing. This avoids the "rejected → no image" failure we just saw.
-- Add a few retry query variations (subject + "actor" / "celebrity" / "biography") so people without name-tagged images still get hits.
+2. Stop duplicate featured images
+- In `generate-post/index.ts`, stop embedding the article featured image directly into the generated article body for net-worth articles.
+- Keep returning `featuredImageUrl` separately.
+- In `bulk-generate/index.ts` and `publish-post/index.ts`, make the publisher the only place that prepends `<img class="hotlinked-featured">`.
+- Before prepending, remove any existing top featured image (`hotlinked-featured` or the old plain top image style) so republishing is idempotent and cannot produce two images.
 
-3. Hot-link the search result without re-hosting (no Cloud upload)
-- Currently `bulk-generate` uploads images to the `post-images` Cloud bucket. Since the user wants pure hot-linking, change the publish path to embed the search-result URL directly in the WordPress content as `<img class="hotlinked-featured" src="<search url>" ... />`.
-- Stop writing search-result URLs into the `post-images` bucket; that defeats hot-linking and consumes storage.
-- Keep one inline `<img>` tag idempotently at the top of WP content. Do not use FIFU meta.
-- If all search sources return nothing, publish the post without an image and log an `error` like `published without image: search returned no result`.
+3. Keep the search/hotlink image strategy only
+- Keep Google → Bing → DuckDuckGo search.
+- No Lovable AI image generation.
+- No upload to `post-images`.
+- No FIFU.
+- If no search image is found, publish without image and record that error.
 
-4. Apply the same change to single-post publish
-- `publish-post/index.ts` should follow the same chain: if `post.featured_image_url` is a search URL, hot-link it as-is; if missing, run `searchFeaturedImage` (or accept whatever generate-post returned) and embed the URL directly.
-- No Cloud upload, no AI image fallback.
+4. Fix unknown-person net-worth handling
+- Add a final net-worth formatter that converts raw numbers like `$1000000` into readable money text.
+- For unknown/weakly sourced people where Google/Searlo scrape or AI extraction cannot find a trusted figure, use the exact fallback range: `$500k – $1 Million`.
+- Apply that final figure/range to the whole finished article content, not just lines containing “net worth,” so `$10 Million` or `$1000000` cannot leak through.
 
-5. Fix the two remaining content bugs on the same regenerated path
-- Spouse field: the final family sanitizer is in place in `generate-post`, but logs show `spouse="Mamoudou Athie Biography"` still made it out. Move the artifact/self-name backstop so it runs after every bio-merge step including the very last assignment used to render the At a Glance table, and add a hard last-mile check on the rendered HTML to replace any `<td>...Biography</td>` (and similar artifact words) with `Unknown` for `spouse`, `children`, `parents`.
-- Net worth: logs show "normalized to $900 Thousand" but the live page still says `$10 Million`. Run the net-worth normalization on the fully assembled final HTML (after the box, At a Glance row, intro, FAQs, yearly earnings) as the very last step, before returning. Also, for ranges like "$10 Million and $10 Million" rewrite to a sensible range derived from the chosen figure.
+5. Repair the two live WordPress posts after the code path is fixed
+- Update the existing Mamoudou Athie WordPress post at the current URL so it has one hotlinked image and no `$10 Million` text.
+- Update the existing Pepi Sonuga WordPress post so it has only one featured image and uses the unknown-person range `$500k – $1 Million`.
+- Confirm the original URLs, not newly suffixed duplicate posts, show the corrected content.
 
-6. Verify on the real backend
+6. Deploy and verify
 - Deploy `generate-post`, `bulk-generate`, and `publish-post`.
-- Re-trigger generation for Mamoudou Athie and Pepi Sonuga (and one or two others) and confirm in logs and on the live URL:
-  - inline `<img class="hotlinked-featured" src="https://...">` from Google/Bing/DDG search appears at the top,
-  - Spouse is `Unknown`,
-  - Net worth shows the chosen figure (target $1–3M range based on actual sources), with no `$10 Million` text anywhere in the post.
-
-Out of scope:
-- Templates remain locked.
-- No backend AI image generation will remain in the publish pipeline.
-
-Files to change:
-- `supabase/functions/generate-post/index.ts`
-- `supabase/functions/bulk-generate/index.ts`
-- `supabase/functions/publish-post/index.ts`
-- `mem://index.md` (update the "Featured images" core rule to reflect search-and-hotlink, no AI generation)
+- Check function logs for no `cloudImageUrl` error.
+- Verify both live URLs render exactly one top image where available and corrected net-worth text.

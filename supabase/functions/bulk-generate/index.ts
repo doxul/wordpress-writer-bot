@@ -506,10 +506,7 @@ async function processJob(jobId: string, supabaseUrl: string, serviceRoleKey: st
             try {
               const wpResult = JSON.parse(wpResponseText);
               console.log(`Republished "${post.title}" as WP post ${wpResult.id}`);
-              if (republishCloudUrl) {
-                try { await ensureFeaturedImageHotlink(wpUrl, credentials, wpResult.id, republishCloudUrl, post.title, republishContent); }
-                catch (e) { console.error('FIFU/inline fallback (republish) error:', e); }
-              }
+              // Inline <img> already injected into republishContent above; FIFU no longer used.
               
               await supabase
                 .from('posts')

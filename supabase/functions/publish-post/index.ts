@@ -152,102 +152,21 @@ serve(async (req) => {
       }
     }
 
-    // Resolve / generate featured image, upload to Cloud `post-images` bucket.
-    // Up to 3 attempts to generate; if all fail we still publish without an image.
-    const admin = createClient(supabaseUrl, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
-    let cloudImageUrl: string | null = null;
+    // Featured image: hot-link the URL on the post (which came from Google/Bing/DDG
+    // search in generate-post). No Cloud upload, no AI generation.
+    const featuredUrl: string | null = post.featured_image_url || null;
     let imageError: string | null = null;
-
-    async function uploadBytesToCloud(bytes: Uint8Array, contentType: string): Promise<string> {
-      const ext = contentType.includes('png') ? 'png'
-        : contentType.includes('webp') ? 'webp'
-        : contentType.includes('gif') ? 'gif' : 'jpg';
-      const path = `${siteId}/post-${postId}-${Date.now()}.${ext}`;
-      const { error: upErr } = await admin.storage.from('post-images').upload(path, bytes, { contentType, upsert: true });
-      if (upErr) throw upErr;
-      return admin.storage.from('post-images').getPublicUrl(path).data.publicUrl;
-    }
-
-    if (post.featured_image_url) {
-      try {
-        if (/supabase\.co\/storage\/v1\/object\/public\/post-images\//.test(post.featured_image_url)) {
-          cloudImageUrl = post.featured_image_url;
-        } else {
-          let bytes: Uint8Array;
-          let contentType = 'image/jpeg';
-          if (post.featured_image_url.startsWith('data:')) {
-            const m = post.featured_image_url.match(/^data:([^;]+);base64,(.+)$/);
-            if (m) {
-              contentType = m[1];
-              const bin = atob(m[2]);
-              bytes = new Uint8Array(bin.length);
-              for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-            } else {
-              throw new Error('invalid data URL');
-            }
-          } else {
-            const r = await fetch(post.featured_image_url);
-            if (!r.ok) throw new Error(`fetch image ${r.status}`);
-            contentType = r.headers.get('content-type') || 'image/jpeg';
-            bytes = new Uint8Array(await r.arrayBuffer());
-          }
-          cloudImageUrl = await uploadBytesToCloud(bytes, contentType);
-          await admin.from('posts').update({ featured_image_url: cloudImageUrl }).eq('id', postId);
-        }
-      } catch (e) {
-        console.error('Failed to upload existing featured image to Cloud:', e);
-      }
-    }
-
-    if (!cloudImageUrl) {
-      const lovableKey = Deno.env.get('LOVABLE_API_KEY');
-      if (!lovableKey) {
-        imageError = 'LOVABLE_API_KEY missing — cannot generate image';
-        console.error(imageError);
-      } else {
-        const imgPrompt = `Editorial featured image for an article titled "${post.title}". Cinematic, high quality, no text, no watermarks, no logos.`;
-        for (let attempt = 1; attempt <= 3; attempt++) {
-          try {
-            console.log(`Image generation attempt ${attempt}/3`);
-            const res = await fetch('https://ai.gateway.lovable.dev/v1/images/generations', {
-              method: 'POST',
-              headers: { 'Authorization': `Bearer ${lovableKey}`, 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                model: 'google/gemini-2.5-flash-image',
-                prompt: imgPrompt,
-                size: '1024x1024',
-                n: 1,
-              }),
-            });
-            if (!res.ok) {
-              const t = await res.text().catch(() => '');
-              throw new Error(`gateway ${res.status}: ${t.slice(0, 200)}`);
-            }
-            const json = await res.json();
-            const b64 = json?.data?.[0]?.b64_json;
-            if (!b64) throw new Error('no b64_json in response');
-            const bin = atob(b64);
-            const bytes = new Uint8Array(bin.length);
-            for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-            cloudImageUrl = await uploadBytesToCloud(bytes, 'image/png');
-            await admin.from('posts').update({ featured_image_url: cloudImageUrl }).eq('id', postId);
-            imageError = null;
-            console.log(`Image generated on attempt ${attempt}: ${cloudImageUrl}`);
-            break;
-          } catch (e) {
-            imageError = e instanceof Error ? e.message : String(e);
-            console.error(`Image attempt ${attempt} failed:`, imageError);
-          }
-        }
-      }
+    if (!featuredUrl) {
+      imageError = 'published without image: no search result available';
+      console.warn(imageError);
     }
 
     // Build content with a single inline <img> at top (idempotent). No FIFU.
     const baseContent = stripAsterisks(post.content || '');
     let finalContent = baseContent;
-    if (cloudImageUrl) {
+    if (featuredUrl) {
       const altSafe = (post.title || '').replace(/"/g, '&quot;');
-      const imgTag = `<img src="${cloudImageUrl}" alt="${altSafe}" class="hotlinked-featured" style="width:100%;height:auto;display:block;margin-bottom:1rem;" />`;
+      const imgTag = `<img src="${featuredUrl}" alt="${altSafe}" class="hotlinked-featured" style="width:100%;height:auto;display:block;margin-bottom:1rem;" />`;
       const hasTopImg = /^\s*<img[^>]*class="[^"]*hotlinked-featured[^"]*"[^>]*>/i.test(baseContent);
       finalContent = hasTopImg ? baseContent : `${imgTag}\n${baseContent}`;
     }

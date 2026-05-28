@@ -7265,10 +7265,10 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         fullContent += `\n\n<h2 style="color: #1a202c; margin: 40px 0 20px 0;">Frequently Asked Questions About ${faqName}</h2>\n\n` + section2Content;
       }
       
-      const articleImgTag = articleImageUrl ? `<img src="${articleImageUrl}" alt="${topic}" style="width: 100%; max-width: 720px; height: auto; border-radius: 8px; margin: 0 0 24px 0; display: block;" />` : '';
-      let content = `
-${articleImgTag}
-<div style="color: #2d3748;">
+      // NOTE: Featured image is injected by the publisher (bulk-generate / publish-post)
+      // from `featuredImageUrl` returned below. We intentionally do NOT prepend an <img>
+      // here, to avoid duplicate images on the live WP page.
+      let content = `<div style="color: #2d3748;">
 ${fullContent}
 </div>`;
 

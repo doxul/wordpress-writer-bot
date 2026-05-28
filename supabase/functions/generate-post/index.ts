@@ -6691,8 +6691,8 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       if (headingFigure) {
         const fontStyle = articleFontCss ? ` font-family: ${articleFontCss};` : '';
         fullContent += `<div style="background: linear-gradient(135deg, ${lightBg1}, ${lightBg2}); border-left: 4px solid ${articleThemeColor}; border-radius: 12px; padding: 20px 24px; margin: 0 0 30px 0;">` +
-          `<h5 style="font-size: 1.1rem; font-weight: 700; color: ${articleThemeColor}; margin: 0 0 8px 0; text-transform: uppercase; letter-spacing: 1px;${fontStyle}">Estimated Net Worth <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="${articleThemeColor}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:middle;margin:0 4px;"><circle cx="12" cy="12" r="10"></circle><path d="M16 8h-6a2 2 0 1 0 0 4h4a2 2 0 0 1 0 4H8"></path><path d="M12 18V6"></path></svg></h5>` +
-          `<p style="font-size: 2rem; font-weight: 800; color: #1a202c; margin: 0;${fontStyle}">${headingFigure}</p>` +
+          `<h5 style="color: ${articleThemeColor}; margin: 0 0 8px 0; text-transform: uppercase; letter-spacing: 1px;${fontStyle}">Estimated Net Worth <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="${articleThemeColor}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:middle;margin:0 4px;"><circle cx="12" cy="12" r="10"></circle><path d="M16 8h-6a2 2 0 1 0 0 4h4a2 2 0 0 1 0 4H8"></path><path d="M12 18V6"></path></svg></h5>` +
+          `<p style="color: #1a202c; margin: 0;${fontStyle}"><strong>${headingFigure}</strong></p>` +
           `</div>\n\n`;
       }
       

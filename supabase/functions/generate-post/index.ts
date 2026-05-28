@@ -3523,7 +3523,7 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
         const descParagraphs = (item.description || '')
           .replace(/\*\*/g, '').replace(/\*/g, '')
           .split('\n\n').filter((p: string) => p.trim())
-          .map((p: string) => `<p style="margin: 0 0 14px 0; color: #4a5568; line-height: 1.8;">${p.trim()}</p>`)
+          .map((p: string) => `<p style="margin: 0 0 14px 0; color: #4a5568;">${p.trim()}</p>`)
           .join('\n');
 
         const titleText = `${i + 1}. ${item.name}`;

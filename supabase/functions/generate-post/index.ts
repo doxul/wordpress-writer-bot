@@ -6860,6 +6860,44 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       // If the same person name appears across roles (or aliases), keep the higher-priority role and clear the others.
       // Also re-checks status-phrase / non-name junk one last time.
       try {
+        // Last-mile backstop: scrub any value that leaked through earlier extractors
+        // (wikidata / mistral bio-fill / refinement) and still contains page-title
+        // artifact words ("Biography", "Wiki", "Net Worth", etc.) or the subject's
+        // own last name. Runs BEFORE the role-overlap loop so junk can't promote.
+        try {
+          const FINAL_ARTIFACT_RE = /\b(Biography|Bio|Wiki(?:pedia)?|Net\s*Worth|Networth|Career|Height|Age|Family|Children|Parents|Husband|Wife|Spouse|Profile|IMDb|Fandom|Facts|Lifestyle|Salary|Quotes)\b/i;
+          const subjTokens = (bioSearchName || '').trim().split(/\s+/).filter(t => t.length >= 3);
+          const subjLastFinal = (subjTokens[subjTokens.length - 1] || '').toLowerCase();
+          const containsSubjLast = (v: string): boolean => {
+            if (!subjLastFinal) return false;
+            const escaped = subjLastFinal.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            return new RegExp(`\\b${escaped}\\b`, 'i').test(v);
+          };
+          for (const field of ['spouse', 'children', 'parents'] as const) {
+            const val = ((bioData as Record<string, string>)[field] || '').trim();
+            if (!val || /^unknown$/i.test(val)) continue;
+            // Children may legitimately be a pure integer ("2") — skip name checks then.
+            if (field === 'children' && /^\d+$/.test(val)) continue;
+            if (FINAL_ARTIFACT_RE.test(val)) {
+              console.log(`Bio final backstop: rejected ${field}="${val}" — page-title artifact word`);
+              (bioData as Record<string, string>)[field] = 'Unknown';
+              continue;
+            }
+            if (containsSubjLast(val)) {
+              console.log(`Bio final backstop: rejected ${field}="${val}" — contains subject's own last name "${subjLastFinal}"`);
+              (bioData as Record<string, string>)[field] = 'Unknown';
+              continue;
+            }
+            if (field !== 'children' && !looksLikePersonName(val)) {
+              console.log(`Bio final backstop: rejected ${field}="${val}" — not a person name`);
+              (bioData as Record<string, string>)[field] = 'Unknown';
+              continue;
+            }
+          }
+        } catch (e) {
+          console.log('Bio final backstop error:', e instanceof Error ? e.message : e);
+        }
+
         const order: Array<'spouse' | 'children' | 'parents'> = ['spouse', 'children', 'parents'];
         for (let i = 0; i < order.length; i++) {
           const k = order[i];

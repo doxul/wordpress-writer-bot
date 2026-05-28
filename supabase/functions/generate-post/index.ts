@@ -4218,6 +4218,7 @@ TASK:
           .replace(/\{\{NET_?WORTH\}\}/gi, headingFigure);
 
         
+        if (strictSubjectGuard) filledSection2 += strictSubjectGuard;
         if (headingFigure) {
           filledSection2 += `\n\nIMPORTANT: The net worth is exactly ${headingFigure}. Use this exact figure consistently in all answers. Do NOT mention any other net worth figure or range.`;
         }

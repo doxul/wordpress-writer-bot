@@ -1,23 +1,17 @@
-## Problem
+The restart did not fix the issue because the current logs still show the same CSS parse error being served from an older/stale version of `src/index.css`:
 
-Preview shows the grey broken-image placeholder again. Dev-server log still reports the old Vite error:
-
+```text
+[vite:css] @import must precede all other statements
+3 | @tailwind utilities;
+5 | @import url(...)
 ```
-@import must precede all other statements
-5 | @import url('https://fonts.googleapis.com/...')
-```
 
-But `src/index.css` already has the `@import` correctly on line 1 (fixed in the previous turn). The Vite dev server is stuck on the stale failed CSS module and isn't recovering via HMR, so the preview keeps serving the broken state.
+But the file content shown now has the import correctly on line 1, which means Vite is not rebuilding from the file state we expect, or there is a second cached/generated CSS module still containing the bad ordering.
 
-## Fix
+Plan:
+1. Search the project for every Google Fonts `@import` and every `@tailwind` block to find the actual source Vite is compiling.
+2. If another CSS file contains the misplaced import, move that import above all Tailwind directives.
+3. If there is no second source file, force Vite to drop its cached module state by removing the Vite cache directory and restarting the dev server.
+4. Verify against the newest Vite log entries only, confirming the `@import must precede` error is gone before saying it is fixed.
 
-Restart the Vite dev server so it re-parses `src/index.css` from scratch. No code changes needed — the file is already correct.
-
-## Verification
-
-- Dev-server log shows a clean `VITE ready` with no `@import must precede` error.
-- Preview iframe renders the app UI normally.
-
-## Out of scope
-
-- No edits to CSS, components, edge functions, or templates.
+I will not change templates, prompts, backend functions, or unrelated app code.

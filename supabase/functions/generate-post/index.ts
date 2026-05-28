@@ -4838,9 +4838,16 @@ TASK:
           // birthPlace
           const bp = text.match(/\bborn\s+(?:on\s+)?(?:[A-Z][a-z]+\s+\d{1,2},?\s+\d{4}|\d{4})\s+in\s+([A-Z][A-Za-z\s,.'-]{3,80}?)(?:\.|,\s+(?:and|is|was|she|he))/);
           if (bp) out.birthPlace = bp[1].trim();
-          // height
-          const ht = text.match(/\b(?:height|tall)[^\d]{0,20}(\d{1,2}['′]\s?\d{1,2}["″]?|\d{2,3}\s?cm|\d\.\d{1,2}\s?m)\b/i);
-          if (ht) out.height = normalizeHeight(ht[1]);
+          // height — look in a window around the word "height"/"tall"
+          const htCtx = text.match(/\b(?:height|tall)\b[^.]{0,80}/i);
+          const htExtracted = htCtx ? extractHeight(htCtx[0]) : null;
+          if (htExtracted) {
+            out.height = htExtracted;
+            console.log(`Bio height: source=wikipedia value="${htExtracted}"`);
+          } else if (htCtx) {
+            console.log(`Bio height: wikipedia matched 'height' context but no pattern, raw="${htCtx[0].slice(0, 120)}"`);
+          }
+
           // spouse
           const sp = text.match(/\b(?:spouse|wife|husband|married to)\s*[:\-]?\s*([A-Z][A-Za-z'’\-]+(?:\s+[A-Z][A-Za-z'’\-]+){1,3})\b/);
           if (sp) out.spouse = sp[1].trim();

@@ -3697,17 +3697,22 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
           // Split into blocks by blank lines
           const blocks = out.split(/\n{2,}/).map(b => b.trim()).filter(Boolean);
           if (blocks.length >= outlineHeadings.length) {
+            // Distribute blocks evenly across headings so multi-paragraph sections
+            // are preserved (e.g. 12 blocks / 6 headings = 2 paragraphs each).
+            const blocksPerHeading = Math.max(1, Math.round(blocks.length / outlineHeadings.length));
             const rebuilt: string[] = [];
+            let cursor = 0;
             for (let i = 0; i < outlineHeadings.length; i++) {
-              rebuilt.push(`<h2>${outlineHeadings[i]}</h2>\n\n${blocks[i]}`);
+              const isLast = i === outlineHeadings.length - 1;
+              const slice = isLast ? blocks.slice(cursor) : blocks.slice(cursor, cursor + blocksPerHeading);
+              cursor += slice.length;
+              rebuilt.push(`<h2>${outlineHeadings[i]}</h2>\n\n${slice.join('\n\n')}`);
             }
-            // Append any leftover blocks to the final section
-            if (blocks.length > outlineHeadings.length) {
-              rebuilt[rebuilt.length - 1] += '\n\n' + blocks.slice(outlineHeadings.length).join('\n\n');
-            }
+            console.log(`Outline injection: blocks=${blocks.length} headings=${outlineHeadings.length} → ~${blocksPerHeading} paragraphs per section`);
             out = rebuilt.join('\n\n');
           }
         }
+
 
         return out.replace(/\n{3,}/g, '\n\n').trim();
       }

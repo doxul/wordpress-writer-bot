@@ -7140,7 +7140,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         const socialsHtml = visibleSocials.map(s => (
           `<a href="${s.url}" target="_blank" rel="noopener nofollow" style="display: inline-flex; flex-direction: column; align-items: center; gap: 6px; text-decoration: none; color: #4a5568;">` +
             `<span style="display: inline-flex; align-items: center; justify-content: center; width: 48px; height: 48px; border-radius: 50%; ${s.bg}">${s.svg}</span>` +
-            `<span style="font-size: 0.85rem; font-weight: 600; color: #4a5568;">${s.label}</span>` +
+            `<span style="color: #4a5568;">${s.label}</span>` +
           `</a>`
         )).join('');
         fullContent += `<div style="border: 1px solid rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.25); border-radius: 12px; overflow: hidden; margin: 0 0 30px 0;">` +

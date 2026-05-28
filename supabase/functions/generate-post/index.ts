@@ -7138,7 +7138,7 @@ ${fullContent}
           title,
           content,
           excerpt,
-          featuredImageUrl: null,
+          featuredImageUrl: articleImageUrl || null,
           products: [],
           tags: [],
           keywords: keywords || [],

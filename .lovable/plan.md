@@ -1,39 +1,50 @@
-I found why Tom Cruise and Shah Rukh Khan still show `Unknown` while Mamoudou Athie works.
+Diagnosis
 
-Root causes:
+The issue is in the generated content before it reaches WordPress, not in WordPress rendering.
 
-1. **Tom Cruise height is present but rejected**
-   - Wikidata returns Tom Cruise’s height as `+170` with a centimeter unit.
-   - The generator currently assumes Wikidata height amounts are meters only, so it accepts values between `0.5` and `3`.
-   - `170` fails that meter-range check and is discarded, even though it should become `5'7" (170 cm)`.
+Evidence from the stored Mamoudou Athie post shows sections like this:
 
-2. **Shah Rukh Khan has no Wikidata height field**
-   - His Wikidata record does not expose height through the `P2048` field.
-   - So the generator has to rely on scraped snippets/search results.
+```html
+<h2>Mamoudou Athie Net Worth in 2026</h2>
+Mamoudou Athie’s estimated net worth...
 
-3. **Famous people can accidentally skip the height fallback**
-   - The cascade marks a bio as “sufficient” when it has core facts like birth date, birthplace, spouse, and enough social links.
-   - Famous people often have those fields filled early from Wikidata/social data, so the generator skips the later targeted Searlo/height probes even if `height` is still missing.
-   - Lesser-known Mamoudou Athie did not hit that early “sufficient” shortcut, so the targeted `height feet tall` probe ran and filled his height.
+<h2>Personal Life</h2>
+Mamoudou Athie was born...
+```
 
-Plan to fix:
+So each H2 has only one plain-text paragraph after it. WordPress then auto-wraps that one block into one `<p>`, which is exactly what appears on the live page.
 
-1. **Make Wikidata height unit-aware**
-   - If Wikidata returns meters like `1.70`, convert from meters.
-   - If it returns centimeters like `170`, convert from centimeters.
-   - Keep rejecting impossible values.
+Why the previous fix did not solve it
 
-2. **Do not let “bio sufficient” skip missing height**
-   - Update the early sufficiency shortcut so a missing height still triggers a height-only repair path.
-   - Avoid rerunning unnecessary spouse/children/social lookups.
+The current post-processing only splits a section if it is a single long paragraph with:
 
-3. **Add a final focused height fallback**
-   - If height is still `Unknown`, run one targeted height query and pass the resulting snippets through the centralized `extractHeight()` parser.
-   - Use sources like Wikipedia/IMDb/FamousBirthdays snippets first, not broad net-worth/news results.
+- at least 4 sentences, and
+- at least 60 words
 
-4. **Add clear logs**
-   - Log whether height came from Wikidata meters, Wikidata centimeters, infobox, IMDb, Searlo height probe, or final height fallback.
+Most of the Mamoudou Athie sections are only 3 sentences or under 60 words, so the safety check skips them. The model ignored the “2 to 4 short paragraphs” instruction, and the repair logic was too conservative to force the split.
 
-Expected result after regeneration:
-- Tom Cruise should show about `5'7" (170 cm)`.
-- Shah Rukh Khan should no longer be skipped just because other fields were complete; the focused height fallback should populate his widely listed height when snippets include it.
+Implementation plan
+
+1. Keep the locked template prompts unchanged.
+   - Do not alter the Article/Net Worth template structure or user custom prompts.
+   - Fix only the formatting post-processor inside `generate-post`.
+
+2. Replace the current conservative H2 splitter with a stricter section normalizer.
+   - For every `<h2>...</h2>` section body that has only one paragraph, split it into two paragraphs when it has at least 2 usable sentences.
+   - Prefer a natural midpoint sentence boundary.
+   - Skip tables, lists, FAQ blocks, videos, and styled custom HTML blocks.
+
+3. Preserve already-good content.
+   - If a section already has 2+ paragraphs, leave it untouched.
+   - If a section is too short to split cleanly, leave it as-is rather than creating awkward fragments.
+
+4. Add logging so this is visible next time.
+   - Log how many H2 sections were found.
+   - Log how many were already multi-paragraph.
+   - Log how many were split.
+   - Log how many were skipped because they were too short or contained protected markup.
+
+5. Deploy and verify with a fresh generation.
+   - Regenerate a test article such as Mamoudou Athie.
+   - Confirm the stored content contains blank-line-separated paragraphs under each H2.
+   - Confirm the published page renders multiple paragraphs per section.

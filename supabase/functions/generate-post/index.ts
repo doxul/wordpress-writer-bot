@@ -4339,6 +4339,7 @@ TASK:
 
         
         if (strictSubjectGuard) filledSection2 += strictSubjectGuard;
+        if (strictFactsBlock) filledSection2 += strictFactsBlock;
         if (headingFigure) {
           filledSection2 += `\n\nIMPORTANT: The net worth is exactly ${headingFigure}. Use this exact figure consistently in all answers. Do NOT mention any other net worth figure or range.`;
         }

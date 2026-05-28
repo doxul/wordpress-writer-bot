@@ -453,17 +453,20 @@ async function processJob(jobId: string, supabaseUrl: string, serviceRoleKey: st
             }
           }
 
-          const republishContent = stripAsterisks(post.content || '');
+          let republishContent = stripAsterisks(post.content || '');
+          if (republishCloudUrl) {
+            const altSafe = (post.title || '').replace(/"/g, '&quot;');
+            const imgTag = `<img src="${republishCloudUrl}" alt="${altSafe}" class="hotlinked-featured" style="width:100%;height:auto;display:block;margin-bottom:1rem;" />`;
+            const hasTopImg = /^\s*<img[^>]*class="[^"]*hotlinked-featured[^"]*"[^>]*>/i.test(republishContent);
+            if (!hasTopImg) republishContent = `${imgTag}\n${republishContent}`;
+          }
           const wpPostData: any = {
             title: post.title,
             content: republishContent,
             excerpt: stripAsterisks(post.excerpt || ''),
             status: 'publish',
+            featured_media: 0,
           };
-
-          if (republishCloudUrl) {
-            wpPostData.meta = { fifu_image_url: republishCloudUrl, fifu_image_alt: post.title };
-          }
 
           
           if (editorIds.length > 0) {

@@ -954,7 +954,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
             const updateData: any = {
               status: postStatus,
               wordpress_post_id: wpResult.id,
-              error: cloudImageUrl ? null : (bulkImageError ? `published without image: ${bulkImageError}` : 'published without image'),
+              error: featuredUrl ? null : (bulkImageError || 'published without image'),
             };
 
             if (wpPostStatus === 'future' && scheduledDate) {

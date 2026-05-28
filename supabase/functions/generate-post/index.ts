@@ -6363,45 +6363,17 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         }
       }
 
-      // Height regex fallback
+      // Height regex fallback — uses centralized extractHeight()
       if (!bioData.height || bioData.height === 'Unknown') {
-        const heightPatterns = [
-          // feet'inches" patterns: 5'7", 5' 7", 5'7
-          /(\d{1})\s*[''′]\s*(\d{1,2})\s*(?:[""″]|in\b)?/,
-          // X feet Y inches
-          /(\d{1})\s*(?:feet|ft)\s*(\d{1,2})\s*(?:inches|in)?/i,
-          // metric: 170 cm, 170cm
-          /(\d{3})\s*cm\b/i,
-          // metric: 1.70 m, 1.70m, 1,70 m
-          /(1[.,]\d{2})\s*m\b/i,
-        ];
-        for (const pat of heightPatterns) {
-          const m = cleanedSnippets.match(pat);
-          if (m) {
-            if (pat.source.includes('cm')) {
-              const cm = parseInt(m[1]);
-              const totalInches = Math.round(cm / 2.54);
-              const feet = Math.floor(totalInches / 12);
-              const inches = totalInches % 12;
-              bioData.height = `${feet}'${inches}" (${cm} cm)`;
-            } else if (pat.source.includes('1[.,]')) {
-              const meters = parseFloat(m[1].replace(',', '.'));
-              const cm = Math.round(meters * 100);
-              const totalInches = Math.round(cm / 2.54);
-              const feet = Math.floor(totalInches / 12);
-              const inches = totalInches % 12;
-              bioData.height = `${feet}'${inches}" (${cm} cm)`;
-            } else {
-              const feet = m[1];
-              const inches = m[2] || '0';
-              const cm = Math.round((parseInt(feet) * 12 + parseInt(inches)) * 2.54);
-              bioData.height = `${feet}'${inches}" (${cm} cm)`;
-            }
-            console.log('Bio fallback: extracted height =', bioData.height, 'via regex');
-            break;
-          }
+        const extracted = extractHeight(cleanedSnippets);
+        if (extracted) {
+          bioData.height = extracted;
+          console.log('Bio fallback: extracted height =', bioData.height, 'via extractHeight');
+        } else {
+          console.log('Bio fallback: extractHeight found no height in snippets');
         }
       }
+
 
       // Clean birthPlace tail (cut at sentence boundaries / trailing junk)
       if (bioData.birthPlace && bioData.birthPlace !== 'Unknown') {

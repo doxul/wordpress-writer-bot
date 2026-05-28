@@ -7306,18 +7306,25 @@ ${fullContent}
           });
         }
 
+        // Pretty-format any stray raw dollar values like "$1000000" -> "$1 Million"
+        // across the ENTIRE finished article so no unformatted number leaks through.
+        content = content.replace(/\$\s*(\d{4,})(?!\s*(?:million|billion|thousand|k|m|b))\b/gi, (_m, n) => {
+          const v = parseInt(n, 10);
+          if (!isFinite(v) || v <= 0) return _m;
+          if (v >= 1e9) return `$${+(v / 1e9).toFixed(2)} Billion`;
+          if (v >= 1e6) return `$${+(v / 1e6).toFixed(2)} Million`;
+          if (v >= 1e3) return `$${+(v / 1e3).toFixed(0)} Thousand`;
+          return `$${v}`;
+        });
+
         if (headingFigure) {
+          // Force every $X (Million|Billion|Thousand) figure and every "$X – $Y unit"
+          // range across the WHOLE article to match the chosen headingFigure so no
+          // outlier figure (e.g. "$10 Million") can survive anywhere in the body.
           const figRe = /\$[\d,.]+\s*(?:million|billion|thousand)/gi;
           const rangeRe = /\$[\d,.]+\s*(?:–|-|to)\s*\$?[\d,.]+\s*(?:million|billion|thousand)/gi;
-          const lines = content.split('\n');
-          for (let i = 0; i < lines.length; i++) {
-            const lc = lines[i].toLowerCase();
-            if (lc.includes('net worth') || (lc.includes('estimated') && lc.includes('worth'))) {
-              lines[i] = lines[i].replace(rangeRe, headingFigure).replace(figRe, headingFigure);
-            }
-          }
-          content = lines.join('\n');
-          console.log('Final HTML sanitizer: normalized stray net-worth figures to', headingFigure);
+          content = content.replace(rangeRe, headingFigure).replace(figRe, headingFigure);
+          console.log('Final HTML sanitizer: normalized ALL net-worth figures to', headingFigure);
         }
       } catch (e) {
         console.log('Final HTML sanitizer error:', e instanceof Error ? e.message : e);

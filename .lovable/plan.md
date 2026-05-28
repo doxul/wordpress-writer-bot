@@ -1,33 +1,23 @@
 ## Problem
 
-The Lovable preview shows a gray screen with a tiny broken-image icon. This is the preview iframe's "render failed" placeholder, not an `<img>` in the app.
-
-Dev-server log shows the real error:
+Preview shows the grey broken-image placeholder again. Dev-server log still reports the old Vite error:
 
 ```
-[vite:css] @import must precede all other statements
-  (besides @charset or empty @layer)
-3 |  @tailwind utilities;
-5 |  @import url('https://fonts.googleapis.com/.../Inter...');
+@import must precede all other statements
+5 | @import url('https://fonts.googleapis.com/...')
 ```
 
-CSS spec requires `@import` rules to appear before any other rules. The Google Fonts import currently sits after the `@tailwind` directives, so Vite rejects the stylesheet, no CSS is served, the app fails to mount, and the preview shows the broken-image placeholder.
+But `src/index.css` already has the `@import` correctly on line 1 (fixed in the previous turn). The Vite dev server is stuck on the stale failed CSS module and isn't recovering via HMR, so the preview keeps serving the broken state.
 
 ## Fix
 
-Edit `src/index.css`:
-
-1. Remove the `@import url('https://fonts.googleapis.com/...')` line from its current position (after `@tailwind utilities;`).
-2. Place it as the very first line of the file, **before** the three `@tailwind base; @tailwind components; @tailwind utilities;` directives.
-
-Result: Vite parses the CSS successfully, the dev server resumes serving styles, React mounts, and the preview renders normally again.
-
-## Out of scope
-
-- No changes to fonts, design tokens, or any component.
-- No changes to edge functions, prompts, or templates.
+Restart the Vite dev server so it re-parses `src/index.css` from scratch. No code changes needed — the file is already correct.
 
 ## Verification
 
-- Dev-server log no longer shows the `@import must precede all other statements` error.
-- Preview iframe renders the app UI (not the broken-image placeholder).
+- Dev-server log shows a clean `VITE ready` with no `@import must precede` error.
+- Preview iframe renders the app UI normally.
+
+## Out of scope
+
+- No edits to CSS, components, edge functions, or templates.

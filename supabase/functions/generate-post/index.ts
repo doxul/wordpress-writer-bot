@@ -6184,48 +6184,41 @@ Return JSON only.`;
       }
 
       // Auto-split: ensure each <h2> body section has at least 2 paragraphs.
-      // If the AI compressed a section into a single long paragraph (>= ~60 words),
-      // split it at a sentence boundary near the middle. Sections that are short or
-      // already have 2+ paragraphs are left untouched.
+      // Strict mode: if a section body is a single paragraph with >=2 sentences
+      // and >=30 words, split at the sentence boundary closest to the middle.
+      // Skip protected markup (tables, lists, nested headings, iframes, wrappers).
       try {
-        const splitSection = (block: string): string => {
+        const splitSection = (block: string): { out: string; status: 'split' | 'multi' | 'short' | 'protected' | 'no-h2' } => {
           const h2m = block.match(/^(\s*<h2[\s\S]*?<\/h2>)([\s\S]*)$/i);
-          if (!h2m) return block;
+          if (!h2m) return { out: block, status: 'no-h2' };
           const head = h2m[1];
-          const body = h2m[2].replace(/^\s+/, '');
-          if (!body) return block;
-          // Skip if section already has multiple paragraphs or contains lists/tables.
-          if (/\n\s*\n/.test(body)) return block;
-          if (/<(ul|ol|li|table|tr|td|h[1-6])\b/i.test(body)) return block;
+          const body = h2m[2].replace(/^\s+/, '').replace(/\s+$/, '');
+          if (!body) return { out: block, status: 'short' };
+          if (/\n\s*\n/.test(body)) return { out: block, status: 'multi' };
+          if (/<(ul|ol|li|table|tr|td|h[1-6]|iframe|div|figure)\b/i.test(body)) return { out: block, status: 'protected' };
           const sentences = body.match(/[^.!?]+[.!?]+["')\]]?\s*/g);
-          if (!sentences || sentences.length < 4) return block;
+          if (!sentences || sentences.length < 2) return { out: block, status: 'short' };
           const totalWords = body.split(/\s+/).filter(Boolean).length;
-          if (totalWords < 60) return block;
-          // Find sentence boundary closest to the middle word count.
-          let acc = 0;
-          let cutIdx = -1;
-          const half = totalWords / 2;
-          for (let i = 0; i < sentences.length - 1; i++) {
-            acc += sentences[i].split(/\s+/).filter(Boolean).length;
-            if (acc >= half) { cutIdx = i + 1; break; }
-          }
-          if (cutIdx <= 0 || cutIdx >= sentences.length) return block;
+          if (totalWords < 30) return { out: block, status: 'short' };
+          const cutIdx = Math.max(1, Math.min(sentences.length - 1, Math.ceil(sentences.length / 2)));
           const p1 = sentences.slice(0, cutIdx).join('').trim();
           const p2 = sentences.slice(cutIdx).join('').trim();
-          if (!p1 || !p2) return block;
-          return `${head}\n\n${p1}\n\n${p2}`;
+          if (!p1 || !p2) return { out: block, status: 'short' };
+          return { out: `${head}\n\n${p1}\n\n${p2}`, status: 'split' };
         };
         const parts = articleContent.split(/(?=<h2[\s>])/i);
-        let splitCount = 0;
+        const stats = { sections: 0, split: 0, multi: 0, short: 0, protected: 0 };
         for (let i = 0; i < parts.length; i++) {
-          const before = parts[i];
-          const after = splitSection(before);
-          if (after !== before) { splitCount++; parts[i] = after; }
+          const r = splitSection(parts[i]);
+          if (r.status === 'no-h2') continue;
+          stats.sections++;
+          if (r.status === 'split') { stats.split++; parts[i] = r.out; }
+          else if (r.status === 'multi') stats.multi++;
+          else if (r.status === 'protected') stats.protected++;
+          else stats.short++;
         }
-        if (splitCount > 0) {
-          console.log(`Section auto-split: ${splitCount} H2 section(s) expanded to 2 paragraphs`);
-          articleContent = parts.join('\n\n');
-        }
+        console.log(`Section auto-split: sections=${stats.sections} split=${stats.split} alreadyMulti=${stats.multi} tooShort=${stats.short} protected=${stats.protected}`);
+        if (stats.split > 0) articleContent = parts.join('\n\n');
       } catch (e) {
         console.log('Section auto-split error:', e instanceof Error ? e.message : e);
       }

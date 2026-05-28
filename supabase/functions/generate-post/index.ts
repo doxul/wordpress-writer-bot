@@ -5781,11 +5781,36 @@ TASK:
           }
         }
 
-        // Sufficiency short-circuit: if we have core facts + at least 2 socials, skip everything below
+        // Focused height-only repair: famous figures often have everything filled EXCEPT
+        // height, then short-circuit past the Searlo height probe. Run one targeted query
+        // up-front so the sufficiency shortcut can still apply without losing height.
+        const runHeightProbe = async (label: string) => {
+          if (merged.height) return;
+          if (!SEARLO_API_KEY || searloCallCount >= SEARLO_MAX_CALLS) return;
+          try {
+            const j = await fetchSearloWeb(`${name} height feet inches site:wikipedia.org OR site:imdb.com OR site:famousbirthdays.com OR site:celebheights.com`, { timeoutMs: 9000, retries: 1 });
+            const items: any[] = (j as any)?.__items || pickSearloItems(j || {});
+            const blob = items.slice(0, 10).map(r => `${r?.title || ''}. ${r?.snippet || r?.description || ''}`).join('\n');
+            const h = extractHeight(blob);
+            if (h) {
+              merged.height = h;
+              sources.height = `searlo-height-probe:${label}`;
+              console.log(`Bio height: source=searlo-height-probe(${label}) value="${h}"`);
+            } else {
+              console.log(`Bio height: searlo-height-probe(${label}) found no parsable height`);
+            }
+          } catch (e) {
+            console.log(`Bio height probe error:`, e instanceof Error ? e.message : e);
+          }
+        };
+
+        // Sufficiency short-circuit: if we have core facts + at least 2 socials, skip everything below.
+        // But first ensure height is filled — otherwise famous figures end up with height=Unknown.
         const coreOk = !!merged.birthDate && !!merged.birthPlace && (!!merged.spouse || !!merged.partner);
         const socialsCount = ['instagram','facebook','twitter','youtube','tiktok'].filter(k => merged[k]).length;
         if (coreOk && socialsCount >= 2) {
-          console.log(`[${name}] Bio cascade: wiki+imdb+fb sufficient (core+${socialsCount} socials), skipping Bing/DDG/Yahoo/Searlo`);
+          if (!merged.height) await runHeightProbe('pre-shortcut-1');
+          console.log(`[${name}] Bio cascade: wiki+imdb+fb sufficient (core+${socialsCount} socials, height=${merged.height ? 'ok' : 'still-missing'}), skipping Bing/DDG/Yahoo/Searlo`);
           return { data: merged, sources, sufficient: true };
         }
 
@@ -5804,7 +5829,8 @@ TASK:
         const coreOk2 = !!merged.birthDate && !!merged.birthPlace && (!!merged.spouse || !!merged.partner);
         const socialsCount2 = ['instagram','facebook','twitter','youtube','tiktok'].filter(k => merged[k]).length;
         if (coreOk2 && socialsCount2 >= 2) {
-          console.log(`[${name}] Bio cascade: sufficient after free scrape (core+${socialsCount2} socials), skipping Searlo`);
+          if (!merged.height) await runHeightProbe('pre-shortcut-2');
+          console.log(`[${name}] Bio cascade: sufficient after free scrape (core+${socialsCount2} socials, height=${merged.height ? 'ok' : 'still-missing'}), skipping Searlo`);
           return { data: merged, sources, sufficient: true };
         }
 

@@ -103,7 +103,6 @@ const defaultAISettings: AISettings = {
   defaultMistralModel: 'mistral-large-2512',
   defaultClaudeModel: 'claude-sonnet-4-20250514',
   defaultDeepSeekModel: 'deepseek-chat',
-  defaultPerplexityModel: 'sonar',
   defaultOpenAIModel: 'openai/gpt-5-mini',
 };
 

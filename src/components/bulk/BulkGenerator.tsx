@@ -43,10 +43,6 @@ const googleModels = [
   { value: 'google/gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash Lite (Cheapest)' },
 ];
 
-const perplexityModels = [
-  { value: 'sonar', label: 'Sonar (Fast Web Search)' },
-  { value: 'sonar-pro', label: 'Sonar Pro (Multi-Step Reasoning)' },
-];
 
 const openaiModels = [
   { value: 'openai/gpt-5', label: 'GPT-5 (Most Capable)' },
@@ -103,7 +99,6 @@ export function BulkGenerator() {
     provider === 'mistral' ? aiSettings.defaultMistralModel :
     provider === 'deepseek' ? aiSettings.defaultDeepSeekModel :
     provider === 'lovable-ai' ? 'google/gemini-3-flash-preview' :
-    provider === 'perplexity' ? aiSettings.defaultPerplexityModel :
     provider === 'openai' ? aiSettings.defaultOpenAIModel :
     aiSettings.defaultClaudeModel
   );
@@ -217,7 +212,6 @@ export function BulkGenerator() {
     if (newProvider === 'mistral') setModel(aiSettings.defaultMistralModel);
     else if (newProvider === 'deepseek') setModel(aiSettings.defaultDeepSeekModel);
     else if (newProvider === 'lovable-ai') setModel('google/gemini-3-flash-preview');
-    else if (newProvider === 'perplexity') setModel(aiSettings.defaultPerplexityModel);
     else if (newProvider === 'openai') setModel(aiSettings.defaultOpenAIModel);
     else setModel(aiSettings.defaultClaudeModel);
   };
@@ -402,7 +396,7 @@ export function BulkGenerator() {
     }
   };
 
-  const models = provider === 'mistral' ? mistralModels : provider === 'deepseek' ? deepseekModels : provider === 'lovable-ai' ? googleModels : provider === 'perplexity' ? perplexityModels : provider === 'openai' ? openaiModels : claudeModels;
+  const models = provider === 'mistral' ? mistralModels : provider === 'deepseek' ? deepseekModels : provider === 'lovable-ai' ? googleModels : provider === 'openai' ? openaiModels : claudeModels;
   const selectedCount = topicStatuses.filter(t => t.selected).length;
 
   const getSiteName = (siteId: string | null) => {
@@ -740,7 +734,6 @@ export function BulkGenerator() {
                   <SelectItem value="claude">🧠 Anthropic Claude</SelectItem>
                   <SelectItem value="deepseek">🐋 DeepSeek AI</SelectItem>
                   <SelectItem value="lovable-ai">🌐 Google Gemini (Lovable AI)</SelectItem>
-                  <SelectItem value="perplexity">🔍 Perplexity (Web Search)</SelectItem>
                   <SelectItem value="openai">🟢 OpenAI</SelectItem>
                 </SelectContent>
               </Select>

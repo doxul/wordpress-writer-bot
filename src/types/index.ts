@@ -1,4 +1,4 @@
-export type AIProvider = 'mistral' | 'claude' | 'deepseek' | 'lovable-ai' | 'perplexity' | 'openai';
+export type AIProvider = 'mistral' | 'claude' | 'deepseek' | 'lovable-ai' | 'openai';
 
 export type OpenAIModel =
   | 'openai/gpt-5'
@@ -27,10 +27,6 @@ export type DeepSeekModel =
   | 'deepseek-chat'
   | 'deepseek-reasoner'
   | 'deepseek-v4-flash';
-
-export type PerplexityModel =
-  | 'sonar'
-  | 'sonar-pro';
 
 export type PostStatus = 'draft' | 'generating' | 'ready' | 'scheduled' | 'published' | 'failed' | 'error';
 
@@ -84,7 +80,6 @@ export interface AISettings {
   defaultMistralModel: MistralModel;
   defaultClaudeModel: ClaudeModel;
   defaultDeepSeekModel: DeepSeekModel;
-  defaultPerplexityModel: PerplexityModel;
   defaultOpenAIModel: OpenAIModel;
 }
 

@@ -21,8 +21,6 @@ const PRICES: Record<string, Price> = {
   'gpt-5':       { in: 5.00, out: 15.00 },
   'gpt-5-mini':  { in: 0.30, out: 1.20 },
   'gpt-5-nano':  { in: 0.05, out: 0.40 },
-  // Perplexity sonar (rough)
-  'sonar':       { in: 1.00, out: 1.00 },
 };
 
 function priceFor(model: string | null | undefined): Price {

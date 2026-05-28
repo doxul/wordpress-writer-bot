@@ -8,7 +8,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { useAppStore } from '@/stores/appStore';
 import { useToast } from '@/hooks/use-toast';
 import { Textarea } from '@/components/ui/textarea';
-import type { AIProvider, MistralModel, ClaudeModel, DeepSeekModel, PerplexityModel, OpenAIModel } from '@/types';
+import type { AIProvider, MistralModel, ClaudeModel, DeepSeekModel, OpenAIModel } from '@/types';
 
 const mistralModels = [
   { value: 'mistral-large-2512', label: 'Mistral Large 3 v25.12 (Most Capable)' },
@@ -32,10 +32,6 @@ const deepseekModels = [
   { value: 'deepseek-v4-flash', label: 'DeepSeek V4 Flash (Fast)' },
 ];
 
-const perplexityModels = [
-  { value: 'sonar', label: 'Sonar (Fast Web Search)' },
-  { value: 'sonar-pro', label: 'Sonar Pro (Multi-Step Reasoning)' },
-];
 
 const openaiModels = [
   { value: 'openai/gpt-5', label: 'GPT-5 (Most Capable)' },
@@ -268,25 +264,6 @@ export function AISettings() {
         </CardContent>
       </Card>
 
-      {/* Perplexity */}
-      <Card variant="glow" className="animate-fade-in" style={{ animationDelay: '200ms' }}>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-lg bg-primary/20 flex items-center justify-center">🔍</div>
-            Perplexity (Web Search)
-          </CardTitle>
-          <CardDescription>Perplexity Sonar generates content grounded in real-time web search. API key is managed via connector.</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-6">
-          <div className="space-y-2">
-            <Label>Default Model</Label>
-            <Select value={aiSettings.defaultPerplexityModel} onValueChange={(v) => setAISettings({ defaultPerplexityModel: v as PerplexityModel })}>
-              <SelectTrigger className="bg-input"><SelectValue /></SelectTrigger>
-              <SelectContent>{perplexityModels.map((model) => (<SelectItem key={model.value} value={model.value}>{model.label}</SelectItem>))}</SelectContent>
-            </Select>
-          </div>
-        </CardContent>
-      </Card>
 
       {/* Default Provider */}
       <Card className="animate-fade-in" style={{ animationDelay: '250ms' }}>
@@ -303,7 +280,6 @@ export function AISettings() {
                 <SelectItem value="claude">🧠 Anthropic Claude</SelectItem>
                 <SelectItem value="deepseek">🐋 DeepSeek AI</SelectItem>
                 <SelectItem value="openai">🟢 OpenAI</SelectItem>
-                <SelectItem value="perplexity">🔍 Perplexity (Web Search)</SelectItem>
               </SelectContent>
             </Select>
           </div>

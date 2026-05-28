@@ -194,7 +194,6 @@ export function useCloudSync(user: User | null) {
             defaultMistralModel: (cloudSettings.default_mistral_model ?? 'mistral-large-2512') as AISettings['defaultMistralModel'],
             defaultClaudeModel: ((cloudSettings as any).default_claude_model ?? 'claude-sonnet-4-20250514') as AISettings['defaultClaudeModel'],
             defaultDeepSeekModel: (cloudSettings.default_deepseek_model ?? 'deepseek-chat') as AISettings['defaultDeepSeekModel'],
-            defaultPerplexityModel: ((cloudSettings as any).default_perplexity_model ?? 'sonar') as AISettings['defaultPerplexityModel'],
             defaultOpenAIModel: ((cloudSettings as any).default_openai_model ?? 'openai/gpt-5-mini') as AISettings['defaultOpenAIModel'],
           });
         }

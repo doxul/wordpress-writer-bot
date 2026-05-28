@@ -3533,7 +3533,7 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
 
         return `
 <div id="${anchorId}" style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 28px 32px; margin: 24px 0;">
-  <h3 style="font-size: 1.4rem; font-weight: 700; color: #1a202c; margin: 0 0 16px 0;">${titleContent}</h3>
+  <h3 style="color: #1a202c; margin: 0 0 16px 0;">${titleContent}</h3>
   ${imageBlock}
   <div style="margin: 16px 0;">
     ${descParagraphs}

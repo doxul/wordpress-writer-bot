@@ -4388,11 +4388,15 @@ TASK:
       const normalizeHeight = (raw: string): string => {
         let h = raw.replace(/′/g, "'").replace(/″/g, '"').replace(/\s+/g, ' ').trim();
         const cmMatch = h.match(/(\d{2,3})\s*cm/i);
+        // X'Y or X' Y or X'Y"
         const ftMatch = h.match(/(\d)\s*'\s*(\d{1,2})/);
-        const mMatch  = h.match(/^(1[.,]\d{1,2})\s*m\b/);
-        if (ftMatch && cmMatch) return `${ftMatch[1]}'${ftMatch[2]}" (${cmMatch[1]} cm)`;
-        if (ftMatch) {
-          const ft = parseInt(ftMatch[1], 10), inch = parseInt(ftMatch[2], 10);
+        // X ft Y in, X feet Y inches, X-ft-Y, X ft Y (no unit)
+        const ftWordMatch = h.match(/(\d)\s*(?:ft|feet|foot)[\s\-]*?(\d{1,2})(?:\s*(?:in|inches|inch|"|″))?\b/i);
+        const mMatch  = h.match(/(1[.,]\d{1,2})\s*m\b/);
+        const useFt = ftMatch || ftWordMatch;
+        if (useFt && cmMatch) return `${useFt[1]}'${useFt[2]}" (${cmMatch[1]} cm)`;
+        if (useFt) {
+          const ft = parseInt(useFt[1], 10), inch = parseInt(useFt[2], 10);
           const cm = Math.round((ft * 12 + inch) * 2.54);
           return `${ft}'${inch}" (${cm} cm)`;
         }
@@ -4410,6 +4414,30 @@ TASK:
         }
         return h;
       };
+
+      // Centralized height extractor: finds any common height format in free text
+      // and returns the normalized "X'Y\" (Z cm)" string, or null if nothing matches.
+      const extractHeight = (text: string): string | null => {
+        if (!text) return null;
+        const t = text.replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ');
+        const patterns: RegExp[] = [
+          /(\d)\s*['′]\s*(\d{1,2})\s*(?:["″]|in\b|inches\b)?/i,                  // 5'8", 5' 8, 5'8
+          /(\d)\s*(?:ft|feet|foot)[\s\-]*?(\d{1,2})\s*(?:in|inches|inch|["″])?\b/i, // 5 ft 8 in / 5 feet 8 / 5-ft-8
+          /(\d{2,3})\s*cm\b/i,                                                    // 173 cm
+          /(1[.,]\d{1,2})\s*m\b/i,                                                // 1.73 m / 1,73 m
+        ];
+        for (const p of patterns) {
+          const m = t.match(p);
+          if (m) {
+            const normalized = normalizeHeight(m[0]);
+            // Only accept if normalize produced the canonical X'Y" (Z cm) shape
+            if (/^\d'\d{1,2}"\s*\(\d{2,3}\s*cm\)$/.test(normalized)) return normalized;
+          }
+        }
+        return null;
+      };
+
+
 
       const UAS = [
         'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',

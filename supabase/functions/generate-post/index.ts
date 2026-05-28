@@ -7266,11 +7266,60 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       }
       
       const articleImgTag = articleImageUrl ? `<img src="${articleImageUrl}" alt="${topic}" style="width: 100%; max-width: 720px; height: auto; border-radius: 8px; margin: 0 0 24px 0; display: block;" />` : '';
-      const content = `
+      let content = `
 ${articleImgTag}
 <div style="color: #2d3748;">
 ${fullContent}
 </div>`;
+
+      // ========== FINAL last-mile HTML sanitizer ==========
+      // 1) Replace any At-a-Glance table cell for Spouse/Children/Parents whose value
+      //    contains page-title artifact words (Biography, Wiki, Net Worth, etc.) or
+      //    the subject's own last name — they leaked through earlier extractors.
+      // 2) Normalize every $X (Million|Billion|Thousand) inside any line that mentions
+      //    "net worth" to the chosen headingFigure, so no $10 Million stragglers remain.
+      try {
+        const ARTIFACT_HTML_RE = /\b(Biography|Bio|Wiki(?:pedia)?|Net\s*Worth|Networth|Career|Height|Age|Family|Profile|IMDb|Fandom|Facts|Lifestyle|Salary|Quotes)\b/i;
+        const subjTok = (subjectName || topic || '').trim().split(/\s+/).filter(t => t.length >= 3);
+        const subjLastTok = (subjTok[subjTok.length - 1] || '').toLowerCase();
+        const subjLastRe = subjLastTok
+          ? new RegExp(`\\b${subjLastTok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i')
+          : null;
+
+        for (const label of ['Spouse', 'Children', 'Parents'] as const) {
+          const rowRe = new RegExp(
+            `(<tr[^>]*>\\s*<td[^>]*>\\s*<strong>\\s*${label}\\s*<\\/strong>\\s*<\\/td>\\s*<td[^>]*>)([\\s\\S]*?)(<\\/td>\\s*<\\/tr>)`,
+            'gi'
+          );
+          content = content.replace(rowRe, (_m, open, value, close) => {
+            const v = String(value || '').replace(/<[^>]*>/g, '').trim();
+            if (!v || /^unknown$/i.test(v)) return `${open}${value}${close}`;
+            // Children can legitimately be a number — only check artifact words.
+            if (label === 'Children' && /^\d+$/.test(v)) return `${open}${value}${close}`;
+            if (ARTIFACT_HTML_RE.test(v) || (subjLastRe && subjLastRe.test(v))) {
+              console.log(`Final HTML sanitizer: replaced ${label}="${v}" with Unknown`);
+              return `${open}Unknown${close}`;
+            }
+            return `${open}${value}${close}`;
+          });
+        }
+
+        if (headingFigure) {
+          const figRe = /\$[\d,.]+\s*(?:million|billion|thousand)/gi;
+          const rangeRe = /\$[\d,.]+\s*(?:–|-|to)\s*\$?[\d,.]+\s*(?:million|billion|thousand)/gi;
+          const lines = content.split('\n');
+          for (let i = 0; i < lines.length; i++) {
+            const lc = lines[i].toLowerCase();
+            if (lc.includes('net worth') || (lc.includes('estimated') && lc.includes('worth'))) {
+              lines[i] = lines[i].replace(rangeRe, headingFigure).replace(figRe, headingFigure);
+            }
+          }
+          content = lines.join('\n');
+          console.log('Final HTML sanitizer: normalized stray net-worth figures to', headingFigure);
+        }
+      } catch (e) {
+        console.log('Final HTML sanitizer error:', e instanceof Error ? e.message : e);
+      }
 
       const excerpt = articleContent.substring(0, 160).replace(/\n/g, ' ').replace(/<[^>]*>/g, '').trim() + '...';
 

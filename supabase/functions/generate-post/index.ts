@@ -1507,28 +1507,88 @@ async function generateFeaturedImage(topic: string): Promise<string> {
   return overlayTitleOnImage(templateUrl, topic);
 }
 
-// Combined image search: tries Google first, falls back to Bing
-async function searchFeaturedImage(topic: string): Promise<string> {
+// DuckDuckGo image search via HTML scraping — third fallback source
+async function searchDuckDuckGoImage(query: string): Promise<string> {
+  try {
+    // DDG uses a 2-step flow: hit the HTML page to get a vqd token, then call i.js
+    const tokenUrl = `https://duckduckgo.com/?q=${encodeURIComponent(query)}&iar=images&iax=images&ia=images`;
+    const tokRes = await fetch(tokenUrl, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+        'Accept-Language': 'en-US,en;q=0.9',
+      },
+    });
+    if (!tokRes.ok) return '';
+    const tokHtml = await tokRes.text();
+    const vqdM = tokHtml.match(/vqd=['"]?([\d-]+)['"]?/);
+    if (!vqdM) return '';
+    const vqd = vqdM[1];
+    const apiUrl = `https://duckduckgo.com/i.js?l=us-en&o=json&q=${encodeURIComponent(query)}&vqd=${vqd}&f=,,,,,&p=1`;
+    const apiRes = await fetch(apiUrl, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+        'Accept-Language': 'en-US,en;q=0.9',
+        'Referer': 'https://duckduckgo.com/',
+        'X-Requested-With': 'XMLHttpRequest',
+      },
+    });
+    if (!apiRes.ok) return '';
+    const data = await apiRes.json().catch(() => null);
+    const results = data?.results;
+    if (!Array.isArray(results) || results.length === 0) return '';
+    for (const r of results.slice(0, 5)) {
+      const u: string = r?.image || r?.thumbnail || '';
+      if (u && /^https?:\/\//i.test(u) && /\.(jpg|jpeg|png|webp)/i.test(u)) {
+        console.log(`Found DDG Image: ${u.substring(0, 80)}...`);
+        return u;
+      }
+    }
+    return '';
+  } catch (error) {
+    console.error('Error searching DDG Images:', error);
+    return '';
+  }
+}
+
+// Combined image search: Google → Bing → DDG, with on-subject preference and
+// a soft fallback so we always return a URL if any source produced one.
+async function searchFeaturedImage(topic: string, subjectName?: string): Promise<string> {
   const cleanQuery = stripTopicSuffixes(topic);
   console.log(`Searching featured image for: "${cleanQuery}" (original topic: "${topic}")`);
-  
-  // Try Google first
-  const googleResult = await searchGoogleImage(cleanQuery);
-  if (googleResult) return googleResult;
-  
-  // Fallback to Bing
-  const bingResult = await searchBingImage(cleanQuery);
-  if (bingResult) return bingResult;
-  
-  // Last resort: try with original topic
-  if (cleanQuery !== topic) {
-    const googleRetry = await searchGoogleImage(topic);
-    if (googleRetry) return googleRetry;
-    
-    const bingRetry = await searchBingImage(topic);
-    if (bingRetry) return bingRetry;
+
+  const subj = (subjectName || cleanQuery || '').toLowerCase();
+  const subjTokens = subj.split(/[\s\-_'.]+/).filter(t => t.length >= 4);
+  const isOnSubject = (url: string): boolean => {
+    if (!url) return false;
+    if (subjTokens.length === 0) return true;
+    const u = url.toLowerCase();
+    return subjTokens.some(t => u.includes(t));
+  };
+
+  let softFallback = '';
+  const queries = [cleanQuery, `${cleanQuery} actor`, `${cleanQuery} celebrity`, `${cleanQuery} biography`];
+  if (cleanQuery !== topic) queries.push(topic);
+
+  for (const q of queries) {
+    for (const src of [
+      { name: 'google', fn: searchGoogleImage },
+      { name: 'bing',   fn: searchBingImage   },
+      { name: 'ddg',    fn: searchDuckDuckGoImage },
+    ]) {
+      const u = await src.fn(q);
+      if (!u) continue;
+      if (isOnSubject(u)) {
+        console.log(`Image on-subject hit (${src.name}, q="${q}"): ${u.substring(0, 80)}`);
+        return u;
+      }
+      if (!softFallback) softFallback = u;
+    }
   }
-  
+
+  if (softFallback) {
+    console.log(`No on-subject image after all sources; using soft fallback: ${softFallback.substring(0, 80)}`);
+    return softFallback;
+  }
   return '';
 }
 
@@ -6169,27 +6229,15 @@ Return JSON only.`;
       const [aiResults, youtubeContent, rawArticleImageUrl, bioCascadeResult] = await Promise.all([
         Promise.all(aiCalls),
         youtubePromise,
-        searchFeaturedImage(subjectName || topic),
+        searchFeaturedImage(subjectName || topic, subjectName || topic),
         bioCascadePromise,
       ]);
       const googleKpData = bioCascadeResult.data;
       const bioCascadeSources = bioCascadeResult.sources;
 
-      // Subject-aware image validation: reject scraped images whose URL does not
-      // contain any meaningful subject name token (length >= 4). This prevents
-      // off-subject images (e.g. unrelated stock photos) from being embedded.
-      const isImageOnSubject = (url: string, subject: string): boolean => {
-        if (!url) return false;
-        const u = url.toLowerCase();
-        const tokens = (subject || '').toLowerCase().split(/[\s\-_'.]+/).filter(t => t.length >= 4);
-        if (tokens.length === 0) return true;
-        return tokens.some(t => u.includes(t));
-      };
-      let articleImageUrl = rawArticleImageUrl;
-      if (articleImageUrl && !isImageOnSubject(articleImageUrl, subjectName || topic)) {
-        console.log(`Article image REJECTED as off-subject for "${subjectName || topic}": ${articleImageUrl}`);
-        articleImageUrl = '';
-      }
+      // searchFeaturedImage already prefers on-subject URLs and falls back
+      // to the best-effort top result, so we accept whatever it returned.
+      const articleImageUrl = rawArticleImageUrl;
 
       let articleContent = cleanAIContent(aiResults[0]);
       // Strip echoed outline blocks + convert any markdown # headings to <h2>,
@@ -7218,11 +7266,60 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       }
       
       const articleImgTag = articleImageUrl ? `<img src="${articleImageUrl}" alt="${topic}" style="width: 100%; max-width: 720px; height: auto; border-radius: 8px; margin: 0 0 24px 0; display: block;" />` : '';
-      const content = `
+      let content = `
 ${articleImgTag}
 <div style="color: #2d3748;">
 ${fullContent}
 </div>`;
+
+      // ========== FINAL last-mile HTML sanitizer ==========
+      // 1) Replace any At-a-Glance table cell for Spouse/Children/Parents whose value
+      //    contains page-title artifact words (Biography, Wiki, Net Worth, etc.) or
+      //    the subject's own last name — they leaked through earlier extractors.
+      // 2) Normalize every $X (Million|Billion|Thousand) inside any line that mentions
+      //    "net worth" to the chosen headingFigure, so no $10 Million stragglers remain.
+      try {
+        const ARTIFACT_HTML_RE = /\b(Biography|Bio|Wiki(?:pedia)?|Net\s*Worth|Networth|Career|Height|Age|Family|Profile|IMDb|Fandom|Facts|Lifestyle|Salary|Quotes)\b/i;
+        const subjTok = (subjectName || topic || '').trim().split(/\s+/).filter(t => t.length >= 3);
+        const subjLastTok = (subjTok[subjTok.length - 1] || '').toLowerCase();
+        const subjLastRe = subjLastTok
+          ? new RegExp(`\\b${subjLastTok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i')
+          : null;
+
+        for (const label of ['Spouse', 'Children', 'Parents'] as const) {
+          const rowRe = new RegExp(
+            `(<tr[^>]*>\\s*<td[^>]*>\\s*<strong>\\s*${label}\\s*<\\/strong>\\s*<\\/td>\\s*<td[^>]*>)([\\s\\S]*?)(<\\/td>\\s*<\\/tr>)`,
+            'gi'
+          );
+          content = content.replace(rowRe, (_m, open, value, close) => {
+            const v = String(value || '').replace(/<[^>]*>/g, '').trim();
+            if (!v || /^unknown$/i.test(v)) return `${open}${value}${close}`;
+            // Children can legitimately be a number — only check artifact words.
+            if (label === 'Children' && /^\d+$/.test(v)) return `${open}${value}${close}`;
+            if (ARTIFACT_HTML_RE.test(v) || (subjLastRe && subjLastRe.test(v))) {
+              console.log(`Final HTML sanitizer: replaced ${label}="${v}" with Unknown`);
+              return `${open}Unknown${close}`;
+            }
+            return `${open}${value}${close}`;
+          });
+        }
+
+        if (headingFigure) {
+          const figRe = /\$[\d,.]+\s*(?:million|billion|thousand)/gi;
+          const rangeRe = /\$[\d,.]+\s*(?:–|-|to)\s*\$?[\d,.]+\s*(?:million|billion|thousand)/gi;
+          const lines = content.split('\n');
+          for (let i = 0; i < lines.length; i++) {
+            const lc = lines[i].toLowerCase();
+            if (lc.includes('net worth') || (lc.includes('estimated') && lc.includes('worth'))) {
+              lines[i] = lines[i].replace(rangeRe, headingFigure).replace(figRe, headingFigure);
+            }
+          }
+          content = lines.join('\n');
+          console.log('Final HTML sanitizer: normalized stray net-worth figures to', headingFigure);
+        }
+      } catch (e) {
+        console.log('Final HTML sanitizer error:', e instanceof Error ? e.message : e);
+      }
 
       const excerpt = articleContent.substring(0, 160).replace(/\n/g, ' ').replace(/<[^>]*>/g, '').trim() + '...';
 

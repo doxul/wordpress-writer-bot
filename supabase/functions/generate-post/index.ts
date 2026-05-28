@@ -4131,10 +4131,17 @@ TASK:
         .replace(/\{\{NET_?WORTH\}\}/gi, headingFigure);
 
       
+      // Strict subject guard — prevent the model from substituting a more famous similarly-named person.
+      const strictSubjectGuard = subjectName
+        ? `\n\nSTRICT SUBJECT: The article must be about "${subjectName}" only. If any research source describes a different person with a similar name, ignore that source. Never substitute a more famous similarly-named person.`
+        : '';
+      if (strictSubjectGuard) filledArticlePrompt += strictSubjectGuard;
+
       // If we have a heading figure, append consistency instruction
       if (headingFigure) {
         filledArticlePrompt += `\n\nIMPORTANT: The net worth is exactly ${headingFigure}. Use this exact figure consistently throughout the entire article. Do NOT mention any other net worth figure or range.`;
       }
+
       
       console.log('Article content prompt:', filledArticlePrompt.substring(0, 100) + '...');
 

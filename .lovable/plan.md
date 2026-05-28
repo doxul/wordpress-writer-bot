@@ -1,49 +1,53 @@
-## Scope
+# Fix 3 Net Worth Post Issues
 
-Remove **Perplexity as a user-selectable AI provider** from the app — UI, types, store, cost estimator, edge-function generation branches, and the DB `ai_provider` check constraint.
+## Why these happened
 
-The internally-named helpers `generateWithPerplexity` and `perplexitySearch` in `generate-post/index.ts` are **already Searlo-backed** (the function names were kept to minimize call-site churn). They will be renamed to Searlo-named so no "perplexity" word remains. The bio-cascade logic that currently logs `Perplexity gate / Perplexity skipped` and uses `PERPLEXITY_API_KEY` for structured bio extraction (the only real Perplexity API usage left for bios) will be switched to a Searlo + Mistral path so we no longer call api.perplexity.ai anywhere.
+**1. Missing featured images (Mamoudou Athie, Pepi Sonuga)**
+Both posts were published through `bulk-generate/index.ts`, not `publish-post/index.ts`. The bulk path still uses the OLD image logic: if `generateResult.featuredImageUrl` is empty, it publishes with no image — no AI retry, no inline `<img>` fallback. DB confirms both rows have `featured_image_url = NULL` and `error = NULL`. The new 3-attempt Lovable AI image generation + inline `<img class="hotlinked-featured">` lives only in `publish-post`.
 
-## Frontend changes
+**2. "Mamoudou Athie Biography" appearing in Spouse field**
+The `ARTIFACT_RE` guard and self-name guard only run inside `extractSearloSnippets`. The bad value leaked in through a different extraction path (Wikidata / Mistral bio-fill) and was written directly to the "At a Glance" table without re-validation. Yes, we fixed it for the Searlo path — but not as a final backstop.
 
-1. `src/types/index.ts` — drop `'perplexity'` from `AIProvider`; remove `PerplexityModel` type and `defaultPerplexityModel` from `AISettings`.
-2. `src/stores/appStore.ts` — remove `defaultPerplexityModel: 'sonar'`.
-3. `src/hooks/useCloudSync.ts` — remove `defaultPerplexityModel` mapping.
-4. `src/components/settings/AISettings.tsx` — remove the Perplexity card (lines ~271–290), the `perplexityModels` array, the `<SelectItem value="perplexity">` in the default-provider dropdown, and the `PerplexityModel` import.
-5. `src/components/bulk/BulkGenerator.tsx` — remove `perplexityModels`, the `'perplexity'` branches in provider→model resolution (lines 106, 220, 405), and the `<SelectItem value="perplexity">` (line 743).
-6. `src/components/generate/GenerateForm.tsx` — remove the two `=== 'perplexity'` ternary branches (lines 115, 151).
-7. `src/lib/costEstimator.ts` — remove the Perplexity pricing entry.
+**3. Net worth $10M vs Google's $1–3M**
+The figure picker has no sanity check against the spread of candidate values. When one outlier source quotes $10M and others quote $1.5M, $2M, $2.5M, the picker can latch onto the outlier.
 
-## Edge-function changes (`supabase/functions/generate-post/index.ts`)
+## Plan
 
-1. **Delete** the two `currentProvider === "perplexity"` blocks at lines ~2007 and ~2164 (article + section generation paths). The default-provider list comment at line 1645 will drop the word "Perplexity".
-2. **Rename** `generateWithPerplexity` → `generateWithSearlo` and `perplexitySearch` → `searloSearch`. Update all call sites. (They're already Searlo-backed; this just makes the names honest.)
-3. **Bio extraction** (`Step B: Pass collected evidence to Perplexity for structured extraction` at ~6259): switch from a Perplexity completion to **Mistral structured extraction** using the snippets already collected by Searlo. Same JSON shape, same downstream merge, so no other code changes. Log lines `Perplexity gate` / `Perplexity skipped` / `Perplexity often hallucinates…` → renamed to `Bio search gate` / `Bio search skipped` / `Searlo can return…`.
-4. The merge tag `mergeSources[k] = 'perplexity'` (~6327) becomes `'searlo'`.
-5. Remove any `Deno.env.get("PERPLEXITY_API_KEY")` reads. The `PERPLEXITY_API_KEY` secret stays in the project (managed by the connector, can't be deleted via tools) but is no longer referenced by code.
+### Fix A — Bulk generate: image guarantee
+In `supabase/functions/bulk-generate/index.ts`, mirror `publish-post`'s image block:
+- If `featuredImageUrl` exists → upload to `post-images` bucket as today.
+- If missing → call Lovable AI Gateway (`google/gemini-2.5-flash-image`) up to 3 attempts.
+- If all attempts fail → publish anyway with `error` logged on the post row (status stays `published`).
+- Build WP content with a single top-of-content `<img class="hotlinked-featured" src="...">` (idempotent: skip if already present).
+- Remove `wpPostData.meta.fifu_image_url` from bulk-generate (FIFU is no longer used).
 
-## Database change
+### Fix B — Final spouse/family sanitizer
+In `supabase/functions/generate-post/index.ts`, add a last-mile sanitizer that runs right before the bio is used to render the At a Glance table. For each of `spouse`, `children`, `parents`:
+- If value matches `ARTIFACT_RE` (Biography, Net Worth, Wikipedia, etc.) → `Unknown`
+- If value contains the subject's own last name → `Unknown`
+- If `looksLikePersonName(value)` returns false → `Unknown`
 
-Add a migration that updates the `posts.ai_provider` check constraint to drop `'perplexity'`:
+This is a backstop regardless of which upstream extractor (Searlo, Wikidata, Mistral) produced the value. Log when the sanitizer fires.
 
-```
-ALTER TABLE public.posts DROP CONSTRAINT IF EXISTS posts_ai_provider_check;
-ALTER TABLE public.posts ADD CONSTRAINT posts_ai_provider_check
-  CHECK (ai_provider IN ('mistral','claude','deepseek','lovable-ai','openai'));
-```
-
-Same for `bulk_generation_jobs.ai_provider` if a check constraint exists there. Existing rows with `ai_provider='perplexity'` (if any) will be migrated to `'mistral'` first to avoid constraint violation.
+### Fix C — Net worth sanity check
+In `generate-post/index.ts`, where Searlo candidate net-worth figures are ranked:
+- Compute median of all numeric candidates.
+- If chosen figure > 3× median AND ≥ 2 other candidates fall within 2× of median → prefer the median-bucket figure.
+- Cap chosen figure at 5× the lowest credible (tier-1 source) candidate.
+- Log the rejected outlier and the chosen value with reasoning.
 
 ## Out of scope
-
-- Listicle / Recipe / Article / Info List / Joke / Fashion News templates — untouched.
-- Searlo functionality itself — untouched.
-- The "Mamoudou Athie" image/spouse/net-worth bugs from the prior plan — separate work; will not be bundled into this change.
+- All templates (Listicle, Recipe, Article, Info List, Joke, Fashion News) — locked.
+- `publish-post/index.ts` image logic — already correct.
+- Theme colors, "At a Glance" header styling.
+- WP `featured_media` slot (we use inline `<img>` only).
 
 ## Verification
+1. Re-run bulk generation for Mamoudou Athie and Pepi Sonuga → confirm `featured_image_url` populated and inline `<img>` appears at top of WP content.
+2. Force image generation failure (bad prompt) → confirm post still publishes with `status='published'` and `error` logged.
+3. Regenerate Mamoudou Athie → confirm Spouse = `Unknown` and sanitizer log fires.
+4. Confirm net worth lands in the $1–3M band with rejection log for the $10M outlier.
 
-1. AI Settings page no longer shows the Perplexity card; provider dropdown has no Perplexity row.
-2. Generate and Bulk Generator pages don't list Perplexity.
-3. Generating a Net Worth post with default settings still works; logs show `Bio search gate` (not `Perplexity gate`) and `mergeSources[*] = 'searlo'`.
-4. `rg -i perplexity src/ supabase/functions/` returns nothing (migrations may still mention it historically — that's fine).
-5. DB: `INSERT INTO posts (..., ai_provider) VALUES (..., 'perplexity')` fails with check-constraint error.
+## Files to change
+- `supabase/functions/bulk-generate/index.ts` (Fix A)
+- `supabase/functions/generate-post/index.ts` (Fix B + Fix C)

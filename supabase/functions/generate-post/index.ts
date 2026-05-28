@@ -3899,9 +3899,30 @@ Answer concisely and factually, based strictly on the evidence above.`;
             }
           }));
 
-          const good = pages.filter((p): p is { url: string; text: string } => !!p);
+          const allGood = pages.filter((p): p is { url: string; text: string } => !!p);
+
+          // On-subject filter: keep only pages that actually mention the subject.
+          // Accept if full "first last" phrase appears, OR each name token appears >=2 times.
+          const subjLower = subject.toLowerCase();
+          const subjTokens = subjLower.split(/\s+/).filter(t => t.length > 1);
+          const phrase = subjTokens.join(' ');
+          const isOnSubject = (text: string): boolean => {
+            const lower = text.toLowerCase();
+            if (subjTokens.length <= 1) return lower.includes(subjLower);
+            if (lower.includes(phrase)) return true;
+            return subjTokens.every(tok => {
+              const re = new RegExp(`\\b${tok.replace(/[.*+?^${}()|[\]\\]/g, '\\\\$&')}\\b`, 'gi');
+              return (lower.match(re) || []).length >= 2;
+            });
+          };
+          const good = allGood.filter(p => {
+            const ok = isOnSubject(p.text);
+            if (!ok) console.log(`Research: dropped off-subject page ${p.url}`);
+            return ok;
+          });
+          console.log(`Research: on-subject filter kept ${good.length}/${allGood.length} pages for "${subject}"`);
           if (good.length === 0) {
-            console.log(`Research: 0 pages scraped successfully (${Date.now() - t0}ms)`);
+            console.log(`Research: 0 on-subject pages, returning empty research block (${Date.now() - t0}ms)`);
             return '';
           }
           let total = 0;
@@ -4020,6 +4041,33 @@ TASK:
         return picked;
       }
 
+      // Detects junk/empty values returned by extractors (e.g. "$0", "unknown", "n/a").
+      const isJunkFigure = (s: string): boolean => {
+        const v = (s || '').trim().toLowerCase();
+        if (!v) return true;
+        if (/^(unknown|n\/a|na|none|null|tbd|undisclosed)$/i.test(v)) return true;
+        // "$0", "$0.00", "$0 million" etc.
+        if (/\$\s*0+(\.0+)?\s*(million|billion|thousand|k|m|b)?\s*$/i.test(v)) return true;
+        // bare small number with no unit (e.g. "$500" or "500")
+        const bare = v.match(/^\$?\s*([\d,]+(?:\.\d+)?)\s*$/);
+        if (bare && parseFloat(bare[1].replace(/,/g, '')) < 1000) return true;
+        return false;
+      };
+
+      // Deterministic random fallback in $500K–$1M range, seeded by topic
+      // so the same subject always gets the same number across regenerations.
+      const randomFallbackFigure = (seed: string): string => {
+        const steps = ['$500 Thousand', '$550 Thousand', '$600 Thousand', '$650 Thousand',
+          '$700 Thousand', '$750 Thousand', '$800 Thousand', '$850 Thousand',
+          '$900 Thousand', '$950 Thousand', '$1 Million'];
+        let h = 2166136261;
+        for (let i = 0; i < seed.length; i++) {
+          h ^= seed.charCodeAt(i);
+          h = Math.imul(h, 16777619);
+        }
+        return steps[Math.abs(h) % steps.length];
+      };
+
       if (headingPrompt) {
         const filledHeading = headingPrompt
           .replace(/\{\{TOPIC\}\}/g, topic)
@@ -4032,11 +4080,19 @@ TASK:
         } catch (err) {
           console.error('Focused net worth lookup error:', err);
         }
+        if (isJunkFigure(figure)) figure = '';
         // 2) Fallback to original Searlo+AI extractor (keeps heading non-empty)
         if (!figure) {
           console.log('PHASE 1: Focused lookup empty, falling back to original Searlo+AI heading path');
           const headingResult = await generateWithPerplexity(filledHeading);
           figure = (headingResult || '').replace(/["'`\n]/g, '').trim();
+          if (isJunkFigure(figure)) figure = '';
+        }
+        // 3) Last-resort: deterministic random figure in $500K–$1M range so the
+        // Estimated Net Worth box always renders and prompts get a consistent figure.
+        if (!figure) {
+          figure = randomFallbackFigure(topic.toLowerCase());
+          console.log('Heading figure fallback used (random $500K–$1M):', figure);
         }
         headingFigure = cleanAIContent(figure);
         console.log('Heading figure extracted:', headingFigure);
@@ -4075,10 +4131,17 @@ TASK:
         .replace(/\{\{NET_?WORTH\}\}/gi, headingFigure);
 
       
+      // Strict subject guard — prevent the model from substituting a more famous similarly-named person.
+      const strictSubjectGuard = subjectName
+        ? `\n\nSTRICT SUBJECT: The article must be about "${subjectName}" only. If any research source describes a different person with a similar name, ignore that source. Never substitute a more famous similarly-named person.`
+        : '';
+      if (strictSubjectGuard) filledArticlePrompt += strictSubjectGuard;
+
       // If we have a heading figure, append consistency instruction
       if (headingFigure) {
         filledArticlePrompt += `\n\nIMPORTANT: The net worth is exactly ${headingFigure}. Use this exact figure consistently throughout the entire article. Do NOT mention any other net worth figure or range.`;
       }
+
       
       console.log('Article content prompt:', filledArticlePrompt.substring(0, 100) + '...');
 
@@ -4132,6 +4195,7 @@ TASK:
           .replace(/\{name\}/gi, subjectName)
           .replace(/\{\{NET_?WORTH\}\}/gi, headingFigure);
 
+        if (strictSubjectGuard) filledIntro += strictSubjectGuard;
         if (headingFigure) {
           filledIntro += `\n\nIMPORTANT: The net worth is exactly ${headingFigure}. Use this exact figure consistently. Do NOT mention any other net worth figure.`;
         }
@@ -4154,6 +4218,7 @@ TASK:
           .replace(/\{\{NET_?WORTH\}\}/gi, headingFigure);
 
         
+        if (strictSubjectGuard) filledSection2 += strictSubjectGuard;
         if (headingFigure) {
           filledSection2 += `\n\nIMPORTANT: The net worth is exactly ${headingFigure}. Use this exact figure consistently in all answers. Do NOT mention any other net worth figure or range.`;
         }

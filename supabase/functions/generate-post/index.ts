@@ -1507,28 +1507,88 @@ async function generateFeaturedImage(topic: string): Promise<string> {
   return overlayTitleOnImage(templateUrl, topic);
 }
 
-// Combined image search: tries Google first, falls back to Bing
-async function searchFeaturedImage(topic: string): Promise<string> {
+// DuckDuckGo image search via HTML scraping — third fallback source
+async function searchDuckDuckGoImage(query: string): Promise<string> {
+  try {
+    // DDG uses a 2-step flow: hit the HTML page to get a vqd token, then call i.js
+    const tokenUrl = `https://duckduckgo.com/?q=${encodeURIComponent(query)}&iar=images&iax=images&ia=images`;
+    const tokRes = await fetch(tokenUrl, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+        'Accept-Language': 'en-US,en;q=0.9',
+      },
+    });
+    if (!tokRes.ok) return '';
+    const tokHtml = await tokRes.text();
+    const vqdM = tokHtml.match(/vqd=['"]?([\d-]+)['"]?/);
+    if (!vqdM) return '';
+    const vqd = vqdM[1];
+    const apiUrl = `https://duckduckgo.com/i.js?l=us-en&o=json&q=${encodeURIComponent(query)}&vqd=${vqd}&f=,,,,,&p=1`;
+    const apiRes = await fetch(apiUrl, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+        'Accept-Language': 'en-US,en;q=0.9',
+        'Referer': 'https://duckduckgo.com/',
+        'X-Requested-With': 'XMLHttpRequest',
+      },
+    });
+    if (!apiRes.ok) return '';
+    const data = await apiRes.json().catch(() => null);
+    const results = data?.results;
+    if (!Array.isArray(results) || results.length === 0) return '';
+    for (const r of results.slice(0, 5)) {
+      const u: string = r?.image || r?.thumbnail || '';
+      if (u && /^https?:\/\//i.test(u) && /\.(jpg|jpeg|png|webp)/i.test(u)) {
+        console.log(`Found DDG Image: ${u.substring(0, 80)}...`);
+        return u;
+      }
+    }
+    return '';
+  } catch (error) {
+    console.error('Error searching DDG Images:', error);
+    return '';
+  }
+}
+
+// Combined image search: Google → Bing → DDG, with on-subject preference and
+// a soft fallback so we always return a URL if any source produced one.
+async function searchFeaturedImage(topic: string, subjectName?: string): Promise<string> {
   const cleanQuery = stripTopicSuffixes(topic);
   console.log(`Searching featured image for: "${cleanQuery}" (original topic: "${topic}")`);
-  
-  // Try Google first
-  const googleResult = await searchGoogleImage(cleanQuery);
-  if (googleResult) return googleResult;
-  
-  // Fallback to Bing
-  const bingResult = await searchBingImage(cleanQuery);
-  if (bingResult) return bingResult;
-  
-  // Last resort: try with original topic
-  if (cleanQuery !== topic) {
-    const googleRetry = await searchGoogleImage(topic);
-    if (googleRetry) return googleRetry;
-    
-    const bingRetry = await searchBingImage(topic);
-    if (bingRetry) return bingRetry;
+
+  const subj = (subjectName || cleanQuery || '').toLowerCase();
+  const subjTokens = subj.split(/[\s\-_'.]+/).filter(t => t.length >= 4);
+  const isOnSubject = (url: string): boolean => {
+    if (!url) return false;
+    if (subjTokens.length === 0) return true;
+    const u = url.toLowerCase();
+    return subjTokens.some(t => u.includes(t));
+  };
+
+  let softFallback = '';
+  const queries = [cleanQuery, `${cleanQuery} actor`, `${cleanQuery} celebrity`, `${cleanQuery} biography`];
+  if (cleanQuery !== topic) queries.push(topic);
+
+  for (const q of queries) {
+    for (const src of [
+      { name: 'google', fn: searchGoogleImage },
+      { name: 'bing',   fn: searchBingImage   },
+      { name: 'ddg',    fn: searchDuckDuckGoImage },
+    ]) {
+      const u = await src.fn(q);
+      if (!u) continue;
+      if (isOnSubject(u)) {
+        console.log(`Image on-subject hit (${src.name}, q="${q}"): ${u.substring(0, 80)}`);
+        return u;
+      }
+      if (!softFallback) softFallback = u;
+    }
   }
-  
+
+  if (softFallback) {
+    console.log(`No on-subject image after all sources; using soft fallback: ${softFallback.substring(0, 80)}`);
+    return softFallback;
+  }
   return '';
 }
 

@@ -4388,11 +4388,15 @@ TASK:
       const normalizeHeight = (raw: string): string => {
         let h = raw.replace(/′/g, "'").replace(/″/g, '"').replace(/\s+/g, ' ').trim();
         const cmMatch = h.match(/(\d{2,3})\s*cm/i);
+        // X'Y or X' Y or X'Y"
         const ftMatch = h.match(/(\d)\s*'\s*(\d{1,2})/);
-        const mMatch  = h.match(/^(1[.,]\d{1,2})\s*m\b/);
-        if (ftMatch && cmMatch) return `${ftMatch[1]}'${ftMatch[2]}" (${cmMatch[1]} cm)`;
-        if (ftMatch) {
-          const ft = parseInt(ftMatch[1], 10), inch = parseInt(ftMatch[2], 10);
+        // X ft Y in, X feet Y inches, X-ft-Y, X ft Y (no unit)
+        const ftWordMatch = h.match(/(\d)\s*(?:ft|feet|foot)[\s\-]*?(\d{1,2})(?:\s*(?:in|inches|inch|"|″))?\b/i);
+        const mMatch  = h.match(/(1[.,]\d{1,2})\s*m\b/);
+        const useFt = ftMatch || ftWordMatch;
+        if (useFt && cmMatch) return `${useFt[1]}'${useFt[2]}" (${cmMatch[1]} cm)`;
+        if (useFt) {
+          const ft = parseInt(useFt[1], 10), inch = parseInt(useFt[2], 10);
           const cm = Math.round((ft * 12 + inch) * 2.54);
           return `${ft}'${inch}" (${cm} cm)`;
         }
@@ -4410,6 +4414,30 @@ TASK:
         }
         return h;
       };
+
+      // Centralized height extractor: finds any common height format in free text
+      // and returns the normalized "X'Y\" (Z cm)" string, or null if nothing matches.
+      const extractHeight = (text: string): string | null => {
+        if (!text) return null;
+        const t = text.replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ');
+        const patterns: RegExp[] = [
+          /(\d)\s*['′]\s*(\d{1,2})\s*(?:["″]|in\b|inches\b)?/i,                  // 5'8", 5' 8, 5'8
+          /(\d)\s*(?:ft|feet|foot)[\s\-]*?(\d{1,2})\s*(?:in|inches|inch|["″])?\b/i, // 5 ft 8 in / 5 feet 8 / 5-ft-8
+          /(\d{2,3})\s*cm\b/i,                                                    // 173 cm
+          /(1[.,]\d{1,2})\s*m\b/i,                                                // 1.73 m / 1,73 m
+        ];
+        for (const p of patterns) {
+          const m = t.match(p);
+          if (m) {
+            const normalized = normalizeHeight(m[0]);
+            // Only accept if normalize produced the canonical X'Y" (Z cm) shape
+            if (/^\d'\d{1,2}"\s*\(\d{2,3}\s*cm\)$/.test(normalized)) return normalized;
+          }
+        }
+        return null;
+      };
+
+
 
       const UAS = [
         'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
@@ -4810,9 +4838,16 @@ TASK:
           // birthPlace
           const bp = text.match(/\bborn\s+(?:on\s+)?(?:[A-Z][a-z]+\s+\d{1,2},?\s+\d{4}|\d{4})\s+in\s+([A-Z][A-Za-z\s,.'-]{3,80}?)(?:\.|,\s+(?:and|is|was|she|he))/);
           if (bp) out.birthPlace = bp[1].trim();
-          // height
-          const ht = text.match(/\b(?:height|tall)[^\d]{0,20}(\d{1,2}['′]\s?\d{1,2}["″]?|\d{2,3}\s?cm|\d\.\d{1,2}\s?m)\b/i);
-          if (ht) out.height = normalizeHeight(ht[1]);
+          // height — look in a window around the word "height"/"tall"
+          const htCtx = text.match(/\b(?:height|tall)\b[^.]{0,80}/i);
+          const htExtracted = htCtx ? extractHeight(htCtx[0]) : null;
+          if (htExtracted) {
+            out.height = htExtracted;
+            console.log(`Bio height: source=wikipedia value="${htExtracted}"`);
+          } else if (htCtx) {
+            console.log(`Bio height: wikipedia matched 'height' context but no pattern, raw="${htCtx[0].slice(0, 120)}"`);
+          }
+
           // spouse
           const sp = text.match(/\b(?:spouse|wife|husband|married to)\s*[:\-]?\s*([A-Z][A-Za-z'’\-]+(?:\s+[A-Z][A-Za-z'’\-]+){1,3})\b/);
           if (sp) out.spouse = sp[1].trim();
@@ -6328,45 +6363,17 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         }
       }
 
-      // Height regex fallback
+      // Height regex fallback — uses centralized extractHeight()
       if (!bioData.height || bioData.height === 'Unknown') {
-        const heightPatterns = [
-          // feet'inches" patterns: 5'7", 5' 7", 5'7
-          /(\d{1})\s*[''′]\s*(\d{1,2})\s*(?:[""″]|in\b)?/,
-          // X feet Y inches
-          /(\d{1})\s*(?:feet|ft)\s*(\d{1,2})\s*(?:inches|in)?/i,
-          // metric: 170 cm, 170cm
-          /(\d{3})\s*cm\b/i,
-          // metric: 1.70 m, 1.70m, 1,70 m
-          /(1[.,]\d{2})\s*m\b/i,
-        ];
-        for (const pat of heightPatterns) {
-          const m = cleanedSnippets.match(pat);
-          if (m) {
-            if (pat.source.includes('cm')) {
-              const cm = parseInt(m[1]);
-              const totalInches = Math.round(cm / 2.54);
-              const feet = Math.floor(totalInches / 12);
-              const inches = totalInches % 12;
-              bioData.height = `${feet}'${inches}" (${cm} cm)`;
-            } else if (pat.source.includes('1[.,]')) {
-              const meters = parseFloat(m[1].replace(',', '.'));
-              const cm = Math.round(meters * 100);
-              const totalInches = Math.round(cm / 2.54);
-              const feet = Math.floor(totalInches / 12);
-              const inches = totalInches % 12;
-              bioData.height = `${feet}'${inches}" (${cm} cm)`;
-            } else {
-              const feet = m[1];
-              const inches = m[2] || '0';
-              const cm = Math.round((parseInt(feet) * 12 + parseInt(inches)) * 2.54);
-              bioData.height = `${feet}'${inches}" (${cm} cm)`;
-            }
-            console.log('Bio fallback: extracted height =', bioData.height, 'via regex');
-            break;
-          }
+        const extracted = extractHeight(cleanedSnippets);
+        if (extracted) {
+          bioData.height = extracted;
+          console.log('Bio fallback: extracted height =', bioData.height, 'via extractHeight');
+        } else {
+          console.log('Bio fallback: extractHeight found no height in snippets');
         }
       }
+
 
       // Clean birthPlace tail (cut at sentence boundaries / trailing junk)
       if (bioData.birthPlace && bioData.birthPlace !== 'Unknown') {

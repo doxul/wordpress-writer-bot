@@ -1,64 +1,58 @@
-Findings
+## Why heights showed "Unknown"
 
-- Wrong top images:
-  - Article posts are inserting the selected image directly at the top of the content as an inline `<img>`.
-  - The article generator currently calls `searchFeaturedImage(topic)` and accepts the first scraped Google/Bing image URL with almost no subject validation.
-  - That is why Pepi Sonuga got a `Pedi_Triangle.jpg` URL and Mamoudou Athie got an unrelated church image. The scraper found an image file, but the code did not verify it belonged to the person.
-  - The article response also returns `featuredImageUrl: null`, so the image is not being handled through the safer featured-image field; it is only embedded inline.
+Shahrukh Khan and Tom Cruise both have widely published heights, but the At a Glance table shows "Unknown". Tracing the bio cascade in `supabase/functions/generate-post/index.ts`:
 
-- Children showing `0`:
-  - The final bio sanitizer explicitly allows pure numbers for `children`, so `0` survives and gets rendered in the At a Glance table.
-  - This should be normalized to `Unknown` or `None` before rendering.
+1. **Google Knowledge Panel** is frequently blocked from the edge runtime ("sorry/unusual traffic" page), so it returns null.
+2. **Wikipedia parser** strips all HTML tags before applying its height regex. Wikipedia infoboxes typically render height as `5 ft 8 in (1.73 m)` or `1.73 m (5 ft 8 in)`. The current regex only matches:
+   - `5'8"` (feet+apostrophe+inches+quote)
+   - `173 cm`
+   - `1.73 m`
+   It does **not** match `5 ft 8 in`, which is the most common Wikipedia format. So Wikipedia silently fails to extract height.
+3. **DDG zero-click snippets** for celebrity queries rarely include height for big names — they focus on net worth/career.
+4. **Mistral snippet fallback** is instructed "snippets only — no training memory", so it correctly returns `Unknown` when no source surfaced a height.
+5. **Height regex fallback** over all snippets has the same gap (no `X ft Y in` pattern).
 
-- H2 body sections still one paragraph:
-  - Your custom prompts are being passed into the AI calls.
-  - The previous fix only helps when the AI omits H2 headings entirely and the code has to inject them from the outline.
-  - These posts already contain H2s, so that fallback does not run. The AI is following headings but still often compressing each section into one paragraph.
-  - The safer fix is to add a post-processing step after heading normalization that splits long one-paragraph H2 sections into two balanced paragraphs automatically, while leaving already multi-paragraph sections alone.
+End result: every source either misses or is blocked → `bioData.height = 'Unknown'`.
 
-- Annie Monroe date of birth as city:
-  - Logs show `birthDate` was set to `Los Angeles, California` from the DDG/bio cascade.
-  - The final sanitizer does not validate that `birthDate` is actually a date/year, so a city can pass through into the At a Glance table.
+## Plan
 
-Implementation plan
+Make height extraction tolerant of the most common real-world formats, without weakening the snippets-only rule for spouse/children/parents.
 
-1. Harden article image selection
-   - Update `searchFeaturedImage()` / image selection logic for article posts so it does not blindly accept the first scraped image.
-   - Reject obviously off-subject image URLs/domains/filenames when the URL does not contain meaningful subject tokens.
-   - Prefer person-specific image results where the URL/metadata contains the subject name tokens.
-   - If no safe person image is found, fall back to no inline image rather than embedding an unrelated image.
-   - Return the accepted `articleImageUrl` as `featuredImageUrl` too, so downstream publishing can hot-link it consistently instead of relying only on the inline `<img>`.
+### 1. Broaden the height regex patterns
 
-2. Normalize children values
-   - Add final bio cleanup before the At a Glance rows:
-     - `0`, `zero`, `0 children`, `no children`, `no known children` → `Unknown` or `None`.
-   - I will use `Unknown` to match the rest of this template’s missing-data convention unless you explicitly prefer `None`.
-   - Keep real child names unchanged.
+Add patterns for:
+- `5 ft 8 in`, `5 feet 8 inches`, `5 ft 8` (no inches unit)
+- `5-ft-8`, `5 ft-8 in`
+- `1,73 m` (already partially handled — keep)
+- Standalone `5'8` without trailing quote (already partially handled — keep)
 
-3. Validate date of birth
-   - Add a strict `birthDate` validator before rendering:
-     - Allow formats like `Month D, YYYY`, `Month YYYY`, or `YYYY`.
-     - Reject location-like values such as `Los Angeles, California`.
-     - If rejected, set Date of Birth to `Unknown` rather than showing the wrong value.
-   - Keep Birth Place separate and unaffected.
+Apply the broader pattern set in three places:
+- `normalizeHeight()` input parsing (line ~4388)
+- Wikipedia height regex (line ~4815)
+- Snippet fallback height patterns (line ~6332)
 
-4. Auto-split one-paragraph H2 sections
-   - After `normalizeArticleHeadings()`, add a targeted post-processor for article content:
-     - For each `<h2>...</h2>` section, count prose paragraphs.
-     - If a section has exactly one long paragraph, split it into two balanced paragraphs at a sentence boundary.
-     - Skip very short sections, tables, lists, FAQ blocks, and sections that already have 2+ paragraphs.
-   - This preserves your custom prompt while enforcing the 2-paragraph visual structure when the AI compresses text.
+Centralize into a single `extractHeight(text)` helper that returns the normalized `X'Y" (Z cm)` string or null, then call it from all three sites. This avoids drift.
 
-5. Add logging for verification
-   - Log when an image is rejected as off-subject.
-   - Log when a one-paragraph H2 section is split.
-   - Log when invalid DOB or numeric children values are normalized.
+### 2. Add a final AI-name-based height lookup (snippet-validated)
 
-6. Verify
-   - Deploy the updated `generate-post` function.
-   - Regenerate Pepi Sonuga, Mamoudou Athie, and Annie Monroe.
-   - Confirm:
-     - Pepi/Mamoudou no longer get unrelated top images.
-     - Children no longer displays `0`.
-     - Annie Monroe Date of Birth no longer displays a city.
-     - Body H2 sections render as two paragraphs when the generated section is long enough to split.
+If `bioData.height === 'Unknown'` after all snippet sources, run one extra targeted DDG query: `"{name}" height feet inches site:wikipedia.org OR site:imdb.com OR site:famousbirthdays.com`, then re-run `extractHeight()` over those snippets only. Still snippet-grounded (no training-memory leakage), but with a focused query that surfaces height for well-known people.
+
+### 3. Logging
+
+Log which source produced the final height value, and when each source rejected the input, to make future debugging straightforward:
+- `Bio height: source=wikipedia value="5'8\" (173 cm)"`
+- `Bio height: wikipedia matched no pattern, raw snippet="..."`
+
+### 4. Verify
+
+After deploy, regenerate the SRK and Tom Cruise posts and confirm the At a Glance table shows their heights (~5'8" / ~5'7"). No other bio fields, locks, or templates are touched.
+
+### Files
+
+- `supabase/functions/generate-post/index.ts` — only file modified.
+
+### What this does NOT change
+
+- No template layout or prompt changes.
+- No change to spouse/children/parents snippet-only rule.
+- No change to other bio fields' validation (date of birth, children=0 normalization, etc. — already fixed previously).

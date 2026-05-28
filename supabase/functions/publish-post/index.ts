@@ -161,14 +161,14 @@ serve(async (req) => {
       console.warn(imageError);
     }
 
-    // Build content with a single inline <img> at top (idempotent). No FIFU.
-    const baseContent = stripAsterisks(post.content || '');
+    // Build content with a single inline <img> at top (idempotent — strip any
+    // pre-existing leading <img> first so we never end up with two).
+    const baseContent = stripAsterisks(post.content || '').replace(/^\s*<img\b[^>]*>\s*/i, '');
     let finalContent = baseContent;
     if (featuredUrl) {
       const altSafe = (post.title || '').replace(/"/g, '&quot;');
       const imgTag = `<img src="${featuredUrl}" alt="${altSafe}" class="hotlinked-featured" style="width:100%;height:auto;display:block;margin-bottom:1rem;" />`;
-      const hasTopImg = /^\s*<img[^>]*class="[^"]*hotlinked-featured[^"]*"[^>]*>/i.test(baseContent);
-      finalContent = hasTopImg ? baseContent : `${imgTag}\n${baseContent}`;
+      finalContent = `${imgTag}\n${baseContent}`;
     }
 
     // Prepare the post data for WordPress

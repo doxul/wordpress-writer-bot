@@ -19,80 +19,9 @@ function stripAsterisks(s: string | null | undefined): string {
     .replace(/\*/g, '');
 }
 
-// ===== Hot-link featured image helpers =====
-// Upload an image (data URL or remote URL) to the post-images Cloud bucket and
-// return the public URL. Used to avoid filling up WordPress's media disk.
-async function uploadFeaturedImageToCloud(
-  supabase: any,
-  imageUrl: string,
-  siteId: string,
-  postId: string,
-): Promise<string | null> {
-  try {
-    let bytes: Uint8Array;
-    let contentType = 'image/jpeg';
-    if (imageUrl.startsWith('data:')) {
-      const m = imageUrl.match(/^data:([^;]+);base64,(.+)$/);
-      if (!m) throw new Error('invalid data URL');
-      contentType = m[1];
-      const bin = atob(m[2]);
-      bytes = new Uint8Array(bin.length);
-      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-    } else {
-      const resp = await fetch(imageUrl);
-      if (!resp.ok) throw new Error(`fetch image ${resp.status}`);
-      contentType = resp.headers.get('content-type') || 'image/jpeg';
-      bytes = new Uint8Array(await resp.arrayBuffer());
-    }
-    const ext = contentType.includes('png') ? 'png'
-      : contentType.includes('webp') ? 'webp'
-      : contentType.includes('gif') ? 'gif' : 'jpg';
-    const path = `${siteId}/post-${postId}-${Date.now()}.${ext}`;
-    const { error } = await supabase.storage.from('post-images').upload(path, bytes, {
-      contentType, upsert: true,
-    });
-    if (error) throw error;
-    const { data } = supabase.storage.from('post-images').getPublicUrl(path);
-    return data.publicUrl;
-  } catch (e) {
-    console.error('uploadFeaturedImageToCloud failed:', e);
-    return null;
-  }
-}
-
-// After a WP post exists, verify FIFU meta took. If not, prepend inline <img>
-// to the post content. Either way the image stays on Lovable Cloud.
-async function ensureFeaturedImageHotlink(
-  wpUrl: string,
-  credentials: string,
-  wpPostId: number,
-  imageUrl: string,
-  alt: string,
-  currentContent: string,
-): Promise<'fifu' | 'inline' | 'noop'> {
-  try {
-    const verify = await fetch(`${wpUrl}wp-json/wp/v2/posts/${wpPostId}?_fields=meta`, {
-      headers: { 'Authorization': `Basic ${credentials}` },
-    });
-    if (verify.ok) {
-      const j = await verify.json();
-      if (j?.meta?.fifu_image_url === imageUrl) {
-        console.log(`FIFU meta confirmed on post ${wpPostId}`);
-        return 'fifu';
-      }
-    }
-  } catch (_) { /* fall through */ }
-  // Inline fallback
-  if (currentContent.includes(imageUrl)) return 'noop';
-  const newContent = `<img src="${imageUrl}" alt="${alt.replace(/"/g, '&quot;')}" class="hotlinked-featured" style="width:100%;height:auto;display:block;margin-bottom:1rem;" />\n${currentContent}`;
-  const resp = await fetch(`${wpUrl}wp-json/wp/v2/posts/${wpPostId}`, {
-    method: 'POST',
-    headers: { 'Authorization': `Basic ${credentials}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ content: newContent, featured_media: 0 }),
-  });
-  if (!resp.ok) console.warn(`inline fallback update failed: ${resp.status}`);
-  return 'inline';
-}
+// Featured images: search-and-hotlink only. No Cloud upload, no AI generation.
+// The URL returned by generate-post (Google/Bing/DDG search) is embedded directly
+// in WordPress content as <img class="hotlinked-featured">.
 
 // Maximum time to run before self-continuing (raised from 50s — edge functions have headroom)
 const MAX_EXECUTION_TIME = 120000;

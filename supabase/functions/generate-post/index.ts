@@ -3899,9 +3899,30 @@ Answer concisely and factually, based strictly on the evidence above.`;
             }
           }));
 
-          const good = pages.filter((p): p is { url: string; text: string } => !!p);
+          const allGood = pages.filter((p): p is { url: string; text: string } => !!p);
+
+          // On-subject filter: keep only pages that actually mention the subject.
+          // Accept if full "first last" phrase appears, OR each name token appears >=2 times.
+          const subjLower = subject.toLowerCase();
+          const subjTokens = subjLower.split(/\s+/).filter(t => t.length > 1);
+          const phrase = subjTokens.join(' ');
+          const isOnSubject = (text: string): boolean => {
+            const lower = text.toLowerCase();
+            if (subjTokens.length <= 1) return lower.includes(subjLower);
+            if (lower.includes(phrase)) return true;
+            return subjTokens.every(tok => {
+              const re = new RegExp(`\\b${tok.replace(/[.*+?^${}()|[\]\\]/g, '\\\\$&')}\\b`, 'gi');
+              return (lower.match(re) || []).length >= 2;
+            });
+          };
+          const good = allGood.filter(p => {
+            const ok = isOnSubject(p.text);
+            if (!ok) console.log(`Research: dropped off-subject page ${p.url}`);
+            return ok;
+          });
+          console.log(`Research: on-subject filter kept ${good.length}/${allGood.length} pages for "${subject}"`);
           if (good.length === 0) {
-            console.log(`Research: 0 pages scraped successfully (${Date.now() - t0}ms)`);
+            console.log(`Research: 0 on-subject pages, returning empty research block (${Date.now() - t0}ms)`);
             return '';
           }
           let total = 0;

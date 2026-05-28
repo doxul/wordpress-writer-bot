@@ -1,21 +1,44 @@
-Current finding: I cannot reproduce the grey error right now. The preview loads the WP Publisher dashboard, `/src/index.css` returns 200, the newest Vite logs are clean, and browser console only shows harmless React Router warnings.
+## Problem
 
-Do I know what the issue is? Not with high confidence from the current evidence, because the live app is loading successfully in the checked preview session.
+The Net Worth article's "At a Glance" card is built as:
 
-Likely cause: this looks like a transient/stale Lovable preview iframe or cached dev-server state, not the same CSS parse error and not a current React crash.
+```text
+<div border+rounded>
+  <h2>{name} at a Glance</h2>   ← first heading in the article
+  <table>...</table>
+</div>
+```
 
-Plan:
-1. Compare the user-facing preview iframe against the direct preview URL to confirm whether the grey error is only inside the Lovable editor frame.
-2. Re-check newest-only Vite logs, browser console errors, and failed document/script requests immediately when the grey screen appears.
-3. If logs stay clean while the editor frame is grey, treat it as a preview-shell/cache issue and refresh/restart the preview environment rather than changing app code.
-4. If a real app error appears, fix only that exact failing file and verify with a fresh browser load before claiming it is fixed.
+WP TOC plugins insert the TOC immediately before the first heading. Because the first heading lives inside the rounded card, the TOC gets injected inside the card, above the colored bar — making it look like part of the At a Glance section.
 
-I will not change templates, prompts, backend functions, or unrelated app code for this.
+## Fix
 
-<presentation-actions>
-  <presentation-open-history>View History</presentation-open-history>
-</presentation-actions>
+Split the heading out of the card so it becomes a sibling BEFORE the card wrapper, while keeping the exact same visual look (colored heading bar flush on top of the bordered table).
 
-<presentation-actions>
-<presentation-link url="https://docs.lovable.dev/tips-tricks/troubleshooting">Troubleshooting docs</presentation-link>
-</presentation-actions>
+Resulting structure:
+
+```text
+<h2 colored bar, top-corners rounded>{name} at a Glance</h2>   ← first heading (TOC inserts above this)
+<div border+rounded-bottom, no top border>
+  <table>...</table>
+</div>
+```
+
+That way the TOC plugin's insertion point is outside the card, and the TOC renders above the entire At a Glance section as requested.
+
+## Technical details
+
+File: `supabase/functions/generate-post/index.ts` (around line 6781–6784).
+
+Change the current single-string append to two siblings:
+
+1. `<h2>` keeps its background color, padding, font styles, and gets `border-radius: 12px 12px 0 0;` plus `margin: 0 0 0 0;`.
+2. The wrapping `<div>` keeps the border but uses `border-radius: 0 0 12px 12px;` and `border-top: none;` so it visually butts up against the heading with no seam.
+3. The bottom `margin: 0 0 30px 0;` stays on the div so spacing below is unchanged.
+
+No prompt, template, or other section logic is touched. Only the HTML emission for the At a Glance block changes. Listicle, Recipe, Info List, Joke, and Fashion News templates are not modified.
+
+## Verification
+
+- Read the generated HTML of a recent Net Worth post (or generate a fresh one) and confirm the `<h2>` is a sibling before the card `<div>`, not inside it.
+- Visually confirm in the WP preview that the colored heading bar still appears flush on top of the table and that the TOC plugin now renders above the heading bar.

@@ -6229,27 +6229,15 @@ Return JSON only.`;
       const [aiResults, youtubeContent, rawArticleImageUrl, bioCascadeResult] = await Promise.all([
         Promise.all(aiCalls),
         youtubePromise,
-        searchFeaturedImage(subjectName || topic),
+        searchFeaturedImage(subjectName || topic, subjectName || topic),
         bioCascadePromise,
       ]);
       const googleKpData = bioCascadeResult.data;
       const bioCascadeSources = bioCascadeResult.sources;
 
-      // Subject-aware image validation: reject scraped images whose URL does not
-      // contain any meaningful subject name token (length >= 4). This prevents
-      // off-subject images (e.g. unrelated stock photos) from being embedded.
-      const isImageOnSubject = (url: string, subject: string): boolean => {
-        if (!url) return false;
-        const u = url.toLowerCase();
-        const tokens = (subject || '').toLowerCase().split(/[\s\-_'.]+/).filter(t => t.length >= 4);
-        if (tokens.length === 0) return true;
-        return tokens.some(t => u.includes(t));
-      };
-      let articleImageUrl = rawArticleImageUrl;
-      if (articleImageUrl && !isImageOnSubject(articleImageUrl, subjectName || topic)) {
-        console.log(`Article image REJECTED as off-subject for "${subjectName || topic}": ${articleImageUrl}`);
-        articleImageUrl = '';
-      }
+      // searchFeaturedImage already prefers on-subject URLs and falls back
+      // to the best-effort top result, so we accept whatever it returned.
+      const articleImageUrl = rawArticleImageUrl;
 
       let articleContent = cleanAIContent(aiResults[0]);
       // Strip echoed outline blocks + convert any markdown # headings to <h2>,

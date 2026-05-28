@@ -4010,9 +4010,56 @@ TASK:
         }
         // Pull just the dollar amount
         const fig = finalLine.match(/\$[\d.,]+\s*(?:million|billion|thousand|k|m|b)?/i);
-        const picked = (fig ? fig[0] : finalLine).replace(/\bk\b/i, 'Thousand').replace(/\bm\b/i, 'Million').replace(/\bb\b/i, 'Billion');
+        let picked = (fig ? fig[0] : finalLine).replace(/\bk\b/i, 'Thousand').replace(/\bm\b/i, 'Million').replace(/\bb\b/i, 'Billion');
         console.log(`Net worth extractor candidates:\n${text.substring(0, 600)}`);
-        console.log(`Net worth extractor picked: ${picked}`);
+        console.log(`Net worth extractor picked (pre-sanity): ${picked}`);
+
+        // Sanity check: parse ALL candidate figures from the LLM's listing and
+        // compute a deterministic median. If picked is an outlier (>3x median)
+        // and >=2 other candidates cluster near the median (within 2x), prefer
+        // the median. Also cap picked at 5x the minimum candidate.
+        try {
+          const figureToUsd = (s: string): number | null => {
+            const m = s.match(/\$\s*([\d,]+(?:\.\d+)?)\s*(million|billion|thousand|k|m|b)?/i);
+            if (!m) return null;
+            const n = parseFloat(m[1].replace(/,/g, ''));
+            if (!isFinite(n) || n <= 0) return null;
+            const unit = (m[2] || '').toLowerCase();
+            const mult = unit.startsWith('b') ? 1e9 : unit.startsWith('m') ? 1e6 : (unit.startsWith('t') || unit.startsWith('k')) ? 1e3 : 1;
+            return n * mult;
+          };
+          const all = Array.from(text.matchAll(/\$[\d,]+(?:\.\d+)?\s*(?:million|billion|thousand|k|m|b)?/gi)).map(m => m[0]);
+          const usds = all.map(figureToUsd).filter((n): n is number => n !== null);
+          // Skip the final line's figure itself appearing once — but ratios still hold either way.
+          if (usds.length >= 3) {
+            const sorted = [...usds].sort((a, b) => a - b);
+            const mid = Math.floor(sorted.length / 2);
+            const median = sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+            const min = sorted[0];
+            const pickedUsd = figureToUsd(picked) || 0;
+            const formatUsd = (v: number): string => {
+              if (v >= 1e9) return `$${+(v / 1e9).toFixed(2)} Billion`;
+              if (v >= 1e6) return `$${+(v / 1e6).toFixed(2)} Million`;
+              if (v >= 1e3) return `$${+(v / 1e3).toFixed(2)} Thousand`;
+              return `$${Math.round(v)}`;
+            };
+            console.log(`Net worth sanity: candidates=${usds.length} median=${formatUsd(median)} min=${formatUsd(min)} picked=${formatUsd(pickedUsd)}`);
+            if (pickedUsd > 0 && median > 0) {
+              const nearMedian = usds.filter(v => v <= median * 2 && v >= median / 2).length;
+              const isOutlier = pickedUsd > median * 3 && nearMedian >= 2;
+              const exceedsMinCap = pickedUsd > min * 5;
+              if (isOutlier || exceedsMinCap) {
+                const replaced = formatUsd(median);
+                console.log(`Net worth sanity: REJECTED outlier picked=${formatUsd(pickedUsd)} (outlier=${isOutlier}, exceedsMinCap=${exceedsMinCap}) → using median=${replaced}`);
+                picked = replaced;
+              }
+            }
+          }
+        } catch (e) {
+          console.log('Net worth sanity check error:', e instanceof Error ? e.message : e);
+        }
+
+        console.log(`Net worth extractor picked (final): ${picked}`);
         return picked;
       }
 
@@ -6860,6 +6907,44 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       // If the same person name appears across roles (or aliases), keep the higher-priority role and clear the others.
       // Also re-checks status-phrase / non-name junk one last time.
       try {
+        // Last-mile backstop: scrub any value that leaked through earlier extractors
+        // (wikidata / mistral bio-fill / refinement) and still contains page-title
+        // artifact words ("Biography", "Wiki", "Net Worth", etc.) or the subject's
+        // own last name. Runs BEFORE the role-overlap loop so junk can't promote.
+        try {
+          const FINAL_ARTIFACT_RE = /\b(Biography|Bio|Wiki(?:pedia)?|Net\s*Worth|Networth|Career|Height|Age|Family|Children|Parents|Husband|Wife|Spouse|Profile|IMDb|Fandom|Facts|Lifestyle|Salary|Quotes)\b/i;
+          const subjTokens = (bioSearchName || '').trim().split(/\s+/).filter(t => t.length >= 3);
+          const subjLastFinal = (subjTokens[subjTokens.length - 1] || '').toLowerCase();
+          const containsSubjLast = (v: string): boolean => {
+            if (!subjLastFinal) return false;
+            const escaped = subjLastFinal.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            return new RegExp(`\\b${escaped}\\b`, 'i').test(v);
+          };
+          for (const field of ['spouse', 'children', 'parents'] as const) {
+            const val = ((bioData as Record<string, string>)[field] || '').trim();
+            if (!val || /^unknown$/i.test(val)) continue;
+            // Children may legitimately be a pure integer ("2") — skip name checks then.
+            if (field === 'children' && /^\d+$/.test(val)) continue;
+            if (FINAL_ARTIFACT_RE.test(val)) {
+              console.log(`Bio final backstop: rejected ${field}="${val}" — page-title artifact word`);
+              (bioData as Record<string, string>)[field] = 'Unknown';
+              continue;
+            }
+            if (containsSubjLast(val)) {
+              console.log(`Bio final backstop: rejected ${field}="${val}" — contains subject's own last name "${subjLastFinal}"`);
+              (bioData as Record<string, string>)[field] = 'Unknown';
+              continue;
+            }
+            if (field !== 'children' && !looksLikePersonName(val)) {
+              console.log(`Bio final backstop: rejected ${field}="${val}" — not a person name`);
+              (bioData as Record<string, string>)[field] = 'Unknown';
+              continue;
+            }
+          }
+        } catch (e) {
+          console.log('Bio final backstop error:', e instanceof Error ? e.message : e);
+        }
+
         const order: Array<'spouse' | 'children' | 'parents'> = ['spouse', 'children', 'parents'];
         for (let i = 0; i < order.length; i++) {
           const k = order[i];

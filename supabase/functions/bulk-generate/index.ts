@@ -453,17 +453,20 @@ async function processJob(jobId: string, supabaseUrl: string, serviceRoleKey: st
             }
           }
 
-          const republishContent = stripAsterisks(post.content || '');
+          let republishContent = stripAsterisks(post.content || '');
+          if (republishCloudUrl) {
+            const altSafe = (post.title || '').replace(/"/g, '&quot;');
+            const imgTag = `<img src="${republishCloudUrl}" alt="${altSafe}" class="hotlinked-featured" style="width:100%;height:auto;display:block;margin-bottom:1rem;" />`;
+            const hasTopImg = /^\s*<img[^>]*class="[^"]*hotlinked-featured[^"]*"[^>]*>/i.test(republishContent);
+            if (!hasTopImg) republishContent = `${imgTag}\n${republishContent}`;
+          }
           const wpPostData: any = {
             title: post.title,
             content: republishContent,
             excerpt: stripAsterisks(post.excerpt || ''),
             status: 'publish',
+            featured_media: 0,
           };
-
-          if (republishCloudUrl) {
-            wpPostData.meta = { fifu_image_url: republishCloudUrl, fifu_image_alt: post.title };
-          }
 
           
           if (editorIds.length > 0) {
@@ -503,10 +506,7 @@ async function processJob(jobId: string, supabaseUrl: string, serviceRoleKey: st
             try {
               const wpResult = JSON.parse(wpResponseText);
               console.log(`Republished "${post.title}" as WP post ${wpResult.id}`);
-              if (republishCloudUrl) {
-                try { await ensureFeaturedImageHotlink(wpUrl, credentials, wpResult.id, republishCloudUrl, post.title, republishContent); }
-                catch (e) { console.error('FIFU/inline fallback (republish) error:', e); }
-              }
+              // Inline <img> already injected into republishContent above; FIFU no longer used.
               
               await supabase
                 .from('posts')
@@ -833,8 +833,11 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           
           // Tags removed to save time and API credits - posts will be published without tags
           
-          // Hot-link featured image via Lovable Cloud storage (no WP media upload)
+          // Hot-link featured image via Lovable Cloud storage (no WP media upload, no FIFU).
+          // If no image was returned by generate-post, attempt to generate one via Lovable AI
+          // Gateway (up to 3 attempts). If all attempts fail we still publish, logging the error.
           let cloudImageUrl: string | null = null;
+          let bulkImageError: string | null = null;
           if (generateResult.featuredImageUrl) {
             try {
               cloudImageUrl = await uploadFeaturedImageToCloud(
@@ -845,26 +848,79 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
               );
               if (cloudImageUrl) {
                 console.log(`Hot-linking featured image from Cloud: ${cloudImageUrl}`);
-                // Persist the cloud URL on the saved post
                 await supabase.from('posts').update({ featured_image_url: cloudImageUrl }).eq('id', savedPost.id);
+              } else {
+                bulkImageError = 'uploadFeaturedImageToCloud returned null';
               }
             } catch (e) {
+              bulkImageError = e instanceof Error ? e.message : String(e);
               console.error('Failed to upload featured image to Cloud:', e);
             }
           }
 
+          if (!cloudImageUrl) {
+            const lovableKey = Deno.env.get('LOVABLE_API_KEY');
+            if (!lovableKey) {
+              bulkImageError = 'LOVABLE_API_KEY missing — cannot generate image';
+              console.error(bulkImageError);
+            } else {
+              const imgPrompt = `Editorial featured image for an article titled "${savedPost.title}". Cinematic, high quality, no text, no watermarks, no logos.`;
+              for (let attempt = 1; attempt <= 3; attempt++) {
+                try {
+                  console.log(`Bulk image generation attempt ${attempt}/3 for "${savedPost.title}"`);
+                  const res = await fetch('https://ai.gateway.lovable.dev/v1/images/generations', {
+                    method: 'POST',
+                    headers: { 'Authorization': `Bearer ${lovableKey}`, 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                      model: 'google/gemini-2.5-flash-image',
+                      prompt: imgPrompt,
+                      size: '1024x1024',
+                      n: 1,
+                    }),
+                  });
+                  if (!res.ok) {
+                    const t = await res.text().catch(() => '');
+                    throw new Error(`gateway ${res.status}: ${t.slice(0, 200)}`);
+                  }
+                  const json = await res.json();
+                  const b64 = json?.data?.[0]?.b64_json;
+                  if (!b64) throw new Error('no b64_json in response');
+                  const dataUrl = `data:image/png;base64,${b64}`;
+                  cloudImageUrl = await uploadFeaturedImageToCloud(
+                    supabase,
+                    dataUrl,
+                    job.site_id || 'unknown',
+                    savedPost.id,
+                  );
+                  if (!cloudImageUrl) throw new Error('upload of generated image returned null');
+                  await supabase.from('posts').update({ featured_image_url: cloudImageUrl }).eq('id', savedPost.id);
+                  bulkImageError = null;
+                  console.log(`Bulk image generated on attempt ${attempt}: ${cloudImageUrl}`);
+                  break;
+                } catch (e) {
+                  bulkImageError = e instanceof Error ? e.message : String(e);
+                  console.error(`Bulk image attempt ${attempt} failed:`, bulkImageError);
+                }
+              }
+            }
+          }
+
+          // Inject inline <img> at top of content (idempotent). FIFU is no longer used.
           let wpContent = stripAsterisks(savedPost.content || '');
+          if (cloudImageUrl) {
+            const altSafe = (savedPost.title || '').replace(/"/g, '&quot;');
+            const imgTag = `<img src="${cloudImageUrl}" alt="${altSafe}" class="hotlinked-featured" style="width:100%;height:auto;display:block;margin-bottom:1rem;" />`;
+            const hasTopImg = /^\s*<img[^>]*class="[^"]*hotlinked-featured[^"]*"[^>]*>/i.test(wpContent);
+            if (!hasTopImg) wpContent = `${imgTag}\n${wpContent}`;
+          }
+
           const wpPostData: any = {
             title: savedPost.title,
             content: wpContent,
             excerpt: stripAsterisks(savedPost.excerpt || ''),
             status: wpPostStatus,
+            featured_media: 0,
           };
-
-          if (cloudImageUrl) {
-            // FIFU-first; inline fallback handled after the post is created (need WP post ID)
-            wpPostData.meta = { ...(wpPostData.meta || {}), fifu_image_url: cloudImageUrl, fifu_image_alt: savedPost.title };
-          }
           
           if (editorIds.length > 0) {
             const editorIndex = topicIndex % editorIds.length;
@@ -1035,28 +1091,21 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
             const wpResult = JSON.parse(wpResponseText);
             console.log(`WordPress post created with ID: ${wpResult.id}, status: ${wpPostStatus}`);
 
-            // Verify FIFU meta stuck; if not, fall back to inline <img> at top of content.
-            if (cloudImageUrl) {
-              try {
-                await ensureFeaturedImageHotlink(wpUrl, credentials, wpResult.id, cloudImageUrl, savedPost.title, wpContent);
-              } catch (fifuErr) {
-                console.error('FIFU/inline fallback error:', fifuErr);
-              }
-            }
+            // Inline <img> already injected into wpContent above; FIFU is no longer used.
 
-            
             const postStatus = wpPostStatus === 'future' ? 'scheduled' : 'published';
-            const updateData: any = { 
+            const updateData: any = {
               status: postStatus,
               wordpress_post_id: wpResult.id,
+              error: cloudImageUrl ? null : (bulkImageError ? `published without image: ${bulkImageError}` : 'published without image'),
             };
-            
+
             if (wpPostStatus === 'future' && scheduledDate) {
               updateData.scheduled_time = scheduledDate.toISOString();
             } else {
               updateData.published_at = new Date().toISOString();
             }
-            
+
             await supabase
               .from('posts')
               .update(updateData)

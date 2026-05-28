@@ -7101,7 +7101,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         return `<tr style="background: ${bgColor};"><td style="padding: 10px 14px; color: #4a5568; white-space: nowrap; width: 140px; border-bottom: 1px solid rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.1);"><strong>${row.label}</strong></td><td style="padding: 10px 14px; color: #1a202c; border-bottom: 1px solid rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.1);">${safeValue}</td></tr>`;
       }).join('');
       
-      fullContent += `<h2 style="background: ${articleThemeColor}; color: #fff; margin: 0; padding: 12px 16px; font-size: 1.1rem; font-weight: 700; border: 1px solid rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.25); border-bottom: none; border-radius: 12px 12px 0 0;">${glanceName} at a Glance</h2>` +
+      fullContent += `<h2 style="background: ${articleThemeColor}; color: #fff; margin: 0; padding: 12px 16px; border: 1px solid rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.25); border-bottom: none; border-radius: 12px 12px 0 0;">${glanceName} at a Glance</h2>` +
         `<div style="border: 1px solid rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.25); border-top: none; border-radius: 0 0 12px 12px; overflow: hidden; margin: 0 0 30px 0;">` +
         `<table style="width: 100%; border-collapse: collapse;">${glanceRowsHtml}</table>` +
         `</div>\n\n`;

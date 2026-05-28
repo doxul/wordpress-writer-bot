@@ -4122,6 +4122,124 @@ TASK:
       })();
       console.log('Subject name extracted:', subjectName);
 
+      // ========== FAST-FACTS PRE-FETCH (Wikidata) ==========
+      // Pulls birthPlace/birthDate/nationality/profession BEFORE the article/intro/section2
+      // AI calls fire, so the body cannot drift from the "At a Glance" table.
+      // Self-contained (no dependency on later bio-cascade helpers) and capped at ~6s.
+      async function fetchFastFacts(name: string): Promise<{ birthPlace?: string; birthDate?: string; nationality?: string; profession?: string }> {
+        const facts: { birthPlace?: string; birthDate?: string; nationality?: string; profession?: string } = {};
+        const ctrl = new AbortController();
+        const overall = setTimeout(() => ctrl.abort(), 6000);
+        const ua = 'Mozilla/5.0 (compatible; CineNetWorthBot/1.0)';
+        const jget = async (url: string): Promise<any | null> => {
+          try {
+            const r = await fetch(url, { signal: ctrl.signal, headers: { 'User-Agent': ua, 'Accept': 'application/json' } });
+            if (!r.ok) return null;
+            return await r.json();
+          } catch { return null; }
+        };
+        try {
+          const searchUrl = `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(name)}&srlimit=1&format=json&origin=*`;
+          const sJson = await jget(searchUrl);
+          const title = sJson?.query?.search?.[0]?.title;
+          if (!title) return facts;
+          const propsUrl = `https://en.wikipedia.org/w/api.php?action=query&prop=pageprops&titles=${encodeURIComponent(title)}&format=json&origin=*`;
+          const pJson = await jget(propsUrl);
+          const pages = pJson?.query?.pages || {};
+          const qid: string | undefined = Object.values(pages).map((p: any) => p?.pageprops?.wikibase_item).find(Boolean) as string | undefined;
+          if (!qid) return facts;
+          const claimsUrl = `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${qid}&props=claims&format=json&origin=*`;
+          const cJson = await jget(claimsUrl);
+          const claims = cJson?.entities?.[qid]?.claims || {};
+          const firstId = (pid: string): string | undefined => {
+            const arr = claims[pid];
+            if (!Array.isArray(arr)) return undefined;
+            for (const c of arr) {
+              const id = c?.mainsnak?.datavalue?.value?.id;
+              if (id) return id;
+            }
+            return undefined;
+          };
+          const allIds = (pid: string, max = 3): string[] => {
+            const arr = claims[pid];
+            if (!Array.isArray(arr)) return [];
+            const ids: string[] = [];
+            for (const c of arr) {
+              const id = c?.mainsnak?.datavalue?.value?.id;
+              if (id && !ids.includes(id)) ids.push(id);
+              if (ids.length >= max) break;
+            }
+            return ids;
+          };
+          const dobClaim = claims['P569']?.[0]?.mainsnak?.datavalue?.value?.time as string | undefined;
+          if (dobClaim) {
+            const m = dobClaim.match(/([+-]?)(\d{4})-(\d{2})-(\d{2})/);
+            if (m) {
+              const year = m[2], mo = parseInt(m[3], 10), day = parseInt(m[4], 10);
+              const months = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+              if (mo >= 1 && mo <= 12) {
+                if (day > 0) facts.birthDate = `${months[mo - 1]} ${day}, ${year}`;
+                else facts.birthDate = `${months[mo - 1]} ${year}`;
+              } else {
+                facts.birthDate = year;
+              }
+            }
+          }
+          const bpId = firstId('P19');
+          const natIds = allIds('P27', 2);
+          const profIds = allIds('P106', 3);
+          const refIds = Array.from(new Set([bpId, ...natIds, ...profIds].filter(Boolean) as string[]));
+          if (refIds.length) {
+            const labelsUrl = `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${refIds.join('|')}&props=labels&languages=en&format=json&origin=*`;
+            const lJson = await jget(labelsUrl);
+            const ents = lJson?.entities || {};
+            const labelOf = (id?: string) => (id ? ents[id]?.labels?.en?.value : undefined);
+            if (bpId) {
+              const bp = labelOf(bpId);
+              if (bp) facts.birthPlace = bp;
+            }
+            const natLabels = natIds.map(labelOf).filter(Boolean) as string[];
+            if (natLabels.length) {
+              const demonym: Record<string, string> = {
+                'United States of America': 'American', 'United States': 'American',
+                'United Kingdom': 'British', 'England': 'English', 'Scotland': 'Scottish',
+                'Canada': 'Canadian', 'Australia': 'Australian', 'France': 'French',
+                'Germany': 'German', 'Italy': 'Italian', 'Spain': 'Spanish',
+                'India': 'Indian', 'Japan': 'Japanese', 'China': 'Chinese',
+                'Mexico': 'Mexican', 'Brazil': 'Brazilian', 'Ireland': 'Irish',
+              };
+              facts.nationality = demonym[natLabels[0]] || natLabels[0];
+            }
+            const profLabels = profIds.map(labelOf).filter(Boolean) as string[];
+            if (profLabels.length) {
+              facts.profession = profLabels.map(s => s.toLowerCase()).join(', ');
+            }
+          }
+        } catch (e) {
+          console.log('fetchFastFacts error:', e instanceof Error ? e.message : e);
+        } finally {
+          clearTimeout(overall);
+        }
+        return facts;
+      }
+
+      const factsStart = Date.now();
+      const fastFacts = await Promise.race([
+        fetchFastFacts(subjectName),
+        new Promise<Record<string, string>>((resolve) => setTimeout(() => resolve({}), 6500)),
+      ]) as { birthPlace?: string; birthDate?: string; nationality?: string; profession?: string };
+      console.log(`Fast facts (${Date.now() - factsStart}ms):`, JSON.stringify(fastFacts));
+
+      const factLines: string[] = [];
+      if (fastFacts.birthPlace) factLines.push(`- Birth place: ${fastFacts.birthPlace}`);
+      if (fastFacts.birthDate)  factLines.push(`- Date of birth: ${fastFacts.birthDate}`);
+      if (fastFacts.nationality) factLines.push(`- Nationality: ${fastFacts.nationality}`);
+      if (fastFacts.profession) factLines.push(`- Profession: ${fastFacts.profession}`);
+      const strictFactsBlock = factLines.length
+        ? `\n\nSTRICT FACTS — use these exact values throughout the article. Do not invent or contradict them:\n${factLines.join('\n')}\nIf a fact is not listed above, do not invent one — write around it.`
+        : '';
+      if (strictFactsBlock) console.log(`Facts injected into prompts: ${factLines.length} field(s)`);
+
       // Inject the heading figure into content and section2 prompts for consistency
       let filledArticlePrompt = articlePrompt
         .replace(/\{\{TOPIC\}\}/g, topic)
@@ -4136,6 +4254,7 @@ TASK:
         ? `\n\nSTRICT SUBJECT: The article must be about "${subjectName}" only. If any research source describes a different person with a similar name, ignore that source. Never substitute a more famous similarly-named person.`
         : '';
       if (strictSubjectGuard) filledArticlePrompt += strictSubjectGuard;
+      if (strictFactsBlock) filledArticlePrompt += strictFactsBlock;
 
       // If we have a heading figure, append consistency instruction
       if (headingFigure) {
@@ -4196,6 +4315,7 @@ TASK:
           .replace(/\{\{NET_?WORTH\}\}/gi, headingFigure);
 
         if (strictSubjectGuard) filledIntro += strictSubjectGuard;
+        if (strictFactsBlock) filledIntro += strictFactsBlock;
         if (headingFigure) {
           filledIntro += `\n\nIMPORTANT: The net worth is exactly ${headingFigure}. Use this exact figure consistently. Do NOT mention any other net worth figure.`;
         }
@@ -4219,6 +4339,7 @@ TASK:
 
         
         if (strictSubjectGuard) filledSection2 += strictSubjectGuard;
+        if (strictFactsBlock) filledSection2 += strictFactsBlock;
         if (headingFigure) {
           filledSection2 += `\n\nIMPORTANT: The net worth is exactly ${headingFigure}. Use this exact figure consistently in all answers. Do NOT mention any other net worth figure or range.`;
         }

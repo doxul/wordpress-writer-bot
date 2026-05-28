@@ -3493,7 +3493,7 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
 
       const tocHtml = `
 <div style="background: #f3edf8; border-left: 4px solid #57257D; border-radius: 8px; padding: 24px 28px; margin: 30px 0;">
-  <h3 style="font-size: 1.1rem; font-weight: 700; color: #57257D; margin: 0 0 14px 0; text-transform: uppercase; letter-spacing: 0.5px;">📋 Table of Contents</h3>
+  <h3 style="color: #57257D; margin: 0 0 14px 0; text-transform: uppercase; letter-spacing: 0.5px;">📋 Table of Contents</h3>
   <ol style="margin: 0; padding: 0; list-style: none;">
     ${tocItems}
   </ol>
@@ -3523,7 +3523,7 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
         const descParagraphs = (item.description || '')
           .replace(/\*\*/g, '').replace(/\*/g, '')
           .split('\n\n').filter((p: string) => p.trim())
-          .map((p: string) => `<p style="margin: 0 0 14px 0; color: #4a5568; line-height: 1.8;">${p.trim()}</p>`)
+          .map((p: string) => `<p style="margin: 0 0 14px 0; color: #4a5568;">${p.trim()}</p>`)
           .join('\n');
 
         const titleText = `${i + 1}. ${item.name}`;
@@ -3533,7 +3533,7 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
 
         return `
 <div id="${anchorId}" style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 28px 32px; margin: 24px 0;">
-  <h3 style="font-size: 1.4rem; font-weight: 700; color: #1a202c; margin: 0 0 16px 0;">${titleContent}</h3>
+  <h3 style="color: #1a202c; margin: 0 0 16px 0;">${titleContent}</h3>
   ${imageBlock}
   <div style="margin: 16px 0;">
     ${descParagraphs}
@@ -3552,19 +3552,19 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
         const faqContent = await generateWithAI(filledFaq);
         faqHtml = `
 <div style="margin: 40px 0;">
-  <h2 style="font-size: 1.75rem; font-weight: 700; color: #1a202c; margin: 0 0 24px 0;">Frequently Asked Questions</h2>
-  <div style="color: #4a5568; line-height: 1.8;">${faqContent.replace(/\*\*/g, '').replace(/\*/g, '')}</div>
+  <h2 style="color: #1a202c; margin: 0 0 24px 0;">Frequently Asked Questions</h2>
+  <div style="color: #4a5568;">${faqContent.replace(/\*\*/g, '').replace(/\*/g, '')}</div>
 </div>`;
       } else if (faqs.length > 0) {
         const faqItems = faqs.map((faq: any) => `
   <div style="border-bottom: 1px solid #e2e8f0; padding: 18px 0;">
-    <h4 style="font-size: 1.1rem; font-weight: 600; color: #1a202c; margin: 0 0 10px 0;">${String(faq.question).replace(/\*\*/g, '').replace(/\*/g, '')}</h4>
-    <p style="margin: 0; color: #4a5568; line-height: 1.7;">${String(faq.answer).replace(/\*\*/g, '').replace(/\*/g, '')}</p>
+    <h4 style="color: #1a202c; margin: 0 0 10px 0;">${String(faq.question).replace(/\*\*/g, '').replace(/\*/g, '')}</h4>
+    <p style="margin: 0; color: #4a5568;">${String(faq.answer).replace(/\*\*/g, '').replace(/\*/g, '')}</p>
   </div>`).join('\n');
         
         faqHtml = `
 <div style="margin: 40px 0;">
-  <h2 style="font-size: 1.75rem; font-weight: 700; color: #1a202c; margin: 0 0 8px 0;">Frequently Asked Questions</h2>
+  <h2 style="color: #1a202c; margin: 0 0 8px 0;">Frequently Asked Questions</h2>
   ${faqItems}
 </div>`;
       }
@@ -3577,8 +3577,8 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
         const conclusionContent = await generateWithAI(filledConclusion);
         conclusionHtml = `
 <div style="margin: 40px 0 0 0;">
-  <h2 style="font-size: 1.75rem; font-weight: 700; color: #1a202c; margin: 0 0 16px 0;">Conclusion</h2>
-  <div style="color: #4a5568; line-height: 1.8;">${conclusionContent.replace(/\*\*/g, '').replace(/\*/g, '')}</div>
+  <h2 style="color: #1a202c; margin: 0 0 16px 0;">Conclusion</h2>
+  <div style="color: #4a5568;">${conclusionContent.replace(/\*\*/g, '').replace(/\*/g, '')}</div>
 </div>`;
       }
 
@@ -3591,7 +3591,7 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
 
       // Assemble final content
       const content = `${mobileStyles}
-<div style="font-size: 1.05rem; line-height: 1.8; color: #2d3748;">
+<div style="color: #2d3748;">
   ${cleanIntro}
   ${tocHtml}
   ${itemBlocks}
@@ -6691,8 +6691,8 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       if (headingFigure) {
         const fontStyle = articleFontCss ? ` font-family: ${articleFontCss};` : '';
         fullContent += `<div style="background: linear-gradient(135deg, ${lightBg1}, ${lightBg2}); border-left: 4px solid ${articleThemeColor}; border-radius: 12px; padding: 20px 24px; margin: 0 0 30px 0;">` +
-          `<h5 style="font-size: 1.1rem; font-weight: 700; color: ${articleThemeColor}; margin: 0 0 8px 0; text-transform: uppercase; letter-spacing: 1px;${fontStyle}">Estimated Net Worth <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="${articleThemeColor}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:middle;margin:0 4px;"><circle cx="12" cy="12" r="10"></circle><path d="M16 8h-6a2 2 0 1 0 0 4h4a2 2 0 0 1 0 4H8"></path><path d="M12 18V6"></path></svg></h5>` +
-          `<p style="font-size: 2rem; font-weight: 800; color: #1a202c; margin: 0;${fontStyle}">${headingFigure}</p>` +
+          `<h5 style="color: ${articleThemeColor}; margin: 0 0 8px 0; text-transform: uppercase; letter-spacing: 1px;${fontStyle}">Estimated Net Worth <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="${articleThemeColor}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:middle;margin:0 4px;"><circle cx="12" cy="12" r="10"></circle><path d="M16 8h-6a2 2 0 1 0 0 4h4a2 2 0 0 1 0 4H8"></path><path d="M12 18V6"></path></svg></h5>` +
+          `<p style="color: #1a202c; margin: 0;${fontStyle}"><strong>${headingFigure}</strong></p>` +
           `</div>\n\n`;
       }
       
@@ -7098,10 +7098,10 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       const glanceRowsHtml = glanceRows.map((row, i) => {
         const bgColor = i % 2 === 0 ? `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.05)` : 'transparent';
         const safeValue = (!row.value || /\[object\s+object\]/i.test(String(row.value))) ? 'Unknown' : row.value;
-        return `<tr style="background: ${bgColor};"><td style="padding: 10px 14px; font-weight: 600; color: #4a5568; white-space: nowrap; width: 140px; border-bottom: 1px solid rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.1);">${row.label}</td><td style="padding: 10px 14px; color: #1a202c; border-bottom: 1px solid rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.1);">${safeValue}</td></tr>`;
+        return `<tr style="background: ${bgColor};"><td style="padding: 10px 14px; color: #4a5568; white-space: nowrap; width: 140px; border-bottom: 1px solid rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.1);"><strong>${row.label}</strong></td><td style="padding: 10px 14px; color: #1a202c; border-bottom: 1px solid rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.1);">${safeValue}</td></tr>`;
       }).join('');
       
-      fullContent += `<h2 style="background: ${articleThemeColor}; color: #fff; margin: 0; padding: 12px 16px; font-size: 1.1rem; font-weight: 700; border: 1px solid rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.25); border-bottom: none; border-radius: 12px 12px 0 0;">${glanceName} at a Glance</h2>` +
+      fullContent += `<h2 style="background: ${articleThemeColor}; color: #fff; margin: 0; padding: 12px 16px; border: 1px solid rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.25); border-bottom: none; border-radius: 12px 12px 0 0;">${glanceName} at a Glance</h2>` +
         `<div style="border: 1px solid rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.25); border-top: none; border-radius: 0 0 12px 12px; overflow: hidden; margin: 0 0 30px 0;">` +
         `<table style="width: 100%; border-collapse: collapse;">${glanceRowsHtml}</table>` +
         `</div>\n\n`;
@@ -7140,11 +7140,11 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         const socialsHtml = visibleSocials.map(s => (
           `<a href="${s.url}" target="_blank" rel="noopener nofollow" style="display: inline-flex; flex-direction: column; align-items: center; gap: 6px; text-decoration: none; color: #4a5568;">` +
             `<span style="display: inline-flex; align-items: center; justify-content: center; width: 48px; height: 48px; border-radius: 50%; ${s.bg}">${s.svg}</span>` +
-            `<span style="font-size: 0.85rem; font-weight: 600; color: #4a5568;">${s.label}</span>` +
+            `<span style="color: #4a5568;">${s.label}</span>` +
           `</a>`
         )).join('');
         fullContent += `<div style="border: 1px solid rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.25); border-radius: 12px; overflow: hidden; margin: 0 0 30px 0;">` +
-          `<h2 style="background: ${articleThemeColor}; color: #fff; margin: 0; padding: 12px 16px; font-size: 1.1rem; font-weight: 700;">Profiles</h2>` +
+          `<h2 style="background: ${articleThemeColor}; color: #fff; margin: 0; padding: 12px 16px;">Profiles</h2>` +
           `<div style="display: flex; flex-wrap: wrap; gap: 16px; padding: 18px 16px; justify-content: flex-start; align-items: flex-start;">${socialsHtml}</div>` +
           `</div>\n\n`;
       }
@@ -7160,13 +7160,13 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
           .replace(/\s+/g, ' ')
           .trim();
         const faqName = celebrityName || topic;
-        fullContent += `\n\n<h2 style="font-size: 1.75rem; font-weight: 700; color: #1a202c; margin: 40px 0 20px 0;">Frequently Asked Questions About ${faqName}</h2>\n\n` + section2Content;
+        fullContent += `\n\n<h2 style="color: #1a202c; margin: 40px 0 20px 0;">Frequently Asked Questions About ${faqName}</h2>\n\n` + section2Content;
       }
       
       const articleImgTag = articleImageUrl ? `<img src="${articleImageUrl}" alt="${topic}" style="width: 100%; max-width: 720px; height: auto; border-radius: 8px; margin: 0 0 24px 0; display: block;" />` : '';
       const content = `
 ${articleImgTag}
-<div style="font-size: 1.05rem; line-height: 1.8; color: #2d3748;">
+<div style="color: #2d3748;">
 ${fullContent}
 </div>`;
 

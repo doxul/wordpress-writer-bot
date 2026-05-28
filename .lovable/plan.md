@@ -1,51 +1,47 @@
 ## Goal
 
-Stop using FIFU. Every published post gets exactly one inline `<img>` at the top of the content. Generate the image with up to 3 attempts. If all attempts fail, still publish the post without an image (do not leave it as a draft).
+Make paragraph text and heading sizes in Article / Net Worth / Info List posts controllable by the WordPress customizer. Do NOT change any colors, backgrounds, gradients, borders, padding, or the "At a Glance" header color scheme. Recipe and Joke templates are untouched.
 
-## Changes — `supabase/functions/publish-post/index.ts`
+## Why customizer changes do nothing today
 
-### 1. Ensure a featured image exists (with retries)
+The template hardcodes inline `font-size` (and `font-weight`) on the prose wrapper and on headings. Inline styles override the theme's customizer CSS, so size changes have no effect.
 
-Before building the WordPress payload:
+## Edits — `supabase/functions/generate-post/index.ts`
 
-- If `post.featured_image_url` is empty/null:
-  - Call the image-generation path (same Gemini image model used by `generate-post`) up to **3 times**.
-  - On the first success, upload the bytes to the `post-images` Cloud bucket and save the URL back to `posts.featured_image_url`.
-  - If all 3 attempts fail, log the error and continue with `cloudImageUrl = null`. Do NOT abort. Do NOT mark as draft.
-- If `post.featured_image_url` already exists but is not in the `post-images` bucket, keep the existing re-upload logic.
+For each of the inline `style="..."` blocks below, remove ONLY:
+- `font-size`
+- `font-weight`
+- `line-height` (so larger text isn't visually crushed)
 
-### 2. Replace FIFU with a single inline `<img>` at the top
+Keep everything else exactly as-is: `color`, `background`, `border`, `border-radius`, `padding`, `margin`, `display`, gradients, etc.
 
-Remove the FIFU meta path entirely:
+Specific targets (line numbers approximate, will re-verify before editing):
 
-- Drop `wpPostData.meta = { fifu_image_url, fifu_image_alt }`.
-- Drop the post-publish FIFU verification + fallback block.
-- When `cloudImageUrl` is present, prepend exactly one inline `<img>` to the content before sending to WordPress:
-  ```html
-  <img src="{cloudImageUrl}" alt="{title}" class="hotlinked-featured"
-       style="width:100%;height:auto;display:block;margin-bottom:1rem;" />
-  ```
-- Idempotency guard: if the content already starts with an `<img class="hotlinked-featured">`, do not add a second one (prevents the Tom Cruise duplicate case on re-publish).
-- Always send `featured_media: 0` so WordPress never attaches its own featured image.
-- When `cloudImageUrl` is null (all 3 retries failed), publish the post as-is with no image.
+1. Outer prose wrapper (~3594): drop `font-size: 1.05rem; line-height: 1.8;`. Keep `color: #2d3748`.
+2. Paragraph wrappers in Article body (~3485, 3526): drop `line-height`. Keep margins/color.
+3. TOC `<h3>` (~3496): drop `font-size`, `font-weight`. Keep color/text-transform/letter-spacing.
+4. FAQ block `<h2>` (~3555, 3566), `<h4>` (~3561), `<p>` (~3562): drop `font-size`, `font-weight`, `line-height`. Keep colors.
+5. Conclusion `<h2>` (~3580) + body div (~3581): drop `font-size`, `font-weight`, `line-height`. Keep colors.
+6. Estimated Net Worth callout (~6694, 6695): drop `font-size`, `font-weight` from `<h5>` and the figure `<p>`. Wrap the figure in `<strong>` so it stays emphasized without a fixed size. Keep gradient/background/color.
+7. "At a Glance" `<h2>` (~7104): drop `font-size`, `font-weight`. KEEP `background: articleThemeColor`, `color: #fff`, padding, border, border-radius (the colored bar stays exactly the same).
+8. Glance table `<td>` (~7101): drop `font-weight`. Keep colors, padding, borders.
+9. Profiles `<h2>` (~7147) and FAQ-about `<h2>` (~7163): drop `font-size`, `font-weight`. Keep background/color of the colored bar.
+10. Social label spans (~7143): drop `font-size`, `font-weight`. Keep color.
 
-### 3. Status handling
-
-- Publishing always proceeds. `posts.status` becomes `published` whether or not an image was attached.
-- If image generation failed all 3 times, store a short note in `posts.error` like `"published without image after 3 attempts"` but keep `status = 'published'`.
-
-## Out of scope
-
-- No template/prompt changes.
-- No new edge function, no backfill UI in this change (existing posts can be fixed later by re-publishing).
-- No DB schema changes.
+Not touched:
+- Featured `<img class="hotlinked-featured">` styling.
+- Recipe (WPRM) template — locked widget.
+- Joke cards — locked widget.
+- Listicle / product comparison styling (no customizer requirement raised).
+- Fashion News template.
+- Any `color`, `background`, `border`, `padding`, `margin`, `gradient`, or theme-color logic anywhere.
 
 ## Verification
 
-1. Republish Tom Cruise → confirm exactly one `<img class="hotlinked-featured">` at the top, no FIFU meta, no duplicate.
-2. Clear Mamoudou Athie's `featured_image_url` and republish → confirm a new image is generated, uploaded to Cloud, and inserted at the top.
-3. Force image generation to fail (temporary bad model id) and republish → confirm post still publishes, no image, `status = 'published'`, `error` field notes the failure.
+1. Regenerate one Net Worth post (e.g., Tom Cruise) and republish.
+2. In WP Customizer, change body font size and H2 size. Confirm H2s, FAQ headings, conclusion, and paragraphs scale. Confirm the "At a Glance" colored bar still looks identical (same color, same padding) — only its text size scales.
+3. Confirm Recipe and Joke posts look unchanged.
 
 ## Memory update
 
-Update the "Hot-link Featured Images" core memory: featured images are now inline `<img class="hotlinked-featured">` only; FIFU is no longer used by the publish path.
+Update the Article Templates memory: in the Article / Net Worth / Info List pipeline, prose and headings carry no inline `font-size`, `font-weight`, or `line-height` — those are controlled by the WP theme/customizer. All colors, backgrounds, and chrome remain inline as before.

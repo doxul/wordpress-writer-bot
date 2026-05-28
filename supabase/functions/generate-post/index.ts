@@ -3558,8 +3558,8 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
       } else if (faqs.length > 0) {
         const faqItems = faqs.map((faq: any) => `
   <div style="border-bottom: 1px solid #e2e8f0; padding: 18px 0;">
-    <h4 style="font-size: 1.1rem; font-weight: 600; color: #1a202c; margin: 0 0 10px 0;">${String(faq.question).replace(/\*\*/g, '').replace(/\*/g, '')}</h4>
-    <p style="margin: 0; color: #4a5568; line-height: 1.7;">${String(faq.answer).replace(/\*\*/g, '').replace(/\*/g, '')}</p>
+    <h4 style="color: #1a202c; margin: 0 0 10px 0;">${String(faq.question).replace(/\*\*/g, '').replace(/\*/g, '')}</h4>
+    <p style="margin: 0; color: #4a5568;">${String(faq.answer).replace(/\*\*/g, '').replace(/\*/g, '')}</p>
   </div>`).join('\n');
         
         faqHtml = `

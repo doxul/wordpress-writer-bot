@@ -439,24 +439,13 @@ async function processJob(jobId: string, supabaseUrl: string, serviceRoleKey: st
           
           const post = postsToRepublish[i];
           
-          // Hot-link featured image via Lovable Cloud (no WP media upload)
-          let republishCloudUrl: string | null = null;
-          if (post.featured_image_url) {
-            // If it's already a cloud URL, reuse it; otherwise upload to cloud now.
-            if (/supabase\.co\/storage\/v1\/object\/public\/post-images\//.test(post.featured_image_url)) {
-              republishCloudUrl = post.featured_image_url;
-            } else {
-              republishCloudUrl = await uploadFeaturedImageToCloud(supabase, post.featured_image_url, job.site_id || 'unknown', post.id);
-              if (republishCloudUrl) {
-                await supabase.from('posts').update({ featured_image_url: republishCloudUrl }).eq('id', post.id);
-              }
-            }
-          }
+          // Hot-link the featured image URL directly (no Cloud upload).
+          const republishUrl: string | null = post.featured_image_url || null;
 
           let republishContent = stripAsterisks(post.content || '');
-          if (republishCloudUrl) {
+          if (republishUrl) {
             const altSafe = (post.title || '').replace(/"/g, '&quot;');
-            const imgTag = `<img src="${republishCloudUrl}" alt="${altSafe}" class="hotlinked-featured" style="width:100%;height:auto;display:block;margin-bottom:1rem;" />`;
+            const imgTag = `<img src="${republishUrl}" alt="${altSafe}" class="hotlinked-featured" style="width:100%;height:auto;display:block;margin-bottom:1rem;" />`;
             const hasTopImg = /^\s*<img[^>]*class="[^"]*hotlinked-featured[^"]*"[^>]*>/i.test(republishContent);
             if (!hasTopImg) republishContent = `${imgTag}\n${republishContent}`;
           }

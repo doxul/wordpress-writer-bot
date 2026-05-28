@@ -3577,8 +3577,8 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
         const conclusionContent = await generateWithAI(filledConclusion);
         conclusionHtml = `
 <div style="margin: 40px 0 0 0;">
-  <h2 style="font-size: 1.75rem; font-weight: 700; color: #1a202c; margin: 0 0 16px 0;">Conclusion</h2>
-  <div style="color: #4a5568; line-height: 1.8;">${conclusionContent.replace(/\*\*/g, '').replace(/\*/g, '')}</div>
+  <h2 style="color: #1a202c; margin: 0 0 16px 0;">Conclusion</h2>
+  <div style="color: #4a5568;">${conclusionContent.replace(/\*\*/g, '').replace(/\*/g, '')}</div>
 </div>`;
       }
 

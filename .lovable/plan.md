@@ -1,58 +1,39 @@
-## Why heights showed "Unknown"
+I found why Tom Cruise and Shah Rukh Khan still show `Unknown` while Mamoudou Athie works.
 
-Shahrukh Khan and Tom Cruise both have widely published heights, but the At a Glance table shows "Unknown". Tracing the bio cascade in `supabase/functions/generate-post/index.ts`:
+Root causes:
 
-1. **Google Knowledge Panel** is frequently blocked from the edge runtime ("sorry/unusual traffic" page), so it returns null.
-2. **Wikipedia parser** strips all HTML tags before applying its height regex. Wikipedia infoboxes typically render height as `5 ft 8 in (1.73 m)` or `1.73 m (5 ft 8 in)`. The current regex only matches:
-   - `5'8"` (feet+apostrophe+inches+quote)
-   - `173 cm`
-   - `1.73 m`
-   It does **not** match `5 ft 8 in`, which is the most common Wikipedia format. So Wikipedia silently fails to extract height.
-3. **DDG zero-click snippets** for celebrity queries rarely include height for big names — they focus on net worth/career.
-4. **Mistral snippet fallback** is instructed "snippets only — no training memory", so it correctly returns `Unknown` when no source surfaced a height.
-5. **Height regex fallback** over all snippets has the same gap (no `X ft Y in` pattern).
+1. **Tom Cruise height is present but rejected**
+   - Wikidata returns Tom Cruise’s height as `+170` with a centimeter unit.
+   - The generator currently assumes Wikidata height amounts are meters only, so it accepts values between `0.5` and `3`.
+   - `170` fails that meter-range check and is discarded, even though it should become `5'7" (170 cm)`.
 
-End result: every source either misses or is blocked → `bioData.height = 'Unknown'`.
+2. **Shah Rukh Khan has no Wikidata height field**
+   - His Wikidata record does not expose height through the `P2048` field.
+   - So the generator has to rely on scraped snippets/search results.
 
-## Plan
+3. **Famous people can accidentally skip the height fallback**
+   - The cascade marks a bio as “sufficient” when it has core facts like birth date, birthplace, spouse, and enough social links.
+   - Famous people often have those fields filled early from Wikidata/social data, so the generator skips the later targeted Searlo/height probes even if `height` is still missing.
+   - Lesser-known Mamoudou Athie did not hit that early “sufficient” shortcut, so the targeted `height feet tall` probe ran and filled his height.
 
-Make height extraction tolerant of the most common real-world formats, without weakening the snippets-only rule for spouse/children/parents.
+Plan to fix:
 
-### 1. Broaden the height regex patterns
+1. **Make Wikidata height unit-aware**
+   - If Wikidata returns meters like `1.70`, convert from meters.
+   - If it returns centimeters like `170`, convert from centimeters.
+   - Keep rejecting impossible values.
 
-Add patterns for:
-- `5 ft 8 in`, `5 feet 8 inches`, `5 ft 8` (no inches unit)
-- `5-ft-8`, `5 ft-8 in`
-- `1,73 m` (already partially handled — keep)
-- Standalone `5'8` without trailing quote (already partially handled — keep)
+2. **Do not let “bio sufficient” skip missing height**
+   - Update the early sufficiency shortcut so a missing height still triggers a height-only repair path.
+   - Avoid rerunning unnecessary spouse/children/social lookups.
 
-Apply the broader pattern set in three places:
-- `normalizeHeight()` input parsing (line ~4388)
-- Wikipedia height regex (line ~4815)
-- Snippet fallback height patterns (line ~6332)
+3. **Add a final focused height fallback**
+   - If height is still `Unknown`, run one targeted height query and pass the resulting snippets through the centralized `extractHeight()` parser.
+   - Use sources like Wikipedia/IMDb/FamousBirthdays snippets first, not broad net-worth/news results.
 
-Centralize into a single `extractHeight(text)` helper that returns the normalized `X'Y" (Z cm)` string or null, then call it from all three sites. This avoids drift.
+4. **Add clear logs**
+   - Log whether height came from Wikidata meters, Wikidata centimeters, infobox, IMDb, Searlo height probe, or final height fallback.
 
-### 2. Add a final AI-name-based height lookup (snippet-validated)
-
-If `bioData.height === 'Unknown'` after all snippet sources, run one extra targeted DDG query: `"{name}" height feet inches site:wikipedia.org OR site:imdb.com OR site:famousbirthdays.com`, then re-run `extractHeight()` over those snippets only. Still snippet-grounded (no training-memory leakage), but with a focused query that surfaces height for well-known people.
-
-### 3. Logging
-
-Log which source produced the final height value, and when each source rejected the input, to make future debugging straightforward:
-- `Bio height: source=wikipedia value="5'8\" (173 cm)"`
-- `Bio height: wikipedia matched no pattern, raw snippet="..."`
-
-### 4. Verify
-
-After deploy, regenerate the SRK and Tom Cruise posts and confirm the At a Glance table shows their heights (~5'8" / ~5'7"). No other bio fields, locks, or templates are touched.
-
-### Files
-
-- `supabase/functions/generate-post/index.ts` — only file modified.
-
-### What this does NOT change
-
-- No template layout or prompt changes.
-- No change to spouse/children/parents snippet-only rule.
-- No change to other bio fields' validation (date of birth, children=0 normalization, etc. — already fixed previously).
+Expected result after regeneration:
+- Tom Cruise should show about `5'7" (170 cm)`.
+- Shah Rukh Khan should no longer be skipped just because other fields were complete; the focused height fallback should populate his widely listed height when snippets include it.

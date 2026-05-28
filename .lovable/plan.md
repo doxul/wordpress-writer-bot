@@ -1,47 +1,51 @@
 ## Bug
 
-For the Annie Monroe post:
-- "At a Glance" says **Los Angeles, California**
-- Intro paragraph says **Kansas**
-- Personal life paragraph says **unspecified / unknown**
+For Pepi Sonuga, Annie Monroe, and Mamoudou Athie posts:
+- Intro = 2 paragraphs ✅ (matches prompt)
+- Each body H2 section = only 1 paragraph ❌ (prompt asks for 2)
 
-### Root cause
+## Root cause
 
-In `supabase/functions/generate-post/index.ts` (lines ~4125–4232 and ~4235+), the article/intro/section2 AI calls and the "At a Glance" bio extraction are launched **in parallel**. The article prompts only receive: `topic`, `subjectName`, `headingFigure`, `researchBlock`, and the strict-subject guard. They never see the extracted bio facts (birthPlace, birthDate, nationality, profession). The model therefore invents a birthplace in the intro ("Kansas"), stays vague in the body ("unspecified"), and only the bio cascade — which finishes later and runs independently — fills the glance row with the correct value ("Los Angeles, California").
+In `supabase/functions/generate-post/index.ts`, `normalizeArticleHeadings()` (lines 3678–3713) handles the case where the AI returns body prose **without** emitting `<h2>` / markdown headings. When that happens, the code parses the outline from the prompt and injects headings before each block.
 
-Same risk exists for birthDate, nationality, and profession (any of these can drift between body and glance for the same reason).
+The buggy line is the injection loop (lines 3699–3708):
+
+```ts
+if (blocks.length >= outlineHeadings.length) {
+  const rebuilt: string[] = [];
+  for (let i = 0; i < outlineHeadings.length; i++) {
+    rebuilt.push(`<h2>${outlineHeadings[i]}</h2>\n\n${blocks[i]}`);   // ← 1 block per heading
+  }
+  if (blocks.length > outlineHeadings.length) {
+    rebuilt[rebuilt.length - 1] += '\n\n' + blocks.slice(outlineHeadings.length).join('\n\n');
+  }
+  out = rebuilt.join('\n\n');
+}
+```
+
+`blocks` are paragraph blocks (split on blank lines). If the user prompt asks for **2 paragraphs per H2** and there are **N** outline items, the model returns `~2 × N` paragraph blocks. The loop then assigns exactly **one** block to each of the first N−1 headings and dumps every leftover block under the **last** heading. Result: every section except the last shows a single paragraph.
+
+The model likely omits `<h2>` because the user's article prompt asks for prose with paragraph breaks but doesn't strictly require `## headings`, so on the smaller Mistral models the heading tokens get skipped and the post-processor's outline injection kicks in.
 
 ## Fix
 
-File: `supabase/functions/generate-post/index.ts`. Templates, prompt wording, layout, and other sections stay untouched.
+Single, surgical change to `normalizeArticleHeadings()` — distribute blocks **evenly** across the outline headings instead of 1-per-heading. No template/prompt changes, no behavioural changes when the AI does emit `<h2>` itself.
 
-### 1. Extract key facts BEFORE the article AI calls fire
+1. Compute `blocksPerHeading = Math.max(1, Math.round(blocks.length / outlineHeadings.length))`.
+2. For each heading `i`, slice `blocks[i*blocksPerHeading .. (i+1)*blocksPerHeading]`, join with `\n\n`, prepend the `<h2>`.
+3. Last heading absorbs any remaining trailing blocks (same as today).
+4. Add a one-line log: `Outline injection: blocks=X headings=Y → ~Z paragraphs per section` so we can verify in edge-function logs.
 
-- Move the fast portion of the bio cascade (Wikidata + FamousBirthdays + Wikipedia + searlo-primary, i.e. the steps that already populated `birthPlace=Los Angeles…` in the Annie Monroe logs) so it runs **before** `aiCalls.push(generateWithAI(filledArticlePrompt))`.
-- Only `birthPlace`, `birthDate`, `nationality`, `profession` are needed for this pre-step. Capture them into a small `factsForPrompt` object.
-- The full bio cascade (socials, spouse, children, refinements, Perplexity gap-fill, Mistral refine) keeps running afterwards / in parallel with the AI calls — no change to the existing 50s budget behaviour, because the new pre-step reuses results already cached by the existing cascade (no duplicate network calls).
+### Why this is safe
 
-### 2. Inject the facts as STRICT FACTS into article/intro/section2 prompts
-
-When any of `birthPlace`, `birthDate`, `nationality`, `profession` are known (not empty, not "Unknown"), append a single block to `filledArticlePrompt`, `filledIntro`, and `filledSection2`:
-
-```
-STRICT FACTS — use these exact values throughout. Do not invent or contradict them:
-- Birth place: <birthPlace>
-- Date of birth: <birthDate>
-- Nationality: <nationality>
-- Profession: <profession>
-If a fact above is not listed, do not invent one — write around it.
-```
-
-Only include the lines for facts that are actually known; omit any line whose value is empty / "Unknown" so the model isn't told a fact it shouldn't state.
-
-### 3. Keep "At a Glance" rendering unchanged
-
-The glance table still reads from the full `bioData` object built later in the pipeline (line ~6828), so its output is unchanged. The pre-step just ensures the body matches.
+- Only runs when AI omitted H2s (`!hasH2`) and outline was parsed — same gating as today.
+- When the AI does emit H2s (the happy path), code path is untouched.
+- When `blocks.length === outlineHeadings.length` (1 paragraph per section requested), behaviour is identical to today (`blocksPerHeading = 1`).
+- When `blocks.length < outlineHeadings.length` the existing `if (blocks.length >= outlineHeadings.length)` guard still skips injection.
 
 ## Verification
 
-- Regenerate "Annie Monroe Net Worth": confirm the intro, personal-life paragraph, and At a Glance all agree on **Los Angeles, California** (and on birth date / nationality / profession).
-- Regenerate "Tom Cruise Net Worth": confirm the article still reads the same and the glance row is unchanged.
-- Tail edge-function logs for a new "Facts injected into prompts: …" line to confirm the pre-step ran and which fields were injected.
+1. Regenerate Pepi Sonuga, Annie Monroe, Mamoudou Athie posts.
+2. Confirm each H2 body section now has 2 paragraphs (matching the prompt), intro still has 2.
+3. Tail edge logs for the new `Outline injection: blocks=… headings=… → …` line and confirm the math matches.
+4. Regenerate a post that already worked (e.g. Tom Cruise) to confirm no regression.

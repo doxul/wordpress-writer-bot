@@ -4043,11 +4043,37 @@ TASK:
       }
 
       // ========== PHASE 2: Run remaining calls with injected figure ==========
+      // Extract clean subject name from topic for {{NAME}} placeholder
+      // e.g. "Tom Cruise Net Worth 2025" -> "Tom Cruise"
+      const titleCaseName = (s: string): string => {
+        const lowers = new Set(['de', 'da', 'la', 'le', 'van', 'von', 'der', 'di', 'del', 'al', 'bin', 'ibn']);
+        return s.split(/\s+/).map((w, i) => {
+          if (!w) return w;
+          if (/^[A-Z]\.([A-Z]\.)+$/.test(w)) return w; // J.K.
+          const lc = w.toLowerCase();
+          if (i > 0 && lowers.has(lc)) return lc;
+          return lc.charAt(0).toUpperCase() + lc.slice(1);
+        }).join(' ');
+      };
+      const subjectName = (() => {
+        const stripped = topic
+          .replace(/\b(net\s*worth|networth|biography|bio|wiki|wikipedia|age|height|weight|salary|income|career|lifestyle|family|wife|husband|spouse|children|parents|facts|profile)\b/gi, '')
+          .replace(/\b(19|20)\d{2}\b/g, '')
+          .replace(/[\-–—_|:]+/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim();
+        return stripped ? titleCaseName(stripped) : topic;
+      })();
+      console.log('Subject name extracted:', subjectName);
+
       // Inject the heading figure into content and section2 prompts for consistency
       let filledArticlePrompt = articlePrompt
         .replace(/\{\{TOPIC\}\}/g, topic)
         .replace(/\{topic\}/g, topic)
+        .replace(/\{\{NAME\}\}/gi, subjectName)
+        .replace(/\{name\}/gi, subjectName)
         .replace(/\{\{NET_WORTH\}\}/g, headingFigure);
+
       
       // If we have a heading figure, append consistency instruction
       if (headingFigure) {
@@ -4102,7 +4128,10 @@ TASK:
         let filledIntro = introSectionPrompt
           .replace(/\{\{TOPIC\}\}/g, topic)
           .replace(/\{topic\}/g, topic)
+          .replace(/\{\{NAME\}\}/gi, subjectName)
+          .replace(/\{name\}/gi, subjectName)
           .replace(/\{\{NET_WORTH\}\}/g, headingFigure);
+
         if (headingFigure) {
           filledIntro += `\n\nIMPORTANT: The net worth is exactly ${headingFigure}. Use this exact figure consistently. Do NOT mention any other net worth figure.`;
         }
@@ -4120,7 +4149,10 @@ TASK:
         let filledSection2 = section2Prompt
           .replace(/\{\{TOPIC\}\}/g, topic)
           .replace(/\{topic\}/g, topic)
+          .replace(/\{\{NAME\}\}/gi, subjectName)
+          .replace(/\{name\}/gi, subjectName)
           .replace(/\{\{NET_WORTH\}\}/g, headingFigure);
+
         
         if (headingFigure) {
           filledSection2 += `\n\nIMPORTANT: The net worth is exactly ${headingFigure}. Use this exact figure consistently in all answers. Do NOT mention any other net worth figure or range.`;

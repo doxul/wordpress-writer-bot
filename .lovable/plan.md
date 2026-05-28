@@ -1,51 +1,64 @@
-## Bug
+Findings
 
-For Pepi Sonuga, Annie Monroe, and Mamoudou Athie posts:
-- Intro = 2 paragraphs ✅ (matches prompt)
-- Each body H2 section = only 1 paragraph ❌ (prompt asks for 2)
+- Wrong top images:
+  - Article posts are inserting the selected image directly at the top of the content as an inline `<img>`.
+  - The article generator currently calls `searchFeaturedImage(topic)` and accepts the first scraped Google/Bing image URL with almost no subject validation.
+  - That is why Pepi Sonuga got a `Pedi_Triangle.jpg` URL and Mamoudou Athie got an unrelated church image. The scraper found an image file, but the code did not verify it belonged to the person.
+  - The article response also returns `featuredImageUrl: null`, so the image is not being handled through the safer featured-image field; it is only embedded inline.
 
-## Root cause
+- Children showing `0`:
+  - The final bio sanitizer explicitly allows pure numbers for `children`, so `0` survives and gets rendered in the At a Glance table.
+  - This should be normalized to `Unknown` or `None` before rendering.
 
-In `supabase/functions/generate-post/index.ts`, `normalizeArticleHeadings()` (lines 3678–3713) handles the case where the AI returns body prose **without** emitting `<h2>` / markdown headings. When that happens, the code parses the outline from the prompt and injects headings before each block.
+- H2 body sections still one paragraph:
+  - Your custom prompts are being passed into the AI calls.
+  - The previous fix only helps when the AI omits H2 headings entirely and the code has to inject them from the outline.
+  - These posts already contain H2s, so that fallback does not run. The AI is following headings but still often compressing each section into one paragraph.
+  - The safer fix is to add a post-processing step after heading normalization that splits long one-paragraph H2 sections into two balanced paragraphs automatically, while leaving already multi-paragraph sections alone.
 
-The buggy line is the injection loop (lines 3699–3708):
+- Annie Monroe date of birth as city:
+  - Logs show `birthDate` was set to `Los Angeles, California` from the DDG/bio cascade.
+  - The final sanitizer does not validate that `birthDate` is actually a date/year, so a city can pass through into the At a Glance table.
 
-```ts
-if (blocks.length >= outlineHeadings.length) {
-  const rebuilt: string[] = [];
-  for (let i = 0; i < outlineHeadings.length; i++) {
-    rebuilt.push(`<h2>${outlineHeadings[i]}</h2>\n\n${blocks[i]}`);   // ← 1 block per heading
-  }
-  if (blocks.length > outlineHeadings.length) {
-    rebuilt[rebuilt.length - 1] += '\n\n' + blocks.slice(outlineHeadings.length).join('\n\n');
-  }
-  out = rebuilt.join('\n\n');
-}
-```
+Implementation plan
 
-`blocks` are paragraph blocks (split on blank lines). If the user prompt asks for **2 paragraphs per H2** and there are **N** outline items, the model returns `~2 × N` paragraph blocks. The loop then assigns exactly **one** block to each of the first N−1 headings and dumps every leftover block under the **last** heading. Result: every section except the last shows a single paragraph.
+1. Harden article image selection
+   - Update `searchFeaturedImage()` / image selection logic for article posts so it does not blindly accept the first scraped image.
+   - Reject obviously off-subject image URLs/domains/filenames when the URL does not contain meaningful subject tokens.
+   - Prefer person-specific image results where the URL/metadata contains the subject name tokens.
+   - If no safe person image is found, fall back to no inline image rather than embedding an unrelated image.
+   - Return the accepted `articleImageUrl` as `featuredImageUrl` too, so downstream publishing can hot-link it consistently instead of relying only on the inline `<img>`.
 
-The model likely omits `<h2>` because the user's article prompt asks for prose with paragraph breaks but doesn't strictly require `## headings`, so on the smaller Mistral models the heading tokens get skipped and the post-processor's outline injection kicks in.
+2. Normalize children values
+   - Add final bio cleanup before the At a Glance rows:
+     - `0`, `zero`, `0 children`, `no children`, `no known children` → `Unknown` or `None`.
+   - I will use `Unknown` to match the rest of this template’s missing-data convention unless you explicitly prefer `None`.
+   - Keep real child names unchanged.
 
-## Fix
+3. Validate date of birth
+   - Add a strict `birthDate` validator before rendering:
+     - Allow formats like `Month D, YYYY`, `Month YYYY`, or `YYYY`.
+     - Reject location-like values such as `Los Angeles, California`.
+     - If rejected, set Date of Birth to `Unknown` rather than showing the wrong value.
+   - Keep Birth Place separate and unaffected.
 
-Single, surgical change to `normalizeArticleHeadings()` — distribute blocks **evenly** across the outline headings instead of 1-per-heading. No template/prompt changes, no behavioural changes when the AI does emit `<h2>` itself.
+4. Auto-split one-paragraph H2 sections
+   - After `normalizeArticleHeadings()`, add a targeted post-processor for article content:
+     - For each `<h2>...</h2>` section, count prose paragraphs.
+     - If a section has exactly one long paragraph, split it into two balanced paragraphs at a sentence boundary.
+     - Skip very short sections, tables, lists, FAQ blocks, and sections that already have 2+ paragraphs.
+   - This preserves your custom prompt while enforcing the 2-paragraph visual structure when the AI compresses text.
 
-1. Compute `blocksPerHeading = Math.max(1, Math.round(blocks.length / outlineHeadings.length))`.
-2. For each heading `i`, slice `blocks[i*blocksPerHeading .. (i+1)*blocksPerHeading]`, join with `\n\n`, prepend the `<h2>`.
-3. Last heading absorbs any remaining trailing blocks (same as today).
-4. Add a one-line log: `Outline injection: blocks=X headings=Y → ~Z paragraphs per section` so we can verify in edge-function logs.
+5. Add logging for verification
+   - Log when an image is rejected as off-subject.
+   - Log when a one-paragraph H2 section is split.
+   - Log when invalid DOB or numeric children values are normalized.
 
-### Why this is safe
-
-- Only runs when AI omitted H2s (`!hasH2`) and outline was parsed — same gating as today.
-- When the AI does emit H2s (the happy path), code path is untouched.
-- When `blocks.length === outlineHeadings.length` (1 paragraph per section requested), behaviour is identical to today (`blocksPerHeading = 1`).
-- When `blocks.length < outlineHeadings.length` the existing `if (blocks.length >= outlineHeadings.length)` guard still skips injection.
-
-## Verification
-
-1. Regenerate Pepi Sonuga, Annie Monroe, Mamoudou Athie posts.
-2. Confirm each H2 body section now has 2 paragraphs (matching the prompt), intro still has 2.
-3. Tail edge logs for the new `Outline injection: blocks=… headings=… → …` line and confirm the math matches.
-4. Regenerate a post that already worked (e.g. Tom Cruise) to confirm no regression.
+6. Verify
+   - Deploy the updated `generate-post` function.
+   - Regenerate Pepi Sonuga, Mamoudou Athie, and Annie Monroe.
+   - Confirm:
+     - Pepi/Mamoudou no longer get unrelated top images.
+     - Children no longer displays `0`.
+     - Annie Monroe Date of Birth no longer displays a city.
+     - Body H2 sections render as two paragraphs when the generated section is long enough to split.

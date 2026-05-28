@@ -7012,6 +7012,32 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         }).join('');
       };
 
+      // Strict birthDate validator — reject location-like values that leaked in
+      // from the cascade (e.g. "Los Angeles, California"). Allow only date-shaped
+      // values: "Month D, YYYY", "Month YYYY", or 4-digit year.
+      {
+        const bd = (bioData.birthDate || '').trim();
+        if (bd && !/^unknown$/i.test(bd)) {
+          const dateOk = /^(?:(?:January|February|March|April|May|June|July|August|September|October|November|December)\s+(?:\d{1,2},\s*)?\d{4}|\d{4})$/i.test(bd);
+          if (!dateOk) {
+            console.log(`Bio final: rejected non-date birthDate="${bd}"`);
+            bioData.birthDate = 'Unknown';
+          }
+        }
+      }
+
+      // Normalize children: numeric 0 / "no children" / "none" → Unknown.
+      {
+        const cv = (bioData.children || '').trim();
+        if (cv && !/^unknown$/i.test(cv)) {
+          if (/^0+$/.test(cv) || /^(?:zero|none|no\s+(?:known\s+)?children|n\/?a)$/i.test(cv)) {
+            console.log(`Bio final: normalized children="${cv}" → Unknown`);
+            bioData.children = 'Unknown';
+          }
+        }
+      }
+
+
       const glanceRows: { label: string; value: string }[] = [
         { label: 'Net Worth', value: headingFigure || 'Unknown' },
         { label: 'Full Name', value: titleCaseGlance(bioData.fullName === 'Unknown' ? glanceName : (bioData.fullName || glanceName)) },

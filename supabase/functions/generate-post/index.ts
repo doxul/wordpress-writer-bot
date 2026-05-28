@@ -3564,7 +3564,7 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
         
         faqHtml = `
 <div style="margin: 40px 0;">
-  <h2 style="font-size: 1.75rem; font-weight: 700; color: #1a202c; margin: 0 0 8px 0;">Frequently Asked Questions</h2>
+  <h2 style="color: #1a202c; margin: 0 0 8px 0;">Frequently Asked Questions</h2>
   ${faqItems}
 </div>`;
       }

@@ -3591,7 +3591,7 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
 
       // Assemble final content
       const content = `${mobileStyles}
-<div style="font-size: 1.05rem; line-height: 1.8; color: #2d3748;">
+<div style="color: #2d3748;">
   ${cleanIntro}
   ${tocHtml}
   ${itemBlocks}

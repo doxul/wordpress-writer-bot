@@ -4915,15 +4915,32 @@ TASK:
                   out.birthDate = (mo > 0 && d > 0) ? `${months[mo - 1]} ${d}, ${y}` : y;
                 }
               }
-              // P2048 height (quantity, amount in metres usually)
+              // P2048 height (quantity). Unit may be metre (Q11573), centimetre (Q174728),
+              // or inch (Q218593). We must inspect the unit URI — Tom Cruise is stored as
+              // "+170" with unit centimetre, which silently failed the old meters-only check.
               const ht = getMain('P2048');
               if (ht?.amount) {
-                const meters = parseFloat(String(ht.amount).replace('+', ''));
-                if (meters > 0.5 && meters < 3) {
-                  const cm = Math.round(meters * 100);
+                const amt = parseFloat(String(ht.amount).replace('+', ''));
+                const unitUri = String(ht.unit || '');
+                let cm: number | null = null;
+                if (/Q11573\b/.test(unitUri)) {            // metre
+                  if (amt > 0.5 && amt < 3) cm = Math.round(amt * 100);
+                } else if (/Q174728\b/.test(unitUri)) {    // centimetre
+                  if (amt > 50 && amt < 300) cm = Math.round(amt);
+                } else if (/Q218593\b/.test(unitUri)) {    // inch
+                  if (amt > 20 && amt < 120) cm = Math.round(amt * 2.54);
+                } else {
+                  // Unknown/unspecified unit — heuristic on magnitude.
+                  if (amt > 0.5 && amt < 3) cm = Math.round(amt * 100);
+                  else if (amt > 50 && amt < 300) cm = Math.round(amt);
+                }
+                if (cm) {
                   const totalIn = Math.round(cm / 2.54);
                   const ft = Math.floor(totalIn / 12), inch = totalIn % 12;
                   out.height = `${ft}'${inch}" (${cm} cm)`;
+                  console.log(`Bio height: source=wikidata unit=${unitUri.split('/').pop() || '?'} amount=${amt} -> ${out.height}`);
+                } else {
+                  console.log(`Bio height: wikidata rejected amount=${amt} unit=${unitUri}`);
                 }
               }
 

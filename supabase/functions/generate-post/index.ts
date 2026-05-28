@@ -4151,7 +4151,7 @@ TASK:
           .replace(/\{topic\}/g, topic)
           .replace(/\{\{NAME\}\}/gi, subjectName)
           .replace(/\{name\}/gi, subjectName)
-          .replace(/\{\{NET_WORTH\}\}/g, headingFigure);
+          .replace(/\{\{NET_?WORTH\}\}/gi, headingFigure);
 
         
         if (headingFigure) {

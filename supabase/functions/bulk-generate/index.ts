@@ -1091,28 +1091,21 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
             const wpResult = JSON.parse(wpResponseText);
             console.log(`WordPress post created with ID: ${wpResult.id}, status: ${wpPostStatus}`);
 
-            // Verify FIFU meta stuck; if not, fall back to inline <img> at top of content.
-            if (cloudImageUrl) {
-              try {
-                await ensureFeaturedImageHotlink(wpUrl, credentials, wpResult.id, cloudImageUrl, savedPost.title, wpContent);
-              } catch (fifuErr) {
-                console.error('FIFU/inline fallback error:', fifuErr);
-              }
-            }
+            // Inline <img> already injected into wpContent above; FIFU is no longer used.
 
-            
             const postStatus = wpPostStatus === 'future' ? 'scheduled' : 'published';
-            const updateData: any = { 
+            const updateData: any = {
               status: postStatus,
               wordpress_post_id: wpResult.id,
+              error: cloudImageUrl ? null : (bulkImageError ? `published without image: ${bulkImageError}` : 'published without image'),
             };
-            
+
             if (wpPostStatus === 'future' && scheduledDate) {
               updateData.scheduled_time = scheduledDate.toISOString();
             } else {
               updateData.published_at = new Date().toISOString();
             }
-            
+
             await supabase
               .from('posts')
               .update(updateData)

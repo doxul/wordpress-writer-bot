@@ -4136,20 +4136,22 @@ TASK:
         return false;
       };
 
-      // Deterministic random fallback in $500K–$1M range, seeded by topic
-      // so the same subject always gets the same number across regenerations.
-      const randomFallbackFigure = (seed: string): string => {
-        const steps = ['$500 Thousand', '$550 Thousand', '$600 Thousand', '$650 Thousand',
-          '$700 Thousand', '$750 Thousand', '$800 Thousand', '$850 Thousand',
-          '$900 Thousand', '$950 Thousand', '$1 Million'];
-        let h = 2166136261;
-        for (let i = 0; i < seed.length; i++) {
-          h ^= seed.charCodeAt(i);
-          h = Math.imul(h, 16777619);
-        }
-        return steps[Math.abs(h) % steps.length];
+      // For unknown / weakly sourced subjects we use a single fixed range string.
+      const UNKNOWN_NET_WORTH_RANGE = '$500k – $1 Million';
+
+      // Pretty-format raw dollar values like "$1000000" -> "$1 Million".
+      const prettyFormatRawDollars = (s: string): string => {
+        return s.replace(/\$\s*(\d{4,})(?!\s*(?:million|billion|thousand|k|m|b))\b/gi, (_m, n) => {
+          const v = parseInt(n, 10);
+          if (!isFinite(v) || v <= 0) return _m;
+          if (v >= 1e9) return `$${+(v / 1e9).toFixed(2)} Billion`;
+          if (v >= 1e6) return `$${+(v / 1e6).toFixed(2)} Million`;
+          if (v >= 1e3) return `$${+(v / 1e3).toFixed(0)} Thousand`;
+          return `$${v}`;
+        });
       };
 
+      let isUnknownNetWorth = false;
       if (headingPrompt) {
         const filledHeading = headingPrompt
           .replace(/\{\{TOPIC\}\}/g, topic)
@@ -4170,14 +4172,14 @@ TASK:
           figure = (headingResult || '').replace(/["'`\n]/g, '').trim();
           if (isJunkFigure(figure)) figure = '';
         }
-        // 3) Last-resort: deterministic random figure in $500K–$1M range so the
-        // Estimated Net Worth box always renders and prompts get a consistent figure.
+        // 3) Unknown: use the fixed user-requested range so the box always renders.
         if (!figure) {
-          figure = randomFallbackFigure(topic.toLowerCase());
-          console.log('Heading figure fallback used (random $500K–$1M):', figure);
+          figure = UNKNOWN_NET_WORTH_RANGE;
+          isUnknownNetWorth = true;
+          console.log('Heading figure fallback used (unknown person):', figure);
         }
-        headingFigure = cleanAIContent(figure);
-        console.log('Heading figure extracted:', headingFigure);
+        headingFigure = prettyFormatRawDollars(cleanAIContent(figure));
+        console.log('Heading figure extracted:', headingFigure, 'unknown=', isUnknownNetWorth);
       }
 
       // ========== PHASE 2: Run remaining calls with injected figure ==========

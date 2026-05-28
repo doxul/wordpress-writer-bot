@@ -296,7 +296,7 @@ serve(async (req) => {
         published_at: new Date().toISOString(),
         wordpress_post_id: wpResult.id,
         site_id: siteId,
-        error: null
+        error: cloudImageUrl ? null : (imageError ? `published without image: ${imageError}` : 'published without image')
       })
       .eq('id', postId);
 

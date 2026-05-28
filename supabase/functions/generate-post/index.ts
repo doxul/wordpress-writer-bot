@@ -4020,6 +4020,33 @@ TASK:
         return picked;
       }
 
+      // Detects junk/empty values returned by extractors (e.g. "$0", "unknown", "n/a").
+      const isJunkFigure = (s: string): boolean => {
+        const v = (s || '').trim().toLowerCase();
+        if (!v) return true;
+        if (/^(unknown|n\/a|na|none|null|tbd|undisclosed)$/i.test(v)) return true;
+        // "$0", "$0.00", "$0 million" etc.
+        if (/\$\s*0+(\.0+)?\s*(million|billion|thousand|k|m|b)?\s*$/i.test(v)) return true;
+        // bare small number with no unit (e.g. "$500" or "500")
+        const bare = v.match(/^\$?\s*([\d,]+(?:\.\d+)?)\s*$/);
+        if (bare && parseFloat(bare[1].replace(/,/g, '')) < 1000) return true;
+        return false;
+      };
+
+      // Deterministic random fallback in $500K–$1M range, seeded by topic
+      // so the same subject always gets the same number across regenerations.
+      const randomFallbackFigure = (seed: string): string => {
+        const steps = ['$500 Thousand', '$550 Thousand', '$600 Thousand', '$650 Thousand',
+          '$700 Thousand', '$750 Thousand', '$800 Thousand', '$850 Thousand',
+          '$900 Thousand', '$950 Thousand', '$1 Million'];
+        let h = 2166136261;
+        for (let i = 0; i < seed.length; i++) {
+          h ^= seed.charCodeAt(i);
+          h = Math.imul(h, 16777619);
+        }
+        return steps[Math.abs(h) % steps.length];
+      };
+
       if (headingPrompt) {
         const filledHeading = headingPrompt
           .replace(/\{\{TOPIC\}\}/g, topic)
@@ -4032,11 +4059,19 @@ TASK:
         } catch (err) {
           console.error('Focused net worth lookup error:', err);
         }
+        if (isJunkFigure(figure)) figure = '';
         // 2) Fallback to original Searlo+AI extractor (keeps heading non-empty)
         if (!figure) {
           console.log('PHASE 1: Focused lookup empty, falling back to original Searlo+AI heading path');
           const headingResult = await generateWithPerplexity(filledHeading);
           figure = (headingResult || '').replace(/["'`\n]/g, '').trim();
+          if (isJunkFigure(figure)) figure = '';
+        }
+        // 3) Last-resort: deterministic random figure in $500K–$1M range so the
+        // Estimated Net Worth box always renders and prompts get a consistent figure.
+        if (!figure) {
+          figure = randomFallbackFigure(topic.toLowerCase());
+          console.log('Heading figure fallback used (random $500K–$1M):', figure);
         }
         headingFigure = cleanAIContent(figure);
         console.log('Heading figure extracted:', headingFigure);

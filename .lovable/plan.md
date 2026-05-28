@@ -1,47 +1,49 @@
-## Goal
+## Scope
 
-Make paragraph text and heading sizes in Article / Net Worth / Info List posts controllable by the WordPress customizer. Do NOT change any colors, backgrounds, gradients, borders, padding, or the "At a Glance" header color scheme. Recipe and Joke templates are untouched.
+Remove **Perplexity as a user-selectable AI provider** from the app — UI, types, store, cost estimator, edge-function generation branches, and the DB `ai_provider` check constraint.
 
-## Why customizer changes do nothing today
+The internally-named helpers `generateWithPerplexity` and `perplexitySearch` in `generate-post/index.ts` are **already Searlo-backed** (the function names were kept to minimize call-site churn). They will be renamed to Searlo-named so no "perplexity" word remains. The bio-cascade logic that currently logs `Perplexity gate / Perplexity skipped` and uses `PERPLEXITY_API_KEY` for structured bio extraction (the only real Perplexity API usage left for bios) will be switched to a Searlo + Mistral path so we no longer call api.perplexity.ai anywhere.
 
-The template hardcodes inline `font-size` (and `font-weight`) on the prose wrapper and on headings. Inline styles override the theme's customizer CSS, so size changes have no effect.
+## Frontend changes
 
-## Edits — `supabase/functions/generate-post/index.ts`
+1. `src/types/index.ts` — drop `'perplexity'` from `AIProvider`; remove `PerplexityModel` type and `defaultPerplexityModel` from `AISettings`.
+2. `src/stores/appStore.ts` — remove `defaultPerplexityModel: 'sonar'`.
+3. `src/hooks/useCloudSync.ts` — remove `defaultPerplexityModel` mapping.
+4. `src/components/settings/AISettings.tsx` — remove the Perplexity card (lines ~271–290), the `perplexityModels` array, the `<SelectItem value="perplexity">` in the default-provider dropdown, and the `PerplexityModel` import.
+5. `src/components/bulk/BulkGenerator.tsx` — remove `perplexityModels`, the `'perplexity'` branches in provider→model resolution (lines 106, 220, 405), and the `<SelectItem value="perplexity">` (line 743).
+6. `src/components/generate/GenerateForm.tsx` — remove the two `=== 'perplexity'` ternary branches (lines 115, 151).
+7. `src/lib/costEstimator.ts` — remove the Perplexity pricing entry.
 
-For each of the inline `style="..."` blocks below, remove ONLY:
-- `font-size`
-- `font-weight`
-- `line-height` (so larger text isn't visually crushed)
+## Edge-function changes (`supabase/functions/generate-post/index.ts`)
 
-Keep everything else exactly as-is: `color`, `background`, `border`, `border-radius`, `padding`, `margin`, `display`, gradients, etc.
+1. **Delete** the two `currentProvider === "perplexity"` blocks at lines ~2007 and ~2164 (article + section generation paths). The default-provider list comment at line 1645 will drop the word "Perplexity".
+2. **Rename** `generateWithPerplexity` → `generateWithSearlo` and `perplexitySearch` → `searloSearch`. Update all call sites. (They're already Searlo-backed; this just makes the names honest.)
+3. **Bio extraction** (`Step B: Pass collected evidence to Perplexity for structured extraction` at ~6259): switch from a Perplexity completion to **Mistral structured extraction** using the snippets already collected by Searlo. Same JSON shape, same downstream merge, so no other code changes. Log lines `Perplexity gate` / `Perplexity skipped` / `Perplexity often hallucinates…` → renamed to `Bio search gate` / `Bio search skipped` / `Searlo can return…`.
+4. The merge tag `mergeSources[k] = 'perplexity'` (~6327) becomes `'searlo'`.
+5. Remove any `Deno.env.get("PERPLEXITY_API_KEY")` reads. The `PERPLEXITY_API_KEY` secret stays in the project (managed by the connector, can't be deleted via tools) but is no longer referenced by code.
 
-Specific targets (line numbers approximate, will re-verify before editing):
+## Database change
 
-1. Outer prose wrapper (~3594): drop `font-size: 1.05rem; line-height: 1.8;`. Keep `color: #2d3748`.
-2. Paragraph wrappers in Article body (~3485, 3526): drop `line-height`. Keep margins/color.
-3. TOC `<h3>` (~3496): drop `font-size`, `font-weight`. Keep color/text-transform/letter-spacing.
-4. FAQ block `<h2>` (~3555, 3566), `<h4>` (~3561), `<p>` (~3562): drop `font-size`, `font-weight`, `line-height`. Keep colors.
-5. Conclusion `<h2>` (~3580) + body div (~3581): drop `font-size`, `font-weight`, `line-height`. Keep colors.
-6. Estimated Net Worth callout (~6694, 6695): drop `font-size`, `font-weight` from `<h5>` and the figure `<p>`. Wrap the figure in `<strong>` so it stays emphasized without a fixed size. Keep gradient/background/color.
-7. "At a Glance" `<h2>` (~7104): drop `font-size`, `font-weight`. KEEP `background: articleThemeColor`, `color: #fff`, padding, border, border-radius (the colored bar stays exactly the same).
-8. Glance table `<td>` (~7101): drop `font-weight`. Keep colors, padding, borders.
-9. Profiles `<h2>` (~7147) and FAQ-about `<h2>` (~7163): drop `font-size`, `font-weight`. Keep background/color of the colored bar.
-10. Social label spans (~7143): drop `font-size`, `font-weight`. Keep color.
+Add a migration that updates the `posts.ai_provider` check constraint to drop `'perplexity'`:
 
-Not touched:
-- Featured `<img class="hotlinked-featured">` styling.
-- Recipe (WPRM) template — locked widget.
-- Joke cards — locked widget.
-- Listicle / product comparison styling (no customizer requirement raised).
-- Fashion News template.
-- Any `color`, `background`, `border`, `padding`, `margin`, `gradient`, or theme-color logic anywhere.
+```
+ALTER TABLE public.posts DROP CONSTRAINT IF EXISTS posts_ai_provider_check;
+ALTER TABLE public.posts ADD CONSTRAINT posts_ai_provider_check
+  CHECK (ai_provider IN ('mistral','claude','deepseek','lovable-ai','openai'));
+```
+
+Same for `bulk_generation_jobs.ai_provider` if a check constraint exists there. Existing rows with `ai_provider='perplexity'` (if any) will be migrated to `'mistral'` first to avoid constraint violation.
+
+## Out of scope
+
+- Listicle / Recipe / Article / Info List / Joke / Fashion News templates — untouched.
+- Searlo functionality itself — untouched.
+- The "Mamoudou Athie" image/spouse/net-worth bugs from the prior plan — separate work; will not be bundled into this change.
 
 ## Verification
 
-1. Regenerate one Net Worth post (e.g., Tom Cruise) and republish.
-2. In WP Customizer, change body font size and H2 size. Confirm H2s, FAQ headings, conclusion, and paragraphs scale. Confirm the "At a Glance" colored bar still looks identical (same color, same padding) — only its text size scales.
-3. Confirm Recipe and Joke posts look unchanged.
-
-## Memory update
-
-Update the Article Templates memory: in the Article / Net Worth / Info List pipeline, prose and headings carry no inline `font-size`, `font-weight`, or `line-height` — those are controlled by the WP theme/customizer. All colors, backgrounds, and chrome remain inline as before.
+1. AI Settings page no longer shows the Perplexity card; provider dropdown has no Perplexity row.
+2. Generate and Bulk Generator pages don't list Perplexity.
+3. Generating a Net Worth post with default settings still works; logs show `Bio search gate` (not `Perplexity gate`) and `mergeSources[*] = 'searlo'`.
+4. `rg -i perplexity src/ supabase/functions/` returns nothing (migrations may still mention it historically — that's fine).
+5. DB: `INSERT INTO posts (..., ai_provider) VALUES (..., 'perplexity')` fails with check-constraint error.

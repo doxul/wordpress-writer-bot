@@ -1642,7 +1642,7 @@ function recordUsage(data: any, provider: 'openai-like' | 'claude' | 'gemini') {
       tokenUsage.prompt_tokens += Number(u.promptTokenCount) || 0;
       tokenUsage.completion_tokens += Number(u.candidatesTokenCount) || 0;
     } else {
-      // OpenAI-compatible: Mistral, DeepSeek, OpenAI, Perplexity, Lovable AI
+      // OpenAI-compatible: Mistral, DeepSeek, OpenAI, Lovable AI
       const u = data?.usage || {};
       tokenUsage.prompt_tokens += Number(u.prompt_tokens) || 0;
       tokenUsage.completion_tokens += Number(u.completion_tokens) || 0;
@@ -2004,28 +2004,7 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
   }
 
 
-  if (currentProvider === "perplexity") {
-    const apiKey = Deno.env.get("PERPLEXITY_API_KEY");
-    if (!apiKey) throw new Error("PERPLEXITY_API_KEY is not configured. Connect Perplexity in your project settings.");
 
-    const response = await fetch("https://api.perplexity.ai/chat/completions", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ model: effectiveModel || "sonar", messages, temperature }),
-    });
-
-    if (!response.ok) {
-      const errorText = await response.text();
-      console.error("Perplexity AI error:", response.status, errorText);
-      if (response.status === 429) throw new Error("Perplexity rate limited — too many requests. Please try again in a moment.");
-      if (response.status === 401) throw new Error("Invalid Perplexity API key.");
-      throw new Error(`Perplexity AI generation failed: ${errorText}`);
-    }
-
-    const data = await response.json();
-    recordUsage(data, 'openai-like');
-    return data.choices?.[0]?.message?.content || "";
-  }
 
   if (currentProvider === "deepseek") {
     const apiKey = Deno.env.get("DEEPSEEK_API_KEY");
@@ -2161,15 +2140,7 @@ async function generateWithAIMessages(messages: Array<{ role: string; content: s
       return await callOpenAI(currentModel || "gpt-5-mini", messages, temperature, ctrl.signal);
     }
 
-    if (currentProvider === "perplexity") {
-      const apiKey = Deno.env.get("PERPLEXITY_API_KEY");
-      if (!apiKey) throw new Error("PERPLEXITY_API_KEY is not configured");
-      const r = await fetch("https://api.perplexity.ai/chat/completions",
-        fetchOpts({ model: currentModel || "sonar", messages, temperature }, { Authorization: `Bearer ${apiKey}` }));
-      if (!r.ok) throw new Error(`Perplexity failed: ${await r.text()}`);
-      const dj = await r.json(); recordUsage(dj, 'openai-like');
-      return dj.choices?.[0]?.message?.content || "";
-    }
+
 
     if (currentProvider === "deepseek") {
       const apiKey = Deno.env.get("DEEPSEEK_API_KEY");
@@ -3771,8 +3742,7 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
       }
 
       // Helper: data-critical call — Searlo web search + main-provider AI extraction.
-      // Kept the name `generateWithPerplexity` to minimize call-site churn; now Searlo-backed.
-      async function generateWithPerplexity(prompt: string, _options?: { model?: string; searchDomainFilter?: string[]; searchRecencyFilter?: string }): Promise<string> {
+      async function generateWithSearlo(prompt: string, _options?: { model?: string; searchDomainFilter?: string[]; searchRecencyFilter?: string }): Promise<string> {
         if (!useResearch) {
           console.log('Searlo data call skipped (useResearch=false), using AI directly');
           return generateWithAI(prompt, true);
@@ -4089,7 +4059,7 @@ TASK:
         // 2) Fallback to original Searlo+AI extractor (keeps heading non-empty)
         if (!figure) {
           console.log('PHASE 1: Focused lookup empty, falling back to original Searlo+AI heading path');
-          const headingResult = await generateWithPerplexity(filledHeading);
+          const headingResult = await generateWithSearlo(filledHeading);
           figure = (headingResult || '').replace(/["'`\n]/g, '').trim();
           if (isJunkFigure(figure)) figure = '';
         }
@@ -4365,9 +4335,8 @@ TASK:
         .trim() || topic;
       console.log('Bio search: cleaned name =', bioSearchName);
 
-      // Helper: run a Searlo web-search query and return { content, citations }
-      // Same return shape as the old Perplexity helper so downstream code is unchanged.
-      async function perplexitySearch(query: string): Promise<{ content: string; citations: string[] }> {
+      // Helper: run a Searlo web-search query and return { content, citations }.
+      async function searloSearch(query: string): Promise<{ content: string; citations: string[] }> {
         const { snippets, citations } = await searloWebSearch(query, 10);
         return { content: snippets, citations };
       }
@@ -6145,7 +6114,7 @@ Return JSON only.`;
         return { data: merged, sources, sufficient };
       }
 
-      // Run cascade + AI + youtube + image in parallel. Perplexity bio queries are deferred
+      // Run cascade + AI + youtube + image in parallel. Searlo bio queries are deferred
       // until after cascade resolves so we can skip/trim them based on what's already filled.
       const bioCascadePromise = runBioCascade(bioSearchName);
 
@@ -6225,7 +6194,7 @@ Return JSON only.`;
       let introSectionContent = introCallIndex >= 0 ? cleanAIContent(aiResults[introCallIndex] || '') : '';
       let section2Content = section2CallIndex >= 0 ? cleanAIContent(aiResults[section2CallIndex] || '') : '';
 
-      // Step A: Build Perplexity bio queries ONLY for fields the cascade couldn't fill.
+      // Step A: Build Searlo bio queries ONLY for fields the cascade couldn't fill.
       const has = (k: string) => {
         const v = (googleKpData as Record<string, string>)?.[k];
         return !!(v && v.trim() && !/^unknown$/i.test(v.trim()));
@@ -6233,7 +6202,7 @@ Return JSON only.`;
       const socialsFilled = ['instagram','facebook','twitter','youtube','tiktok'].filter(has).length;
       const bioQueries: string[] = [];
       if (bioCascadeResult.sufficient) {
-        console.log('Perplexity skipped: cascade sufficient');
+        console.log('Bio search skipped: cascade sufficient');
       } else {
         if (!has('birthDate'))                    bioQueries.push(`${bioSearchName} date of birth born birthday year`);
         if (!has('birthPlace') || !has('nationality')) bioQueries.push(`${bioSearchName} birthplace hometown where from nationality`);
@@ -6241,12 +6210,12 @@ Return JSON only.`;
         if (!has('height'))                       bioQueries.push(`${bioSearchName} height how tall feet inches cm`);
         if (!has('spouse') || !has('children') || !has('parents')) bioQueries.push(`${bioSearchName} spouse wife husband children parents family`);
         if (socialsFilled < 2)                    bioQueries.push(`${bioSearchName} official Instagram Facebook Twitter X YouTube TikTok account profile username`);
-        console.log(`Perplexity gate: sufficient=false, queries=${bioQueries.length} [${bioQueries.join(' | ')}]`);
+        console.log(`Bio search gate: sufficient=false, queries=${bioQueries.length} [${bioQueries.join(' | ')}]`);
       }
 
       let bioSearchResults: Array<{ content: string; citations: string[] }> = [];
       if (bioQueries.length > 0) {
-        bioSearchResults = await Promise.all(bioQueries.map(q => perplexitySearch(q)));
+        bioSearchResults = await Promise.all(bioQueries.map(q => searloSearch(q)));
       }
 
       // Combine all search snippets for bio extraction
@@ -6254,9 +6223,9 @@ Return JSON only.`;
       const allCitations = bioSearchResults.flatMap(r => r.citations);
       console.log('Bio search: collected', allSnippets.length, 'chars of snippets from', allCitations.length, 'citations');
       if (allSnippets) console.log('Bio search: snippet preview:', allSnippets.substring(0, 500));
-      console.log(`Bio cost: perplexity=${bioQueries.length}${bioQueries.length > 0 ? '+1(extract)' : ''}`);
+      console.log(`Bio cost: searlo=${bioQueries.length}${bioQueries.length > 0 ? '+1(extract)' : ''}`);
 
-      // Step B: Pass collected evidence to Perplexity for structured extraction (only if we ran queries)
+      // Step B: Pass collected Searlo evidence to the main provider for structured extraction (only if we ran queries)
       let bioData: { fullName?: string; birthDate?: string; birthPlace?: string; nationality?: string; height?: string; profession?: string; gender?: string; spouse?: string; children?: string; parents?: string; instagram?: string; facebook?: string; twitter?: string; youtube?: string; tiktok?: string } = {};
       if (bioQueries.length > 0 && allSnippets) {
         try {
@@ -6312,10 +6281,10 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
           console.error('Bio extraction (step B) failed:', e);
         }
       } else {
-        console.log('Bio extraction (step B) skipped: cascade sufficient or no Perplexity snippets');
+        console.log('Bio extraction (step B) skipped: cascade sufficient or no Searlo snippets');
       }
 
-      // PRIORITY MERGE: Bio cascade (Google → Bing → DDG → Wiki) overrides Perplexity for any field it found.
+      // PRIORITY MERGE: Bio cascade (Google → Bing → DDG → Wiki) overrides Searlo for any field it found.
       const mergeSources: Record<string, string> = {};
       const kpFields = ['fullName', 'birthDate', 'birthPlace', 'nationality', 'height', 'gender', 'spouse', 'children', 'parents', 'profession', 'instagram', 'facebook', 'twitter', 'youtube', 'tiktok'] as const;
       for (const k of kpFields) {
@@ -6324,7 +6293,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
           (bioData as Record<string, string>)[k] = v.trim();
           mergeSources[k] = bioCascadeSources[k] || 'cascade';
         } else if (bioData[k] && bioData[k] !== 'Unknown') {
-          mergeSources[k] = 'perplexity';
+          mergeSources[k] = 'searlo';
         }
       }
       console.log('Bio source map:', JSON.stringify(mergeSources));
@@ -6565,7 +6534,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       }
 
       // Strict: only accept full URLs to the actual platform domain. Bare handles are discarded
-      // because Perplexity often hallucinates plausible-but-wrong usernames.
+      // because Searlo can return plausible-but-wrong usernames.
       const socialReserved = new Set(['share','explore','reel','reels','p','tv','stories','watch','sharer','intent','home','about','help','privacy','terms','login','signup','search','hashtag','tag','channel','user','c','embed','feed','unknown','none','n/a','na','null','official']);
       const platformDomains: Record<'instagram'|'facebook'|'twitter'|'youtube'|'tiktok', RegExp> = {
         instagram: /^https?:\/\/(?:www\.)?instagram\.com\/([A-Za-z0-9_.]{2,30})\/?/i,

@@ -3552,8 +3552,8 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
         const faqContent = await generateWithAI(filledFaq);
         faqHtml = `
 <div style="margin: 40px 0;">
-  <h2 style="font-size: 1.75rem; font-weight: 700; color: #1a202c; margin: 0 0 24px 0;">Frequently Asked Questions</h2>
-  <div style="color: #4a5568; line-height: 1.8;">${faqContent.replace(/\*\*/g, '').replace(/\*/g, '')}</div>
+  <h2 style="color: #1a202c; margin: 0 0 24px 0;">Frequently Asked Questions</h2>
+  <div style="color: #4a5568;">${faqContent.replace(/\*\*/g, '').replace(/\*/g, '')}</div>
 </div>`;
       } else if (faqs.length > 0) {
         const faqItems = faqs.map((faq: any) => `

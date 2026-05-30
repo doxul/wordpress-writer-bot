@@ -155,8 +155,13 @@ export function WordPressSettings() {
                         </button>
                       )}
                     </div>
-                    <div className="mt-3">
+                    <div className="mt-3 space-y-2">
                       <CleanupWpMediaButton siteId={site.id} siteName={site.name} />
+                      {/* Phase 1: slug sync only enabled for cinenetworth.com.
+                          Phase 2 will expose this for every site. */}
+                      {/cinenetworth\.com/i.test(site.siteUrl) && (
+                        <SyncWpSlugsButton siteId={site.id} siteName={site.name} />
+                      )}
                     </div>
                   </div>
                 </div>

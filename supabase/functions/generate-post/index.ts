@@ -3156,13 +3156,8 @@ serve(async (req) => {
           ? `border-bottom:1px solid ${colorBorder};border-bottom-left-radius:8px;border-bottom-right-radius:8px;`
           : `border-bottom:1px solid ${colorBorder};`);
 
-      // Determine which card section is the LAST one rendered, so it gets the
-      // bottom radius/border that visually closes the card.
-      const notesHtmlEarly = (() => {
-        // Build notes content early to know whether it exists for "isLast" logic.
-        // (The normalizeNotes function is defined below; we recompute then.)
-        return null;
-      })();
+
+
 
       // ===== Assemble blocks =====
       const blocks: string[] = [];

@@ -685,28 +685,74 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       const completionTokens = Number(usage.completion_tokens) || 0;
       const callCount = Number(usage.calls) || 0;
 
-      const { data: savedPost, error: saveError } = await supabase
-        .from('posts')
-        .insert({
-          user_id: job.user_id,
-          title: generateResult.title,
-          content: stripAsterisks(generateResult.content),
-          excerpt: stripAsterisks(generateResult.excerpt),
-          keywords: [],
-          status: job.auto_publish ? 'ready' : 'draft',
-          ai_provider: job.ai_provider || 'mistral',
-          ai_model: job.ai_model || 'mistral-large-2512',
-          site_id: job.site_id,
-          template_id: job.template_id.startsWith('default-') ? null : job.template_id,
-          featured_image_url: generateResult.featuredImageUrl || null,
-          prompt_tokens: promptTokens,
-          completion_tokens: completionTokens,
-        })
-        .select()
-        .single();
+      const insertPayload = {
+        user_id: job.user_id,
+        title: generateResult.title,
+        content: stripAsterisks(generateResult.content),
+        excerpt: stripAsterisks(generateResult.excerpt),
+        keywords: [],
+        status: job.auto_publish ? 'ready' : 'draft',
+        ai_provider: job.ai_provider || 'mistral',
+        ai_model: job.ai_model || 'mistral-large-2512',
+        site_id: job.site_id,
+        template_id: job.template_id.startsWith('default-') ? null : job.template_id,
+        featured_image_url: generateResult.featuredImageUrl || null,
+        prompt_tokens: promptTokens,
+        completion_tokens: completionTokens,
+      };
 
-      if (saveError) {
-        throw new Error(`Failed to save post: ${saveError.message}`);
+      const fmtErr = (e: any) => {
+        if (!e) return '';
+        const parts = [e.message, e.code, e.details, e.hint].filter(Boolean);
+        if (parts.length) return parts.join(' | ');
+        try { return JSON.stringify(e); } catch { return String(e); }
+      };
+
+      const tryRecoverPhantom = async () => {
+        const { data: found } = await supabase
+          .from('posts')
+          .select('*')
+          .eq('user_id', job.user_id)
+          .eq('title', generateResult.title)
+          .gte('created_at', new Date(Date.now() - 2 * 60 * 1000).toISOString())
+          .order('created_at', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        return found || null;
+      };
+
+      let { data: savedPost, error: saveError } = await supabase
+        .from('posts')
+        .insert(insertPayload)
+        .select()
+        .maybeSingle();
+
+      if (saveError || !savedPost) {
+        const isPhantom = !saveError?.message;
+        if (isPhantom) {
+          // Response failed mid-flight; the row may have actually committed.
+          const recovered = await tryRecoverPhantom();
+          if (recovered) {
+            console.warn(`Phantom save error recovered for "${generateResult.title}" (id=${recovered.id})`);
+            savedPost = recovered;
+            saveError = null;
+          } else {
+            // Retry insert once after a short delay.
+            await new Promise((r) => setTimeout(r, 500));
+            const retry = await supabase.from('posts').insert(insertPayload).select().maybeSingle();
+            savedPost = retry.data;
+            saveError = retry.error;
+            if (!savedPost && !saveError) {
+              const recovered2 = await tryRecoverPhantom();
+              if (recovered2) { savedPost = recovered2; saveError = null; }
+            }
+          }
+        }
+      }
+
+      if (saveError || !savedPost) {
+        console.error(`Insert failed for "${generateResult.title}":`, saveError);
+        throw new Error(`Failed to save post: ${fmtErr(saveError) || 'no row returned'}`);
       }
 
       // Accumulate per-job token usage (fire-and-forget; never block the post on metrics).

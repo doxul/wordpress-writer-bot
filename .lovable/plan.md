@@ -1,74 +1,58 @@
-# At a Glance — Fix flow and reorder cascade so no row is ever Unknown
+# Info List posts ship with too few items — fix
 
-## Current cascade order (in `supabase/functions/generate-post/index.ts`, lines ~4440–5050)
+## What's happening
 
-1. Google Knowledge Panel scrape — free
-2. Bing HTML scrape — free
-3. DuckDuckGo HTML scrape — free
-4. **Searlo web search snippet fallback — paid** ← currently here
-5. Wikipedia infobox + Wikidata claims — free
-6. Field-by-field regex fallbacks — free
+Both URLs are Info List posts (template `daacdf00…`, type `infolist`, `item_count = 10`) generated with Mistral:
 
-## New cascade order (Searlo becomes the last resort)
+- `best-web-hosting-services/` → 5 items (`mistral-large-2512`)
+- `best-managed-wordpress-hosting/` → 3 items (`mistral-large-2512`)
 
-1. Google Knowledge Panel scrape — free
-2. Bing HTML scrape — free
-3. DuckDuckGo HTML scrape — free
-4. Wikipedia infobox + Wikidata claims — free
-5. Field-by-field regex fallbacks over already-fetched HTML — free
-6. **Searlo web search snippet fallback — paid** ← moved here, only runs if a row is still Unknown
-7. Final formatter (see Section A below) — guarantees no blank cells
+The prompt at `supabase/functions/generate-post/index.ts:3414-3423` correctly asks for *exactly* `${listItemCount}` (=10). The model returns fewer for three compounding reasons:
 
-This way Searlo is only billed for the rows the free sources couldn't fill, and the table is always populated.
+1. **Response gets truncated.** The Mistral request at line 2140 sends `model`, `messages`, `temperature` only — **no `max_tokens`**. Mistral defaults are limited and 10 × ~150-word items + features + FAQs easily blows past it.
+2. **JSON mode is off for this call.** `generateWithAI(mainPrompt, true)` at line 3428 passes `strictUserPrompt=true` but `jsonMode=false`, so Mistral isn't pinned to a JSON response — it often pads with prose that eats the token budget.
+3. **The repair parser silently hides truncation.** `robustJsonParse` (3434-3463) closes unclosed brackets, so a response cut mid-item ends up as valid JSON with only the complete items kept. We then ship those few items without ever retrying.
 
-## Why each row is wrong on `/tom-cruise-net-worth-22/`
+Earlier `ministral-3b-latest` runs in the table are even worse — that model is too small for a 10-item structured generation, and there's no guard.
 
-1. **Net Worth — "$600 Million" instead of "$600 Million (Estimated)"** — row never appends "(Estimated)".
-2. **Full Name — "Tom Cruise" not "Thomas Cruise Mapother IV"** — when `bioData.fullName` is Unknown the renderer silently falls back to the topic. Wikipedia infobox label is "Born" (not "Full name"), and our extractor at line 4637 only matches an explicit `Full name:` label.
-3. **Date of Birth — no "(age 63 years)"** — no age computation anywhere.
-4. **Birth Place — single token like "Syracuse"** — country-append helper at 7122 adds a country but nothing expands a single city into "City, State, Country".
-5. **Spouse — names with no marriage dates** — Wikidata stores the years as P580/P582 qualifiers on the P26 spouse claim; Wikipedia renders them as `<small>(m. YYYY–YYYY)</small>` spans. We `stripHtml` before parsing, so the spans are discarded, and the Wikidata fetcher never asks for the qualifiers.
-6. **Children & Parents — "Unknown"** — the Wikidata path only reads P569/P19/P27. It does not request **P22 (father), P25 (mother), P40 (child), P1477 (birth name)**. When Google KP is blocked, family rows collapse to Unknown even though Wikidata has them for free.
+No prompt or template HTML changes — Info List template stays locked.
 
-## The fix (one file, no schema changes)
+## Fix (one file: `supabase/functions/generate-post/index.ts`)
 
-Edit only `supabase/functions/generate-post/index.ts`. Every template and prompt stays locked.
+### A. Stop truncation on the main infolist call (~lines 3425-3431)
 
-### A. Format the glance values (lines ~7188–7200, plus small helpers above)
+1. Pass `jsonMode = true` to the main generation call so Mistral honors `response_format: json_object` and skips prose padding.
+   - Change `generateWithAI(mainPrompt, true)` → `generateWithAI(mainPrompt, true, undefined, undefined, true)`.
+2. Add a generous `max_tokens` to the Mistral request body in `generateWithAI` (line 2140) — gate by `jsonMode` so other callers aren't affected: when `jsonMode` is true, send `max_tokens: 8000`. Match what we already send to Claude (8192).
+3. Same treatment for the OpenAI/DeepSeek branches that don't already cap tokens.
 
-1. **Net Worth row**: append `" (Estimated)"` to `headingFigure` (skip if it already contains "estimated" or is `Unknown`).
-2. **Date of Birth row**: add `computeAge(birthDate)` helper. If `birthDate` parses to a real date, render `"July 3, 1962 (age 63 years)"` using current UTC date. Skip if year-only.
-3. **Full Name row**: stop silently falling back to the topic. Only fall back to the cleaned topic if Wikipedia / Wikidata `P1477` / Searlo all fail.
-4. **Birth Place row**: new `enrichBirthPlace(bp)` helper — expand single-token cities into `"<City>, <State/Region>, <Country>"` using the Wikipedia infobox `birthPlace` href plus a small city→state/country gap map.
-5. **Spouse row**: new `formatSpouseWithDates(spouseRaw, marriages[])` helper — render `"Name (m. YYYY–YYYY), Name (m. YYYY–present)"` using the marriage map collected in Section B.
+### B. Detect and recover from short responses (after parse, ~line 3492)
 
-### B. Free cascade additions (Wikidata + Wikipedia infobox spans, around lines 4549–5050)
+4. After `const items = parsed.items || [];`, if `items.length < listItemCount`, run a **top-up call** asking only for the missing slots. Pass the names already produced so the model returns *different* items, with the same JSON shape:
+   ```
+   You returned N items. Return ONLY the remaining (listItemCount - N) items
+   as a JSON array under "items", using the exact same per-item schema.
+   Do not repeat any of these names: [a, b, c…]
+   ```
+   Parse with the same `robustJsonParse`, then concat. Allow up to 2 top-up rounds.
+5. If after top-ups we still have fewer than `Math.max(5, Math.ceil(listItemCount/2))` items, mark the post `error` instead of publishing a stunted listicle (mirrors the existing `LISTICLE-EMPTY` safety pattern at line 7687).
 
-6. **Wikidata expansion** — in the existing Wikidata fetcher, additionally request claims:
-   - `P26` spouse with qualifiers P580 (start) / P582 (end) → build `marriages: { name, start, end }[]`
-   - `P22` father, `P25` mother → join into `parents`
-   - `P40` child → join into `children`
-   - `P1477` birth name → seed `fullName`
-   Batch-resolve entity labels with one extra `wbgetentities` call.
-7. **Wikipedia infobox spouse spans** — before `stripHtml`, capture each `(m. YYYY[–YYYY|–present])` span next to spouse names and merge into the same `marriages` array. Same scan adds parents/children names from the infobox's `Parent(s)` / `Children` labels.
+### C. Guard against undersized models (~line 3375)
 
-### C. Reorder Searlo to step 6 (move + post-cascade gap-filler)
-
-8. Remove the current "Searlo runs after DDG" call site so steps 1–5 are now Google KP → Bing → DDG → Wikipedia/Wikidata → regex.
-9. Add a **gap-filling Searlo pass** after step 5: iterate over the fields that are still `Unknown` (`fullName`, `birthDate`, `birthPlace`, `nationality`, `height`, `profession`, `spouse`, `children`, `parents`, `gender`), and for each one run a single targeted Searlo query (`"<glanceName> <field label>"`), parse the snippets with the same field regexes used in step 5, and fill the row. Skip the field if Searlo also returns nothing.
-10. Run all Searlo gap calls in parallel via `Promise.all` to stay within the 50-second edge limit.
-11. After Searlo, run one final guarantee pass: for the few rows that are *still* Unknown after every source (rare), substitute a safe neutral phrase (e.g. "Not publicly disclosed") so the table is never blank. Net Worth keeps the existing `$500k – $1 Million` fallback rule for unknown people.
+6. Before the main call, log the effective model and, if the user picked a tiny model (e.g. `ministral-3b-latest`), still run the request but force `jsonMode + max_tokens=8000`. Add a console warning so future short outputs are diagnosable.
 
 ### D. Logging
-Add one `console.log` per field recording the final source (`KP / Bing / DDG / Wiki / Wikidata / Searlo / fallback`) so future Unknown cases for famous people are diagnosable from function logs alone.
 
-## Out of scope (intentionally)
-- Template HTML, prompts, theme color, image flow, net-worth figure derivation logic — unchanged.
-- No new DB columns. `bioData` already carries `spouse / children / parents` as strings; `marriages` is transient and only consumed by the glance renderer.
-- No new paid integrations beyond the existing Searlo key — Searlo just moves position and is called per-missing-field instead of upfront.
+7. Add `console.log` lines for: requested `listItemCount`, parsed items count after first call, after each top-up, and final count. So we can confirm the fix from edge function logs without re-fetching the live posts.
 
-## Verification after build mode
-1. Regenerate the Tom Cruise post and confirm every row matches the Google-style format in your screenshot.
-2. Regenerate a less-famous celebrity where Google KP is typically blocked, to confirm Wikidata + Searlo fallback fully populates Children/Parents.
-3. Re-check the existing fixed posts (Mamoudou Athie, Pepi Sonuga) are unaffected.
-4. Check function logs and confirm Searlo only fires for fields that remained Unknown after free sources.
+## Out of scope
+
+- Info List template HTML, CSS, prompts — locked, unchanged.
+- The two existing short posts (`/best-web-hosting-services/`, `/best-managed-wordpress-hosting/`, etc.) — those are already published. After the fix they can be regenerated from the queue.
+- Other templates (Listicle/Amazon, Recipe, Article, Joke, Fashion News) — Amazon listicle already has its own deterministic-fill safety net (line 7681); we're not touching it.
+
+## Verification after build
+
+1. Regenerate one of the affected topics (e.g. *best web hosting services*) and confirm the rendered post has 10 entries.
+2. Check function logs for the new `infolist items: requested=10 firstPass=X afterTopup=10` line.
+3. Spot-check a non-services info list topic to ensure top-up doesn't introduce duplicates.

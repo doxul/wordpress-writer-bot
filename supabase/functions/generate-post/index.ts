@@ -3288,10 +3288,10 @@ serve(async (req) => {
           .replace(/\b\d{4}\b/g, '')
           .replace(/\s+/g, ' ')
           .trim();
-        fullContent += `<h2 class="wprm-recipe-faq-title" style="font-size: 1.5rem; font-weight: 700; margin: 48px 0 20px 0; font-family: ${recipeFontCss};">❓ Frequently Asked Questions About ${foodName}</h2>\n\n${section2Content}`;
+        fullContent += `<h2 class="wprm-recipe-faq-title" style="font-weight: 700; margin: 48px 0 20px 0; font-family: ${recipeFontCss};">❓ Frequently Asked Questions About ${foodName}</h2>\n\n${section2Content}`;
       }
 
-      const content = `<div class="wprm-recipe-post" style="font-size: 1.05rem; line-height: 1.8; width: 100%; text-align: left;">\n${fullContent}\n</div>`;
+      const content = `<div class="wprm-recipe-post" style="line-height: 1.8; width: 100%; text-align: left;">\n${fullContent}\n</div>`;
       const excerpt = (recipeData.description || blogContent.substring(0, 160)).replace(/\n/g, ' ').replace(/<[^>]*>/g, '').trim().substring(0, 160) + '...';
 
       return new Response(

@@ -5217,7 +5217,19 @@ TASK:
                 out.height = value;
               }
             } else if (/spouse|partner/.test(label) && !out.spouse) {
-              out.spouse = value;
+              // Preserve Wikipedia's "<small>(m. YYYY–YYYY)</small>" spans before
+              // stripHtml drops them. Match each <a>Name</a> ... (m. YYYY[–YYYY])
+              // pair in the raw cell HTML for "Name (m. YYYY–YYYY)" rendering.
+              const rawCell = tdM[1];
+              const spouseParts: string[] = [];
+              const aWithDateRe = /<a\b[^>]*>([^<]+)<\/a>[^<]*(?:<small>)?\s*\(\s*m\.?\s*([0-9]{4})\s*[–\-—]\s*(present|[0-9]{4})\s*\)/gi;
+              let am: RegExpExecArray | null;
+              while ((am = aWithDateRe.exec(rawCell)) !== null) {
+                const nm = am[1].trim();
+                if (nm) spouseParts.push(`${nm} (m. ${am[2]}–${am[3].toLowerCase() === 'present' ? 'present' : am[3]})`);
+              }
+              if (spouseParts.length) out.spouse = spouseParts.join(', ');
+              else out.spouse = value;
             } else if (/^children\b/.test(label) && !out.children) {
               out.children = value;
             } else if (/^(parents?|family|relatives?)\b/.test(label) && !out.parents) {

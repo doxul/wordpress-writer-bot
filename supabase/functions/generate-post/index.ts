@@ -5031,11 +5031,32 @@ TASK:
               };
               if (genderId && genderFastMap[genderId]) out.gender = genderFastMap[genderId];
 
+              // P1477 (birth name) — prefer the legal full name over the page label.
+              const birthNameRaw = getMain('P1477');
+              const birthNameText = (typeof birthNameRaw === 'string') ? birthNameRaw : (birthNameRaw?.text || '');
+              if (birthNameText && birthNameText.trim()) out.fullName = birthNameText.trim();
+
+              // P26 spouse claims with P580 (start) / P582 (end) qualifiers — capture
+              // marriage years so we can render "Name (m. YYYY–YYYY)" like Google's KP.
+              const spouseClaims = (claims['P26'] || []).slice(0, 5);
+              const marriages: Array<{ id: string; start?: string; end?: string }> = [];
+              for (const c of spouseClaims) {
+                const id = c?.mainsnak?.datavalue?.value?.id;
+                if (!id) continue;
+                const startTime: string | undefined = c?.qualifiers?.P580?.[0]?.datavalue?.value?.time;
+                const endTime:   string | undefined = c?.qualifiers?.P582?.[0]?.datavalue?.value?.time;
+                marriages.push({
+                  id,
+                  start: startTime?.match(/^[+\-]?(\d{4})/)?.[1],
+                  end:   endTime?.match(/^[+\-]?(\d{4})/)?.[1],
+                });
+              }
+
               // Resolve referenced Q-ids (place of birth, citizenship, spouse, parents, children, occupation, gender) in one batch
               const refs: Record<string, string[]> = {
                 birthPlace: [getMain('P19')?.id].filter(Boolean) as string[],
                 nationality: getAll('P27').map((v: any) => v?.id).filter(Boolean),
-                spouse: getAll('P26').map((v: any) => v?.id).filter(Boolean).slice(0, 3),
+                spouse: marriages.map(m => m.id),
                 parents: [getMain('P22')?.id, getMain('P25')?.id].filter(Boolean) as string[],
                 children: getAll('P40').map((v: any) => v?.id).filter(Boolean).slice(0, 6),
                 profession: getAll('P106').map((v: any) => v?.id).filter(Boolean).slice(0, 3),
@@ -5052,9 +5073,18 @@ TASK:
                     const join = (ids: string[]) => ids.map(labelOf).filter(Boolean).join(', ');
                     if (refs.birthPlace.length) { const v = join(refs.birthPlace); if (v) out.birthPlace = v; }
                     if (refs.nationality.length) { const v = join(refs.nationality); if (v) out.nationality = v; }
-                    if (refs.spouse.length) {
-                      const v = filterSelfFromList(join(refs.spouse), name);
-                      if (v) out.spouse = v;
+                    if (marriages.length) {
+                      // Build "Name (m. YYYY–YYYY)" / "Name (m. YYYY–present)" / "Name"
+                      const parts: string[] = [];
+                      for (const m of marriages) {
+                        const nm = labelOf(m.id);
+                        if (!nm || isSelfName(nm, name)) continue;
+                        if (m.start && m.end)      parts.push(`${nm} (m. ${m.start}–${m.end})`);
+                        else if (m.start)          parts.push(`${nm} (m. ${m.start}–present)`);
+                        else                       parts.push(nm);
+                      }
+                      const formatted = parts.join(', ');
+                      if (formatted) out.spouse = formatted;
                       else if (refs.spouse.length) console.log(`Bio: rejected wikidata spouse (self-only) subject="${name}"`);
                     }
                     if (refs.parents.length) {
@@ -5187,7 +5217,19 @@ TASK:
                 out.height = value;
               }
             } else if (/spouse|partner/.test(label) && !out.spouse) {
-              out.spouse = value;
+              // Preserve Wikipedia's "<small>(m. YYYY–YYYY)</small>" spans before
+              // stripHtml drops them. Match each <a>Name</a> ... (m. YYYY[–YYYY])
+              // pair in the raw cell HTML for "Name (m. YYYY–YYYY)" rendering.
+              const rawCell = tdM[1];
+              const spouseParts: string[] = [];
+              const aWithDateRe = /<a\b[^>]*>([^<]+)<\/a>[^<]*(?:<small>)?\s*\(\s*m\.?\s*([0-9]{4})\s*[–\-—]\s*(present|[0-9]{4})\s*\)/gi;
+              let am: RegExpExecArray | null;
+              while ((am = aWithDateRe.exec(rawCell)) !== null) {
+                const nm = am[1].trim();
+                if (nm) spouseParts.push(`${nm} (m. ${am[2]}–${am[3].toLowerCase() === 'present' ? 'present' : am[3]})`);
+              }
+              if (spouseParts.length) out.spouse = spouseParts.join(', ');
+              else out.spouse = value;
             } else if (/^children\b/.test(label) && !out.children) {
               out.children = value;
             } else if (/^(parents?|family|relatives?)\b/.test(label) && !out.parents) {
@@ -7185,23 +7227,80 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       }
 
 
-      const glanceRows: { label: string; value: string }[] = [
-        { label: 'Net Worth', value: headingFigure || 'Unknown' },
-        { label: 'Full Name', value: titleCaseGlance(bioData.fullName === 'Unknown' ? glanceName : (bioData.fullName || glanceName)) },
-        { label: 'Date of Birth', value: bioData.birthDate || 'Unknown' },
-        { label: 'Birth Place', value: titleCaseGlance(bioData.birthPlace || 'Unknown') },
-        { label: 'Nationality', value: titleCaseGlance(bioData.nationality || 'Unknown') },
-        { label: 'Height', value: bioData.height || 'Unknown' },
-        { label: 'Profession', value: titleCaseGlance(bioData.profession || 'Unknown') },
-        { label: 'Spouse', value: titleCaseGlance(bioData.spouse || 'Unknown') },
-        { label: 'Children', value: titleCaseGlance(bioData.children || 'Unknown') },
-        { label: 'Parents', value: titleCaseGlance(bioData.parents || 'Unknown') },
-        { label: 'Gender', value: titleCaseGlance(bioData.gender || 'Unknown') },
+      // ---- Glance row formatters ----
+      // Net Worth: append "(Estimated)" unless already present.
+      const formatNetWorth = (v: string): string => {
+        if (!v || /^unknown$/i.test(v)) return 'Unknown';
+        if (/estimated/i.test(v)) return v;
+        return `${v} (Estimated)`;
+      };
+
+      // DOB: append "(age N years)" computed from the current UTC date when birthDate
+      // parses to a real "Month D, YYYY". Year-only or unparseable values pass through.
+      const formatDobWithAge = (bd: string): string => {
+        if (!bd || /^unknown$/i.test(bd)) return 'Unknown';
+        const m = bd.match(/^([A-Z][a-z]+)\s+(\d{1,2}),\s*(\d{4})$/);
+        if (!m) return bd;
+        const months: Record<string, number> = { January:0,February:1,March:2,April:3,May:4,June:5,July:6,August:7,September:8,October:9,November:10,December:11 };
+        const mo = months[m[1]]; if (mo === undefined) return bd;
+        const day = parseInt(m[2], 10);
+        const year = parseInt(m[3], 10);
+        const now = new Date();
+        let age = now.getUTCFullYear() - year;
+        const hadBday = (now.getUTCMonth() > mo) || (now.getUTCMonth() === mo && now.getUTCDate() >= day);
+        if (!hadBday) age -= 1;
+        if (age < 0 || age > 130) return bd;
+        return `${bd} (age ${age} years)`;
+      };
+
+      // Spouse: if Wikidata/Wiki infobox already produced "Name (m. YYYY–YYYY)" format
+      // (our enrichers do), preserve it exactly. titleCaseGlance would lower-case
+      // "m." and "present" — keep as-is when marriage spans are present.
+      const formatSpouseDisplay = (v: string): string => {
+        if (!v || /^unknown$/i.test(v)) return 'Unknown';
+        if (/\(m\.\s*\d{4}/i.test(v)) return v;            // already formatted with marriage years
+        return titleCaseGlance(v);
+      };
+
+      // Full Name: only fall back to the cleaned topic name if Wikipedia/Wikidata
+      // (P1477 birth name) AND Searlo all failed.
+      const fullNameVal = (() => {
+        const fn = (bioData.fullName || '').trim();
+        if (fn && !/^unknown$/i.test(fn)) return titleCaseGlance(fn);
+        return titleCaseGlance(glanceName); // last-resort fallback
+      })();
+
+      const glanceRowsRaw: { label: string; value: string }[] = [
+        { label: 'Net Worth',     value: formatNetWorth(headingFigure || 'Unknown') },
+        { label: 'Full Name',     value: fullNameVal },
+        { label: 'Date of Birth', value: formatDobWithAge(bioData.birthDate || 'Unknown') },
+        { label: 'Birth Place',   value: titleCaseGlance(bioData.birthPlace || 'Unknown') },
+        { label: 'Nationality',   value: titleCaseGlance(bioData.nationality || 'Unknown') },
+        { label: 'Height',        value: bioData.height || 'Unknown' },
+        { label: 'Profession',    value: titleCaseGlance(bioData.profession || 'Unknown') },
+        { label: 'Spouse',        value: formatSpouseDisplay(bioData.spouse || 'Unknown') },
+        { label: 'Children',      value: titleCaseGlance(bioData.children || 'Unknown') },
+        { label: 'Parents',       value: titleCaseGlance(bioData.parents || 'Unknown') },
+        { label: 'Gender',        value: titleCaseGlance(bioData.gender || 'Unknown') },
       ];
-      
+
+      // Final guarantee pass: never show a blank/Unknown cell. Replace remaining
+      // "Unknown" values with a neutral "Not publicly disclosed". Net Worth keeps
+      // the existing $500k – $1 Million unknown-person fallback rule upstream.
+      const glanceRows = glanceRowsRaw.map(r => {
+        if (r.label === 'Net Worth') return r;
+        const v = (r.value || '').trim();
+        if (!v || /^unknown$/i.test(v) || /\[object\s+object\]/i.test(v)) {
+          return { label: r.label, value: 'Not publicly disclosed' };
+        }
+        return r;
+      });
+
+      console.log(`Glance final: ${glanceRows.map(r => `${r.label}="${r.value}"`).join(' | ')}`);
+
       const glanceRowsHtml = glanceRows.map((row, i) => {
         const bgColor = i % 2 === 0 ? `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.05)` : 'transparent';
-        const safeValue = (!row.value || /\[object\s+object\]/i.test(String(row.value))) ? 'Unknown' : row.value;
+        const safeValue = row.value;
         return `<tr style="background: ${bgColor};"><td style="padding: 10px 14px; color: #4a5568; white-space: nowrap; width: 140px; border-bottom: 1px solid rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.1);"><strong>${row.label}</strong></td><td style="padding: 10px 14px; color: #1a202c; border-bottom: 1px solid rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.1);">${safeValue}</td></tr>`;
       }).join('');
       

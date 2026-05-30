@@ -1,87 +1,121 @@
-# Local WP slug cache for fast duplicate checking
+# Recipe template: block-per-section restructure
 
 ## Goal
 
-For every WordPress site in the app, mirror its post slugs into a local Lovable Cloud table. The bulk generator checks this local cache first — if the slugified topic matches an existing slug for the target site, the topic is skipped instantly with no WP REST call. A WP fetch only happens as a fallback to catch posts published after the last sync. The cache is also kept fresh by inserting every newly-published slug.
+Two things at once, without changing the current recipe design or layout one pixel:
 
-## Rollout strategy
+1. WordPress font-size dropdown must work on the editable text — including the text inside the recipe card.
+2. Every logical section (intro, recipe-card header, ingredients, directions, equipment, nutrition, notes, video, conclusion, FAQ) must be its own Gutenberg block so ads (or any other block) can be inserted between them later.
 
-**Phase 1 — cinenetworth.com only.** Build the cache, sync function, and bulk-generate cache lookup, but expose the "Sync slugs" button only for `cinenetworth.com` (or hardcode the first sync to that site). Use this as the proving ground for the ~86 k slug import. Validate end-to-end before touching any other site.
+Today the whole post is sent as raw HTML, so WP loads it as a single Classic/HTML block. Font-size is disabled and there's nowhere to drop an ad between sections.
 
-**Phase 2 — all sites.** Once Phase 1 is verified, expose a "Sync slugs from WordPress" option in WordPress Settings for every site row, so any site can be imported on demand with the same flow.
+## The strategy: "block-per-section"
 
-## What I'll build
+Stop emitting one giant HTML blob. Emit a **sequence of Gutenberg blocks**, choosing the right block type per piece of content:
 
-### 1. New table `wp_slug_cache`
+- **Plain prose** (intro `blogContent`, conclusion, FAQ answers) → real `wp:heading` + `wp:paragraph` blocks. Font-size dropdown works fully.
+- **Section titles** inside the recipe card ("🥘 Ingredients", "👨‍🍳 Directions", "🔧 Equipment", "📊 Nutrition Facts", "📝 Notes", "Watch Video…") → promoted out of the styled HTML and emitted as real `wp:heading` blocks. Font-size dropdown works on every section title, including the ones inside the recipe card.
+- **Visually-styled section bodies** (header strip with image+title+stars+tagline+buttons, times row, pills row, ingredient bullets, numbered instruction steps, equipment list, nutrition pill grid, notes callout) → stay as `wp:html` blocks so the existing flex layouts, icons, colors, fonts and spacing are byte-for-byte identical.
 
-| column | type | purpose |
-|---|---|---|
-| `id` | uuid PK | row id |
-| `site_id` | uuid | reference to `wordpress_sites.id` |
-| `slug` | text | WP post slug, lowercase, no leading/trailing dash |
-| `wp_post_id` | integer | WP post id (handy for debugging; nullable) |
-| `status` | text | WP status (`publish` / `future` / `draft` / `pending` / `private`) |
-| `synced_at` | timestamptz | last time this row was touched |
+This is the sweet spot: every place a human reads a sentence is a real text block (font-size works), every place the design depends on custom flex/icon layout stays HTML (design preserved). And because every section is its own top-level block, you can insert an ad — or any other block — between any two sections from the WP editor.
 
-- Unique constraint on `(site_id, slug)` so re-syncs are idempotent.
-- Index on `(site_id, slug)` for instant lookup.
-- RLS + GRANTs identical to other tables (authenticated full CRUD, service_role all).
-- No FK to `wordpress_sites` (project convention — none of the other tables use FKs).
+## What gets emitted (in order)
 
-### 2. New table `wp_slug_sync_jobs`
-
-Mirrors the shape of `cleanup_jobs` — tracks long-running syncs so a 50 s edge function can self-continue.
-
-Columns: `id`, `user_id`, `site_id`, `status` (`pending` / `running` / `completed` / `failed`), `current_page` (int), `per_page` (int default 100), `total_synced` (int), `total_estimated` (int, from WP `X-WP-Total` header), `error` (text), `created_at`, `updated_at`.
-
-### 3. New edge function `sync-wp-slugs`
-
-- POST `{ jobId }` — creates a job if not given, then runs.
-- Walks `GET {wpUrl}/wp-json/wp/v2/posts?status=publish,future,draft,pending,private&_fields=id,slug,status&per_page=100&page=N` in parallel batches of 5 pages, authenticated with the site's app password.
-- Upserts each `{site_id, slug, wp_post_id, status, synced_at=now()}` via `.upsert({...}, { onConflict: 'site_id,slug' })`.
-- Persists `current_page` after each batch and self-invokes (fire-and-forget POST) when nearing the 50 s budget — same pattern as `bulk-generate`.
-- When WP returns an empty page, sets `status='completed'`, writes `total_synced`.
-
-### 4. "Sync slugs" button
-
-- **Phase 1:** Show the button only on the `cinenetworth.com` row in `WordPressSettings.tsx`.
-- **Phase 2:** Show it on every site row.
-- Both phases share the same UI: small button next to the site, with live progress polled from `wp_slug_sync_jobs` (`synced / estimated`) every few seconds while running.
-
-### 5. Use the cache in `bulk-generate`
-
-Inside the existing duplicate scan loop (around line 1289):
-
-```ts
-// 1. Slugify the topic the same way WP does (existing dupHelpers.slugify).
-// 2. Batch-query Lovable Cloud:
-//    select slug, status from wp_slug_cache
-//    where site_id = job.site_id and slug in (...batch slugs)
-// 3. Mark any matched topic as duplicate immediately — no WP REST call.
-// 4. Only topics NOT in the cache fall through to the existing WP /posts?slug= lookup,
-//    so brand-new posts published since the last sync are still caught.
+```text
+wp:html       Jump buttons strip (3 black pills)
+wp:heading    "The Best {topic}"               ← font-size editable
+wp:paragraph  blogContent split per paragraph  ← font-size editable on each
+wp:html       Recipe card HEADER section
+                (image + title + stars + tagline + buttons + times row + pills)
+                — single block because of the flex layout
+wp:heading    "🥘 Ingredients"                 ← font-size editable
+wp:html       Ingredient bullets (styled list with colored dots)
+wp:heading    "👨‍🍳 Directions"                 ← font-size editable
+wp:html       Numbered instruction steps (styled circles)
+wp:heading    "🔧 Equipment"  (only if present) ← font-size editable
+wp:html       Equipment list
+wp:heading    "📊 Nutrition Facts" (if present) ← font-size editable
+wp:html       Nutrition pill grid
+wp:heading    "📝 Notes" (if present)           ← font-size editable
+wp:html       Notes callout box
+wp:html       YouTube video block (if present)
+wp:heading    "Watch Video Of How … Works" (if video) ← font-size editable
+wp:heading    Conclusion heading (if conclusion prompt) ← font-size editable
+wp:paragraph  Conclusion paragraphs              ← font-size editable
+wp:heading    "❓ Frequently Asked Questions…" (if FAQ) ← font-size editable
+wp:html       FAQ accordion HTML (existing section2Content)
 ```
 
-This is purely additive — current WP fallback, retries, and skip logic are untouched. Works for every site that has rows in `wp_slug_cache`; sites without a cache simply fall through to the existing WP check.
+Any section can have an ad block dropped immediately before or after it in the WP editor — it's just another top-level block.
 
-### 6. Keep the cache fresh on new publishes
+## Preserving the rounded-card look
 
-In `bulk-generate` `saveAndPublishPost`, right after a successful WordPress publish (after we have `wpPostId` and the WP response confirms the slug), insert `{site_id, slug: expectedSlug, wp_post_id, status, synced_at}` into `wp_slug_cache` (upsert on conflict, ignore errors). The cache stays current as the app publishes — no full re-sync needed between bulk jobs.
+The current recipe card is one big rounded white panel because everything is wrapped in `<div id="wprm-recipe-card" style="border:1px solid #E8E8E8;border-radius:8px;overflow:hidden">`. Splitting that wrapper into separate blocks would lose the outer border/rounding. Fix:
 
-## What I am NOT changing
+- Apply `border-top-left-radius:8px;border-top-right-radius:8px;border-top:1px solid #E8E8E8` to the **first** card-internal HTML block (header section).
+- Apply `border-bottom-left-radius:8px;border-bottom-right-radius:8px` to the **last** card-internal HTML block (whichever of notes/nutrition/equipment/instructions is last).
+- Each section already has its own `border-bottom:1px solid #E8E8E8` and matching `padding:32px;background:#F8F8F8` (or `#FFFFFF` for the header). Side borders are added (`border-left`/`border-right`) so the visual seam is identical.
 
-- No template / prompt / image / hot-link logic touched.
-- WP fallback duplicate check remains intact — the cache is a fast pre-filter, not a replacement.
-- No changes to the `posts` table or any other existing table.
-- `skip_duplicate_check=true` still bypasses everything (cache and WP) exactly like today.
+Net effect on rendered page: identical rounded white card with the same internal dividers. Pixel-for-pixel.
+
+## Technical details
+
+**File:** `supabase/functions/generate-post/index.ts` — recipe branch only (`templateType === 'recipe'`, roughly lines 2860–3311).
+
+**New tiny helpers (defined inline in the recipe branch):**
+
+```ts
+const wpHeading = (level: 2|3, htmlInside: string) =>
+  `<!-- wp:heading {"level":${level}} -->\n<h${level} class="wp-block-heading">${htmlInside}</h${level}>\n<!-- /wp:heading -->`;
+
+const wpParagraph = (htmlInside: string) =>
+  `<!-- wp:paragraph -->\n<p>${htmlInside}</p>\n<!-- /wp:paragraph -->`;
+
+const wpHtml = (raw: string) =>
+  `<!-- wp:html -->\n${raw}\n<!-- /wp:html -->`;
+
+// Split a prose blob into paragraphs and emit each as wp:paragraph.
+// Strips any pre-existing <p> wrappers, splits on blank lines, escapes nothing
+// (content is already trusted markdown→html from generateWithAI).
+const wpProseBlocks = (prose: string) => /* … */;
+```
+
+**Changes to the assembly:**
+
+- `fullContent` becomes an array of block strings joined with `\n\n` instead of concatenated raw HTML.
+- The "The Best {topic}" `<h2>` (line 3130) → `wpHeading(2, …)`.
+- `blogContent` (line 3133) → `wpProseBlocks(blogContent)`.
+- The recipe card wrapper open/close (lines 3151, 3266) is removed. Instead, the **header section** (lines 3153–3181) is one `wpHtml(...)` with rounded-top + side borders baked into its own style.
+- Each subsequent section (ingredients 3184, instructions 3187, equipment 3191, nutrition 3196, notes 3263):
+  - Its `<h2 class="wprm-recipe-header">` is extracted and emitted as `wpHeading(2, '<span style="color:…">…</span>Title')` — the emoji/icon span is preserved inside the heading so the visual style of the title is unchanged.
+  - The remaining body (the list / pill grid / callout) is emitted as `wpHtml(...)` with the existing inline styles plus the section-container styles (padding, background, border-bottom, side borders) merged onto its outermost div.
+- The **last** card-internal HTML block is detected (notes → else nutrition → else equipment → else instructions) and gets `border-bottom-left-radius:8px;border-bottom-right-radius:8px` added.
+- YouTube section (line 3271): split into a `wpHeading` for the "Watch Video…" title and a `wpHtml` for the iframe.
+- Conclusion (line 3280): becomes `wpProseBlocks(cleanConclusion)`. If the conclusion's first line is a heading-shaped line, emit it as `wpHeading(2, …)`.
+- FAQ (line 3291): split the `❓ Frequently Asked Questions…` `<h2>` into `wpHeading(2, …)`, then the existing `section2Content` (which is already FAQ accordion HTML) as `wpHtml(...)`.
+- Final wrapper `<div class="wprm-recipe-post" …>` (line 3294) is removed — that outer wrapper only set `line-height:1.8;text-align:left`. Equivalent styling is baked into the prose/heading blocks via the typography in `wp-block-heading` / `p` defaults (WP themes already apply this). If any spacing regression appears in QA, we'll add a tiny `wp:group` wrapper instead, but only as a last resort.
+
+**What is NOT changing:**
+
+- No change to `recipePrompt`, `contentPrompt`, `conclusionPrompt`, `section2Prompt`, `recipeDataPrompt`, or any AI prompt.
+- No change to recipe data shape, fonts, colors, theme color, font family, ingredient/instruction/equipment/nutrition/notes data flow.
+- No change to YouTube scraper, image search/hot-link, or featured image logic.
+- No change to the listicle, article, infolist, joke, networth, or fashion-news templates.
+- No change to `publish-post`, `bulk-generate`, or any other edge function.
 
 ## Verification
 
-**Phase 1 (cinenetworth.com):**
-1. Migration applies cleanly; tables and grants present.
-2. Click "Sync slugs" on cinenetworth.com → job runs to `completed`, ~86 k rows land in `wp_slug_cache`.
-3. Run a 20-topic bulk job with 5 known existing slugs → all 5 marked skipped from cache (logs show `Local cache hit: slug="..."`), no WP REST calls fired for those 5.
-4. Publish a new post via the app → confirm a row appears in `wp_slug_cache` automatically.
+1. Generate a new recipe post end-to-end. WP receives HTML containing `<!-- wp:heading -->`, `<!-- wp:paragraph -->`, `<!-- wp:html -->` markers in the order above.
+2. Open the post in WP block editor:
+   - Confirm each recipe-card section appears as a separate selectable block in the block list.
+   - Select the "🥘 Ingredients" heading → font-size dropdown is enabled → bump it → save → confirm the larger size renders on the published page.
+   - Select an intro paragraph → font-size dropdown enabled → confirm it saves and renders.
+   - Confirm an Ad/Block inserter "+" appears between every recipe section.
+3. Side-by-side compare the published page against a recent existing recipe post: header strip, image position, stars, tagline width, button pills, prep/cook/resting/total row, servings/course/cuisine/calories pills, ingredient bullet dots, instruction numbered circles, equipment arrows, nutrition pills, notes left-border callout, YouTube embed, FAQ accordion — all must look identical.
+4. Inspect rendered HTML: rounded outer card border is intact (top-rounded on header, bottom-rounded on the last card section, continuous side borders).
 
-**Phase 2 (all sites):**
-5. "Sync slugs" button appears on every site row and works identically.
+## Out of scope
+
+- Retroactively converting already-published recipe posts. Only newly generated recipes get block structure.
+- Letting users change font-size on ingredient bullets / numbered steps / pills directly — those stay HTML to preserve the design. Section titles above them are font-size editable, which is the practical lever.
+- Any non-recipe template.

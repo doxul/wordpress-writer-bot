@@ -3080,14 +3080,11 @@ serve(async (req) => {
           </ul>
         </div>`).join('\n');
 
-      // Build equipment HTML
-      const equipmentHtml = (recipeData.equipment || []).length > 0 ? `
-      <div class="wprm-recipe-equipment-container" style="margin-bottom: 24px;">
-        <h2 class="wprm-recipe-header" style="font-size: 1.2rem; font-weight: 700; color: ${colorTextDark}; margin: 0 0 12px 0; font-family:${recipeFontCss};"><span style="color: #E67E22; margin-right: 8px;">🔧</span>Equipment</h2>
+      // Build equipment body HTML (title emitted separately as wp:heading)
+      const equipmentBodyHtml = (recipeData.equipment || []).length > 0 ? `
         <ul class="wprm-recipe-equipment" style="list-style: none; padding: 0; margin: 0;">
           ${(recipeData.equipment || []).map((item: string) => `<li class="wprm-recipe-equipment-item" style="display:flex;align-items:center;gap:8px;list-style-type:none;border-bottom:1px solid ${colorBorder};padding:6px 0;font-size:0.95rem;color:${colorTextDark};font-family:${recipeFontCss};"><span style="display:inline-block;width:0;height:0;border-top:5px solid transparent;border-bottom:5px solid transparent;border-left:8px solid ${colorAccent};flex-shrink:0;"></span>${item}</li>`).join('\n          ')}
-        </ul>
-      </div>` : '';
+        </ul>` : '';
 
       // Build instructions HTML
       const instructionsHtml = (recipeData.instructions || []).map((inst: any) => `
@@ -3112,31 +3109,69 @@ serve(async (req) => {
         { label: 'Protein', value: nutrition.protein, unit: '', icon: '🥩', color: '#8E44AD' },
       ].filter(n => n.value);
 
-      const nutritionHtml = nutritionItems.length > 0 ? `
-      <div class="wprm-recipe-nutrition-container" style="margin-top: 24px;">
-        <h2 class="wprm-recipe-header" style="font-size: 1.2rem; font-weight: 700; color: ${colorTextDark}; margin: 0 0 12px 0; font-family:${recipeFontCss};"><span style="color: #27AE60; margin-right: 8px;">📊</span>Nutrition Facts <span style="font-weight: 400; font-size: 0.8rem; color: ${colorTextMuted};">(per serving)</span></h2>
+      // Nutrition pill grid body (title is emitted separately as wp:heading)
+      const nutritionBodyHtml = nutritionItems.length > 0 ? `
         <div class="wprm-nutrition-label" style="display: flex; flex-wrap: wrap; gap: 12px 24px;">
           ${nutritionItems.map((n) => `<span class="wprm-nutrition-item" style="display: inline-flex; align-items: center; gap: 6px; padding: 6px 14px; font-size: 0.85rem; color: ${colorTextDark}; background: ${n.color}15; border-radius: 8px; border: 1px solid ${n.color}30;"><span style="font-size: 1.1rem;">${n.icon}</span><strong style="color: ${n.color};">${n.label}</strong>: ${n.value}${n.unit ? ' ' + n.unit : ''}</span>`).join('')}
-        </div>
-      </div>` : '';
+        </div>` : '';
 
-      // Assemble full HTML
-      let fullContent = '';
+      // ===== Gutenberg block helpers =====
+      // Emit each logical section as its own top-level WP block so:
+      //  (a) WP font-size dropdown works on real headings/paragraphs
+      //  (b) ad blocks can be inserted between any two sections.
+      const wpHeading = (level: number, htmlInside: string, styleAttr = '') =>
+        `<!-- wp:heading {"level":${level}} -->\n<h${level} class="wp-block-heading"${styleAttr ? ` style="${styleAttr}"` : ''}>${htmlInside}</h${level}>\n<!-- /wp:heading -->`;
+      const wpParagraph = (htmlInside: string, styleAttr = '') =>
+        `<!-- wp:paragraph -->\n<p${styleAttr ? ` style="${styleAttr}"` : ''}>${htmlInside}</p>\n<!-- /wp:paragraph -->`;
+      const wpHtml = (raw: string) => `<!-- wp:html -->\n${raw}\n<!-- /wp:html -->`;
+      const wpProseBlocks = (prose: string): string => {
+        if (!prose) return '';
+        // Normalise to paragraph-separated text, then emit each block.
+        const normalized = prose
+          .replace(/<\/p>\s*<p[^>]*>/gi, '\n\n')
+          .replace(/<\/?p[^>]*>/gi, '')
+          .trim();
+        return normalized
+          .split(/\n\s*\n/)
+          .map(s => s.trim())
+          .filter(Boolean)
+          .map(p => {
+            const hMatch = p.match(/^<h([2-4])[^>]*>([\s\S]*?)<\/h\1>$/i);
+            if (hMatch) return wpHeading(parseInt(hMatch[1], 10), hMatch[2]);
+            const mdH = p.match(/^(#{2,4})\s+(.+)$/);
+            if (mdH) return wpHeading(mdH[1].length, mdH[2]);
+            return wpParagraph(p);
+          })
+          .join('\n\n');
+      };
 
-      // Jump buttons — black bg, white icons, rounded pill, exactly like WPRM demo
-      fullContent += `<style>.recipe-buttons{display:flex;gap:12px;margin:24px 0;flex-wrap:wrap;}.recipe-btn{display:inline-flex;align-items:center;gap:8px;background:#000;color:#fff;text-decoration:none;padding:10px 14px;border-radius:4px;font-weight:600;font-size:14px;transition:all .2s ease;border:none;}.recipe-btn:hover{background:#333;}.icon{display:flex;align-items:center;}.icon svg{width:16px;height:16px;fill:#fff;}</style><div class="recipe-buttons"><a href="#wprm-recipe-card" class="recipe-btn"><span class="icon"><svg viewBox="0 0 24 24"><path d="M5 20h14v-2H5v2zm7-18v10l4-4 1.4 1.4L12 16.8 6.6 9.4 8 8l4 4V2z"/></svg></span> Jump to Recipe</a><a href="#wprm-recipe-video" class="recipe-btn"><span class="icon"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></span> Jump to Video</a><a href="javascript:window.print()" class="recipe-btn"><span class="icon"><svg viewBox="0 0 24 24"><path d="M6 9V2h12v7H6zm12 2h2v7h-4v4H8v-4H4v-7h2v5h12v-5z"/></svg></span> Print Recipe</a></div>\n\n`;
+      // Shared style strings so the section title (wp:heading) and its body
+      // (wp:html) read as a single seamless strip of the recipe card.
+      const cardSide = `border-left:1px solid ${colorBorder};border-right:1px solid ${colorBorder};`;
+      const cardHeadingStyle = (bg: string) =>
+        `background:${bg};padding:24px 32px 0 32px;margin:0;${cardSide}font-size:1.2rem;font-weight:700;color:${colorTextDark};font-family:${recipeFontCss};line-height:1.3;`;
+      const cardBodyStyle = (bg: string, isLast: boolean) =>
+        `background:${bg};padding:12px 32px 32px 32px;${cardSide}` +
+        (isLast
+          ? `border-bottom:1px solid ${colorBorder};border-bottom-left-radius:8px;border-bottom-right-radius:8px;`
+          : `border-bottom:1px solid ${colorBorder};`);
 
-      // "The Best" heading before blog content
-      fullContent += `<h2 style="font-weight: 700; margin: 32px 0 20px 0; line-height: 1.3;">The Best ${topic}</h2>\n\n`;
 
-      // Blog content
-      fullContent += `<div class="wprm-recipe-blog-content" style="margin-bottom: 48px; line-height: 1.85; color: ${colorTextDark};">\n${blogContent}\n</div>\n\n`;
+
+
+      // ===== Assemble blocks =====
+      const blocks: string[] = [];
+
+      // Jump buttons strip
+      blocks.push(wpHtml(`<style>.recipe-buttons{display:flex;gap:12px;margin:24px 0;flex-wrap:wrap;}.recipe-btn{display:inline-flex;align-items:center;gap:8px;background:#000;color:#fff;text-decoration:none;padding:10px 14px;border-radius:4px;font-weight:600;font-size:14px;transition:all .2s ease;border:none;}.recipe-btn:hover{background:#333;}.icon{display:flex;align-items:center;}.icon svg{width:16px;height:16px;fill:#fff;}</style><div class="recipe-buttons"><a href="#wprm-recipe-card" class="recipe-btn"><span class="icon"><svg viewBox="0 0 24 24"><path d="M5 20h14v-2H5v2zm7-18v10l4-4 1.4 1.4L12 16.8 6.6 9.4 8 8l4 4V2z"/></svg></span> Jump to Recipe</a><a href="#wprm-recipe-video" class="recipe-btn"><span class="icon"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></span> Jump to Video</a><a href="javascript:window.print()" class="recipe-btn"><span class="icon"><svg viewBox="0 0 24 24"><path d="M6 9V2h12v7H6zm12 2h2v7h-4v4H8v-4H4v-7h2v5h12v-5z"/></svg></span> Print Recipe</a></div>`));
+
+      // "The Best {topic}" heading + intro blog content as real heading + paragraphs
+      blocks.push(wpHeading(2, `The Best ${topic}`, 'font-weight:700;line-height:1.3;'));
+      blocks.push(wpProseBlocks(blogContent));
 
       // ========== RECIPE CARD — WPRM Meadow Style ==========
-      // Generate random rating and votes
       const rating = (4.5 + Math.random() * 0.45).toFixed(1);
       const votes = Math.floor(500 + Math.random() * 1500);
-      // Tagline from description (at least 2 sentences)
       const descSentences = (recipeData.description || 'A delicious recipe worth trying! Your family will love this one.').match(/[^.!?]+[.!?]+/g) || ['A delicious recipe worth trying!', 'Your family will love this one.'];
       const tagline = descSentences.length >= 2 ? descSentences.slice(0, 2).join(' ').trim() : (descSentences[0].trim() + ' This recipe is a must-try for any occasion.');
 
@@ -3144,59 +3179,10 @@ serve(async (req) => {
       const halfStarSvg = `<svg style="width:18px;height:18px;vertical-align:middle;" viewBox="0 0 24 24"><defs><linearGradient id="hg"><stop offset="50%" stop-color="#F4A100"/><stop offset="50%" stop-color="#D1D5DB"/></linearGradient></defs><path fill="url(#hg)" d="M12 2l3.09 6.26L22 9.27l-5 4.87L18.18 22 12 18.56 5.82 22 7 14.14 2 9.27l6.91-1.01L12 2z"/></svg>`;
       const starsHtml = `${starSvg}${starSvg}${starSvg}${starSvg}${halfStarSvg}`;
 
-      // Fix cook time and resting time fallbacks
       const cookTime = (recipeData.cookTime && recipeData.cookTime !== '0 mins' && recipeData.cookTime !== '0 minutes') ? recipeData.cookTime : '15 mins';
       const restingTime = recipeData.restingTime && recipeData.restingTime !== 'N/A' ? recipeData.restingTime : '0 mins';
 
-      fullContent += `<div id="wprm-recipe-card" class="wprm-recipe wprm-recipe-template-meadow" style="background:${colorBgCard};border:1px solid ${colorBorder};border-radius:8px;padding:0;margin:40px 0;overflow:hidden;font-family:${recipeFontCss};">` +
-      `<link href="${recipeFontUrl}" rel="stylesheet">` +
-      `<div class="wprm-layout-container meadow-header" style="padding:32px;background:${colorBgCard};">` +
-      `<div style="display:flex;gap:24px;flex-wrap:wrap;align-items:stretch;">` +
-      // Left column — image (30%)
-      `<div style="flex:0 0 30%;max-width:30%;min-width:150px;display:flex;align-items:center;justify-content:flex-start;">${recipeImageUrl ? `<img src="${recipeImageUrl}" alt="${recipeData.title || topic}" style="width:80%;height:auto;border-radius:8px;object-fit:cover;">` : ''}</div>` +
-      // Right column — title, stars, rating text, tagline, buttons (70%)
-      `<div style="flex:1;min-width:200px;display:flex;flex-direction:column;justify-content:center;">` +
-      `<h2 class="wprm-recipe-name" style="font-size:1.6rem;font-weight:700;margin:0 0 10px 0;color:${colorTextDark};line-height:1.3;font-family:${recipeFontCss};">${recipeData.title || topic}</h2>` +
-      `<div style="margin-bottom:4px;">${starsHtml}</div>` +
-      `<div style="font-size:0.85rem;color:${colorTextMuted};font-weight:600;margin-bottom:14px;font-family:${recipeFontCss};">${rating} from ${votes} votes</div>` +
-      `<p style="margin:0 0 18px 0;font-size:0.95rem;line-height:1.6;color:${colorTextMuted};font-family:${recipeFontCss};width:70%;text-align:left;">${tagline}</p>` +
-      `<div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-start;">` +
-      `<a href="javascript:window.print()" style="display:inline-flex;align-items:center;gap:6px;padding:8px 16px;border-radius:50px;text-decoration:none;font-weight:600;font-size:0.8rem;color:${colorTextDark};background:transparent;border:1.5px solid ${colorTextDark};font-family:${recipeFontCss};">🖨️ Print Recipe</a>` +
-      `<a href="https://www.pinterest.com/pin/create/button/?url=' + encodeURIComponent(request.siteUrl || '') + '&media=' + encodeURIComponent(recipeImageUrl || '') + '&description=' + encodeURIComponent(recipeData.title || topic) + '" target="_blank" rel="noopener noreferrer" style="display:inline-flex;align-items:center;gap:6px;padding:8px 16px;border-radius:50px;text-decoration:none;font-weight:600;font-size:0.8rem;color:${colorTextDark};background:transparent;border:1.5px solid ${colorTextDark};font-family:${recipeFontCss};">📌 Pin Recipe</a>` +
-      `<a href="javascript:void(function(){if(window.sidebar&&window.sidebar.addPanel){window.sidebar.addPanel(document.title,window.location.href,\'\')}else if(window.external&&(\'AddFavorite\' in window.external)){window.external.AddFavorite(window.location.href,document.title)}else{alert(\'Press \'+(/Mac/i.test(navigator.platform)?\'Cmd\':\'Ctrl\')+\'+D to bookmark this page.\')}}())" style="display:inline-flex;align-items:center;gap:6px;padding:8px 16px;border-radius:50px;text-decoration:none;font-weight:600;font-size:0.8rem;color:${colorTextDark};background:transparent;border:1.5px solid ${colorTextDark};font-family:${recipeFontCss};">❤️ Add to Collection</a>` +
-      `</div></div></div>` +
-      // Times row — full width
-      `<div class="wprm-recipe-times-container" style="display:flex;flex-wrap:wrap;border-top:1px solid ${colorAccent};border-bottom:1px solid ${colorAccent};margin-top:24px;">` +
-      `<div style="flex:1;min-width:80px;padding:10px 16px;text-align:center;border-right:1px solid ${colorAccent};"><span style="display:block;font-size:0.75rem;color:${colorTextLight};font-weight:400;font-family:${recipeFontCss};">Prep Time</span><span style="display:block;font-size:0.9rem;font-weight:600;color:${colorTextDark};font-family:${recipeFontCss};">${recipeData.prepTime || 'N/A'}</span></div>` +
-      `<div style="flex:1;min-width:80px;padding:10px 16px;text-align:center;border-right:1px solid ${colorAccent};"><span style="display:block;font-size:0.75rem;color:${colorTextLight};font-weight:400;font-family:${recipeFontCss};">Cook Time</span><span style="display:block;font-size:0.9rem;font-weight:600;color:${colorTextDark};font-family:${recipeFontCss};">${cookTime}</span></div>` +
-      `<div style="flex:1;min-width:80px;padding:10px 16px;text-align:center;border-right:1px solid ${colorAccent};"><span style="display:block;font-size:0.75rem;color:${colorTextLight};font-weight:400;font-family:${recipeFontCss};">Resting Time</span><span style="display:block;font-size:0.9rem;font-weight:600;color:${colorTextDark};font-family:${recipeFontCss};">${restingTime}</span></div>` +
-      `<div style="flex:1;min-width:80px;padding:10px 16px;text-align:center;"><span style="display:block;font-size:0.75rem;color:${colorTextLight};font-weight:400;font-family:${recipeFontCss};">Total Time</span><span style="display:block;font-size:0.9rem;font-weight:600;color:${colorTextDark};font-family:${recipeFontCss};">${recipeData.totalTime || 'N/A'}</span></div>` +
-      `</div>` +
-      // Pills row — centered, includes Cuisine
-      `<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:16px;justify-content:center;">` +
-      `<span style="display:inline-block;padding:4px 14px;border-radius:50px;font-size:0.8rem;background:${colorAccent};color:#fff;font-family:${recipeFontCss};">Servings: ${recipeData.servings || 'N/A'}</span>` +
-      `${recipeData.course ? `<span style="display:inline-block;padding:4px 14px;border-radius:50px;font-size:0.8rem;background:${colorAccent};color:#fff;font-family:${recipeFontCss};">Course: ${recipeData.course}</span>` : ''}` +
-      `<span style="display:inline-block;padding:4px 14px;border-radius:50px;font-size:0.8rem;background:${colorAccent};color:#fff;font-family:${recipeFontCss};">Cuisine: ${recipeData.cuisine || 'International'}</span>` +
-      `${recipeData.calories ? `<span style="display:inline-block;padding:4px 14px;border-radius:50px;font-size:0.8rem;background:${colorAccent};color:#fff;font-family:${recipeFontCss};">Calories: ${recipeData.calories}</span>` : ''}` +
-      `</div></div>\n`;
-
-      // Ingredients Section
-      fullContent += `<div class="wprm-recipe-ingredients-container" style="padding:32px;background:${colorBgLight};border-bottom:1px solid ${colorBorder};"><h2 class="wprm-recipe-header" style="font-size:1.2rem;font-weight:700;color:${colorTextDark};margin:0 0 12px 0;border-bottom:none;font-family:${recipeFontCss};"><span style="color:#E74C3C;margin-right:8px;">🥘</span>Ingredients</h2>${ingredientGroupsHtml}</div>\n`;
-
-      // Instructions Section
-      fullContent += `<div class="wprm-recipe-instructions-container" style="padding:32px;background:${colorBgLight};border-bottom:1px solid ${colorBorder};"><h2 class="wprm-recipe-header" style="font-size:1.2rem;font-weight:700;color:${colorTextDark};margin:0 0 12px 0;font-family:${recipeFontCss};"><span style="color:#3498DB;margin-right:8px;">👨‍🍳</span>Directions</h2><ol class="wprm-recipe-instructions" style="list-style:none;padding:0;margin:0;">${instructionsHtml}</ol></div>\n`;
-
-      // Equipment Section (conditional)
-      if (equipmentHtml) {
-        fullContent += `<div class="wprm-recipe-equipment-container" style="padding:32px;background:${colorBgLight};border-bottom:1px solid ${colorBorder};">${equipmentHtml}</div>\n`;
-      }
-
-      // Nutrition Section (conditional)
-      if (nutritionHtml) {
-        fullContent += `<div class="wprm-recipe-nutrition-section" style="padding:32px;background:${colorBgLight};border-bottom:1px solid ${colorBorder};">${nutritionHtml}</div>\n`;
-      }
-
-      // Notes Section (conditional)
+      // -------- Notes (normalised early so we can pick the LAST card section for radius) --------
       const normalizeNotes = (n: any): string => {
         if (!n) return '';
         if (typeof n === 'string') {
@@ -3259,39 +3245,100 @@ serve(async (req) => {
         return String(n);
       };
       const notesHtml = normalizeNotes(recipeData.notes);
-      if (notesHtml) {
-        fullContent += `<div class="wprm-recipe-notes-container" style="padding:32px;background:${colorBgLight};"><h2 class="wprm-recipe-header" style="font-size:1.2rem;font-weight:700;color:${colorTextDark};margin:0 0 12px 0;font-family:${recipeFontCss};"><span style="color:#9B59B6;margin-right:8px;">📝</span>Notes</h2><div class="wprm-recipe-notes" style="background:${colorAccentLight};border-left:4px solid ${colorAccent};padding:14px 18px;border-radius:0 6px 6px 0;font-size:0.95rem;line-height:1.7;color:${colorTextDark};font-family:${recipeFontCss};">${notesHtml}</div></div>\n`;
+
+      // Which card section is the LAST visible one? (drives the bottom radius)
+      const hasEquipment = !!equipmentBodyHtml;
+      const hasNutrition = !!nutritionBodyHtml;
+      const hasNotes = !!notesHtml;
+      const lastCardKey: 'notes' | 'nutrition' | 'equipment' | 'instructions' =
+        hasNotes ? 'notes' : hasNutrition ? 'nutrition' : hasEquipment ? 'equipment' : 'instructions';
+
+      // -------- Recipe card HEADER (stays as one wp:html — flex layout) --------
+      // Top border + top radius go here so the card visually opens cleanly.
+      const headerBlock =
+        `<link href="${recipeFontUrl}" rel="stylesheet">` +
+        `<div id="wprm-recipe-card" class="wprm-recipe wprm-recipe-template-meadow" style="background:${colorBgCard};border-top:1px solid ${colorBorder};${cardSide}border-top-left-radius:8px;border-top-right-radius:8px;padding:0;margin:40px 0 0 0;overflow:hidden;font-family:${recipeFontCss};">` +
+        `<div class="wprm-layout-container meadow-header" style="padding:32px;background:${colorBgCard};">` +
+        `<div style="display:flex;gap:24px;flex-wrap:wrap;align-items:stretch;">` +
+        `<div style="flex:0 0 30%;max-width:30%;min-width:150px;display:flex;align-items:center;justify-content:flex-start;">${recipeImageUrl ? `<img src="${recipeImageUrl}" alt="${recipeData.title || topic}" style="width:80%;height:auto;border-radius:8px;object-fit:cover;">` : ''}</div>` +
+        `<div style="flex:1;min-width:200px;display:flex;flex-direction:column;justify-content:center;">` +
+        `<h2 class="wprm-recipe-name" style="font-size:1.6rem;font-weight:700;margin:0 0 10px 0;color:${colorTextDark};line-height:1.3;font-family:${recipeFontCss};">${recipeData.title || topic}</h2>` +
+        `<div style="margin-bottom:4px;">${starsHtml}</div>` +
+        `<div style="font-size:0.85rem;color:${colorTextMuted};font-weight:600;margin-bottom:14px;font-family:${recipeFontCss};">${rating} from ${votes} votes</div>` +
+        `<p style="margin:0 0 18px 0;font-size:0.95rem;line-height:1.6;color:${colorTextMuted};font-family:${recipeFontCss};width:70%;text-align:left;">${tagline}</p>` +
+        `<div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-start;">` +
+        `<a href="javascript:window.print()" style="display:inline-flex;align-items:center;gap:6px;padding:8px 16px;border-radius:50px;text-decoration:none;font-weight:600;font-size:0.8rem;color:${colorTextDark};background:transparent;border:1.5px solid ${colorTextDark};font-family:${recipeFontCss};">🖨️ Print Recipe</a>` +
+        `<a href="https://www.pinterest.com/pin/create/button/?url=' + encodeURIComponent(request.siteUrl || '') + '&media=' + encodeURIComponent(recipeImageUrl || '') + '&description=' + encodeURIComponent(recipeData.title || topic) + '" target="_blank" rel="noopener noreferrer" style="display:inline-flex;align-items:center;gap:6px;padding:8px 16px;border-radius:50px;text-decoration:none;font-weight:600;font-size:0.8rem;color:${colorTextDark};background:transparent;border:1.5px solid ${colorTextDark};font-family:${recipeFontCss};">📌 Pin Recipe</a>` +
+        `<a href="javascript:void(function(){if(window.sidebar&&window.sidebar.addPanel){window.sidebar.addPanel(document.title,window.location.href,\'\')}else if(window.external&&(\'AddFavorite\' in window.external)){window.external.AddFavorite(window.location.href,document.title)}else{alert(\'Press \'+(/Mac/i.test(navigator.platform)?\'Cmd\':\'Ctrl\')+\'+D to bookmark this page.\')}}())" style="display:inline-flex;align-items:center;gap:6px;padding:8px 16px;border-radius:50px;text-decoration:none;font-weight:600;font-size:0.8rem;color:${colorTextDark};background:transparent;border:1.5px solid ${colorTextDark};font-family:${recipeFontCss};">❤️ Add to Collection</a>` +
+        `</div></div></div>` +
+        `<div class="wprm-recipe-times-container" style="display:flex;flex-wrap:wrap;border-top:1px solid ${colorAccent};border-bottom:1px solid ${colorAccent};margin-top:24px;">` +
+        `<div style="flex:1;min-width:80px;padding:10px 16px;text-align:center;border-right:1px solid ${colorAccent};"><span style="display:block;font-size:0.75rem;color:${colorTextLight};font-weight:400;font-family:${recipeFontCss};">Prep Time</span><span style="display:block;font-size:0.9rem;font-weight:600;color:${colorTextDark};font-family:${recipeFontCss};">${recipeData.prepTime || 'N/A'}</span></div>` +
+        `<div style="flex:1;min-width:80px;padding:10px 16px;text-align:center;border-right:1px solid ${colorAccent};"><span style="display:block;font-size:0.75rem;color:${colorTextLight};font-weight:400;font-family:${recipeFontCss};">Cook Time</span><span style="display:block;font-size:0.9rem;font-weight:600;color:${colorTextDark};font-family:${recipeFontCss};">${cookTime}</span></div>` +
+        `<div style="flex:1;min-width:80px;padding:10px 16px;text-align:center;border-right:1px solid ${colorAccent};"><span style="display:block;font-size:0.75rem;color:${colorTextLight};font-weight:400;font-family:${recipeFontCss};">Resting Time</span><span style="display:block;font-size:0.9rem;font-weight:600;color:${colorTextDark};font-family:${recipeFontCss};">${restingTime}</span></div>` +
+        `<div style="flex:1;min-width:80px;padding:10px 16px;text-align:center;"><span style="display:block;font-size:0.75rem;color:${colorTextLight};font-weight:400;font-family:${recipeFontCss};">Total Time</span><span style="display:block;font-size:0.9rem;font-weight:600;color:${colorTextDark};font-family:${recipeFontCss};">${recipeData.totalTime || 'N/A'}</span></div>` +
+        `</div>` +
+        `<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:16px;justify-content:center;">` +
+        `<span style="display:inline-block;padding:4px 14px;border-radius:50px;font-size:0.8rem;background:${colorAccent};color:#fff;font-family:${recipeFontCss};">Servings: ${recipeData.servings || 'N/A'}</span>` +
+        `${recipeData.course ? `<span style="display:inline-block;padding:4px 14px;border-radius:50px;font-size:0.8rem;background:${colorAccent};color:#fff;font-family:${recipeFontCss};">Course: ${recipeData.course}</span>` : ''}` +
+        `<span style="display:inline-block;padding:4px 14px;border-radius:50px;font-size:0.8rem;background:${colorAccent};color:#fff;font-family:${recipeFontCss};">Cuisine: ${recipeData.cuisine || 'International'}</span>` +
+        `${recipeData.calories ? `<span style="display:inline-block;padding:4px 14px;border-radius:50px;font-size:0.8rem;background:${colorAccent};color:#fff;font-family:${recipeFontCss};">Calories: ${recipeData.calories}</span>` : ''}` +
+        `</div></div></div>`;
+      blocks.push(wpHtml(headerBlock));
+
+      // -------- Ingredients (heading + body) --------
+      blocks.push(wpHeading(2, `<span style="color:#E74C3C;margin-right:8px;">🥘</span>Ingredients`, cardHeadingStyle(colorBgLight)));
+      blocks.push(wpHtml(`<div style="${cardBodyStyle(colorBgLight, false)}">${ingredientGroupsHtml}</div>`));
+
+      // -------- Directions (heading + body) --------
+      blocks.push(wpHeading(2, `<span style="color:#3498DB;margin-right:8px;">👨‍🍳</span>Directions`, cardHeadingStyle(colorBgLight)));
+      blocks.push(wpHtml(`<div style="${cardBodyStyle(colorBgLight, lastCardKey === 'instructions')}"><ol class="wprm-recipe-instructions" style="list-style:none;padding:0;margin:0;">${instructionsHtml}</ol></div>`));
+
+      // -------- Equipment (heading + body) --------
+      if (hasEquipment) {
+        blocks.push(wpHeading(2, `<span style="color:#E67E22;margin-right:8px;">🔧</span>Equipment`, cardHeadingStyle(colorBgLight)));
+        blocks.push(wpHtml(`<div style="${cardBodyStyle(colorBgLight, lastCardKey === 'equipment')}">${equipmentBodyHtml}</div>`));
       }
 
-      fullContent += `</div>\n\n`;
+      // -------- Nutrition (heading + body) --------
+      if (hasNutrition) {
+        blocks.push(wpHeading(2, `<span style="color:#27AE60;margin-right:8px;">📊</span>Nutrition Facts <span style="font-weight:400;font-size:0.8rem;color:${colorTextMuted};">(per serving)</span>`, cardHeadingStyle(colorBgLight)));
+        blocks.push(wpHtml(`<div style="${cardBodyStyle(colorBgLight, lastCardKey === 'nutrition')}">${nutritionBodyHtml}</div>`));
+      }
 
-      // YouTube video
+      // -------- Notes (heading + body) --------
+      if (hasNotes) {
+        blocks.push(wpHeading(2, `<span style="color:#9B59B6;margin-right:8px;">📝</span>Notes`, cardHeadingStyle(colorBgLight)));
+        blocks.push(wpHtml(`<div style="${cardBodyStyle(colorBgLight, lastCardKey === 'notes')}"><div class="wprm-recipe-notes" style="background:${colorAccentLight};border-left:4px solid ${colorAccent};padding:14px 18px;border-radius:0 6px 6px 0;font-size:0.95rem;line-height:1.7;color:${colorTextDark};font-family:${recipeFontCss};">${notesHtml}</div></div>`));
+      }
+
+      // -------- YouTube video (heading + body) --------
       if (youtubeContent) {
         const videoTitle = recipeData.title || topic;
-        fullContent += `<div id="wprm-recipe-video" class="wprm-recipe-video" style="margin: 32px 0;"><h2 style="font-size:1.2rem;font-weight:700;color:${colorTextDark};margin:0 0 16px 0;font-family:${recipeFontCss};"><span style="margin-right:8px;"><svg style="width:24px;height:24px;vertical-align:middle;display:inline-block;" viewBox="0 0 24 24"><path d="M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814z" fill="#FF0000"/><path d="M9.545 15.568V8.432L15.818 12z" fill="#fff"/></svg></span>Watch Video Of How ${videoTitle} Works</h2>${youtubeContent}</div>\n\n`;
+        blocks.push(wpHeading(2, `<span style="margin-right:8px;"><svg style="width:24px;height:24px;vertical-align:middle;display:inline-block;" viewBox="0 0 24 24"><path d="M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814z" fill="#FF0000"/><path d="M9.545 15.568V8.432L15.818 12z" fill="#fff"/></svg></span>Watch Video Of How ${videoTitle} Works`, `font-size:1.2rem;font-weight:700;color:${colorTextDark};margin:32px 0 16px 0;font-family:${recipeFontCss};`));
+        blocks.push(wpHtml(`<div id="wprm-recipe-video" class="wprm-recipe-video" style="margin:0 0 32px 0;">${youtubeContent}</div>`));
       }
 
-      // Conclusion Section
+      // -------- Conclusion (prose) --------
       const conclusionPrompt = request.conclusionPrompt?.trim();
       if (conclusionPrompt) {
         const filledConclusionPrompt = conclusionPrompt.replace(/\{\{TOPIC\}\}/gi, topic).replace(/\{topic\}/gi, topic);
         const conclusionContent = await generateWithAI(filledConclusionPrompt);
         const cleanConclusion = conclusionContent.replace(/\*\*/g, '').replace(/\*/g, '').trim();
-        fullContent += `<div class="wprm-recipe-conclusion" style="margin:32px 0;line-height:1.85;color:${colorTextDark};font-family:${recipeFontCss};">${cleanConclusion}</div>\n\n`;
+        blocks.push(wpProseBlocks(cleanConclusion));
       }
 
-      // FAQ section
+      // -------- FAQ (heading + body) --------
       if (section2Content) {
-        // Extract food name from title - remove "Recipe", "Best", year numbers, etc.
         const foodName = (recipeData.title || topic)
           .replace(/\b(recipe|best|easy|simple|homemade|authentic|traditional|classic|perfect|ultimate|delicious)\b/gi, '')
           .replace(/\b\d{4}\b/g, '')
           .replace(/\s+/g, ' ')
           .trim();
-        fullContent += `<h2 class="wprm-recipe-faq-title" style="font-weight: 700; margin: 48px 0 20px 0; font-family: ${recipeFontCss};">❓ Frequently Asked Questions About ${foodName}</h2>\n\n${section2Content}`;
+        blocks.push(wpHeading(2, `❓ Frequently Asked Questions About ${foodName}`, `font-weight:700;margin:48px 0 20px 0;font-family:${recipeFontCss};`));
+        blocks.push(wpHtml(section2Content));
       }
 
-      const content = `<div class="wprm-recipe-post" style="line-height: 1.8; width: 100%; text-align: left;">\n${fullContent}\n</div>`;
+      const content = blocks.filter(Boolean).join('\n\n');
       const excerpt = (recipeData.description || blogContent.substring(0, 160)).replace(/\n/g, ' ').replace(/<[^>]*>/g, '').trim().substring(0, 160) + '...';
 
       return new Response(

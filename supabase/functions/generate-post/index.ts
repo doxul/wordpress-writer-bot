@@ -3525,9 +3525,20 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
       const faqs = parsed.faqs || [];
       console.log(`infolist items: firstPass=${items.length}/${listItemCount}, faqs=${faqs.length}`);
 
-      // Top-up: if model returned fewer items than requested, request the missing ones (up to 2 rounds)
+      // Top-up policy (tightened to stay inside the 150s edge runtime budget):
+      //   - skip entirely if first pass already returned >= 60% of requested items
+      //   - allow at most 1 top-up round
+      //   - skip if we've already spent > 90s on this infolist generation (soft budget)
+      const topupThreshold = Math.ceil(listItemCount * 0.6);
+      const SOFT_BUDGET_MS = 90000;
       let topupRounds = 0;
-      while (items.length < listItemCount && topupRounds < 2) {
+      const MAX_TOPUP_ROUNDS = 1;
+      while (
+        items.length < listItemCount &&
+        items.length < topupThreshold &&
+        topupRounds < MAX_TOPUP_ROUNDS &&
+        (Date.now() - infolistStartedAt) < SOFT_BUDGET_MS
+      ) {
         topupRounds++;
         const missing = listItemCount - items.length;
         const existingNames = items.map((it: any) => String(it?.name || '').trim()).filter(Boolean);
@@ -3560,12 +3571,15 @@ Requirements:
             return n && !existingLower.has(n);
           });
           items.push(...dedupedNew.slice(0, missing));
-          console.log(`infolist top-up round ${topupRounds}: added ${dedupedNew.length} new items, total=${items.length}/${listItemCount}`);
+          console.log(`infolist top-up round ${topupRounds}: added ${dedupedNew.length} new items, total=${items.length}/${listItemCount}, elapsed=${Date.now() - infolistStartedAt}ms`);
           if (dedupedNew.length === 0) break;
         } catch (topupErr) {
           console.warn(`infolist top-up round ${topupRounds} failed:`, topupErr);
           break;
         }
+      }
+      if (items.length < listItemCount && topupRounds === 0) {
+        console.log(`infolist top-up skipped (firstPass=${items.length} >= threshold=${topupThreshold} OR elapsed=${Date.now() - infolistStartedAt}ms)`);
       }
 
       const minRequired = Math.max(5, Math.ceil(listItemCount / 2));

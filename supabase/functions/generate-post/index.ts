@@ -2043,7 +2043,7 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
     const response = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
       method: "POST",
       headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ model: effectiveModel || "google/gemini-3-flash-preview", messages, temperature, ...(jsonMode ? { response_format: { type: 'json_object' } } : {}) }),
+      body: JSON.stringify({ model: effectiveModel || "google/gemini-3-flash-preview", messages, temperature, ...(jsonMode ? { response_format: { type: 'json_object' }, max_tokens: 8000 } : {}) }),
     });
 
     if (!response.ok) {
@@ -2074,7 +2074,7 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
     const response = await fetch("https://api.deepseek.com/v1/chat/completions", {
       method: "POST",
       headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ model: effectiveModel, messages: cachedMessages, temperature, ...(jsonMode ? { response_format: { type: 'json_object' } } : {}) }),
+      body: JSON.stringify({ model: effectiveModel, messages: cachedMessages, temperature, ...(jsonMode ? { response_format: { type: 'json_object' }, max_tokens: 8000 } : {}) }),
     });
 
     if (!response.ok) {
@@ -2137,7 +2137,7 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
     const response = await fetch("https://api.mistral.ai/v1/chat/completions", {
       method: "POST",
       headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ model: effectiveModel || "mistral-large-2512", messages: cachedMessages, temperature, ...(jsonMode ? { response_format: { type: 'json_object' } } : {}) }),
+      body: JSON.stringify({ model: effectiveModel || "mistral-large-2512", messages: cachedMessages, temperature, ...(jsonMode ? { response_format: { type: 'json_object' }, max_tokens: 8000 } : {}) }),
     });
 
     if (response.ok) {
@@ -3424,8 +3424,9 @@ Requirements:
 
       // Run AI content generation + intro + featured image in parallel
       const customTopImageUrl = request.customTopImageUrl?.trim() || '';
+      console.log(`infolist items: requested=${listItemCount} model=${currentModel || '(default)'} provider=${currentProvider}`);
       const [mainResult, introContent, featuredImageUrl] = await Promise.all([
-        generateWithAI(mainPrompt, true),
+        generateWithAI(mainPrompt, true, undefined, undefined, true),
         generateWithAI(introPromptFilled),
         customTopImageUrl ? overlayTitleOnImage(customTopImageUrl, topic) : generateFeaturedImage(topic),
       ]);
@@ -3491,7 +3492,56 @@ Return ONLY the corrected JSON. No markdown, no code fences, no explanation.`;
 
       const items = parsed.items || [];
       const faqs = parsed.faqs || [];
-      console.log(`Parsed ${items.length} list items and ${faqs.length} FAQs`);
+      console.log(`infolist items: firstPass=${items.length}/${listItemCount}, faqs=${faqs.length}`);
+
+      // Top-up: if model returned fewer items than requested, request the missing ones (up to 2 rounds)
+      let topupRounds = 0;
+      while (items.length < listItemCount && topupRounds < 2) {
+        topupRounds++;
+        const missing = listItemCount - items.length;
+        const existingNames = items.map((it: any) => String(it?.name || '').trim()).filter(Boolean);
+        const topupPrompt = `You previously returned ${items.length} items for an article about "${topic}". Return ONLY a valid JSON object (no markdown, no code fences) with this exact structure:
+{
+  "items": [
+    {
+      "name": "Item Name",
+      "websiteUrl": "https://example.com",
+      "description": "2-3 detailed paragraphs (100-200 words).",
+      "features": [{"label": "Feature", "value": "Description"}],
+      "pricing": "Free / $X/month / etc.",
+      "imageSearchQuery": "specific search query"
+    }
+  ]
+}
+
+Requirements:
+- Return EXACTLY ${missing} NEW items (do not repeat any of these names: ${existingNames.join(', ')})
+- Each item must have 3-5 features and a websiteUrl
+- No markdown formatting (no ** or *)
+- Write in a ${tone} tone`;
+        try {
+          const topupRaw = await generateWithAI(topupPrompt, true, undefined, undefined, true);
+          const topupParsed = robustJsonParse(topupRaw);
+          const newItems = Array.isArray(topupParsed.items) ? topupParsed.items : [];
+          const existingLower = new Set(existingNames.map((n: string) => n.toLowerCase()));
+          const dedupedNew = newItems.filter((it: any) => {
+            const n = String(it?.name || '').trim().toLowerCase();
+            return n && !existingLower.has(n);
+          });
+          items.push(...dedupedNew.slice(0, missing));
+          console.log(`infolist top-up round ${topupRounds}: added ${dedupedNew.length} new items, total=${items.length}/${listItemCount}`);
+          if (dedupedNew.length === 0) break;
+        } catch (topupErr) {
+          console.warn(`infolist top-up round ${topupRounds} failed:`, topupErr);
+          break;
+        }
+      }
+
+      const minRequired = Math.max(5, Math.ceil(listItemCount / 2));
+      if (items.length < minRequired) {
+        throw new Error(`Info List too short: only ${items.length}/${listItemCount} items after top-ups (min required ${minRequired}).`);
+      }
+      console.log(`infolist items: final=${items.length}/${listItemCount}`);
 
       // Search images for each item (in parallel, max 5 concurrent)
       const imageResults: string[] = [];

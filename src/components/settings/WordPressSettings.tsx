@@ -9,6 +9,7 @@ import { useAppStore } from '@/stores/appStore';
 import { useToast } from '@/hooks/use-toast';
 import type { WordPressSite } from '@/types';
 import { CleanupWpMediaButton } from './CleanupWpMediaButton';
+import { SyncWpSlugsButton } from './SyncWpSlugsButton';
 
 export function WordPressSettings() {
   const { wordpressConfig, addWordPressSite, updateWordPressSite, removeWordPressSite, setDefaultSite } = useAppStore();

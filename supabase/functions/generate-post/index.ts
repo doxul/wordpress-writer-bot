@@ -2029,6 +2029,9 @@ async function callOpenAI(model: string, messages: any[], temperature: number, s
   throw new Error(`OpenAI generation failed after trying all ${openaiKeys.length} key(s): ${lastErr}`);
 }
 
+// Per-call hard timeout so a hung upstream cannot eat the 150s edge runtime budget.
+const AI_CALL_TIMEOUT_MS = 45000;
+
 async function generateWithAI(prompt: string, strictUserPrompt: boolean = false, modelOverride?: string, systemPrompt?: string, jsonMode: boolean = false): Promise<string> {
   const messages = systemPrompt
     ? [{ role: "system", content: systemPrompt }, { role: "user", content: prompt }]

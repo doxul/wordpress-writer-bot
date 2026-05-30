@@ -3127,7 +3127,7 @@ serve(async (req) => {
       fullContent += `<style>.recipe-buttons{display:flex;gap:12px;margin:24px 0;flex-wrap:wrap;}.recipe-btn{display:inline-flex;align-items:center;gap:8px;background:#000;color:#fff;text-decoration:none;padding:10px 14px;border-radius:4px;font-weight:600;font-size:14px;transition:all .2s ease;border:none;}.recipe-btn:hover{background:#333;}.icon{display:flex;align-items:center;}.icon svg{width:16px;height:16px;fill:#fff;}</style><div class="recipe-buttons"><a href="#wprm-recipe-card" class="recipe-btn"><span class="icon"><svg viewBox="0 0 24 24"><path d="M5 20h14v-2H5v2zm7-18v10l4-4 1.4 1.4L12 16.8 6.6 9.4 8 8l4 4V2z"/></svg></span> Jump to Recipe</a><a href="#wprm-recipe-video" class="recipe-btn"><span class="icon"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></span> Jump to Video</a><a href="javascript:window.print()" class="recipe-btn"><span class="icon"><svg viewBox="0 0 24 24"><path d="M6 9V2h12v7H6zm12 2h2v7h-4v4H8v-4H4v-7h2v5h12v-5z"/></svg></span> Print Recipe</a></div>\n\n`;
 
       // "The Best" heading before blog content
-      fullContent += `<h2 style="font-size: 1.6rem; font-weight: 700; margin: 32px 0 20px 0; line-height: 1.3;">The Best ${topic}</h2>\n\n`;
+      fullContent += `<h2 style="font-weight: 700; margin: 32px 0 20px 0; line-height: 1.3;">The Best ${topic}</h2>\n\n`;
 
       // Blog content
       fullContent += `<div class="wprm-recipe-blog-content" style="margin-bottom: 48px; font-size: 1.05rem; line-height: 1.85; color: ${colorTextDark};">\n${blogContent}\n</div>\n\n`;

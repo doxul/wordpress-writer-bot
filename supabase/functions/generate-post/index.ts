@@ -5031,11 +5031,32 @@ TASK:
               };
               if (genderId && genderFastMap[genderId]) out.gender = genderFastMap[genderId];
 
+              // P1477 (birth name) — prefer the legal full name over the page label.
+              const birthNameRaw = getMain('P1477');
+              const birthNameText = (typeof birthNameRaw === 'string') ? birthNameRaw : (birthNameRaw?.text || '');
+              if (birthNameText && birthNameText.trim()) out.fullName = birthNameText.trim();
+
+              // P26 spouse claims with P580 (start) / P582 (end) qualifiers — capture
+              // marriage years so we can render "Name (m. YYYY–YYYY)" like Google's KP.
+              const spouseClaims = (claims['P26'] || []).slice(0, 5);
+              const marriages: Array<{ id: string; start?: string; end?: string }> = [];
+              for (const c of spouseClaims) {
+                const id = c?.mainsnak?.datavalue?.value?.id;
+                if (!id) continue;
+                const startTime: string | undefined = c?.qualifiers?.P580?.[0]?.datavalue?.value?.time;
+                const endTime:   string | undefined = c?.qualifiers?.P582?.[0]?.datavalue?.value?.time;
+                marriages.push({
+                  id,
+                  start: startTime?.match(/^[+\-]?(\d{4})/)?.[1],
+                  end:   endTime?.match(/^[+\-]?(\d{4})/)?.[1],
+                });
+              }
+
               // Resolve referenced Q-ids (place of birth, citizenship, spouse, parents, children, occupation, gender) in one batch
               const refs: Record<string, string[]> = {
                 birthPlace: [getMain('P19')?.id].filter(Boolean) as string[],
                 nationality: getAll('P27').map((v: any) => v?.id).filter(Boolean),
-                spouse: getAll('P26').map((v: any) => v?.id).filter(Boolean).slice(0, 3),
+                spouse: marriages.map(m => m.id),
                 parents: [getMain('P22')?.id, getMain('P25')?.id].filter(Boolean) as string[],
                 children: getAll('P40').map((v: any) => v?.id).filter(Boolean).slice(0, 6),
                 profession: getAll('P106').map((v: any) => v?.id).filter(Boolean).slice(0, 3),
@@ -5052,9 +5073,18 @@ TASK:
                     const join = (ids: string[]) => ids.map(labelOf).filter(Boolean).join(', ');
                     if (refs.birthPlace.length) { const v = join(refs.birthPlace); if (v) out.birthPlace = v; }
                     if (refs.nationality.length) { const v = join(refs.nationality); if (v) out.nationality = v; }
-                    if (refs.spouse.length) {
-                      const v = filterSelfFromList(join(refs.spouse), name);
-                      if (v) out.spouse = v;
+                    if (marriages.length) {
+                      // Build "Name (m. YYYY–YYYY)" / "Name (m. YYYY–present)" / "Name"
+                      const parts: string[] = [];
+                      for (const m of marriages) {
+                        const nm = labelOf(m.id);
+                        if (!nm || isSelfName(nm, name)) continue;
+                        if (m.start && m.end)      parts.push(`${nm} (m. ${m.start}–${m.end})`);
+                        else if (m.start)          parts.push(`${nm} (m. ${m.start}–present)`);
+                        else                       parts.push(nm);
+                      }
+                      const formatted = parts.join(', ');
+                      if (formatted) out.spouse = formatted;
                       else if (refs.spouse.length) console.log(`Bio: rejected wikidata spouse (self-only) subject="${name}"`);
                     }
                     if (refs.parents.length) {

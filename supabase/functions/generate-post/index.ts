@@ -3130,7 +3130,7 @@ serve(async (req) => {
       fullContent += `<h2 style="font-weight: 700; margin: 32px 0 20px 0; line-height: 1.3;">The Best ${topic}</h2>\n\n`;
 
       // Blog content
-      fullContent += `<div class="wprm-recipe-blog-content" style="margin-bottom: 48px; font-size: 1.05rem; line-height: 1.85; color: ${colorTextDark};">\n${blogContent}\n</div>\n\n`;
+      fullContent += `<div class="wprm-recipe-blog-content" style="margin-bottom: 48px; line-height: 1.85; color: ${colorTextDark};">\n${blogContent}\n</div>\n\n`;
 
       // ========== RECIPE CARD — WPRM Meadow Style ==========
       // Generate random rating and votes

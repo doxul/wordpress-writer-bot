@@ -27,14 +27,16 @@ function stripAsterisks(s: string | null | undefined): string {
 const MAX_EXECUTION_TIME = 120000;
 // Maximum topics to process per invocation
 const MAX_TOPICS_PER_RUN = 30;
-// Timeout for generate-post calls (5 minutes = 300000ms)
-const GENERATE_POST_TIMEOUT = 300000;
+// Timeout for generate-post calls. Tightened to 120s — generate-post itself has a
+// 150s edge-runtime cap, so anything longer is wasted wall clock that stalls the batch.
+const GENERATE_POST_TIMEOUT = 120000;
 // Maximum retries per topic for non-rate-limit errors (one immediate + retries)
 const MAX_RETRIES = 2;
 // Maximum retries per topic specifically for AI Gateway rate-limit errors
 const RATE_LIMIT_MAX_RETRIES = 5;
-// Number of topics to process per batch (parallel with stagger)
-const PARALLEL_BATCH_SIZE = 5;
+// Number of topics to process per batch (parallel with stagger). Reduced from 5 → 3
+// so a single stalled Mistral call doesn't drag siblings down with it.
+const PARALLEL_BATCH_SIZE = 3;
 // Delay between parallel topics in a batch (ms) to stagger API calls
 const INTER_TOPIC_DELAY = 200;
 // Cooldown between generation batches when a rate-limit was hit in the previous batch (ms).

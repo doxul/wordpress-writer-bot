@@ -1,40 +1,74 @@
-What actually went wrong in the last try:
+# At a Glance — Fix flow and reorder cascade so no row is ever Unknown
 
-1. The bulk job is still crashing after WordPress creates the post because `bulk-generate/index.ts` still references `cloudImageUrl` in the final database update, even though the image variable was renamed/removed. That is why you saw `cloudImageUrl is not defined`.
-2. Pepi’s image is duplicated because the article generator already inserts an image at the top, then the bulk/publish path prepends another `<img class="hotlinked-featured">`. The fix needs to centralize image injection in one place only.
-3. Mamoudou’s live URL is still showing the old `$10 Million` content because the previous changes affected generation going forward but did not repair/update that existing WordPress post URL. Also, when duplicate checking is bypassed, WordPress can create a new suffixed post instead of replacing the original slug.
-4. The net-worth sanitizer currently formats deterministic fallback values like `$500 Thousand`, and it does not enforce the requested unknown-person range text everywhere. It also only normalizes dollar figures in lines that mention “net worth,” so stale figures can survive elsewhere.
+## Current cascade order (in `supabase/functions/generate-post/index.ts`, lines ~4440–5050)
 
-Plan:
+1. Google Knowledge Panel scrape — free
+2. Bing HTML scrape — free
+3. DuckDuckGo HTML scrape — free
+4. **Searlo web search snippet fallback — paid** ← currently here
+5. Wikipedia infobox + Wikidata claims — free
+6. Field-by-field regex fallbacks — free
 
-1. Fix the bulk crash
-- In `supabase/functions/bulk-generate/index.ts`, replace the remaining `cloudImageUrl` reference with the actual hotlink variable (`featuredUrl`).
-- Ensure the post status/database update never throws after WordPress returns 201.
+## New cascade order (Searlo becomes the last resort)
 
-2. Stop duplicate featured images
-- In `generate-post/index.ts`, stop embedding the article featured image directly into the generated article body for net-worth articles.
-- Keep returning `featuredImageUrl` separately.
-- In `bulk-generate/index.ts` and `publish-post/index.ts`, make the publisher the only place that prepends `<img class="hotlinked-featured">`.
-- Before prepending, remove any existing top featured image (`hotlinked-featured` or the old plain top image style) so republishing is idempotent and cannot produce two images.
+1. Google Knowledge Panel scrape — free
+2. Bing HTML scrape — free
+3. DuckDuckGo HTML scrape — free
+4. Wikipedia infobox + Wikidata claims — free
+5. Field-by-field regex fallbacks over already-fetched HTML — free
+6. **Searlo web search snippet fallback — paid** ← moved here, only runs if a row is still Unknown
+7. Final formatter (see Section A below) — guarantees no blank cells
 
-3. Keep the search/hotlink image strategy only
-- Keep Google → Bing → DuckDuckGo search.
-- No Lovable AI image generation.
-- No upload to `post-images`.
-- No FIFU.
-- If no search image is found, publish without image and record that error.
+This way Searlo is only billed for the rows the free sources couldn't fill, and the table is always populated.
 
-4. Fix unknown-person net-worth handling
-- Add a final net-worth formatter that converts raw numbers like `$1000000` into readable money text.
-- For unknown/weakly sourced people where Google/Searlo scrape or AI extraction cannot find a trusted figure, use the exact fallback range: `$500k – $1 Million`.
-- Apply that final figure/range to the whole finished article content, not just lines containing “net worth,” so `$10 Million` or `$1000000` cannot leak through.
+## Why each row is wrong on `/tom-cruise-net-worth-22/`
 
-5. Repair the two live WordPress posts after the code path is fixed
-- Update the existing Mamoudou Athie WordPress post at the current URL so it has one hotlinked image and no `$10 Million` text.
-- Update the existing Pepi Sonuga WordPress post so it has only one featured image and uses the unknown-person range `$500k – $1 Million`.
-- Confirm the original URLs, not newly suffixed duplicate posts, show the corrected content.
+1. **Net Worth — "$600 Million" instead of "$600 Million (Estimated)"** — row never appends "(Estimated)".
+2. **Full Name — "Tom Cruise" not "Thomas Cruise Mapother IV"** — when `bioData.fullName` is Unknown the renderer silently falls back to the topic. Wikipedia infobox label is "Born" (not "Full name"), and our extractor at line 4637 only matches an explicit `Full name:` label.
+3. **Date of Birth — no "(age 63 years)"** — no age computation anywhere.
+4. **Birth Place — single token like "Syracuse"** — country-append helper at 7122 adds a country but nothing expands a single city into "City, State, Country".
+5. **Spouse — names with no marriage dates** — Wikidata stores the years as P580/P582 qualifiers on the P26 spouse claim; Wikipedia renders them as `<small>(m. YYYY–YYYY)</small>` spans. We `stripHtml` before parsing, so the spans are discarded, and the Wikidata fetcher never asks for the qualifiers.
+6. **Children & Parents — "Unknown"** — the Wikidata path only reads P569/P19/P27. It does not request **P22 (father), P25 (mother), P40 (child), P1477 (birth name)**. When Google KP is blocked, family rows collapse to Unknown even though Wikidata has them for free.
 
-6. Deploy and verify
-- Deploy `generate-post`, `bulk-generate`, and `publish-post`.
-- Check function logs for no `cloudImageUrl` error.
-- Verify both live URLs render exactly one top image where available and corrected net-worth text.
+## The fix (one file, no schema changes)
+
+Edit only `supabase/functions/generate-post/index.ts`. Every template and prompt stays locked.
+
+### A. Format the glance values (lines ~7188–7200, plus small helpers above)
+
+1. **Net Worth row**: append `" (Estimated)"` to `headingFigure` (skip if it already contains "estimated" or is `Unknown`).
+2. **Date of Birth row**: add `computeAge(birthDate)` helper. If `birthDate` parses to a real date, render `"July 3, 1962 (age 63 years)"` using current UTC date. Skip if year-only.
+3. **Full Name row**: stop silently falling back to the topic. Only fall back to the cleaned topic if Wikipedia / Wikidata `P1477` / Searlo all fail.
+4. **Birth Place row**: new `enrichBirthPlace(bp)` helper — expand single-token cities into `"<City>, <State/Region>, <Country>"` using the Wikipedia infobox `birthPlace` href plus a small city→state/country gap map.
+5. **Spouse row**: new `formatSpouseWithDates(spouseRaw, marriages[])` helper — render `"Name (m. YYYY–YYYY), Name (m. YYYY–present)"` using the marriage map collected in Section B.
+
+### B. Free cascade additions (Wikidata + Wikipedia infobox spans, around lines 4549–5050)
+
+6. **Wikidata expansion** — in the existing Wikidata fetcher, additionally request claims:
+   - `P26` spouse with qualifiers P580 (start) / P582 (end) → build `marriages: { name, start, end }[]`
+   - `P22` father, `P25` mother → join into `parents`
+   - `P40` child → join into `children`
+   - `P1477` birth name → seed `fullName`
+   Batch-resolve entity labels with one extra `wbgetentities` call.
+7. **Wikipedia infobox spouse spans** — before `stripHtml`, capture each `(m. YYYY[–YYYY|–present])` span next to spouse names and merge into the same `marriages` array. Same scan adds parents/children names from the infobox's `Parent(s)` / `Children` labels.
+
+### C. Reorder Searlo to step 6 (move + post-cascade gap-filler)
+
+8. Remove the current "Searlo runs after DDG" call site so steps 1–5 are now Google KP → Bing → DDG → Wikipedia/Wikidata → regex.
+9. Add a **gap-filling Searlo pass** after step 5: iterate over the fields that are still `Unknown` (`fullName`, `birthDate`, `birthPlace`, `nationality`, `height`, `profession`, `spouse`, `children`, `parents`, `gender`), and for each one run a single targeted Searlo query (`"<glanceName> <field label>"`), parse the snippets with the same field regexes used in step 5, and fill the row. Skip the field if Searlo also returns nothing.
+10. Run all Searlo gap calls in parallel via `Promise.all` to stay within the 50-second edge limit.
+11. After Searlo, run one final guarantee pass: for the few rows that are *still* Unknown after every source (rare), substitute a safe neutral phrase (e.g. "Not publicly disclosed") so the table is never blank. Net Worth keeps the existing `$500k – $1 Million` fallback rule for unknown people.
+
+### D. Logging
+Add one `console.log` per field recording the final source (`KP / Bing / DDG / Wiki / Wikidata / Searlo / fallback`) so future Unknown cases for famous people are diagnosable from function logs alone.
+
+## Out of scope (intentionally)
+- Template HTML, prompts, theme color, image flow, net-worth figure derivation logic — unchanged.
+- No new DB columns. `bioData` already carries `spouse / children / parents` as strings; `marriages` is transient and only consumed by the glance renderer.
+- No new paid integrations beyond the existing Searlo key — Searlo just moves position and is called per-missing-field instead of upfront.
+
+## Verification after build mode
+1. Regenerate the Tom Cruise post and confirm every row matches the Google-style format in your screenshot.
+2. Regenerate a less-famous celebrity where Google KP is typically blocked, to confirm Wikidata + Searlo fallback fully populates Children/Parents.
+3. Re-check the existing fixed posts (Mamoudou Athie, Pepi Sonuga) are unaffected.
+4. Check function logs and confirm Searlo only fires for fields that remained Unknown after free sources.

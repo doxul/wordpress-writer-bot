@@ -1022,6 +1022,16 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
             // Topics-tab cleanup: post successfully published/scheduled on WordPress
             await deleteTopicByName(topic.name);
 
+            // Keep local wp_slug_cache fresh so the next bulk run can dup-check instantly
+            supabase.from('wp_slug_cache').upsert({
+              site_id: job.site_id,
+              slug: expectedSlug,
+              wp_post_id: wpResult.id,
+              status: wpPostStatus,
+              synced_at: new Date().toISOString(),
+            }, { onConflict: 'site_id,slug' }).then(() => {}, () => {});
+
+
             return {
               success: true,
               completedPost: {

@@ -2043,7 +2043,7 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
     const response = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
       method: "POST",
       headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ model: effectiveModel || "google/gemini-3-flash-preview", messages, temperature, ...(jsonMode ? { response_format: { type: 'json_object' } } : {}) }),
+      body: JSON.stringify({ model: effectiveModel || "google/gemini-3-flash-preview", messages, temperature, ...(jsonMode ? { response_format: { type: 'json_object' }, max_tokens: 8000 } : {}) }),
     });
 
     if (!response.ok) {

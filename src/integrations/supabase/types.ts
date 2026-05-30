@@ -492,6 +492,75 @@ export type Database = {
         }
         Relationships: []
       }
+      wp_slug_cache: {
+        Row: {
+          id: string
+          site_id: string
+          slug: string
+          status: string | null
+          synced_at: string
+          wp_post_id: number | null
+        }
+        Insert: {
+          id?: string
+          site_id: string
+          slug: string
+          status?: string | null
+          synced_at?: string
+          wp_post_id?: number | null
+        }
+        Update: {
+          id?: string
+          site_id?: string
+          slug?: string
+          status?: string | null
+          synced_at?: string
+          wp_post_id?: number | null
+        }
+        Relationships: []
+      }
+      wp_slug_sync_jobs: {
+        Row: {
+          created_at: string
+          current_page: number
+          error: string | null
+          id: string
+          per_page: number
+          site_id: string
+          status: string
+          total_estimated: number
+          total_synced: number
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          created_at?: string
+          current_page?: number
+          error?: string | null
+          id?: string
+          per_page?: number
+          site_id: string
+          status?: string
+          total_estimated?: number
+          total_synced?: number
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          current_page?: number
+          error?: string | null
+          id?: string
+          per_page?: number
+          site_id?: string
+          status?: string
+          total_estimated?: number
+          total_synced?: number
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
     }
     Views: {
       [_ in never]: never

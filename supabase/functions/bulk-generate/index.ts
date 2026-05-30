@@ -1022,6 +1022,16 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
             // Topics-tab cleanup: post successfully published/scheduled on WordPress
             await deleteTopicByName(topic.name);
 
+            // Keep local wp_slug_cache fresh so the next bulk run can dup-check instantly
+            supabase.from('wp_slug_cache').upsert({
+              site_id: job.site_id,
+              slug: expectedSlug,
+              wp_post_id: wpResult.id,
+              status: wpPostStatus,
+              synced_at: new Date().toISOString(),
+            }, { onConflict: 'site_id,slug' }).then(() => {}, () => {});
+
+
             return {
               success: true,
               completedPost: {
@@ -1288,14 +1298,37 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
     }
 
     if (shouldCheckDuplicates) {
-      console.log(`\n=== Duplicate scan: topics ${scanIndex + 1}-${scanEnd}/${topics.length} (${scanBatch.length} checks in parallel) ===`);
-      
+      console.log(`\n=== Duplicate scan: topics ${scanIndex + 1}-${scanEnd}/${topics.length} (${scanBatch.length} checks) ===`);
+
+      // PHASE A: Local wp_slug_cache lookup — instant, no WP REST traffic.
+      const topicSlugs = scanBatch.map((t) => dupHelpers.slugify(t.name));
+      const cacheHits = new Map<string, { status: string }>();
+      try {
+        const { data: cached } = await supabase
+          .from('wp_slug_cache')
+          .select('slug,status')
+          .eq('site_id', job.site_id)
+          .in('slug', topicSlugs);
+        if (Array.isArray(cached)) {
+          for (const row of cached) {
+            cacheHits.set(String(row.slug).toLowerCase(), { status: row.status || 'unknown' });
+          }
+        }
+      } catch (cacheErr) {
+        console.warn('wp_slug_cache lookup failed (continuing with WP fallback):', cacheErr);
+      }
+      if (cacheHits.size > 0) {
+        console.log(`Local cache hit: ${cacheHits.size}/${scanBatch.length} topics already in wp_slug_cache`);
+      }
+
+      // PHASE B: WP slug check only for topics NOT in the cache (catches posts
+      // published since the last sync, and works for sites with no cache yet).
+      const uncachedBatch = scanBatch.filter((t) => !cacheHits.has(dupHelpers.slugify(t.name)));
+
       const dupCheckResults = await Promise.all(
-        scanBatch.map(async (topic) => {
+        uncachedBatch.map(async (topic) => {
           const topicSlug = dupHelpers.slugify(topic.name);
           try {
-            // Slug-exact lookup — bypasses ?search= relevance ranking + 100-result cap.
-            // Authenticated so non-public statuses (draft/future/pending/private) are visible.
             const slugUrl = `${dupHelpers.wpUrl}wp-json/wp/v2/posts?slug=${encodeURIComponent(topicSlug)}&status=publish,future,draft,pending,private&_fields=id,slug,status&per_page=5`;
             const wpResponse = await fetch(slugUrl, {
               headers: { 'Authorization': `Basic ${dupHelpers.wpCredentials}` }
@@ -1307,10 +1340,13 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
                 const found = wpPosts[0];
                 const status = found.status || 'unknown';
                 console.log(`Dup-scan: slug="${topicSlug}" → found id=${found.id} status=${status} — skipping "${topic.name}"`);
+                // Backfill cache so the next run hits it locally
+                supabase.from('wp_slug_cache').upsert({
+                  site_id: job.site_id, slug: topicSlug, wp_post_id: found.id, status,
+                  synced_at: new Date().toISOString(),
+                }, { onConflict: 'site_id,slug' }).then(() => {}, () => {});
                 return { topic, isDuplicate: true, status };
               }
-              // Not found — log only at low volume to avoid spam
-              // console.log(`Dup-scan: slug="${topicSlug}" → not found`);
             } else {
               console.warn(`WordPress slug lookup failed for "${topic.name}" (slug=${topicSlug}): ${wpResponse.status}`);
             }
@@ -1320,6 +1356,13 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           return { topic, isDuplicate: false };
         })
       );
+
+      // Merge local-cache hits as duplicates
+      for (const t of scanBatch) {
+        const s = dupHelpers.slugify(t.name);
+        const hit = cacheHits.get(s);
+        if (hit) dupCheckResults.push({ topic: t, isDuplicate: true, status: hit.status });
+      }
 
       const duplicates = dupCheckResults.filter(r => r.isDuplicate);
       for (const dup of duplicates) {

@@ -1,32 +1,59 @@
-# Fix slow / stuck bulk generation jobs
+# Fix "Failed to save post: undefined" in bulk-generate
 
-## Goal
-Stop `bulk-generate` from stalling on flaky Mistral calls and runtime `early_drop` shutdowns. Each topic should either succeed quickly or fail cleanly — never freeze the whole batch.
+## What's actually happening
 
-## Changes
+I traced the error to `supabase/functions/bulk-generate/index.ts:709`:
 
-### `supabase/functions/generate-post/index.ts`
-1. **Per-call AI timeout (45s)** — wrap every `generateWithAI` fetch in an `AbortController`. On abort, throw a typed `AI_TIMEOUT` error so callers can handle it.
-2. **Fail-fast on Mistral 5xx / `unreachable_backend`** — at most 1 internal retry (currently consumes the full request budget). After that, surface the error to `bulk-generate`.
-3. **Cap Info List top-up work**:
-   - Skip top-ups entirely if first-pass count ≥ `ceil(listItemCount * 0.6)`.
-   - Allow at most **1** top-up round (was 2).
-   - Skip top-ups if elapsed request time > 90s (soft budget).
+```ts
+throw new Error(`Failed to save post: ${saveError.message}`);
+```
 
-### `supabase/functions/bulk-generate/index.ts`
-4. **Per-topic hard timeout (120s)** on the `generate-post` invoke. On timeout, mark topic failed and continue the batch.
-5. **Reduce `PARALLEL_BATCH_SIZE` 5 → 3** with small jittered delay between batches, so one stalled Mistral call doesn't take 4 siblings down with it.
-6. **Tighter stuck-job recovery** — reclaim/resume any job whose `updated_at` hasn't advanced in **3 minutes** (currently longer).
+When the Supabase JS insert returns an error whose `.message` is missing, the template literal renders the string `"undefined"` — that's literally what you see in the UI, **not** the real failure reason.
 
-## Out of scope (locked / unchanged)
-- Info List template HTML, CSS, prompts
-- All other templates (Listicle, Recipe, Article, Joke, Fashion News)
-- Bio cascade order, Searlo position, featured-image hot-link flow
-- AI provider list / `posts.ai_provider` constraint
+I checked job `f84c2c86…` and the database:
 
-## Verification
-- Re-run the affected job (or a 10-topic clone). Confirm in `bulk-generate` logs:
-  - No `504 IDLE_TIMEOUT` from `generate-post`
-  - No `early_drop` mid-batch
-  - Failing topics get marked `failed` and the batch continues
-  - At least one Info List post still ships with 10 items (top-up cap didn't regress the earlier fix)
+- The job recorded `"best place to sell domains"` and `"best web hosting in nigeria"` as failed with that exact message.
+- But both posts **exist in `posts`**, were published to WordPress (`wordpress_post_id = 694` and `687`), and have full content.
+
+So the row was actually inserted and the WP publish even succeeded later — what failed was just the **client-side response parsing** of the `.insert().select().single()` call (most likely a transient fetch hiccup mid-request inside the long-running 50s edge function). The error object came back with `code/details/hint` but no `.message`, so our log + the `failed_posts` entry became useless noise.
+
+## Fix
+
+Three small, surgical changes inside `saveAndPublishPost` in `supabase/functions/bulk-generate/index.ts` — no template/prompt changes, no schema changes, no behavior change for genuinely failing inserts.
+
+### 1. Log the full error shape
+
+Replace the bare `saveError.message` interpolation with a serializer that includes `code`, `details`, `hint`, and `message`, so future occurrences are diagnosable from the failed_posts entry.
+
+### 2. Phantom-error recovery
+
+When `saveError` is present but `saveError.message` is falsy (the exact symptom we saw), do a follow-up read:
+
+```ts
+select id, title, content, excerpt
+from posts
+where user_id = job.user_id
+  and title = generateResult.title
+  and created_at > now() - interval '2 minutes'
+order by created_at desc
+limit 1
+```
+
+If a row is found, treat the insert as successful and continue with the publish/scheduling branch using that row as `savedPost`. This is what should have happened for the two affected topics — they would have been recorded as completed instead of failed.
+
+### 3. One retry for true phantom misses
+
+If the follow-up read returns nothing, retry the insert once after a 500ms delay before giving up. Only after that retry also fails do we add the topic to `failed_posts`, and the error message now contains the structured error (code/details/hint), not the string `"undefined"`.
+
+## What this does NOT change
+
+- No edits to any generator prompts, templates, or the locked listicle / recipe / infolist / joke / fashion-news flows.
+- No change to the duplicate-check, hot-link featured image, or WordPress publish logic.
+- No DB migration.
+- Existing rows in `failed_posts` are left as-is; the fix prevents the noise going forward.
+
+## Verification after build
+
+1. Run a small bulk job (3–5 topics) and confirm normal success path still works and tokens still accumulate.
+2. Inspect `failed_posts` on the next big job — entries (if any) should now carry a real `code` / `details` string instead of `undefined`.
+3. Spot-check that the two-minute lookup correctly recovers a phantom failure by temporarily simulating a `{ error: {}, data: null }` response in a dev branch (optional).

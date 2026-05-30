@@ -7227,23 +7227,80 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       }
 
 
-      const glanceRows: { label: string; value: string }[] = [
-        { label: 'Net Worth', value: headingFigure || 'Unknown' },
-        { label: 'Full Name', value: titleCaseGlance(bioData.fullName === 'Unknown' ? glanceName : (bioData.fullName || glanceName)) },
-        { label: 'Date of Birth', value: bioData.birthDate || 'Unknown' },
-        { label: 'Birth Place', value: titleCaseGlance(bioData.birthPlace || 'Unknown') },
-        { label: 'Nationality', value: titleCaseGlance(bioData.nationality || 'Unknown') },
-        { label: 'Height', value: bioData.height || 'Unknown' },
-        { label: 'Profession', value: titleCaseGlance(bioData.profession || 'Unknown') },
-        { label: 'Spouse', value: titleCaseGlance(bioData.spouse || 'Unknown') },
-        { label: 'Children', value: titleCaseGlance(bioData.children || 'Unknown') },
-        { label: 'Parents', value: titleCaseGlance(bioData.parents || 'Unknown') },
-        { label: 'Gender', value: titleCaseGlance(bioData.gender || 'Unknown') },
+      // ---- Glance row formatters ----
+      // Net Worth: append "(Estimated)" unless already present.
+      const formatNetWorth = (v: string): string => {
+        if (!v || /^unknown$/i.test(v)) return 'Unknown';
+        if (/estimated/i.test(v)) return v;
+        return `${v} (Estimated)`;
+      };
+
+      // DOB: append "(age N years)" computed from the current UTC date when birthDate
+      // parses to a real "Month D, YYYY". Year-only or unparseable values pass through.
+      const formatDobWithAge = (bd: string): string => {
+        if (!bd || /^unknown$/i.test(bd)) return 'Unknown';
+        const m = bd.match(/^([A-Z][a-z]+)\s+(\d{1,2}),\s*(\d{4})$/);
+        if (!m) return bd;
+        const months: Record<string, number> = { January:0,February:1,March:2,April:3,May:4,June:5,July:6,August:7,September:8,October:9,November:10,December:11 };
+        const mo = months[m[1]]; if (mo === undefined) return bd;
+        const day = parseInt(m[2], 10);
+        const year = parseInt(m[3], 10);
+        const now = new Date();
+        let age = now.getUTCFullYear() - year;
+        const hadBday = (now.getUTCMonth() > mo) || (now.getUTCMonth() === mo && now.getUTCDate() >= day);
+        if (!hadBday) age -= 1;
+        if (age < 0 || age > 130) return bd;
+        return `${bd} (age ${age} years)`;
+      };
+
+      // Spouse: if Wikidata/Wiki infobox already produced "Name (m. YYYY–YYYY)" format
+      // (our enrichers do), preserve it exactly. titleCaseGlance would lower-case
+      // "m." and "present" — keep as-is when marriage spans are present.
+      const formatSpouseDisplay = (v: string): string => {
+        if (!v || /^unknown$/i.test(v)) return 'Unknown';
+        if (/\(m\.\s*\d{4}/i.test(v)) return v;            // already formatted with marriage years
+        return titleCaseGlance(v);
+      };
+
+      // Full Name: only fall back to the cleaned topic name if Wikipedia/Wikidata
+      // (P1477 birth name) AND Searlo all failed.
+      const fullNameVal = (() => {
+        const fn = (bioData.fullName || '').trim();
+        if (fn && !/^unknown$/i.test(fn)) return titleCaseGlance(fn);
+        return titleCaseGlance(glanceName); // last-resort fallback
+      })();
+
+      const glanceRowsRaw: { label: string; value: string }[] = [
+        { label: 'Net Worth',     value: formatNetWorth(headingFigure || 'Unknown') },
+        { label: 'Full Name',     value: fullNameVal },
+        { label: 'Date of Birth', value: formatDobWithAge(bioData.birthDate || 'Unknown') },
+        { label: 'Birth Place',   value: titleCaseGlance(bioData.birthPlace || 'Unknown') },
+        { label: 'Nationality',   value: titleCaseGlance(bioData.nationality || 'Unknown') },
+        { label: 'Height',        value: bioData.height || 'Unknown' },
+        { label: 'Profession',    value: titleCaseGlance(bioData.profession || 'Unknown') },
+        { label: 'Spouse',        value: formatSpouseDisplay(bioData.spouse || 'Unknown') },
+        { label: 'Children',      value: titleCaseGlance(bioData.children || 'Unknown') },
+        { label: 'Parents',       value: titleCaseGlance(bioData.parents || 'Unknown') },
+        { label: 'Gender',        value: titleCaseGlance(bioData.gender || 'Unknown') },
       ];
-      
+
+      // Final guarantee pass: never show a blank/Unknown cell. Replace remaining
+      // "Unknown" values with a neutral "Not publicly disclosed". Net Worth keeps
+      // the existing $500k – $1 Million unknown-person fallback rule upstream.
+      const glanceRows = glanceRowsRaw.map(r => {
+        if (r.label === 'Net Worth') return r;
+        const v = (r.value || '').trim();
+        if (!v || /^unknown$/i.test(v) || /\[object\s+object\]/i.test(v)) {
+          return { label: r.label, value: 'Not publicly disclosed' };
+        }
+        return r;
+      });
+
+      console.log(`Glance final: ${glanceRows.map(r => `${r.label}="${r.value}"`).join(' | ')}`);
+
       const glanceRowsHtml = glanceRows.map((row, i) => {
         const bgColor = i % 2 === 0 ? `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.05)` : 'transparent';
-        const safeValue = (!row.value || /\[object\s+object\]/i.test(String(row.value))) ? 'Unknown' : row.value;
+        const safeValue = row.value;
         return `<tr style="background: ${bgColor};"><td style="padding: 10px 14px; color: #4a5568; white-space: nowrap; width: 140px; border-bottom: 1px solid rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.1);"><strong>${row.label}</strong></td><td style="padding: 10px 14px; color: #1a202c; border-bottom: 1px solid rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.1);">${safeValue}</td></tr>`;
       }).join('');
       

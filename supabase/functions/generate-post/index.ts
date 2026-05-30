@@ -3455,6 +3455,7 @@ Requirements:
       // Run AI content generation + intro + featured image in parallel
       const customTopImageUrl = request.customTopImageUrl?.trim() || '';
       console.log(`infolist items: requested=${listItemCount} model=${currentModel || '(default)'} provider=${currentProvider}`);
+      const infolistStartedAt = Date.now();
       const [mainResult, introContent, featuredImageUrl] = await Promise.all([
         generateWithAI(mainPrompt, true, undefined, undefined, true),
         generateWithAI(introPromptFilled),

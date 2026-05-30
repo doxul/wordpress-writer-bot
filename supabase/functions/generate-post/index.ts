@@ -2039,138 +2039,165 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
   const temperature = strictUserPrompt ? 0.3 : 0.7;
   const effectiveModel = modelOverride || currentModel;
 
-  if (currentProvider === "lovable-ai") {
-    const apiKey = Deno.env.get("LOVABLE_API_KEY");
-    if (!apiKey) throw new Error("LOVABLE_API_KEY is not configured");
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), AI_CALL_TIMEOUT_MS);
 
-    const response = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ model: effectiveModel || "google/gemini-3-flash-preview", messages, temperature, ...(jsonMode ? { response_format: { type: 'json_object' }, max_tokens: 8000 } : {}) }),
-    });
+  try {
+    if (currentProvider === "lovable-ai") {
+      const apiKey = Deno.env.get("LOVABLE_API_KEY");
+      if (!apiKey) throw new Error("LOVABLE_API_KEY is not configured");
 
-    if (!response.ok) {
-      const errorText = await response.text();
-      console.error("Lovable AI error:", response.status, errorText);
-      if (response.status === 429) throw new Error("Rate limited — too many requests. Please try again in a moment.");
-      if (response.status === 402) throw new Error("AI credits exhausted. Please add funds at Settings → Workspace → Usage.");
-      throw new Error(`Lovable AI generation failed: ${errorText}`);
-    }
+      const response = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ model: effectiveModel || "google/gemini-3-flash-preview", messages, temperature, ...(jsonMode ? { response_format: { type: 'json_object' }, max_tokens: 8000 } : {}) }),
+        signal: ctrl.signal,
+      });
 
-    const data = await response.json();
-    recordUsage(data, 'openai-like');
-    return data.choices?.[0]?.message?.content || "";
-  }
+      if (!response.ok) {
+        const errorText = await response.text();
+        console.error("Lovable AI error:", response.status, errorText);
+        if (response.status === 429) throw new Error("Rate limited — too many requests. Please try again in a moment.");
+        if (response.status === 402) throw new Error("AI credits exhausted. Please add funds at Settings → Workspace → Usage.");
+        throw new Error(`Lovable AI generation failed: ${errorText}`);
+      }
 
-  if (currentProvider === "openai") {
-    return await callOpenAI(effectiveModel || "gpt-5-mini", messages, temperature, undefined, jsonMode);
-  }
-
-
-
-
-  if (currentProvider === "deepseek") {
-    const apiKey = Deno.env.get("DEEPSEEK_API_KEY");
-    if (!apiKey) throw new Error("DEEPSEEK_API_KEY is not configured");
-
-    const cachedMessages = withDeepSeekCachePreamble(messages);
-    const response = await fetch("https://api.deepseek.com/v1/chat/completions", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ model: effectiveModel, messages: cachedMessages, temperature, ...(jsonMode ? { response_format: { type: 'json_object' }, max_tokens: 8000 } : {}) }),
-    });
-
-    if (!response.ok) {
-      const errorText = await response.text();
-      console.error("DeepSeek AI error:", response.status, errorText);
-      if (response.status === 429) throw new Error("Rate limits exceeded, please try again later.");
-      if (response.status === 401) throw new Error("Invalid DeepSeek API key.");
-      throw new Error(`DeepSeek AI generation failed: ${errorText}`);
-    }
-
-    const data = await response.json();
-    recordUsage(data, 'openai-like');
-    logDeepSeekCache(data, effectiveModel || 'deepseek-chat', 'generateWithAI');
-    return data.choices?.[0]?.message?.content || "";
-  }
-
-  if (currentProvider === "claude") {
-    const apiKey = Deno.env.get("CLAUDE_API_KEY");
-    if (!apiKey) throw new Error("CLAUDE_API_KEY is not configured. Please add your Claude API key in AI Settings.");
-
-    const claudeModel = effectiveModel || "claude-sonnet-4-20250514";
-    const response = await fetch("https://api.anthropic.com/v1/messages", {
-      method: "POST",
-      headers: {
-        "x-api-key": apiKey,
-        "anthropic-version": "2023-06-01",
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        model: claudeModel,
-        max_tokens: 8192,
-        ...(systemPrompt ? { system: systemPrompt } : {}),
-        messages: [{ role: "user", content: prompt }],
-        temperature,
-      }),
-    });
-
-    if (!response.ok) {
-      const errorText = await response.text();
-      console.error("Claude AI error:", response.status, errorText);
-      if (response.status === 429) throw new Error("Rate limits exceeded, please try again later.");
-      if (response.status === 401) throw new Error("Invalid Claude API key.");
-      throw new Error(`Claude AI generation failed: ${errorText}`);
-    }
-
-    const data = await response.json();
-    recordUsage(data, 'claude');
-    return data.content?.[0]?.text || "";
-  }
-
-  // Default: Mistral
-  const apiKey = Deno.env.get("MISTRAL_API_KEY");
-  if (!apiKey) throw new Error("MISTRAL_API_KEY is not configured");
-
-  // 429-aware retry: parse Retry-After or use exponential backoff
-  const backoffs = [800, 1800, 4000];
-  let lastError = '';
-  for (let attempt = 0; attempt <= backoffs.length; attempt++) {
-    const cachedMessages = withMistralCachePreamble(messages);
-    const response = await fetch("https://api.mistral.ai/v1/chat/completions", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ model: effectiveModel || "mistral-large-2512", messages: cachedMessages, temperature, ...(jsonMode ? { response_format: { type: 'json_object' }, max_tokens: 8000 } : {}) }),
-    });
-
-    if (response.ok) {
       const data = await response.json();
       recordUsage(data, 'openai-like');
-      logMistralCache(data, effectiveModel || 'mistral-large-2512', 'generateWithAI');
       return data.choices?.[0]?.message?.content || "";
     }
 
+    if (currentProvider === "openai") {
+      return await callOpenAI(effectiveModel || "gpt-5-mini", messages, temperature, ctrl.signal, jsonMode);
+    }
 
-    const errorText = await response.text();
-    lastError = errorText;
-    if (response.status === 401) throw new Error("Invalid Mistral API key.");
-    if (response.status !== 429) {
-      console.error("Mistral AI error:", response.status, errorText);
-      throw new Error(`Mistral AI generation failed: ${errorText}`);
+    if (currentProvider === "deepseek") {
+      const apiKey = Deno.env.get("DEEPSEEK_API_KEY");
+      if (!apiKey) throw new Error("DEEPSEEK_API_KEY is not configured");
+
+      const cachedMessages = withDeepSeekCachePreamble(messages);
+      const response = await fetch("https://api.deepseek.com/v1/chat/completions", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ model: effectiveModel, messages: cachedMessages, temperature, ...(jsonMode ? { response_format: { type: 'json_object' }, max_tokens: 8000 } : {}) }),
+        signal: ctrl.signal,
+      });
+
+      if (!response.ok) {
+        const errorText = await response.text();
+        console.error("DeepSeek AI error:", response.status, errorText);
+        if (response.status === 429) throw new Error("Rate limits exceeded, please try again later.");
+        if (response.status === 401) throw new Error("Invalid DeepSeek API key.");
+        throw new Error(`DeepSeek AI generation failed: ${errorText}`);
+      }
+
+      const data = await response.json();
+      recordUsage(data, 'openai-like');
+      logDeepSeekCache(data, effectiveModel || 'deepseek-chat', 'generateWithAI');
+      return data.choices?.[0]?.message?.content || "";
     }
-    // 429 handling
-    if (attempt >= backoffs.length) {
-      console.error("Mistral AI 429 after retries:", errorText);
-      throw new Error("Rate limits exceeded, please try again later.");
+
+    if (currentProvider === "claude") {
+      const apiKey = Deno.env.get("CLAUDE_API_KEY");
+      if (!apiKey) throw new Error("CLAUDE_API_KEY is not configured. Please add your Claude API key in AI Settings.");
+
+      const claudeModel = effectiveModel || "claude-sonnet-4-20250514";
+      const response = await fetch("https://api.anthropic.com/v1/messages", {
+        method: "POST",
+        headers: {
+          "x-api-key": apiKey,
+          "anthropic-version": "2023-06-01",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          model: claudeModel,
+          max_tokens: 8192,
+          ...(systemPrompt ? { system: systemPrompt } : {}),
+          messages: [{ role: "user", content: prompt }],
+          temperature,
+        }),
+        signal: ctrl.signal,
+      });
+
+      if (!response.ok) {
+        const errorText = await response.text();
+        console.error("Claude AI error:", response.status, errorText);
+        if (response.status === 429) throw new Error("Rate limits exceeded, please try again later.");
+        if (response.status === 401) throw new Error("Invalid Claude API key.");
+        throw new Error(`Claude AI generation failed: ${errorText}`);
+      }
+
+      const data = await response.json();
+      recordUsage(data, 'claude');
+      return data.content?.[0]?.text || "";
     }
-    const retryAfterHeader = response.headers.get("retry-after");
-    const retryAfterMs = retryAfterHeader && !isNaN(Number(retryAfterHeader))
-      ? Math.min(8000, Number(retryAfterHeader) * 1000)
-      : backoffs[attempt];
-    console.warn(`Mistral 429, retry ${attempt + 1}/${backoffs.length} after ${retryAfterMs}ms`);
-    await new Promise(r => setTimeout(r, retryAfterMs));
+
+    // Default: Mistral
+    const apiKey = Deno.env.get("MISTRAL_API_KEY");
+    if (!apiKey) throw new Error("MISTRAL_API_KEY is not configured");
+
+    // 429-aware retry: parse Retry-After or use exponential backoff.
+    // 5xx / unreachable_backend: at most 1 fast retry, then surface error so caller can move on.
+    const backoffs = [800, 1800, 4000];
+    let lastError = '';
+    let serverErrorRetries = 0;
+    for (let attempt = 0; attempt <= backoffs.length; attempt++) {
+      const cachedMessages = withMistralCachePreamble(messages);
+      const response = await fetch("https://api.mistral.ai/v1/chat/completions", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ model: effectiveModel || "mistral-large-2512", messages: cachedMessages, temperature, ...(jsonMode ? { response_format: { type: 'json_object' }, max_tokens: 8000 } : {}) }),
+        signal: ctrl.signal,
+      });
+
+      if (response.ok) {
+        const data = await response.json();
+        recordUsage(data, 'openai-like');
+        logMistralCache(data, effectiveModel || 'mistral-large-2512', 'generateWithAI');
+        return data.choices?.[0]?.message?.content || "";
+      }
+
+      const errorText = await response.text();
+      lastError = errorText;
+      if (response.status === 401) throw new Error("Invalid Mistral API key.");
+
+      // 5xx / unreachable_backend: 1 fast retry then bail (don't burn budget).
+      if (response.status >= 500 || /unreachable_backend/i.test(errorText)) {
+        if (serverErrorRetries < 1) {
+          serverErrorRetries++;
+          console.warn(`Mistral ${response.status} (server/unreachable), single fast retry...`);
+          await new Promise(r => setTimeout(r, 600));
+          continue;
+        }
+        console.error("Mistral AI server error after 1 retry:", response.status, errorText);
+        throw new Error(`Mistral AI generation failed: ${errorText}`);
+      }
+
+      if (response.status !== 429) {
+        console.error("Mistral AI error:", response.status, errorText);
+        throw new Error(`Mistral AI generation failed: ${errorText}`);
+      }
+      // 429 handling
+      if (attempt >= backoffs.length) {
+        console.error("Mistral AI 429 after retries:", errorText);
+        throw new Error("Rate limits exceeded, please try again later.");
+      }
+      const retryAfterHeader = response.headers.get("retry-after");
+      const retryAfterMs = retryAfterHeader && !isNaN(Number(retryAfterHeader))
+        ? Math.min(8000, Number(retryAfterHeader) * 1000)
+        : backoffs[attempt];
+      console.warn(`Mistral 429, retry ${attempt + 1}/${backoffs.length} after ${retryAfterMs}ms`);
+      await new Promise(r => setTimeout(r, retryAfterMs));
+    }
+    throw new Error(`Mistral AI generation failed: ${lastError}`);
+  } catch (err: any) {
+    if (err?.name === 'AbortError') {
+      throw new Error(`AI_TIMEOUT: provider=${currentProvider} model=${effectiveModel || '(default)'} exceeded ${AI_CALL_TIMEOUT_MS}ms`);
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
   }
-  throw new Error(`Mistral AI generation failed: ${lastError}`);
 }
 
 // Multi-turn AI call (used by joke template's continuation loop).

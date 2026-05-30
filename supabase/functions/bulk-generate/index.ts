@@ -65,8 +65,9 @@ interface TopicItem {
   keywords: string[];
 }
 
-// Time threshold for considering a job as stuck (10 minutes)
-const STUCK_JOB_THRESHOLD_MINUTES = 10;
+// Time threshold for considering a job as stuck (3 minutes).
+// Tightened so flaky Mistral / runtime early_drop don't leave the batch frozen.
+const STUCK_JOB_THRESHOLD_MINUTES = 3;
 
 async function recoverStuckJobs(supabase: any, supabaseUrl: string, anonKey: string) {
   try {

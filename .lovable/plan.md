@@ -1,59 +1,30 @@
-# Fix "Failed to save post: undefined" in bulk-generate
+# Let WordPress editor control font sizes in the recipe template
 
-## What's actually happening
+## What's blocking editor font-size today
 
-I traced the error to `supabase/functions/bulk-generate/index.ts:709`:
+The recipe template hard-codes `font-size` in inline `style` attributes on the editor-controlled prose wrappers in `supabase/functions/generate-post/index.ts`. Inline styles win over WP editor controls, so changing font sizes from the WP block editor has no visible effect.
 
-```ts
-throw new Error(`Failed to save post: ${saveError.message}`);
-```
+## What I'll change
 
-When the Supabase JS insert returns an error whose `.message` is missing, the template literal renders the string `"undefined"` — that's literally what you see in the UI, **not** the real failure reason.
+I'll **only remove the `font-size` declaration** from five inline styles — nothing else. All other properties on those same elements (color, line-height, margins, padding, font-family, background, etc.) and every other part of the template stay exactly as-is.
 
-I checked job `f84c2c86…` and the database:
+| # | Element | Current inline `font-size` | After |
+|---|---------|---------------------------|-------|
+| 1 | `<h2>The Best {topic}</h2>` (heading above blog) | `1.6rem` | removed |
+| 2 | `<div class="wprm-recipe-blog-content">` wrapper | `1.05rem` | removed |
+| 3 | `<div class="wprm-recipe-conclusion">` wrapper | `1.05rem` | removed |
+| 4 | `<h2 class="wprm-recipe-faq-title">` heading | `1.5rem` | removed |
+| 5 | Outer `<div class="wprm-recipe-post">` wrapper | `1.05rem` | removed |
 
-- The job recorded `"best place to sell domains"` and `"best web hosting in nigeria"` as failed with that exact message.
-- But both posts **exist in `posts`**, were published to WordPress (`wordpress_post_id = 694` and `687`), and have full content.
+These five wrap the editable prose and headings the user writes/edits in the WP editor (intro blog, "The Best …" heading, conclusion paragraph, FAQ heading, and the post-wide wrapper that cascades into them). With the inline `font-size` gone, the editor's font-size dropdown / block typography panel takes effect for body text and headings.
 
-So the row was actually inserted and the WP publish even succeeded later — what failed was just the **client-side response parsing** of the `.insert().select().single()` call (most likely a transient fetch hiccup mid-request inside the long-running 50s edge function). The error object came back with `code/details/hint` but no `.message`, so our log + the `failed_posts` entry became useless noise.
+## What I am NOT changing
 
-## Fix
+- Recipe card internals: ingredient list, instructions, equipment, nutrition, notes, video section, jump buttons — their `font-size`, structure, colors, fonts, and backgrounds remain identical.
+- No prompt, recipe data, color, theme, font-family, layout, spacing, or behavior changes.
+- No other templates touched.
 
-Three small, surgical changes inside `saveAndPublishPost` in `supabase/functions/bulk-generate/index.ts` — no template/prompt changes, no schema changes, no behavior change for genuinely failing inserts.
+## Verify after build
 
-### 1. Log the full error shape
-
-Replace the bare `saveError.message` interpolation with a serializer that includes `code`, `details`, `hint`, and `message`, so future occurrences are diagnosable from the failed_posts entry.
-
-### 2. Phantom-error recovery
-
-When `saveError` is present but `saveError.message` is falsy (the exact symptom we saw), do a follow-up read:
-
-```ts
-select id, title, content, excerpt
-from posts
-where user_id = job.user_id
-  and title = generateResult.title
-  and created_at > now() - interval '2 minutes'
-order by created_at desc
-limit 1
-```
-
-If a row is found, treat the insert as successful and continue with the publish/scheduling branch using that row as `savedPost`. This is what should have happened for the two affected topics — they would have been recorded as completed instead of failed.
-
-### 3. One retry for true phantom misses
-
-If the follow-up read returns nothing, retry the insert once after a 500ms delay before giving up. Only after that retry also fails do we add the topic to `failed_posts`, and the error message now contains the structured error (code/details/hint), not the string `"undefined"`.
-
-## What this does NOT change
-
-- No edits to any generator prompts, templates, or the locked listicle / recipe / infolist / joke / fashion-news flows.
-- No change to the duplicate-check, hot-link featured image, or WordPress publish logic.
-- No DB migration.
-- Existing rows in `failed_posts` are left as-is; the fix prevents the noise going forward.
-
-## Verification after build
-
-1. Run a small bulk job (3–5 topics) and confirm normal success path still works and tokens still accumulate.
-2. Inspect `failed_posts` on the next big job — entries (if any) should now carry a real `code` / `details` string instead of `undefined`.
-3. Spot-check that the two-minute lookup correctly recovers a phantom failure by temporarily simulating a `{ error: {}, data: null }` response in a dev branch (optional).
+1. Generate a recipe post and confirm it visually looks identical (recipe card unchanged).
+2. In the WP block editor, select an intro paragraph or the "The Best …" heading and change font size — the change should now be visible on the published page.

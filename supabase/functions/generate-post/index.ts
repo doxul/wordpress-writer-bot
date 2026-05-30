@@ -3080,14 +3080,11 @@ serve(async (req) => {
           </ul>
         </div>`).join('\n');
 
-      // Build equipment HTML
-      const equipmentHtml = (recipeData.equipment || []).length > 0 ? `
-      <div class="wprm-recipe-equipment-container" style="margin-bottom: 24px;">
-        <h2 class="wprm-recipe-header" style="font-size: 1.2rem; font-weight: 700; color: ${colorTextDark}; margin: 0 0 12px 0; font-family:${recipeFontCss};"><span style="color: #E67E22; margin-right: 8px;">🔧</span>Equipment</h2>
+      // Build equipment body HTML (title emitted separately as wp:heading)
+      const equipmentBodyHtml = (recipeData.equipment || []).length > 0 ? `
         <ul class="wprm-recipe-equipment" style="list-style: none; padding: 0; margin: 0;">
           ${(recipeData.equipment || []).map((item: string) => `<li class="wprm-recipe-equipment-item" style="display:flex;align-items:center;gap:8px;list-style-type:none;border-bottom:1px solid ${colorBorder};padding:6px 0;font-size:0.95rem;color:${colorTextDark};font-family:${recipeFontCss};"><span style="display:inline-block;width:0;height:0;border-top:5px solid transparent;border-bottom:5px solid transparent;border-left:8px solid ${colorAccent};flex-shrink:0;"></span>${item}</li>`).join('\n          ')}
-        </ul>
-      </div>` : '';
+        </ul>` : '';
 
       // Build instructions HTML
       const instructionsHtml = (recipeData.instructions || []).map((inst: any) => `

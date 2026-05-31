@@ -3149,7 +3149,7 @@ serve(async (req) => {
       // body group below it (same grey bg, side borders, top padding).
       const cardSide = `border-left:1px solid ${colorBorder};border-right:1px solid ${colorBorder};`;
       const cardHeadingStyle = (bg: string) =>
-        `background:${bg};padding:24px 32px 8px 32px;margin:0;${cardSide}line-height:1.3;`;
+        `background:${bg};padding:20px 32px 12px 32px;margin:0;${cardSide}line-height:1.3;`;
 
 
 

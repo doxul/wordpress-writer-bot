@@ -679,6 +679,22 @@ export const useAppStore = create<AppState>()((set, get) => ({
     return deleted;
   },
 
+  deleteAllTopicsForSite: async (siteId) => {
+    const { data, error } = await supabase.rpc('delete_all_topics_for_site', {
+      p_site_id: siteId,
+    });
+    if (error) {
+      console.warn('deleteAllTopicsForSite failed', error);
+      throw error;
+    }
+    const deleted = Number(data) || 0;
+    await get().loadTopicCounts();
+    set((state) => ({
+      topics: state.topics.filter((t) => t.siteId !== siteId),
+    }));
+    return deleted;
+  },
+
   addTopic: async (topic) => {
     const userId = await getUserId();
     if (!userId) return;

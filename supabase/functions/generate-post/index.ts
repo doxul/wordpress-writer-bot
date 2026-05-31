@@ -3071,31 +3071,15 @@ serve(async (req) => {
       const colorBorder = '#E8E8E8';
       const colorBgLight = '#F8F8F8';
 
-      // Build ingredient groups HTML
-      const ingredientGroupsHtml = (recipeData.ingredientGroups || []).map((group: any) => `
-        <div class="wprm-recipe-ingredient-group" style="margin-bottom: 16px;">
-          ${group.heading ? `<div class="wprm-recipe-group-name" style="font-size: 0.95rem; font-weight: 700; color: ${colorAccent}; margin: 0 0 8px 0; font-family:${recipeFontCss};">${group.heading}</div>` : ''}
-          <ul class="wprm-recipe-ingredients" style="list-style: none; padding: 0; margin: 0;">
-            ${(group.items || []).map((item: string) => `<li class="wprm-recipe-ingredient" style="list-style-type: none; border-bottom: 1px solid ${colorBorder}; padding: 8px 0; font-size: 0.95rem; color: ${colorTextDark}; display: flex; align-items: center; gap: 10px; font-family:${recipeFontCss};"><span style="display: inline-block; width: 10px; height: 10px; min-width: 10px; border-radius: 50%; background: ${colorAccent};"></span>${item}</li>`).join('\n            ')}
-          </ul>
-        </div>`).join('\n');
+      // Per-item HTML fragments (only the "visual marker" spans — dots, circles,
+      // arrows — stay inline so the design survives; the text itself becomes
+      // editable WP list-item/paragraph content).
+      const dotSpan = `<span style="display:inline-block;width:10px;height:10px;min-width:10px;border-radius:50%;background:${colorAccent};margin-right:10px;vertical-align:middle;"></span>`;
+      const arrowSpan = `<span style="display:inline-block;width:0;height:0;border-top:5px solid transparent;border-bottom:5px solid transparent;border-left:8px solid ${colorAccent};margin-right:8px;vertical-align:middle;"></span>`;
+      const stepCircleSpan = (n: number | string) =>
+        `<span style="display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;background:${colorAccent};color:#fff;border-radius:50%;font-weight:700;font-size:0.8rem;margin-right:10px;vertical-align:middle;">${n}</span>`;
 
-      // Build equipment body HTML (title emitted separately as wp:heading)
-      const equipmentBodyHtml = (recipeData.equipment || []).length > 0 ? `
-        <ul class="wprm-recipe-equipment" style="list-style: none; padding: 0; margin: 0;">
-          ${(recipeData.equipment || []).map((item: string) => `<li class="wprm-recipe-equipment-item" style="display:flex;align-items:center;gap:8px;list-style-type:none;border-bottom:1px solid ${colorBorder};padding:6px 0;font-size:0.95rem;color:${colorTextDark};font-family:${recipeFontCss};"><span style="display:inline-block;width:0;height:0;border-top:5px solid transparent;border-bottom:5px solid transparent;border-left:8px solid ${colorAccent};flex-shrink:0;"></span>${item}</li>`).join('\n          ')}
-        </ul>` : '';
-
-      // Build instructions HTML
-      const instructionsHtml = (recipeData.instructions || []).map((inst: any) => `
-        <li class="wprm-recipe-instruction" style="margin-bottom: 16px; padding-bottom: 16px; border-bottom: 1px solid ${colorBorder};">
-          <div class="wprm-recipe-instruction-group" style="display: flex; gap: 14px; align-items: flex-start;">
-            <span class="wprm-recipe-instruction-step" style="display: flex; align-items: center; justify-content: center; min-width: 28px; height: 28px; background: ${colorAccent}; color: #fff; border-radius: 50%; font-weight: 700; font-size: 0.8rem; flex-shrink: 0;">${inst.step}</span>
-            <span class="wprm-recipe-instruction-text" style="font-size: 0.95rem; line-height: 1.7; color: ${colorTextDark}; padding-top: 3px;">${inst.text}</span>
-          </div>
-        </li>`).join('\n');
-
-      // Build nutrition HTML
+      // Build nutrition data (rendered later as a single wp:html block — grid layout)
       const nutrition = recipeData.nutrition || {};
       const nutritionItems = [
         { label: 'Calories', value: nutrition.calories, unit: 'kcal', icon: '🔥', color: '#E74C3C' },
@@ -3109,24 +3093,35 @@ serve(async (req) => {
         { label: 'Protein', value: nutrition.protein, unit: '', icon: '🥩', color: '#8E44AD' },
       ].filter(n => n.value);
 
-      // Nutrition pill grid body (title is emitted separately as wp:heading)
       const nutritionBodyHtml = nutritionItems.length > 0 ? `
         <div class="wprm-nutrition-label" style="display: flex; flex-wrap: wrap; gap: 12px 24px;">
           ${nutritionItems.map((n) => `<span class="wprm-nutrition-item" style="display: inline-flex; align-items: center; gap: 6px; padding: 6px 14px; font-size: 0.85rem; color: ${colorTextDark}; background: ${n.color}15; border-radius: 8px; border: 1px solid ${n.color}30;"><span style="font-size: 1.1rem;">${n.icon}</span><strong style="color: ${n.color};">${n.label}</strong>: ${n.value}${n.unit ? ' ' + n.unit : ''}</span>`).join('')}
         </div>` : '';
 
       // ===== Gutenberg block helpers =====
-      // Emit each logical section as its own top-level WP block so:
-      //  (a) WP font-size dropdown works on real headings/paragraphs
-      //  (b) ad blocks can be inserted between any two sections.
       const wpHeading = (level: number, htmlInside: string, styleAttr = '') =>
         `<!-- wp:heading {"level":${level}} -->\n<h${level} class="wp-block-heading"${styleAttr ? ` style="${styleAttr}"` : ''}>${htmlInside}</h${level}>\n<!-- /wp:heading -->`;
       const wpParagraph = (htmlInside: string, styleAttr = '') =>
         `<!-- wp:paragraph -->\n<p${styleAttr ? ` style="${styleAttr}"` : ''}>${htmlInside}</p>\n<!-- /wp:paragraph -->`;
       const wpHtml = (raw: string) => `<!-- wp:html -->\n${raw}\n<!-- /wp:html -->`;
+      const wpListItem = (htmlInside: string) =>
+        `<!-- wp:list-item -->\n<li>${htmlInside}</li>\n<!-- /wp:list-item -->`;
+      const wpList = (itemsHtml: string[], ordered = false) => {
+        const tag = ordered ? 'ol' : 'ul';
+        const attr = ordered ? ' {"ordered":true}' : '';
+        return `<!-- wp:list${attr} -->\n<${tag}>\n${itemsHtml.join('\n')}\n</${tag}>\n<!-- /wp:list -->`;
+      };
+      // Group wrapper that preserves the recipe-card body strip styling (grey
+      // background, side+bottom borders, inner padding) while letting WP
+      // typography controls pass through to inner blocks. `extraStyle` lets the
+      // LAST card section add the bottom border-radius.
+      const wpGroup = (innerBlocks: string, extraStyle = '') => {
+        const styleAttr = `border-left-color:#E8E8E8;border-left-style:solid;border-left-width:1px;border-right-color:#E8E8E8;border-right-style:solid;border-right-width:1px;border-bottom-color:#E8E8E8;border-bottom-style:solid;border-bottom-width:1px;background-color:${colorBgLight};padding-top:8px;padding-right:32px;padding-bottom:32px;padding-left:32px;${extraStyle}`;
+        const blockJson = `{"style":{"color":{"background":"${colorBgLight}"},"spacing":{"padding":{"top":"8px","right":"32px","bottom":"32px","left":"32px"}},"border":{"left":{"color":"#E8E8E8","style":"solid","width":"1px"},"right":{"color":"#E8E8E8","style":"solid","width":"1px"},"bottom":{"color":"#E8E8E8","style":"solid","width":"1px"}}},"layout":{"type":"constrained"}}`;
+        return `<!-- wp:group ${blockJson} -->\n<div class="wp-block-group has-background" style="${styleAttr}">\n${innerBlocks}\n</div>\n<!-- /wp:group -->`;
+      };
       const wpProseBlocks = (prose: string): string => {
         if (!prose) return '';
-        // Normalise to paragraph-separated text, then emit each block.
         const normalized = prose
           .replace(/<\/p>\s*<p[^>]*>/gi, '\n\n')
           .replace(/<\/?p[^>]*>/gi, '')
@@ -3145,16 +3140,13 @@ serve(async (req) => {
           .join('\n\n');
       };
 
-      // Shared style strings so the section title (wp:heading) and its body
-      // (wp:html) read as a single seamless strip of the recipe card.
+      // Section-title h2 inline style — NO font-size / font-weight / color /
+      // font-family so the WP toolbar font-size dropdown actually wins.
+      // Keep only the styles that visually stitch the heading strip to the
+      // body group below it (same grey bg, side borders, top padding).
       const cardSide = `border-left:1px solid ${colorBorder};border-right:1px solid ${colorBorder};`;
       const cardHeadingStyle = (bg: string) =>
-        `background:${bg};padding:24px 32px 0 32px;margin:0;${cardSide}font-size:1.2rem;font-weight:700;color:${colorTextDark};font-family:${recipeFontCss};line-height:1.3;`;
-      const cardBodyStyle = (bg: string, isLast: boolean) =>
-        `background:${bg};padding:12px 32px 32px 32px;${cardSide}` +
-        (isLast
-          ? `border-bottom:1px solid ${colorBorder};border-bottom-left-radius:8px;border-bottom-right-radius:8px;`
-          : `border-bottom:1px solid ${colorBorder};`);
+        `background:${bg};padding:24px 32px 8px 32px;margin:0;${cardSide}line-height:1.3;`;
 
 
 

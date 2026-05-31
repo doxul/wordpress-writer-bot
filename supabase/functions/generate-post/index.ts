@@ -3327,7 +3327,7 @@ serve(async (req) => {
           if (group?.heading) {
             inner.push(`<h3 style="margin:12px 0 8px 0;font-family:${recipeFontCss};">${group.heading}</h3>`);
           }
-          const items = (group?.items || []).map((item: string) => `${dotSpan}${item}`);
+          const items = (group?.items || []).map((item: string) => `${dotSpan}<span style="${itemTextStyle}">${item}</span>`);
           if (items.length) inner.push(renderRawList(items, false));
         }
         bodyParts.push(
@@ -3338,7 +3338,7 @@ serve(async (req) => {
 
       // Directions
       {
-        const items = (recipeData.instructions || []).map((inst: any) => `${stepCircleSpan(inst.step)}${inst.text}`);
+        const items = (recipeData.instructions || []).map((inst: any) => `${stepCircleSpan(inst.step)}<span style="${itemTextStyle}">${inst.text}</span>`);
         const isLast = lastCardKey === 'instructions';
         bodyParts.push(
           `<h2 style="${sectionTitleStyle}"><span style="color:#3498DB;margin-right:8px;">👨‍🍳</span>Directions</h2>` +
@@ -3348,7 +3348,7 @@ serve(async (req) => {
 
       // Equipment
       if (hasEquipment) {
-        const items = (recipeData.equipment || []).map((item: string) => `${arrowSpan}${item}`);
+        const items = (recipeData.equipment || []).map((item: string) => `${arrowSpan}<span style="${itemTextStyle}">${item}</span>`);
         const isLast = lastCardKey === 'equipment';
         bodyParts.push(
           `<h2 style="${sectionTitleStyle}"><span style="color:#E67E22;margin-right:8px;">🔧</span>Equipment</h2>` +

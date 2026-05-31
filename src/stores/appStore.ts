@@ -222,7 +222,10 @@ export const useAppStore = create<AppState>()((set, get) => ({
   // WordPress Config
   wordpressConfig: defaultWordPressConfig,
   setWordPressSites: (sites) => set((state) => ({
-    wordpressConfig: { ...state.wordpressConfig, sites },
+    wordpressConfig: {
+      ...state.wordpressConfig,
+      sites: [...sites].sort((a, b) => a.name.localeCompare(b.name)),
+    },
   })),
   setDefaultSiteId: (id) => set((state) => ({
     wordpressConfig: { ...state.wordpressConfig, defaultSiteId: id },
@@ -259,7 +262,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
       set((state) => ({
         wordpressConfig: {
           ...state.wordpressConfig,
-          sites: [...state.wordpressConfig.sites, newSite],
+          sites: [...state.wordpressConfig.sites, newSite].sort((a, b) => a.name.localeCompare(b.name)),
           defaultSiteId: state.wordpressConfig.sites.length === 0 ? newSite.id : state.wordpressConfig.defaultSiteId,
         },
       }));
@@ -284,9 +287,9 @@ export const useAppStore = create<AppState>()((set, get) => ({
       set((state) => ({
         wordpressConfig: {
           ...state.wordpressConfig,
-          sites: state.wordpressConfig.sites.map((site) =>
-            site.id === id ? { ...site, ...updates } : site
-          ),
+          sites: state.wordpressConfig.sites
+            .map((site) => (site.id === id ? { ...site, ...updates } : site))
+            .sort((a, b) => a.name.localeCompare(b.name)),
         },
       }));
     }

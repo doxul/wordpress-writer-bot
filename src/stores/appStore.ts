@@ -124,7 +124,10 @@ const getUserId = async () => {
 export const useAppStore = create<AppState>()((set, get) => ({
   // Posts
   posts: [],
+  postCounts: { total: 0, published: 0, scheduled: 0, ready: 0, draft: 0 },
+  setPostCounts: (counts) => set({ postCounts: counts }),
   setPosts: (posts) => set({ posts }),
+  
   
   addPost: async (post) => {
     const userId = await getUserId();

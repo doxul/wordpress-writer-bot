@@ -40,6 +40,10 @@ interface AppState {
 
   // Topics
   topics: Topic[];
+  topicCountTotal: number;
+  topicCountsBySite: Record<string, number>;
+  setTopicCountTotal: (n: number) => void;
+  setTopicCountsBySite: (counts: Record<string, number>) => void;
   addTopic: (topic: Omit<Topic, 'id'>) => Promise<void>;
   addTopicsBulk: (topics: Omit<Topic, 'id'>[]) => Promise<void>;
   updateTopic: (id: string, updates: Partial<Topic>) => Promise<void>;

@@ -282,7 +282,7 @@ export function Topics() {
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
               <Tags className="w-5 h-5" />
-              Your Topics ({topics.length})
+              Your Topics ({(topicCountTotal || topics.length).toLocaleString()})
             </CardTitle>
             {topics.length > 0 && (
               <div className="flex flex-wrap items-center gap-2 pt-2">

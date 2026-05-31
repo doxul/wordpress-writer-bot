@@ -3325,7 +3325,7 @@ serve(async (req) => {
         const inner: string[] = [];
         for (const group of groups) {
           if (group?.heading) {
-            inner.push(`<h3 style="margin:12px 0 8px 0;font-family:${recipeFontCss};">${group.heading}</h3>`);
+            inner.push(`<h3 style="margin:0 0 8px 0;font-family:${recipeFontCss};">${group.heading}</h3>`);
           }
           const items = (group?.items || []).map((item: string) => `${dotSpan}<span style="${itemTextStyle}">${item}</span>`);
           if (items.length) inner.push(renderRawList(items, false));

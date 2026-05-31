@@ -3114,6 +3114,18 @@ serve(async (req) => {
         const listStyle = plain ? ` style="list-style:none;margin:0;padding:0;"` : '';
         return `<!-- wp:list${attr} -->\n<${tag}${listStyle}>\n${itemsHtml.join('\n')}\n</${tag}>\n<!-- /wp:list -->`;
       };
+      // Raw list rendered inside a wp:html block. Gutenberg's wp:list parser
+      // re-serializes list blocks and can strip inline `style` attrs on <ul>/<li>.
+      // wp:html is passed through verbatim, so our list-style:none + flex-row
+      // layout survive untouched. Used only for the recipe card sections.
+      const wpRawList = (items: string[], ordered = false) => {
+        const tag = ordered ? 'ol' : 'ul';
+        const liHtml = items.map((inner, i) => {
+          const numAttr = ordered ? ` value="${i + 1}"` : '';
+          return `<li${numAttr} style="list-style:none;margin:0 0 8px 0;padding:0;display:flex;align-items:flex-start;">${inner}</li>`;
+        }).join('');
+        return wpHtml(`<${tag} style="list-style:none;margin:0;padding:0;">${liHtml}</${tag}>`);
+      };
       // Group wrapper that preserves the recipe-card body strip styling (grey
       // background, side+bottom borders, inner padding) while letting WP
       // typography controls pass through to inner blocks. `extraStyle` lets the

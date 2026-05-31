@@ -438,19 +438,36 @@ export function Topics() {
                 const remaining = remainingTopicCountsBySite[siteId] ?? total;
                 const allSelected = isAllSiteTopicsSelected(siteId);
                 const someSelected = isSomeSiteTopicsSelected(siteId);
+                const loadedCount = topicsBySite[siteId]?.length ?? 0;
+                const isLoadingSelect = loadingSelectSiteId === siteId;
                 return (
                   <Button
                     key={siteId}
                     variant={allSelected ? 'default' : someSelected ? 'secondary' : 'outline'}
                     size="sm"
-                    onClick={() =>
-                      allSelected
-                        ? deselectAllTopicsForSite(siteId)
-                        : selectAllTopicsForSite(siteId)
-                    }
+                    disabled={isLoadingSelect}
+                    onClick={async () => {
+                      if (allSelected) {
+                        deselectAllTopicsForSite(siteId);
+                        return;
+                      }
+                      if (loadedCount === 0 && total > 0 && siteId !== 'unassigned') {
+                        setLoadingSelectSiteId(siteId);
+                        try {
+                          await loadTopicsForSite(siteId, 0, 100);
+                        } finally {
+                          setLoadingSelectSiteId(null);
+                        }
+                      }
+                      selectAllTopicsForSite(siteId);
+                    }}
                     className="text-xs h-7"
                   >
-                    <Globe className="w-3 h-3 mr-1" />
+                    {isLoadingSelect ? (
+                      <Loader2 className="w-3 h-3 mr-1 animate-spin" />
+                    ) : (
+                      <Globe className="w-3 h-3 mr-1" />
+                    )}
                     {siteId === 'unassigned' ? 'Unassigned' : getSiteName(siteId)}
                     <Badge variant="secondary" className="ml-2 text-[10px] px-1.5 py-0">
                       {remaining.toLocaleString()} / {total.toLocaleString()}

@@ -1,22 +1,24 @@
-# Topics tab: only show sites with topics + one-click delete-all per site
+# Fix: Site button (e.g. recipe rummage) not selecting on click
 
-## Changes
+## Root cause
 
-### 1. Only render sites that have topics
+In `src/components/topics/Topics.tsx`, each site chip in the Sites row calls `selectAllTopicsForSite(siteId)`, which only iterates over `topicsBySite[siteId]` — the in-memory slice. Sites outside the initial preview slice (like recipe rummage) have an empty array there, so the click is a no-op even though the badge shows a non-zero total. Clicking again still does nothing because `isAllSiteTopicsSelected` returns false (length 0).
 
-In `src/components/topics/Topics.tsx`, change `visibleSiteIds` to only include sites where `topicCountsBySite[siteId] > 0` (plus `'unassigned'` if it has any). The "Sites:" filter row and the per-site groups will only show sites that actually have topics — cinenetworth still shows (48,285 topics), sites with zero won't.
+Currently the only way to load those topics is the per-site "Load topics" button inside the site's group below.
 
-### 2. Bring back one-click select/delete for an entire site
+## Change
 
-The old behavior worked because every topic was in memory; with the 2,000-row preview, "Select Site" can only check loaded rows. To restore true one-click bulk-delete:
+Update the site chip click handler in `Topics.tsx` only:
 
-- Add a Postgres helper `delete_all_topics_for_site(p_site_id uuid) RETURNS integer` (SECURITY DEFINER, EXECUTE granted to `authenticated`) that deletes every topic for the given site and returns the count deleted.
-- Add a store action `deleteAllTopicsForSite(siteId)` that calls the RPC, refreshes counts via `loadTopicCounts`, and drops in-memory topics for that site.
-- In the per-site group header, replace/augment the existing "Select Loaded / Deselect Site" pair with a destructive **"Delete all (N)"** button (with a confirm prompt) that triggers the action and toasts `Deleted N topics from <site>`. Keep "Select Loaded" for partial selections inside the loaded slice.
+1. When the chip is clicked and `topicsBySite[siteId]` is empty but `topicCountsBySite[siteId] > 0`, first call `loadTopicsForSite(siteId, 0, 100)` (already imported). Show the existing `Loader2` spinner on that chip while loading by reusing/adding a small `loadingSelectSiteId` state.
+2. After the load resolves, call `selectAllTopicsForSite(siteId)` so the user gets the intended "click to select all loaded" behavior.
+3. If topics are already loaded, keep current toggle behavior (select all ↔ deselect all).
+4. Disable the chip while loading to prevent double clicks.
 
-### 3. Validation
+No store, schema, or other component changes. Pure UX fix scoped to the Sites chip row in `Topics.tsx`.
 
-- Topics tab shows only sites with topics (cinenetworth + any other non-empty site).
-- Each site group has a red "Delete all (N)" button; clicking it removes every topic for that site server-side, the badge drops to 0, and the site disappears from the list on next render.
-- Existing "Match & remove published", bulk add slug-cache filter, and per-site "Load topics" behavior untouched.
-- No schema changes beyond the new function. No changes to templates, generator, or other tabs.
+## Validation
+
+- Click recipe rummage chip: topics load, chip turns to selected state, count badge stays as `remaining / total`.
+- Click again: deselects (current behavior).
+- cinenetworth and other already-loaded sites behave exactly as today.

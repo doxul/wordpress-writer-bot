@@ -20,7 +20,7 @@ interface ExistingPost {
 
 export function Topics() {
   const { toast } = useToast();
-  const { topics, addTopicsBulk, removeTopic, removeTopicsBulk, wordpressConfig } = useAppStore();
+  const { topics, addTopicsBulk, removeTopic, removeTopicsBulk, wordpressConfig, topicCountTotal, topicCountsBySite } = useAppStore();
   const [bulkTopics, setBulkTopics] = useState('');
   const [bulkSiteId, setBulkSiteId] = useState<string>('');
   const [isBulkAdding, setIsBulkAdding] = useState(false);

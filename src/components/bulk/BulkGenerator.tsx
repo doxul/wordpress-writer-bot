@@ -88,7 +88,7 @@ function isJobStuck(job: BulkJob): boolean {
 }
 
 export function BulkGenerator() {
-  const { aiSettings, wordpressConfig, templates, topics } = useAppStore();
+  const { aiSettings, wordpressConfig, templates, topics, topicCountsBySite } = useAppStore();
   const { toast } = useToast();
   
   const [topicStatuses, setTopicStatuses] = useState<TopicStatus[]>([]);

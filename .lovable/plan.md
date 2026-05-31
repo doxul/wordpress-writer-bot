@@ -1,56 +1,71 @@
-## Goal
+## What I found
 
-On generated recipe posts (e.g. `reciperummage.com/great-northern-beans-recipe/`):
-1. Remove the theme's default black bullets in **Ingredients** and **Equipment** (keep the colored circle/arrow we already inject).
-2. Remove the theme's default black numbering in **Directions** (keep our custom numbered circle).
-3. Remove the visible white gap between Ingredients → Directions → Equipment → Nutrition → Notes so they read as one continuous card.
+I fetched the published HTML of `banana-food-recipe` and compared it to the current source of `supabase/functions/generate-post/index.ts`:
 
-All changes are in the recipe rendering path of `supabase/functions/generate-post/index.ts`. The recipe template itself, prompts, and JSON schema are **not** touched. No other templates are affected.
+**Published HTML (banana post):**
+- Section headings render with `padding:24px 32px 8px 32px` and **no** `margin:0`.
+- Group wrappers render with `padding-top:8px` and **no** `margin-top:0;margin-bottom:0`.
+- `<ul class="wp-block-list">` and every `<li>` have **no** inline `style` attribute at all.
 
-## Changes
+**Current source code (already edited last turn):**
+- `cardHeadingStyle` → `padding:20px 32px 12px 32px;margin:0;…` ✅
+- `wpGroup` → `margin-top:0;margin-bottom:0;padding-top:0;…` ✅
+- `wpListItem(_, true)` → injects `style="list-style:none;…"` on `<li>` ✅
+- `wpList(_, _, true)` → injects `style="list-style:none;margin:0;padding:0;"` on `<ul>/<ol>` ✅
 
-### 1. Strip theme bullets/numbers on recipe lists
+So the source is correct, but the published post does **not** reflect any of those edits. This means one of two things is happening:
 
-In the Gutenberg helpers around line 3107–3113, extend `wpListItem` and `wpList` to accept an optional `plain` flag that injects inline CSS to disable list markers:
+1. **The post was generated before the new edge-function version took effect.** The bulk job that's running was claimed earlier with an older `generate-post` worker still warm. Auto-deploy ships new code, but the in-flight job batch can keep running the previous version until workers cycle.
+2. **WordPress's block parser is stripping inline `style` from `<ul>`/`<li>` inside `wp:list` blocks.** Gutenberg sometimes re-serializes list blocks from attributes and drops inline styles on the raw tags. (The heading + group still render their inline styles, so this would only explain the bullets — not the heading/gap.)
 
-- `<ul>` / `<ol>` gets `style="list-style:none;margin:0;padding:0;"`
-- `<li>` gets `style="list-style:none;margin:0 0 8px 0;padding:0;display:flex;align-items:flex-start;gap:0;"`
+Given the heading and group changes are also missing, **#1 is the dominant cause**. The bullets piece may *also* need #2 for safety.
 
-This neutralizes whatever bullet/number style the WordPress theme is applying (the black dots / black "1." prefixes seen on the live post) while preserving our custom `dotSpan` (Ingredients), `stepCircleSpan` (Directions), and `arrowSpan` (Equipment) prefixes already concatenated inside each `<li>`.
+## Proposed plan
 
-Call the helpers with `plain: true` in the three places that build the recipe card body:
-- Ingredients block (line ~3292–3293)
-- Directions ordered list (line ~3301–3302)
-- Equipment list (line ~3309–3310)
+### Step 1 — Confirm the new code is actually serving
+- Generate a single fresh test post (any recipe topic) via the "Generate" button **after** a fresh deploy of `generate-post`, not via the long-running bulk job.
+- Inspect the rendered HTML and look for:
+  - `padding:20px 32px 12px 32px;margin:0;` on each section `<h2>`
+  - `margin-top:0;margin-bottom:0;padding-top:0` on each `wp-block-group`
+  - `style="list-style:none;…"` on every `<li>` inside Ingredients/Directions/Equipment
 
-Notes lists (`renderList` inside `normalizeNotes`) keep their existing styling — they already use a callout box, not the recipe card grid.
+If the test post shows the new styles, the existing bulk job just needs to be **restarted** (cancel + restart from history) so new topics use the redeployed worker. Old posts already generated keep the old HTML unless republished.
 
-### 2. Merge sections visually into one card
+### Step 2 — Harden against WP block-parser stripping
+Even after #1, the Gutenberg `wp:list` parser can sometimes strip raw inline `style` on `<ul>`/`<li>` because it owns serialization for list blocks. Two small belt-and-suspenders edits in `supabase/functions/generate-post/index.ts`:
 
-The white gap between sections comes from two sources:
-- Default Gutenberg block margins between the section `h2` and the following `wp:group`.
-- `padding-top:8px` on the group + `padding:24px 32px 8px` on the heading creates a stripe of background that, combined with theme block-margins, reads as whitespace.
-
-Fix in two small edits:
-
-a. **`cardHeadingStyle`** (line ~3148): add `margin:0;` (currently `margin:0` is implicit via h2 default — make it explicit) and reduce bottom padding to `0` so the heading sits flush against the group below. New value:
+a. **Switch recipe lists to `wp:html`** instead of `wp:list`. A new helper `wpRawList(items, ordered, plain)` would emit:
 ```
-background:${bg};padding:24px 32px 12px 32px;margin:0;${cardSide}line-height:1.3;
+<!-- wp:html -->
+<ul style="list-style:none;margin:0;padding:0;">…</ul>
+<!-- /wp:html -->
 ```
+`wp:html` blocks are passed through verbatim and never re-serialized, so the inline `list-style:none;` and the `<li style="list-style:none;display:flex;…">` survive. Used only for the three recipe sections (Ingredients, Directions, Equipment); Notes lists keep `wp:list`.
 
-b. **`wpGroup`** (line ~3118–3121): add `margin-top:0;margin-bottom:0;` to `styleAttr` and to the block JSON spacing so adjacent sections butt directly against each other with no inter-block gap. Keep the bottom border + bottom radius on the LAST section only (already handled via `lastCardKey` / `radiusStyle`).
+b. **Add a `::marker` killer via a tiny inline `<style>` block** prepended once inside the recipe card, scoped to `#wprm-recipe-card`:
+```html
+<style>
+#wprm-recipe-card ul, #wprm-recipe-card ol { list-style:none !important; margin:0 !important; padding:0 !important; }
+#wprm-recipe-card li { list-style:none !important; margin:0 0 8px 0 !important; padding:0 !important; display:flex; align-items:flex-start; }
+#wprm-recipe-card li::marker { content:'' !important; }
+#wprm-recipe-card .wp-block-group { margin-top:0 !important; margin-bottom:0 !important; }
+#wprm-recipe-card h2.wp-block-heading { margin:0 !important; }
+</style>
+```
+This guarantees the theme cannot re-introduce bullets/numbers or vertical gap regardless of how WP serializes the blocks.
 
-c. **Header card** (line ~3253): change `margin:40px 0 0 0` → keep (top spacing above the card is desired); the header already has `overflow:hidden` and top radius. No change to bottom — it flows directly into Ingredients heading which now has `margin:0`.
-
-Result: header → ingredients → directions → equipment → nutrition → notes render as a single continuous bordered card with no white strips between, matching the recipe-card style the user wants.
+### Files touched
+- `supabase/functions/generate-post/index.ts` — add `wpRawList` helper, swap three call sites (lines ~3296, 3305, 3313), prepend the `<style>` block once before the section headings start.
 
 ## Out of scope
+- Republishing the already-published banana post (it was generated with the old code; only new posts get the fix).
+- Other templates, prompts, or recipe JSON schema.
+- WP theme CSS on the site itself.
 
-- Recipe prompt / JSON schema / model selection
-- Other templates (Listicle, Article, Joke, Info List, Fashion News)
-- WordPress theme CSS on reciperummage.com itself
-- Existing published posts (only newly generated posts will use the fix; user can republish if they want old posts updated)
-
-## Files
-
-- `supabase/functions/generate-post/index.ts` — three small edits in the recipe rendering section (~lines 3107–3149 and call sites 3292, 3301, 3309).
+## How to verify after build
+1. Generate one new test recipe via the single-post Generate button.
+2. View source of the new post — confirm:
+   - No `padding:24px 32px 8px 32px` anywhere (old value gone).
+   - Each `<li>` in Ingredients/Directions/Equipment has `style="list-style:none;…"`.
+   - `<style>#wprm-recipe-card …</style>` is present at the top of the card.
+3. Then cancel + restart the bulk job so subsequent topics use the new renderer.

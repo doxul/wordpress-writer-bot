@@ -1,6 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 
-const BUILD_TAG = 'v2026-05-31-recipe-card-v3';
+const BUILD_TAG = 'v2026-05-31-recipe-card-v4';
 console.log(`generate-post BUILD=${BUILD_TAG} (module load)`);
 
 const corsHeaders = {
@@ -3074,10 +3074,10 @@ serve(async (req) => {
       // Per-item HTML fragments (only the "visual marker" spans — dots, circles,
       // arrows — stay inline so the design survives; the text itself becomes
       // editable WP list-item/paragraph content).
-      const dotSpan = `<span style="display:inline-block;width:10px;height:10px;min-width:10px;border-radius:50%;background:${colorAccent};margin-right:10px;vertical-align:middle;"></span>`;
-      const arrowSpan = `<span style="display:inline-block;width:0;height:0;border-top:5px solid transparent;border-bottom:5px solid transparent;border-left:8px solid ${colorAccent};margin-right:8px;vertical-align:middle;"></span>`;
+      const dotSpan = `<span style="display:inline-block;width:10px;height:10px;min-width:10px;flex:0 0 10px;border-radius:50%;background:${colorAccent};margin-top:0.5em;"></span>`;
+      const arrowSpan = `<span style="display:inline-block;width:0;height:0;flex:0 0 auto;border-top:5px solid transparent;border-bottom:5px solid transparent;border-left:8px solid ${colorAccent};margin-top:0.5em;"></span>`;
       const stepCircleSpan = (n: number | string) =>
-        `<span style="display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;background:${colorAccent};color:#fff;border-radius:50%;font-weight:700;font-size:0.8rem;margin-right:10px;vertical-align:middle;">${n}</span>`;
+        `<span style="display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;min-width:28px;flex:0 0 28px;background:${colorAccent};color:#fff;border-radius:50%;font-weight:700;font-size:0.8rem;line-height:1;margin-top:0.05em;">${n}</span>`;
 
       // Build nutrition data (rendered later as a single wp:html block — grid layout)
       const nutrition = recipeData.nutrition || {};
@@ -3216,7 +3216,7 @@ serve(async (req) => {
         const renderList = (arr: any[]): string => {
           const items = arr.map(extract).filter(Boolean);
           if (!items.length) return '';
-          return `<ul style="margin:0;padding-left:20px;">${items.map(i => `<li style="margin-bottom:6px;">${i}</li>`).join('')}</ul>`;
+          return `<div role="list" style="margin:0;padding:0;display:flex;flex-direction:column;gap:6px;">${items.map(i => `<div role="listitem" style="margin:0;padding:0;display:flex;align-items:flex-start;gap:8px;line-height:1.6;"><span style="display:inline-block;width:7px;height:7px;min-width:7px;flex:0 0 7px;border-radius:50%;background:${colorAccent};margin-top:0.55em;"></span><span style="display:block;min-width:0;flex:1;">${i}</span></div>`).join('')}</div>`;
         };
         if (Array.isArray(n)) return renderList(n);
         if (typeof n === 'object') {
@@ -3297,26 +3297,27 @@ serve(async (req) => {
       // Rendering all body sections (Ingredients/Directions/Equipment/Nutrition/Notes)
       // inside ONE wp:html block prevents Gutenberg from re-serializing them into
       // wp-block-list / wp-block-group markup, which the WP theme then re-decorates
-      // with bullets, numbers, and vertical gaps. Raw HTML passes through verbatim.
-      // Version marker so we can confirm deployed function output: RECIPE-CARD-V3
+      // with bullets, numbers, and vertical gaps. V4 also avoids real ul/ol/li tags
+      // in the card body so theme list CSS cannot misalign custom dots/numbers.
+      // Version marker so we can confirm deployed function output: RECIPE-CARD-V4
       const sectionTitleStyle =
         `margin:0;padding:20px 32px 12px 32px;background:${colorBgLight};${cardSide}line-height:1.3;font-family:${recipeFontCss};`;
       const sectionBodyStyle = (extra = '') =>
         `margin:0;padding:0 32px 24px 32px;background:${colorBgLight};${cardSide}border-bottom:1px solid ${colorBorder};${extra}`;
       const radiusStyleRaw = `border-bottom-left-radius:8px;border-bottom-right-radius:8px;`;
-      const ulReset = `list-style:none !important;list-style-type:none !important;margin:0;padding:0;`;
-      const liReset = `list-style:none !important;list-style-type:none !important;margin:0 0 8px 0;padding:0;display:flex;align-items:flex-start;`;
+      const listReset = `margin:0;padding:0;display:flex;flex-direction:column;gap:8px;`;
+      const itemReset = `margin:0;padding:0;display:flex;align-items:flex-start;gap:10px;line-height:1.6;`;
+      const itemTextStyle = `display:block;min-width:0;flex:1;`;
 
       const renderRawList = (items: string[], ordered: boolean) => {
-        const tag = ordered ? 'ol' : 'ul';
-        const li = items.map((inner, i) => {
-          const numAttr = ordered ? ` value="${i + 1}"` : '';
-          return `<li${numAttr} style="${liReset}">${inner}</li>`;
+        const rows = items.map((inner, i) => {
+          const aria = ordered ? ` aria-label="Step ${i + 1}"` : '';
+          return `<div role="listitem"${aria} style="${itemReset}">${inner}</div>`;
         }).join('');
-        return `<${tag} style="${ulReset}">${li}</${tag}>`;
+        return `<div role="list" style="${listReset}">${rows}</div>`;
       };
 
-      const bodyParts: string[] = ['<!-- RECIPE-CARD-V3 -->'];
+      const bodyParts: string[] = ['<!-- RECIPE-CARD-V4 -->'];
 
       // Ingredients
       {
@@ -3326,7 +3327,7 @@ serve(async (req) => {
           if (group?.heading) {
             inner.push(`<h3 style="margin:12px 0 8px 0;font-family:${recipeFontCss};">${group.heading}</h3>`);
           }
-          const items = (group?.items || []).map((item: string) => `${dotSpan}${item}`);
+          const items = (group?.items || []).map((item: string) => `${dotSpan}<span style="${itemTextStyle}">${item}</span>`);
           if (items.length) inner.push(renderRawList(items, false));
         }
         bodyParts.push(
@@ -3337,7 +3338,7 @@ serve(async (req) => {
 
       // Directions
       {
-        const items = (recipeData.instructions || []).map((inst: any) => `${stepCircleSpan(inst.step)}${inst.text}`);
+        const items = (recipeData.instructions || []).map((inst: any) => `${stepCircleSpan(inst.step)}<span style="${itemTextStyle}">${inst.text}</span>`);
         const isLast = lastCardKey === 'instructions';
         bodyParts.push(
           `<h2 style="${sectionTitleStyle}"><span style="color:#3498DB;margin-right:8px;">👨‍🍳</span>Directions</h2>` +
@@ -3347,7 +3348,7 @@ serve(async (req) => {
 
       // Equipment
       if (hasEquipment) {
-        const items = (recipeData.equipment || []).map((item: string) => `${arrowSpan}${item}`);
+        const items = (recipeData.equipment || []).map((item: string) => `${arrowSpan}<span style="${itemTextStyle}">${item}</span>`);
         const isLast = lastCardKey === 'equipment';
         bodyParts.push(
           `<h2 style="${sectionTitleStyle}"><span style="color:#E67E22;margin-right:8px;">🔧</span>Equipment</h2>` +

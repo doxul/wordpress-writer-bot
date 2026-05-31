@@ -55,6 +55,7 @@ interface AppState {
   loadTopicCounts: () => Promise<void>;
   loadTopicsForSite: (siteId: string, page?: number, pageSize?: number) => Promise<number>;
   dedupeAgainstSlugCache: (siteId: string) => Promise<number>;
+  deleteAllTopicsForSite: (siteId: string) => Promise<number>;
 
   // AI Settings
   aiSettings: AISettings;
@@ -668,6 +669,22 @@ export const useAppStore = create<AppState>()((set, get) => ({
     });
     if (error) {
       console.warn('dedupeAgainstSlugCache failed', error);
+      throw error;
+    }
+    const deleted = Number(data) || 0;
+    await get().loadTopicCounts();
+    set((state) => ({
+      topics: state.topics.filter((t) => t.siteId !== siteId),
+    }));
+    return deleted;
+  },
+
+  deleteAllTopicsForSite: async (siteId) => {
+    const { data, error } = await supabase.rpc('delete_all_topics_for_site', {
+      p_site_id: siteId,
+    });
+    if (error) {
+      console.warn('deleteAllTopicsForSite failed', error);
       throw error;
     }
     const deleted = Number(data) || 0;

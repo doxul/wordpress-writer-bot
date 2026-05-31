@@ -52,6 +52,7 @@ export function Topics() {
     loadTopicCounts,
     loadTopicsForSite,
     dedupeAgainstSlugCache,
+    deleteAllTopicsForSite,
   } = useAppStore();
   const [bulkTopics, setBulkTopics] = useState('');
   const [bulkSiteId, setBulkSiteId] = useState<string>('');
@@ -61,6 +62,7 @@ export function Topics() {
   const [skippedTopics, setSkippedTopics] = useState<SkippedTopic[]>([]);
   const [dedupingSiteId, setDedupingSiteId] = useState<string | null>(null);
   const [loadingSiteId, setLoadingSiteId] = useState<string | null>(null);
+  const [deletingAllSiteId, setDeletingAllSiteId] = useState<string | null>(null);
 
   const sites = wordpressConfig?.sites || [];
 
@@ -207,9 +209,11 @@ export function Topics() {
     [topics],
   );
 
-  // Site IDs to render: every connected site, plus 'unassigned' if any topics lack a site_id.
+  // Site IDs to render: only sites that actually have topics.
   const visibleSiteIds = useMemo(() => {
-    const ids = sites.map((s) => s.id);
+    const ids = sites
+      .map((s) => s.id)
+      .filter((id) => (topicCountsBySite[id] ?? topicsBySite[id]?.length ?? 0) > 0);
     const hasUnassigned =
       (topicsBySite['unassigned']?.length ?? 0) > 0 ||
       (topicCountsBySite['unassigned'] ?? 0) > 0;
@@ -270,6 +274,27 @@ export function Topics() {
       if (got === 0) toast({ title: 'No more topics to load' });
     } finally {
       setLoadingSiteId(null);
+    }
+  };
+
+  const handleDeleteAllForSite = async (siteId: string) => {
+    const total = topicCountsBySite[siteId] ?? topicsBySite[siteId]?.length ?? 0;
+    const label = siteId === 'unassigned' ? 'Unassigned' : getSiteName(siteId);
+    if (!window.confirm(`Delete ALL ${total.toLocaleString()} topics for ${label}? This cannot be undone.`)) {
+      return;
+    }
+    setDeletingAllSiteId(siteId);
+    try {
+      const removed = await deleteAllTopicsForSite(siteId);
+      setSelectedTopicIds(new Set());
+      toast({
+        title: 'All topics deleted',
+        description: `Removed ${removed.toLocaleString()} topics from ${label}.`,
+      });
+    } catch {
+      toast({ title: 'Delete failed', variant: 'destructive' });
+    } finally {
+      setDeletingAllSiteId(null);
     }
   };
 
@@ -455,6 +480,7 @@ export function Topics() {
                   const moreAvailable = siteTopics.length < total;
                   const isDeduping = dedupingSiteId === siteId;
                   const isLoadingMore = loadingSiteId === siteId;
+                  const isDeletingAll = deletingAllSiteId === siteId;
 
                   if (total === 0) return null;
 
@@ -486,6 +512,21 @@ export function Topics() {
                               Match & remove published ({(total - remaining).toLocaleString()})
                             </Button>
                           )}
+                          <Button
+                            variant="destructive"
+                            size="sm"
+                            onClick={() => handleDeleteAllForSite(siteId)}
+                            disabled={isDeletingAll}
+                            className="text-xs h-7"
+                            title="Delete every topic for this site"
+                          >
+                            {isDeletingAll ? (
+                              <Loader2 className="w-3 h-3 mr-1 animate-spin" />
+                            ) : (
+                              <Trash2 className="w-3 h-3 mr-1" />
+                            )}
+                            Delete all ({total.toLocaleString()})
+                          </Button>
                           {isAllSiteTopicsSelected(siteId) ? (
                             <Button
                               variant="ghost"

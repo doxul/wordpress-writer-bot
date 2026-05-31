@@ -24,10 +24,11 @@ const navItems = [
 ];
 
 export function Sidebar() {
-  const { activeTab, setActiveTab, posts } = useAppStore();
-  
-  const scheduledCount = posts.filter(p => p.status === 'scheduled').length;
-  const readyCount = posts.filter(p => p.status === 'ready').length;
+  const { activeTab, setActiveTab, postCounts } = useAppStore();
+
+  const scheduledCount = postCounts.scheduled;
+  const readyCount = postCounts.ready;
+
 
   return (
     <aside className="w-64 h-screen bg-sidebar border-r border-sidebar-border flex flex-col">

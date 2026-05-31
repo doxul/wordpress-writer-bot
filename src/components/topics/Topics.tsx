@@ -480,6 +480,7 @@ export function Topics() {
                   const moreAvailable = siteTopics.length < total;
                   const isDeduping = dedupingSiteId === siteId;
                   const isLoadingMore = loadingSiteId === siteId;
+                  const isDeletingAll = deletingAllSiteId === siteId;
 
                   if (total === 0) return null;
 

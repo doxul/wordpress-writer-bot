@@ -600,6 +600,10 @@ export const useAppStore = create<AppState>()((set, get) => ({
 
   // Topics
   topics: [],
+  topicCountTotal: 0,
+  topicCountsBySite: {},
+  setTopicCountTotal: (n) => set({ topicCountTotal: n }),
+  setTopicCountsBySite: (counts) => set({ topicCountsBySite: counts }),
   setTopics: (topics) => set({ topics }),
 
   addTopic: async (topic) => {

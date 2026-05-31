@@ -82,9 +82,9 @@ export function Sidebar() {
             <span className="text-xs text-muted-foreground">Total Posts</span>
             <LayoutDashboard className="w-4 h-4 text-muted-foreground" />
           </div>
-          <div className="text-2xl font-bold text-sidebar-foreground">{posts.length}</div>
+          <div className="text-2xl font-bold text-sidebar-foreground">{postCounts.total}</div>
           <div className="flex gap-3 mt-2 text-xs">
-            <span className="text-success">{posts.filter(p => p.status === 'published').length} published</span>
+            <span className="text-success">{postCounts.published} published</span>
             <span className="text-warning">{scheduledCount} scheduled</span>
           </div>
         </div>

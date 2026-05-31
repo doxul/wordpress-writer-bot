@@ -3104,12 +3104,15 @@ serve(async (req) => {
       const wpParagraph = (htmlInside: string, styleAttr = '') =>
         `<!-- wp:paragraph -->\n<p${styleAttr ? ` style="${styleAttr}"` : ''}>${htmlInside}</p>\n<!-- /wp:paragraph -->`;
       const wpHtml = (raw: string) => `<!-- wp:html -->\n${raw}\n<!-- /wp:html -->`;
-      const wpListItem = (htmlInside: string) =>
-        `<!-- wp:list-item -->\n<li>${htmlInside}</li>\n<!-- /wp:list-item -->`;
-      const wpList = (itemsHtml: string[], ordered = false) => {
+      const wpListItem = (htmlInside: string, plain = false) => {
+        const liStyle = plain ? ` style="list-style:none;margin:0 0 8px 0;padding:0;display:flex;align-items:flex-start;"` : '';
+        return `<!-- wp:list-item -->\n<li${liStyle}>${htmlInside}</li>\n<!-- /wp:list-item -->`;
+      };
+      const wpList = (itemsHtml: string[], ordered = false, plain = false) => {
         const tag = ordered ? 'ol' : 'ul';
         const attr = ordered ? ' {"ordered":true}' : '';
-        return `<!-- wp:list${attr} -->\n<${tag}>\n${itemsHtml.join('\n')}\n</${tag}>\n<!-- /wp:list -->`;
+        const listStyle = plain ? ` style="list-style:none;margin:0;padding:0;"` : '';
+        return `<!-- wp:list${attr} -->\n<${tag}${listStyle}>\n${itemsHtml.join('\n')}\n</${tag}>\n<!-- /wp:list -->`;
       };
       // Group wrapper that preserves the recipe-card body strip styling (grey
       // background, side+bottom borders, inner padding) while letting WP

@@ -3295,16 +3295,19 @@ serve(async (req) => {
 
       // Scoped CSS override so the WP theme can't re-introduce list bullets,
       // numbering, or vertical gaps between the recipe card sections.
+      // No ancestor required — the background-color attribute match is unique
+      // to the recipe-card sections, so the rules apply regardless of theme.
       blocks.push(wpHtml(
         `<style>` +
-        `#wprm-recipe-card + h2.wp-block-heading,` +
-        `#wprm-recipe-card ~ h2.wp-block-heading,` +
-        `.single-content h2.wp-block-heading[style*="${colorBgLight}"]{margin:0 !important;}` +
-        `.single-content .wp-block-group.has-background[style*="${colorBgLight}"]{margin-top:0 !important;margin-bottom:0 !important;}` +
-        `.single-content .wp-block-group.has-background[style*="${colorBgLight}"] ul,` +
-        `.single-content .wp-block-group.has-background[style*="${colorBgLight}"] ol{list-style:none !important;margin:0 !important;padding:0 !important;}` +
-        `.single-content .wp-block-group.has-background[style*="${colorBgLight}"] li{list-style:none !important;margin:0 0 8px 0 !important;padding:0 !important;display:flex !important;align-items:flex-start !important;}` +
-        `.single-content .wp-block-group.has-background[style*="${colorBgLight}"] li::marker{content:'' !important;}` +
+        `h2.wp-block-heading[style*="${colorBgLight}"]{margin:0 !important;padding:20px 32px 12px 32px !important;}` +
+        `.wp-block-group.has-background[style*="${colorBgLight}"]{margin-top:0 !important;margin-bottom:0 !important;padding-top:0 !important;}` +
+        `.wp-block-group.has-background[style*="${colorBgLight}"] ul,` +
+        `.wp-block-group.has-background[style*="${colorBgLight}"] ol{list-style:none !important;list-style-type:none !important;margin:0 !important;padding:0 !important;}` +
+        `.wp-block-group.has-background[style*="${colorBgLight}"] ul.wp-block-list,` +
+        `.wp-block-group.has-background[style*="${colorBgLight}"] ol.wp-block-list{list-style:none !important;padding-left:0 !important;}` +
+        `.wp-block-group.has-background[style*="${colorBgLight}"] li{list-style:none !important;list-style-type:none !important;margin:0 0 8px 0 !important;padding:0 !important;display:flex !important;align-items:flex-start !important;}` +
+        `.wp-block-group.has-background[style*="${colorBgLight}"] li::before{content:none !important;}` +
+        `.wp-block-group.has-background[style*="${colorBgLight}"] li::marker{content:'' !important;color:transparent !important;font-size:0 !important;}` +
         `</style>`
       ));
 

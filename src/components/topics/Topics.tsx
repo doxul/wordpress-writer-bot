@@ -340,7 +340,7 @@ export function Topics() {
                       <Globe className="w-3 h-3 mr-1" />
                       {siteId === 'unassigned' ? 'Unassigned' : getSiteName(siteId)}
                       <Badge variant="secondary" className="ml-2 text-[10px] px-1.5 py-0">
-                        {siteTopics.length}
+                        {(topicCountsBySite[siteId] ?? siteTopics.length).toLocaleString()}
                       </Badge>
                     </Button>
                   );

@@ -1,29 +1,51 @@
-# Site-scoped bulk select + delete on Topics tab
+## Goal
 
-## Behavior
+Two small, surgical additions to the recipe-card header in `supabase/functions/generate-post/index.ts` (lines ~3267–3281). Nothing else changes — no colors, no backgrounds, no layout, no copy.
 
-1. Clicking a site chip marks that **entire site** as fully selected — including unloaded topics — without needing to load all rows.
-2. While a site is fully selected, the destructive button changes to **"Delete all N topics from <site>"** and calls `delete_all_topics_for_site(site_id)`, scoped to that site only. Other sites' topics are untouched.
-3. Clicking the chip again deselects the whole site.
-4. Per-topic checkbox selection (existing) still works for loaded slices; bulk delete in that mode still does per-id deletes as today.
+## Change 1 — Make font sizes WordPress-controllable
 
-## Changes (Topics.tsx only)
+Add semantic class names to the four text elements so WP Additional CSS can override their `font-size`:
 
-- Add state `fullySelectedSiteId: string | null`.
-- Site chip click handler:
-  - If `fullySelectedSiteId === siteId` → clear it (and clear per-id selections for that site).
-  - Else → set `fullySelectedSiteId = siteId`, also call existing `selectAllTopicsForSite(siteId)` so the loaded slice shows checked rows. No need to load all pages.
-  - Style: chip variant `default` when fully selected.
-- Replace the top "Delete N Selected" button logic:
-  - If `fullySelectedSiteId` is set → show `Delete all {remaining/total} topics from {siteName}`; on click, confirm, then call `deleteAllTopicsForSite(fullySelectedSiteId)` (already wired to `delete_all_topics_for_site` RPC), clear `fullySelectedSiteId` and per-id selection, toast result.
-  - Else if `selectedTopicIds.size > 0` → keep existing per-id `handleBulkDelete`.
-- "Deselect" button also clears `fullySelectedSiteId`.
-- Keep existing per-site "Delete all (N)" button in each group header (already does the same thing for the per-group case) — unchanged.
+| Element | Class added |
+|---|---|
+| Title `<h2>` | `recipe-header-title` |
+| Stars + "X from Y votes" line | `recipe-header-rating` |
+| Tagline `<p>` | `recipe-header-desc` |
+| Action buttons (all 3) | `recipe-header-btn` |
 
-## Validation
+The existing inline `font-size` stays as the default. We inject a tiny `<style>` block right before the header that re-declares the same font-sizes using the new classes with a slightly more specific selector (`#wprm-recipe-card .recipe-header-title { font-size: 1.6rem; }` etc.). Because the WP theme's Additional CSS loads after this, any rule the user writes in **Appearance → Customize → Additional CSS** wins.
 
-- Click recipe rummage chip with e.g. 1,200 topics → chip turns solid, top button reads "Delete all 1,200 topics from recipe rummage".
-- Click delete → confirm → only recipe rummage topics removed; cinenetworth and others remain. Chip disappears (site no longer in visibleSiteIds).
-- Click chip again to toggle off; per-id selection flow still works normally.
+After deploy you'll be able to do:
+```css
+#wprm-recipe-card .recipe-header-title { font-size: 2rem; }
+#wprm-recipe-card .recipe-header-desc  { font-size: 1rem; }
+#wprm-recipe-card .recipe-header-btn   { font-size: 0.9rem; }
+```
 
-No DB or store changes; reuses existing `deleteAllTopicsForSite` action and `delete_all_topics_for_site` RPC.
+## Change 2 — Hover effects on image and buttons
+
+Baked into the same injected `<style>` block, no class changes needed beyond what's added above plus a `recipe-header-img` class on the `<img>`:
+
+```css
+#wprm-recipe-card .recipe-header-img {
+  transition: transform .25s ease;
+}
+#wprm-recipe-card .recipe-header-img:hover {
+  transform: scale(1.05);
+}
+#wprm-recipe-card .recipe-header-btn {
+  transition: transform .2s ease;
+}
+#wprm-recipe-card .recipe-header-btn:hover {
+  transform: scale(1.05);
+}
+```
+
+That's it — just a 5% scale on hover for image and buttons. No color, border, or background changes.
+
+## Out of scope (explicitly NOT touching)
+
+- Colors, backgrounds, borders, padding, margins, layout, flex rules
+- The stars SVGs, the rating text wording, the button labels/icons
+- Existing published posts (they keep their old HTML; only new posts get the classes)
+- Times row, badges, ingredients, instructions, notes — none of those

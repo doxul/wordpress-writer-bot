@@ -42,14 +42,19 @@ interface AppState {
   topics: Topic[];
   topicCountTotal: number;
   topicCountsBySite: Record<string, number>;
+  remainingTopicCountsBySite: Record<string, number>;
   setTopicCountTotal: (n: number) => void;
   setTopicCountsBySite: (counts: Record<string, number>) => void;
+  setRemainingTopicCountsBySite: (counts: Record<string, number>) => void;
   addTopic: (topic: Omit<Topic, 'id'>) => Promise<void>;
   addTopicsBulk: (topics: Omit<Topic, 'id'>[]) => Promise<void>;
   updateTopic: (id: string, updates: Partial<Topic>) => Promise<void>;
   removeTopic: (id: string) => Promise<void>;
   removeTopicsBulk: (ids: string[]) => Promise<void>;
   setTopics: (topics: Topic[]) => void;
+  loadTopicCounts: () => Promise<void>;
+  loadTopicsForSite: (siteId: string, page?: number, pageSize?: number) => Promise<number>;
+  dedupeAgainstSlugCache: (siteId: string) => Promise<number>;
 
   // AI Settings
   aiSettings: AISettings;

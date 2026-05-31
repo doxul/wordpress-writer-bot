@@ -3292,8 +3292,8 @@ serve(async (req) => {
           if (group?.heading) {
             inner.push(wpHeading(3, group.heading));
           }
-          const items = (group?.items || []).map((item: string) => wpListItem(`${dotSpan}${item}`));
-          if (items.length) inner.push(wpList(items));
+          const items = (group?.items || []).map((item: string) => wpListItem(`${dotSpan}${item}`, true));
+          if (items.length) inner.push(wpList(items, false, true));
         }
         blocks.push(wpGroup(inner.join('\n\n'), ''));
       }

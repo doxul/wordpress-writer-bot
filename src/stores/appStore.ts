@@ -42,14 +42,19 @@ interface AppState {
   topics: Topic[];
   topicCountTotal: number;
   topicCountsBySite: Record<string, number>;
+  remainingTopicCountsBySite: Record<string, number>;
   setTopicCountTotal: (n: number) => void;
   setTopicCountsBySite: (counts: Record<string, number>) => void;
+  setRemainingTopicCountsBySite: (counts: Record<string, number>) => void;
   addTopic: (topic: Omit<Topic, 'id'>) => Promise<void>;
   addTopicsBulk: (topics: Omit<Topic, 'id'>[]) => Promise<void>;
   updateTopic: (id: string, updates: Partial<Topic>) => Promise<void>;
   removeTopic: (id: string) => Promise<void>;
   removeTopicsBulk: (ids: string[]) => Promise<void>;
   setTopics: (topics: Topic[]) => void;
+  loadTopicCounts: () => Promise<void>;
+  loadTopicsForSite: (siteId: string, page?: number, pageSize?: number) => Promise<number>;
+  dedupeAgainstSlugCache: (siteId: string) => Promise<number>;
 
   // AI Settings
   aiSettings: AISettings;
@@ -602,9 +607,76 @@ export const useAppStore = create<AppState>()((set, get) => ({
   topics: [],
   topicCountTotal: 0,
   topicCountsBySite: {},
+  remainingTopicCountsBySite: {},
   setTopicCountTotal: (n) => set({ topicCountTotal: n }),
   setTopicCountsBySite: (counts) => set({ topicCountsBySite: counts }),
+  setRemainingTopicCountsBySite: (counts) => set({ remainingTopicCountsBySite: counts }),
   setTopics: (topics) => set({ topics }),
+
+  loadTopicCounts: async () => {
+    const { data, error } = await supabase.rpc('get_remaining_topic_counts');
+    if (error) {
+      console.warn('loadTopicCounts failed', error);
+      return;
+    }
+    const totals: Record<string, number> = {};
+    const remaining: Record<string, number> = {};
+    let grandTotal = 0;
+    (data ?? []).forEach((row: { site_id: string; total: number | string; remaining: number | string }) => {
+      const t = Number(row.total) || 0;
+      const r = Number(row.remaining) || 0;
+      totals[row.site_id] = t;
+      remaining[row.site_id] = r;
+      grandTotal += t;
+    });
+    set({
+      topicCountsBySite: totals,
+      remainingTopicCountsBySite: remaining,
+      topicCountTotal: grandTotal,
+    });
+  },
+
+  loadTopicsForSite: async (siteId, page = 0, pageSize = 100) => {
+    const from = page * pageSize;
+    const to = from + pageSize - 1;
+    const { data, error } = await supabase
+      .from('topics')
+      .select('*')
+      .eq('site_id', siteId)
+      .order('sort_order', { ascending: false, nullsFirst: false })
+      .order('created_at', { ascending: false })
+      .range(from, to);
+    if (error || !data) return 0;
+    const mapped: Topic[] = data.map((t) => ({
+      id: t.id,
+      name: t.name,
+      keywords: t.keywords ?? [],
+      postsCount: t.posts_count ?? 0,
+      siteId: t.site_id ?? undefined,
+    }));
+    set((state) => {
+      const existing = new Set(state.topics.map((t) => t.id));
+      const fresh = mapped.filter((t) => !existing.has(t.id));
+      return { topics: [...state.topics, ...fresh] };
+    });
+    return mapped.length;
+  },
+
+  dedupeAgainstSlugCache: async (siteId) => {
+    const { data, error } = await supabase.rpc('delete_topics_matching_slug_cache', {
+      p_site_id: siteId,
+    });
+    if (error) {
+      console.warn('dedupeAgainstSlugCache failed', error);
+      throw error;
+    }
+    const deleted = Number(data) || 0;
+    await get().loadTopicCounts();
+    set((state) => ({
+      topics: state.topics.filter((t) => t.siteId !== siteId),
+    }));
+    return deleted;
+  },
 
   addTopic: async (topic) => {
     const userId = await getUserId();

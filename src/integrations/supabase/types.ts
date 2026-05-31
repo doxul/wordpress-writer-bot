@@ -566,6 +566,18 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      delete_topics_matching_slug_cache: {
+        Args: { p_site_id: string }
+        Returns: number
+      }
+      get_remaining_topic_counts: {
+        Args: never
+        Returns: {
+          remaining: number
+          site_id: string
+          total: number
+        }[]
+      }
       increment_bulk_job_tokens: {
         Args: {
           p_calls: number
@@ -575,6 +587,7 @@ export type Database = {
         }
         Returns: undefined
       }
+      topic_slugify: { Args: { p_name: string }; Returns: string }
     }
     Enums: {
       [_ in never]: never

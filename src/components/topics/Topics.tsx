@@ -1,5 +1,5 @@
 import { useState, useMemo, useCallback } from 'react';
-import { Tags, Plus, Trash2, FileText, Globe, CheckSquare, XSquare, Loader2, AlertCircle, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Tags, Plus, Trash2, FileText, Globe, CheckSquare, XSquare, Loader2, AlertCircle, ChevronLeft, ChevronRight, Filter, RefreshCw } from 'lucide-react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
@@ -10,34 +10,67 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Checkbox } from '@/components/ui/checkbox';
 import { useToast } from '@/hooks/use-toast';
 import { useAppStore } from '@/stores/appStore';
+import { supabase } from '@/integrations/supabase/client';
+import { slugifyTopic } from '@/lib/slugify';
 
-
-interface ExistingPost {
+interface SkippedTopic {
   topicName: string;
-  postTitle: string;
-  postId: number;
+  slug: string;
+}
+
+const SLUG_LOOKUP_BATCH = 500;
+
+async function findExistingSlugs(siteId: string, slugs: string[]): Promise<Set<string>> {
+  const found = new Set<string>();
+  for (let i = 0; i < slugs.length; i += SLUG_LOOKUP_BATCH) {
+    const batch = slugs.slice(i, i + SLUG_LOOKUP_BATCH);
+    const { data, error } = await supabase
+      .from('wp_slug_cache')
+      .select('slug')
+      .eq('site_id', siteId)
+      .in('slug', batch);
+    if (error) {
+      console.warn('wp_slug_cache lookup failed', error);
+      continue;
+    }
+    (data ?? []).forEach((r) => found.add(r.slug));
+  }
+  return found;
 }
 
 export function Topics() {
   const { toast } = useToast();
-  const { topics, addTopicsBulk, removeTopic, removeTopicsBulk, wordpressConfig, topicCountTotal, topicCountsBySite } = useAppStore();
+  const {
+    topics,
+    addTopicsBulk,
+    removeTopic,
+    removeTopicsBulk,
+    wordpressConfig,
+    topicCountTotal,
+    topicCountsBySite,
+    remainingTopicCountsBySite,
+    loadTopicCounts,
+    loadTopicsForSite,
+    dedupeAgainstSlugCache,
+  } = useAppStore();
   const [bulkTopics, setBulkTopics] = useState('');
   const [bulkSiteId, setBulkSiteId] = useState<string>('');
   const [isBulkAdding, setIsBulkAdding] = useState(false);
   const [selectedTopicIds, setSelectedTopicIds] = useState<Set<string>>(new Set());
   const [isDeleting, setIsDeleting] = useState(false);
-  const [skippedTopics, setSkippedTopics] = useState<ExistingPost[]>([]);
+  const [skippedTopics, setSkippedTopics] = useState<SkippedTopic[]>([]);
+  const [dedupingSiteId, setDedupingSiteId] = useState<string | null>(null);
+  const [loadingSiteId, setLoadingSiteId] = useState<string | null>(null);
 
   const sites = wordpressConfig?.sites || [];
 
   const handleBulkAddTopics = async () => {
-    const topicLines = bulkTopics.split('\n').map(t => t.trim()).filter(Boolean);
-    
+    const topicLines = bulkTopics.split('\n').map((t) => t.trim()).filter(Boolean);
+
     if (topicLines.length === 0) {
       toast({ title: 'No topics entered', variant: 'destructive' });
       return;
     }
-
     if (!bulkSiteId) {
       toast({ title: 'Please select a website', variant: 'destructive' });
       return;
@@ -45,38 +78,56 @@ export function Topics() {
 
     setIsBulkAdding(true);
     setSkippedTopics([]);
-    
-    // WordPress duplicate check disabled for performance
-    // TODO: Re-enable when needed by uncommenting the check below
-    // toast({ title: 'Checking WordPress...', description: 'Verifying which topics already exist on the site.' });
-    // const existingPosts = await checkWordPressForPosts(bulkSiteId, topicLines);
-    // const existingTopicNames = new Set(existingPosts.map(p => p.topicName.toLowerCase()));
-    // const topicsToAdd = topicLines.filter(t => !existingTopicNames.has(t.toLowerCase()));
-    
-    // Add all topics directly without WordPress check
-    await addTopicsBulk(topicLines.map(name => ({
-      name,
-      keywords: [],
-      postsCount: 0,
-      siteId: bulkSiteId,
-    })));
+
+    // De-dupe input lines case-insensitively to avoid double-inserting.
+    const seen = new Set<string>();
+    const uniqueLines = topicLines.filter((line) => {
+      const key = line.toLowerCase();
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+
+    // Slugify and look up against wp_slug_cache for this site.
+    const slugs = uniqueLines.map((line) => slugifyTopic(line));
+    const existingSlugs = await findExistingSlugs(bulkSiteId, slugs);
+
+    const toAdd: { name: string; keywords: string[]; postsCount: number; siteId: string }[] = [];
+    const skipped: SkippedTopic[] = [];
+    uniqueLines.forEach((line, i) => {
+      const slug = slugs[i];
+      if (existingSlugs.has(slug)) {
+        skipped.push({ topicName: line, slug });
+      } else {
+        toAdd.push({ name: line, keywords: [], postsCount: 0, siteId: bulkSiteId });
+      }
+    });
+
+    if (toAdd.length > 0) {
+      await addTopicsBulk(toAdd);
+    }
+
+    // Refresh counts so the badges reflect the new totals/remaining.
+    await loadTopicCounts();
 
     setBulkTopics('');
+    setSkippedTopics(skipped);
     setIsBulkAdding(false);
-    
-    toast({ 
-      title: 'Bulk topics added', 
-      description: `${topicLines.length} topics have been added.` 
+
+    toast({
+      title: 'Bulk topics processed',
+      description: `Added ${toAdd.length.toLocaleString()}, skipped ${skipped.length.toLocaleString()} already published, total ${uniqueLines.length.toLocaleString()}.`,
     });
   };
 
   const handleDeleteTopic = async (id: string) => {
     await removeTopic(id);
-    setSelectedTopicIds(prev => {
+    setSelectedTopicIds((prev) => {
       const next = new Set(prev);
       next.delete(id);
       return next;
     });
+    await loadTopicCounts();
     toast({ title: 'Topic deleted' });
   };
 
@@ -85,69 +136,58 @@ export function Topics() {
       toast({ title: 'No topics selected', variant: 'destructive' });
       return;
     }
-
     setIsDeleting(true);
     const count = selectedTopicIds.size;
-    
-    // Use bulk delete instead of one-by-one
     await removeTopicsBulk(Array.from(selectedTopicIds));
-    
     setSelectedTopicIds(new Set());
+    await loadTopicCounts();
     setIsDeleting(false);
     toast({ title: 'Topics deleted', description: `${count} topics have been deleted.` });
   };
 
   const toggleTopicSelection = (id: string) => {
-    setSelectedTopicIds(prev => {
+    setSelectedTopicIds((prev) => {
       const next = new Set(prev);
-      if (next.has(id)) {
-        next.delete(id);
-      } else {
-        next.add(id);
-      }
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
       return next;
     });
   };
 
-  const selectAllTopics = () => {
-    setSelectedTopicIds(new Set(topics.map(t => t.id)));
-  };
-
-  const deselectAllTopics = () => {
-    setSelectedTopicIds(new Set());
-  };
+  const selectAllTopics = () => setSelectedTopicIds(new Set(topics.map((t) => t.id)));
+  const deselectAllTopics = () => setSelectedTopicIds(new Set());
 
   const selectAllTopicsForSite = (siteId: string) => {
     const siteTopics = topicsBySite[siteId] || [];
-    setSelectedTopicIds(prev => {
+    setSelectedTopicIds((prev) => {
       const next = new Set(prev);
-      siteTopics.forEach(t => next.add(t.id));
+      siteTopics.forEach((t) => next.add(t.id));
       return next;
     });
   };
 
   const deselectAllTopicsForSite = (siteId: string) => {
     const siteTopics = topicsBySite[siteId] || [];
-    setSelectedTopicIds(prev => {
+    setSelectedTopicIds((prev) => {
       const next = new Set(prev);
-      siteTopics.forEach(t => next.delete(t.id));
+      siteTopics.forEach((t) => next.delete(t.id));
       return next;
     });
   };
 
   const isAllSiteTopicsSelected = (siteId: string) => {
     const siteTopics = topicsBySite[siteId] || [];
-    return siteTopics.length > 0 && siteTopics.every(t => selectedTopicIds.has(t.id));
+    return siteTopics.length > 0 && siteTopics.every((t) => selectedTopicIds.has(t.id));
   };
 
   const isSomeSiteTopicsSelected = (siteId: string) => {
     const siteTopics = topicsBySite[siteId] || [];
-    return siteTopics.some(t => selectedTopicIds.has(t.id));
+    return siteTopics.some((t) => selectedTopicIds.has(t.id));
   };
 
   const getSiteName = (siteId?: string) => {
     if (!siteId) return 'No site';
-    const site = sites.find(s => s.id === siteId);
+    const site = sites.find((s) => s.id === siteId);
     return site?.name || 'Unknown site';
   };
 
@@ -155,322 +195,442 @@ export function Topics() {
   const [sitePages, setSitePages] = useState<Record<string, number>>({});
   const TOPICS_PER_PAGE = 100;
 
-  // Group topics by site
-  const topicsBySite = useMemo(() => topics.reduce((acc, topic) => {
-    const siteId = topic.siteId || 'unassigned';
-    if (!acc[siteId]) {
-      acc[siteId] = [];
-    }
-    acc[siteId].push(topic);
-    return acc;
-  }, {} as Record<string, typeof topics>), [topics]);
+  // Group in-memory topics by site
+  const topicsBySite = useMemo(
+    () =>
+      topics.reduce((acc, topic) => {
+        const siteId = topic.siteId || 'unassigned';
+        if (!acc[siteId]) acc[siteId] = [];
+        acc[siteId].push(topic);
+        return acc;
+      }, {} as Record<string, typeof topics>),
+    [topics],
+  );
 
-  // Get current page for a site
-  const getPageForSite = useCallback((siteId: string) => {
-    return sitePages[siteId] || 0;
-  }, [sitePages]);
+  // Site IDs to render: every connected site, plus 'unassigned' if any topics lack a site_id.
+  const visibleSiteIds = useMemo(() => {
+    const ids = sites.map((s) => s.id);
+    const hasUnassigned =
+      (topicsBySite['unassigned']?.length ?? 0) > 0 ||
+      (topicCountsBySite['unassigned'] ?? 0) > 0;
+    if (hasUnassigned) ids.push('unassigned');
+    return ids;
+  }, [sites, topicsBySite, topicCountsBySite]);
 
-  // Get paginated topics for a site
-  const getPaginatedTopics = useCallback((siteId: string, siteTopics: typeof topics) => {
-    const page = getPageForSite(siteId);
-    const start = page * TOPICS_PER_PAGE;
-    const end = start + TOPICS_PER_PAGE;
-    return siteTopics.slice(start, end);
-  }, [getPageForSite]);
+  const remainingTotalAcrossSites = useMemo(
+    () =>
+      Object.values(remainingTopicCountsBySite).reduce(
+        (sum, n) => sum + (Number(n) || 0),
+        0,
+      ),
+    [remainingTopicCountsBySite],
+  );
 
-  // Get total pages for a site
-  const getTotalPages = useCallback((siteTopics: typeof topics) => {
-    return Math.ceil(siteTopics.length / TOPICS_PER_PAGE);
-  }, []);
+  const getPageForSite = useCallback((siteId: string) => sitePages[siteId] || 0, [sitePages]);
 
-  // Navigate to a page for a site
+  const getPaginatedTopics = useCallback(
+    (siteId: string, siteTopics: typeof topics) => {
+      const page = getPageForSite(siteId);
+      const start = page * TOPICS_PER_PAGE;
+      return siteTopics.slice(start, start + TOPICS_PER_PAGE);
+    },
+    [getPageForSite],
+  );
+
+  const getTotalPages = useCallback(
+    (siteTopics: typeof topics) => Math.ceil(siteTopics.length / TOPICS_PER_PAGE),
+    [],
+  );
+
   const goToPage = useCallback((siteId: string, page: number) => {
-    setSitePages(prev => ({ ...prev, [siteId]: page }));
+    setSitePages((prev) => ({ ...prev, [siteId]: page }));
   }, []);
+
+  const handleDedupeSite = async (siteId: string) => {
+    setDedupingSiteId(siteId);
+    try {
+      const removed = await dedupeAgainstSlugCache(siteId);
+      toast({
+        title: 'Matched against published posts',
+        description: `Removed ${removed.toLocaleString()} already-published topics.`,
+      });
+    } catch {
+      toast({ title: 'Match failed', variant: 'destructive' });
+    } finally {
+      setDedupingSiteId(null);
+    }
+  };
+
+  const handleLoadMoreForSite = async (siteId: string) => {
+    setLoadingSiteId(siteId);
+    try {
+      const loaded = topicsBySite[siteId]?.length ?? 0;
+      const page = Math.floor(loaded / 100);
+      const got = await loadTopicsForSite(siteId, page, 100);
+      if (got === 0) toast({ title: 'No more topics to load' });
+    } finally {
+      setLoadingSiteId(null);
+    }
+  };
+
+  const headerTotal = remainingTotalAcrossSites || topicCountTotal || topics.length;
 
   return (
     <div className="space-y-6">
       {/* Bulk Add Topics */}
       <Card variant="glow" className="animate-fade-in">
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <FileText className="w-5 h-5 text-primary" />
-              Bulk Add Topics
-            </CardTitle>
-            <CardDescription>Add multiple topics at once for a specific site</CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="space-y-2">
-              <Label className="flex items-center gap-2">
-                <Globe className="w-4 h-4" />
-                Website
-              </Label>
-              <Select value={bulkSiteId} onValueChange={setBulkSiteId}>
-                <SelectTrigger className="bg-input">
-                  <SelectValue placeholder="Select a website..." />
-                </SelectTrigger>
-                <SelectContent>
-                  {sites.length === 0 ? (
-                    <SelectItem value="none" disabled>No sites added</SelectItem>
-                  ) : (
-                    sites.map((site) => (
-                      <SelectItem key={site.id} value={site.id}>
-                        {site.name}
-                      </SelectItem>
-                    ))
-                  )}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-2">
-              <Label>Topics (one per line)</Label>
-              <Textarea
-                placeholder={"Best Kitchen Gadgets\nGift Ideas for Mom\nHome Office Setup\nTravel Accessories"}
-                value={bulkTopics}
-                onChange={(e) => setBulkTopics(e.target.value)}
-                className="bg-input min-h-[100px]"
-              />
-            </div>
-            <div className="flex items-center justify-between text-sm text-muted-foreground">
-              <span>{bulkTopics.split('\n').filter(t => t.trim()).length} topics</span>
-            </div>
-            <Button 
-              variant="gradient" 
-              className="w-full" 
-              onClick={handleBulkAddTopics}
-              disabled={isBulkAdding}
-            >
-              {isBulkAdding ? (
-                <>
-                  <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                  Checking & Adding...
-                </>
-              ) : (
-                <>
-                  <Plus className="w-4 h-4 mr-2" />
-                  Add All Topics
-                </>
-              )}
-            </Button>
-            
-            {/* Show skipped topics */}
-            {skippedTopics.length > 0 && (
-              <div className="p-3 rounded-lg bg-destructive/10 border border-destructive/20">
-                <div className="flex items-center gap-2 text-destructive text-sm font-medium mb-2">
-                  <AlertCircle className="w-4 h-4" />
-                  {skippedTopics.length} topic(s) skipped (already published)
-                </div>
-                <div className="space-y-1 text-xs text-muted-foreground">
-                  {skippedTopics.slice(0, 5).map((post, idx) => (
-                    <div key={idx} className="truncate">
-                      "{post.topicName}" → "{post.postTitle}"
-                    </div>
-                  ))}
-                  {skippedTopics.length > 5 && (
-                    <div className="text-muted-foreground">
-                      ...and {skippedTopics.length - 5} more
-                    </div>
-                  )}
-                </div>
-              </div>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <FileText className="w-5 h-5 text-primary" />
+            Bulk Add Topics
+          </CardTitle>
+          <CardDescription>
+            Add multiple topics at once. Lines whose slug already exists in the imported
+            WordPress URL list for the selected site are automatically skipped.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="space-y-2">
+            <Label className="flex items-center gap-2">
+              <Globe className="w-4 h-4" />
+              Website
+            </Label>
+            <Select value={bulkSiteId} onValueChange={setBulkSiteId}>
+              <SelectTrigger className="bg-input">
+                <SelectValue placeholder="Select a website..." />
+              </SelectTrigger>
+              <SelectContent>
+                {sites.length === 0 ? (
+                  <SelectItem value="none" disabled>
+                    No sites added
+                  </SelectItem>
+                ) : (
+                  sites.map((site) => (
+                    <SelectItem key={site.id} value={site.id}>
+                      {site.name}
+                    </SelectItem>
+                  ))
+                )}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="space-y-2">
+            <Label>Topics (one per line)</Label>
+            <Textarea
+              placeholder={'Best Kitchen Gadgets\nGift Ideas for Mom\nHome Office Setup\nTravel Accessories'}
+              value={bulkTopics}
+              onChange={(e) => setBulkTopics(e.target.value)}
+              className="bg-input min-h-[100px]"
+            />
+          </div>
+          <div className="flex items-center justify-between text-sm text-muted-foreground">
+            <span>{bulkTopics.split('\n').filter((t) => t.trim()).length} topics</span>
+          </div>
+          <Button
+            variant="gradient"
+            className="w-full"
+            onClick={handleBulkAddTopics}
+            disabled={isBulkAdding}
+          >
+            {isBulkAdding ? (
+              <>
+                <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                Matching & Adding...
+              </>
+            ) : (
+              <>
+                <Plus className="w-4 h-4 mr-2" />
+                Add Remaining Topics
+              </>
             )}
-          </CardContent>
-        </Card>
+          </Button>
+
+          {skippedTopics.length > 0 && (
+            <div className="p-3 rounded-lg bg-destructive/10 border border-destructive/20">
+              <div className="flex items-center gap-2 text-destructive text-sm font-medium mb-2">
+                <AlertCircle className="w-4 h-4" />
+                {skippedTopics.length.toLocaleString()} topic(s) skipped (already published)
+              </div>
+              <div className="space-y-1 text-xs text-muted-foreground">
+                {skippedTopics.slice(0, 5).map((post, idx) => (
+                  <div key={idx} className="truncate">
+                    "{post.topicName}" → /{post.slug}/
+                  </div>
+                ))}
+                {skippedTopics.length > 5 && (
+                  <div className="text-muted-foreground">
+                    ...and {(skippedTopics.length - 5).toLocaleString()} more
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </CardContent>
+      </Card>
 
       {/* Topics List */}
       <Card className="animate-fade-in" style={{ animationDelay: '50ms' }}>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <Tags className="w-5 h-5" />
-              Your Topics ({(topicCountTotal || topics.length).toLocaleString()})
-            </CardTitle>
-            {topics.length > 0 && (
-              <div className="flex flex-wrap items-center gap-2 pt-2">
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <Tags className="w-5 h-5" />
+            Your Topics ({headerTotal.toLocaleString()} remaining)
+          </CardTitle>
+          {topics.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 pt-2">
+              <Button variant="outline" size="sm" onClick={selectAllTopics} className="text-xs">
+                <CheckSquare className="w-3 h-3 mr-1" />
+                Select All Loaded
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={deselectAllTopics}
+                className="text-xs"
+                disabled={selectedTopicIds.size === 0}
+              >
+                <XSquare className="w-3 h-3 mr-1" />
+                Deselect
+              </Button>
+              {selectedTopicIds.size > 0 && (
                 <Button
-                  variant="outline"
+                  variant="destructive"
                   size="sm"
-                  onClick={selectAllTopics}
+                  onClick={handleBulkDelete}
+                  disabled={isDeleting}
                   className="text-xs"
                 >
-                  <CheckSquare className="w-3 h-3 mr-1" />
-                  Select All
+                  <Trash2 className="w-3 h-3 mr-1" />
+                  {isDeleting ? 'Deleting...' : `Delete ${selectedTopicIds.size} Selected`}
                 </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={deselectAllTopics}
-                  className="text-xs"
-                  disabled={selectedTopicIds.size === 0}
-                >
-                  <XSquare className="w-3 h-3 mr-1" />
-                  Deselect
-                </Button>
-                {selectedTopicIds.size > 0 && (
+              )}
+            </div>
+          )}
+          {visibleSiteIds.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 pt-3 border-t mt-3">
+              <span className="text-xs text-muted-foreground mr-1">Sites:</span>
+              {visibleSiteIds.map((siteId) => {
+                const total = topicCountsBySite[siteId] ?? topicsBySite[siteId]?.length ?? 0;
+                const remaining = remainingTopicCountsBySite[siteId] ?? total;
+                const allSelected = isAllSiteTopicsSelected(siteId);
+                const someSelected = isSomeSiteTopicsSelected(siteId);
+                return (
                   <Button
-                    variant="destructive"
+                    key={siteId}
+                    variant={allSelected ? 'default' : someSelected ? 'secondary' : 'outline'}
                     size="sm"
-                    onClick={handleBulkDelete}
-                    disabled={isDeleting}
-                    className="text-xs"
+                    onClick={() =>
+                      allSelected
+                        ? deselectAllTopicsForSite(siteId)
+                        : selectAllTopicsForSite(siteId)
+                    }
+                    className="text-xs h-7"
                   >
-                    <Trash2 className="w-3 h-3 mr-1" />
-                    {isDeleting ? 'Deleting...' : `Delete ${selectedTopicIds.size} Selected`}
+                    <Globe className="w-3 h-3 mr-1" />
+                    {siteId === 'unassigned' ? 'Unassigned' : getSiteName(siteId)}
+                    <Badge variant="secondary" className="ml-2 text-[10px] px-1.5 py-0">
+                      {remaining.toLocaleString()} / {total.toLocaleString()}
+                    </Badge>
                   </Button>
-                )}
+                );
+              })}
+            </div>
+          )}
+        </CardHeader>
+        <CardContent>
+          <ScrollArea className="h-[400px] pr-4">
+            {visibleSiteIds.length === 0 ? (
+              <div className="text-center py-12 text-muted-foreground">
+                <Tags className="w-12 h-12 mx-auto mb-3 opacity-50" />
+                <p>No topics yet</p>
               </div>
-            )}
-            {topics.length > 0 && Object.keys(topicsBySite).length > 0 && (
-              <div className="flex flex-wrap items-center gap-2 pt-3 border-t mt-3">
-                <span className="text-xs text-muted-foreground mr-1">Sites:</span>
-                {Object.entries(topicsBySite).map(([siteId, siteTopics]) => {
-                  const allSelected = isAllSiteTopicsSelected(siteId);
-                  const someSelected = isSomeSiteTopicsSelected(siteId);
+            ) : (
+              <div className="space-y-4">
+                {visibleSiteIds.map((siteId) => {
+                  const siteTopics = topicsBySite[siteId] || [];
+                  const total = topicCountsBySite[siteId] ?? siteTopics.length;
+                  const remaining = remainingTopicCountsBySite[siteId] ?? total;
+                  const currentPage = getPageForSite(siteId);
+                  const totalPages = getTotalPages(siteTopics);
+                  const paginatedTopics = getPaginatedTopics(siteId, siteTopics);
+                  const moreAvailable = siteTopics.length < total;
+                  const isDeduping = dedupingSiteId === siteId;
+                  const isLoadingMore = loadingSiteId === siteId;
+
+                  if (total === 0) return null;
+
                   return (
-                    <Button
-                      key={siteId}
-                      variant={allSelected ? 'default' : someSelected ? 'secondary' : 'outline'}
-                      size="sm"
-                      onClick={() =>
-                        allSelected
-                          ? deselectAllTopicsForSite(siteId)
-                          : selectAllTopicsForSite(siteId)
-                      }
-                      className="text-xs h-7"
-                    >
-                      <Globe className="w-3 h-3 mr-1" />
-                      {siteId === 'unassigned' ? 'Unassigned' : getSiteName(siteId)}
-                      <Badge variant="secondary" className="ml-2 text-[10px] px-1.5 py-0">
-                        {(topicCountsBySite[siteId] ?? siteTopics.length).toLocaleString()}
-                      </Badge>
-                    </Button>
-                  );
-                })}
-              </div>
-            )}
-          </CardHeader>
-          <CardContent>
-            <ScrollArea className="h-[300px] pr-4">
-              {topics.length === 0 ? (
-                <div className="text-center py-12 text-muted-foreground">
-                  <Tags className="w-12 h-12 mx-auto mb-3 opacity-50" />
-                  <p>No topics yet</p>
-                </div>
-              ) : (
-                <div className="space-y-4">
-                  {Object.entries(topicsBySite).map(([siteId, siteTopics]) => {
-                    const currentPage = getPageForSite(siteId);
-                    const totalPages = getTotalPages(siteTopics);
-                    const paginatedTopics = getPaginatedTopics(siteId, siteTopics);
-                    
-                    return (
-                      <div key={siteId} className="space-y-2">
-                        <div className="flex items-center justify-between">
-                          <div className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
-                            <Globe className="w-4 h-4" />
-                            {siteId === 'unassigned' ? 'Unassigned' : getSiteName(siteId)}
-                            <Badge variant="secondary" className="text-xs">{(topicCountsBySite[siteId] ?? siteTopics.length).toLocaleString()}</Badge>
-                          </div>
-                          <div className="flex items-center gap-1">
-                            {isAllSiteTopicsSelected(siteId) ? (
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => deselectAllTopicsForSite(siteId)}
-                                className="text-xs h-6 px-2"
-                              >
-                                <XSquare className="w-3 h-3 mr-1" />
-                                Deselect Site
-                              </Button>
-                            ) : (
+                    <div key={siteId} className="space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
+                          <Globe className="w-4 h-4" />
+                          {siteId === 'unassigned' ? 'Unassigned' : getSiteName(siteId)}
+                          <Badge variant="secondary" className="text-xs">
+                            {remaining.toLocaleString()} remaining / {total.toLocaleString()} total
+                          </Badge>
+                        </div>
+                        <div className="flex items-center gap-1">
+                          {siteId !== 'unassigned' && remaining < total && (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => handleDedupeSite(siteId)}
+                              disabled={isDeduping}
+                              className="text-xs h-7"
+                              title="Delete topics whose slug already exists in the imported WordPress URL list"
+                            >
+                              {isDeduping ? (
+                                <Loader2 className="w-3 h-3 mr-1 animate-spin" />
+                              ) : (
+                                <Filter className="w-3 h-3 mr-1" />
+                              )}
+                              Match & remove published ({(total - remaining).toLocaleString()})
+                            </Button>
+                          )}
+                          {isAllSiteTopicsSelected(siteId) ? (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => deselectAllTopicsForSite(siteId)}
+                              className="text-xs h-7 px-2"
+                            >
+                              <XSquare className="w-3 h-3 mr-1" />
+                              Deselect Site
+                            </Button>
+                          ) : (
+                            siteTopics.length > 0 && (
                               <Button
                                 variant="ghost"
                                 size="sm"
                                 onClick={() => selectAllTopicsForSite(siteId)}
-                                className="text-xs h-6 px-2"
+                                className="text-xs h-7 px-2"
                               >
                                 <CheckSquare className="w-3 h-3 mr-1" />
-                                Select Site
+                                Select Loaded
                               </Button>
-                            )}
+                            )
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Pagination controls within loaded slice */}
+                      {totalPages > 1 && (
+                        <div className="flex items-center justify-between ml-4 py-2 px-3 bg-secondary/20 rounded-lg">
+                          <span className="text-xs text-muted-foreground">
+                            Showing {currentPage * TOPICS_PER_PAGE + 1}-
+                            {Math.min((currentPage + 1) * TOPICS_PER_PAGE, siteTopics.length)} of{' '}
+                            {siteTopics.length.toLocaleString()} loaded
+                          </span>
+                          <div className="flex items-center gap-1">
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => goToPage(siteId, currentPage - 1)}
+                              disabled={currentPage === 0}
+                              className="h-7 w-7 p-0"
+                            >
+                              <ChevronLeft className="w-4 h-4" />
+                            </Button>
+                            <span className="text-xs text-muted-foreground px-2">
+                              Page {currentPage + 1} of {totalPages}
+                            </span>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => goToPage(siteId, currentPage + 1)}
+                              disabled={currentPage >= totalPages - 1}
+                              className="h-7 w-7 p-0"
+                            >
+                              <ChevronRight className="w-4 h-4" />
+                            </Button>
                           </div>
                         </div>
-                        
-                        {/* Pagination controls - only show if more than 1 page */}
-                        {totalPages > 1 && (
-                          <div className="flex items-center justify-between ml-4 py-2 px-3 bg-secondary/20 rounded-lg">
-                            <span className="text-xs text-muted-foreground">
-                              Showing {currentPage * TOPICS_PER_PAGE + 1}-{Math.min((currentPage + 1) * TOPICS_PER_PAGE, siteTopics.length)} of {siteTopics.length}
-                            </span>
-                            <div className="flex items-center gap-1">
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => goToPage(siteId, currentPage - 1)}
-                                disabled={currentPage === 0}
-                                className="h-7 w-7 p-0"
-                              >
-                                <ChevronLeft className="w-4 h-4" />
-                              </Button>
-                              <span className="text-xs text-muted-foreground px-2">
-                                Page {currentPage + 1} of {totalPages}
-                              </span>
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => goToPage(siteId, currentPage + 1)}
-                                disabled={currentPage >= totalPages - 1}
-                                className="h-7 w-7 p-0"
-                              >
-                                <ChevronRight className="w-4 h-4" />
-                              </Button>
-                            </div>
-                          </div>
-                        )}
-                        
-                        {paginatedTopics.map((topic) => (
-                          <div
-                            key={topic.id}
-                            className={`p-4 rounded-lg border transition-colors ml-4 ${
-                              selectedTopicIds.has(topic.id) 
-                                ? 'border-primary bg-primary/10' 
-                                : 'border-border bg-secondary/30 hover:bg-secondary/50'
-                            }`}
+                      )}
+
+                      {siteTopics.length === 0 && total > 0 && (
+                        <div className="ml-4 p-3 rounded-lg border border-dashed border-border bg-secondary/20 text-xs text-muted-foreground flex items-center justify-between gap-2">
+                          <span>
+                            {total.toLocaleString()} topics on this site — none loaded yet.
+                          </span>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="h-7 text-xs"
+                            onClick={() => handleLoadMoreForSite(siteId)}
+                            disabled={isLoadingMore}
                           >
-                            <div className="flex items-start gap-3">
-                              <Checkbox
-                                checked={selectedTopicIds.has(topic.id)}
-                                onCheckedChange={() => toggleTopicSelection(topic.id)}
-                                className="mt-1"
-                              />
-                              <div className="flex-1">
-                                <h4 className="font-medium">{topic.name}</h4>
-                                {topic.keywords.length > 0 && (
-                                  <div className="flex flex-wrap gap-1 mt-2">
-                                    {topic.keywords.map((keyword) => (
-                                      <Badge key={keyword} variant="secondary" className="text-xs">
-                                        {keyword}
-                                      </Badge>
-                                    ))}
-                                  </div>
-                                )}
-                                <p className="text-xs text-muted-foreground mt-2">
-                                  {topic.postsCount} posts
-                                </p>
-                              </div>
-                              <Button variant="ghost" size="icon" onClick={() => handleDeleteTopic(topic.id)}>
-                                <Trash2 className="w-4 h-4 text-destructive" />
-                              </Button>
+                            {isLoadingMore ? (
+                              <Loader2 className="w-3 h-3 mr-1 animate-spin" />
+                            ) : (
+                              <RefreshCw className="w-3 h-3 mr-1" />
+                            )}
+                            Load topics
+                          </Button>
+                        </div>
+                      )}
+
+                      {paginatedTopics.map((topic) => (
+                        <div
+                          key={topic.id}
+                          className={`p-4 rounded-lg border transition-colors ml-4 ${
+                            selectedTopicIds.has(topic.id)
+                              ? 'border-primary bg-primary/10'
+                              : 'border-border bg-secondary/30 hover:bg-secondary/50'
+                          }`}
+                        >
+                          <div className="flex items-start gap-3">
+                            <Checkbox
+                              checked={selectedTopicIds.has(topic.id)}
+                              onCheckedChange={() => toggleTopicSelection(topic.id)}
+                              className="mt-1"
+                            />
+                            <div className="flex-1">
+                              <h4 className="font-medium">{topic.name}</h4>
+                              {topic.keywords.length > 0 && (
+                                <div className="flex flex-wrap gap-1 mt-2">
+                                  {topic.keywords.map((keyword) => (
+                                    <Badge key={keyword} variant="secondary" className="text-xs">
+                                      {keyword}
+                                    </Badge>
+                                  ))}
+                                </div>
+                              )}
+                              <p className="text-xs text-muted-foreground mt-2">
+                                {topic.postsCount} posts
+                              </p>
                             </div>
+                            <Button variant="ghost" size="icon" onClick={() => handleDeleteTopic(topic.id)}>
+                              <Trash2 className="w-4 h-4 text-destructive" />
+                            </Button>
                           </div>
-                        ))}
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </ScrollArea>
-          </CardContent>
-        </Card>
+                        </div>
+                      ))}
+
+                      {siteTopics.length > 0 && moreAvailable && currentPage >= totalPages - 1 && (
+                        <div className="ml-4 pt-1">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="text-xs h-7"
+                            onClick={() => handleLoadMoreForSite(siteId)}
+                            disabled={isLoadingMore}
+                          >
+                            {isLoadingMore ? (
+                              <Loader2 className="w-3 h-3 mr-1 animate-spin" />
+                            ) : (
+                              <RefreshCw className="w-3 h-3 mr-1" />
+                            )}
+                            Load 100 more ({(total - siteTopics.length).toLocaleString()} not loaded)
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </ScrollArea>
+        </CardContent>
+      </Card>
     </div>
   );
 }

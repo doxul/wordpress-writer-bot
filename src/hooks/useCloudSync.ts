@@ -106,25 +106,19 @@ export function useCloudSync(user: User | null) {
           setTemplates([...mappedTemplates, ...defaultsToKeep]);
         }
 
-        // Load only a small slice of topics for fast UI rendering.
-        // Real per-site counts are fetched via head-only count queries.
+        // Load a small slice of topics (most recent first) for fast UI rendering.
+        // Real per-site totals + remaining are fetched via the RPC.
         const TOPICS_PREVIEW_LIMIT = 2000;
-        const sitesForCounts = useAppStore.getState().wordpressConfig.sites;
+        const loadCounts = useAppStore.getState().loadTopicCounts;
 
-        const [topicsSliceRes, topicTotalRes, ...siteCountResults] = await Promise.all([
+        const [topicsSliceRes] = await Promise.all([
           supabase
             .from('topics')
             .select('*')
-            .order('sort_order', { ascending: true, nullsFirst: false })
-            .order('created_at', { ascending: true })
+            .order('sort_order', { ascending: false, nullsFirst: false })
+            .order('created_at', { ascending: false })
             .limit(TOPICS_PREVIEW_LIMIT),
-          supabase.from('topics').select('id', { count: 'exact', head: true }),
-          ...sitesForCounts.map((s) =>
-            supabase
-              .from('topics')
-              .select('id', { count: 'exact', head: true })
-              .eq('site_id', s.id)
-          ),
+          loadCounts(),
         ]);
 
         const cloudTopics = topicsSliceRes.data;
@@ -138,13 +132,6 @@ export function useCloudSync(user: User | null) {
           }));
           setTopics(mappedTopics);
         }
-
-        setTopicCountTotal(topicTotalRes.count ?? 0);
-        const countsBySite: Record<string, number> = {};
-        sitesForCounts.forEach((s, i) => {
-          countsBySite[s.id] = siteCountResults[i]?.count ?? 0;
-        });
-        setTopicCountsBySite(countsBySite);
 
         // Load only the 500 most recent posts (single request) +
         // lightweight aggregate counts in parallel. Loading all 100k+ posts

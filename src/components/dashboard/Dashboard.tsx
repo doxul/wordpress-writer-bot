@@ -4,17 +4,18 @@ import { Button } from '@/components/ui/button';
 import { useAppStore } from '@/stores/appStore';
 
 export function Dashboard() {
-  const { posts, setActiveTab } = useAppStore();
-  
+  const { posts, postCounts, setActiveTab } = useAppStore();
+
   const stats = {
-    total: posts.length,
-    published: posts.filter(p => p.status === 'published').length,
-    scheduled: posts.filter(p => p.status === 'scheduled').length,
-    ready: posts.filter(p => p.status === 'ready').length,
-    draft: posts.filter(p => p.status === 'draft').length,
+    total: postCounts.total || posts.length,
+    published: postCounts.published,
+    scheduled: postCounts.scheduled,
+    ready: postCounts.ready,
+    draft: postCounts.draft,
   };
 
   const recentPosts = posts.slice(0, 5);
+
 
   return (
     <div className="space-y-6">

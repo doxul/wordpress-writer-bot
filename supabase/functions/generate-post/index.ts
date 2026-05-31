@@ -3297,26 +3297,27 @@ serve(async (req) => {
       // Rendering all body sections (Ingredients/Directions/Equipment/Nutrition/Notes)
       // inside ONE wp:html block prevents Gutenberg from re-serializing them into
       // wp-block-list / wp-block-group markup, which the WP theme then re-decorates
-      // with bullets, numbers, and vertical gaps. Raw HTML passes through verbatim.
-      // Version marker so we can confirm deployed function output: RECIPE-CARD-V3
+      // with bullets, numbers, and vertical gaps. V4 also avoids real ul/ol/li tags
+      // in the card body so theme list CSS cannot misalign custom dots/numbers.
+      // Version marker so we can confirm deployed function output: RECIPE-CARD-V4
       const sectionTitleStyle =
         `margin:0;padding:20px 32px 12px 32px;background:${colorBgLight};${cardSide}line-height:1.3;font-family:${recipeFontCss};`;
       const sectionBodyStyle = (extra = '') =>
         `margin:0;padding:0 32px 24px 32px;background:${colorBgLight};${cardSide}border-bottom:1px solid ${colorBorder};${extra}`;
       const radiusStyleRaw = `border-bottom-left-radius:8px;border-bottom-right-radius:8px;`;
-      const ulReset = `list-style:none !important;list-style-type:none !important;margin:0;padding:0;`;
-      const liReset = `list-style:none !important;list-style-type:none !important;margin:0 0 8px 0;padding:0;display:flex;align-items:flex-start;`;
+      const listReset = `margin:0;padding:0;display:flex;flex-direction:column;gap:8px;`;
+      const itemReset = `margin:0;padding:0;display:flex;align-items:flex-start;gap:10px;line-height:1.6;`;
+      const itemTextStyle = `display:block;min-width:0;flex:1;`;
 
       const renderRawList = (items: string[], ordered: boolean) => {
-        const tag = ordered ? 'ol' : 'ul';
-        const li = items.map((inner, i) => {
-          const numAttr = ordered ? ` value="${i + 1}"` : '';
-          return `<li${numAttr} style="${liReset}">${inner}</li>`;
+        const rows = items.map((inner, i) => {
+          const aria = ordered ? ` aria-label="Step ${i + 1}"` : '';
+          return `<div role="listitem"${aria} style="${itemReset}">${inner}</div>`;
         }).join('');
-        return `<${tag} style="${ulReset}">${li}</${tag}>`;
+        return `<div role="list" style="${listReset}">${rows}</div>`;
       };
 
-      const bodyParts: string[] = ['<!-- RECIPE-CARD-V3 -->'];
+      const bodyParts: string[] = ['<!-- RECIPE-CARD-V4 -->'];
 
       // Ingredients
       {

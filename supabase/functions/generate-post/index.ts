@@ -3265,7 +3265,7 @@ serve(async (req) => {
       // Top border + top radius go here so the card visually opens cleanly.
       const headerBlock =
         `<link href="${recipeFontUrl}" rel="stylesheet">` +
-        `<style>.recipe-header-title{font-size:1.6rem;}.recipe-header-rating{font-size:0.85rem;}.recipe-header-desc{font-size:0.95rem;}.recipe-header-btn{font-size:0.8rem;}.recipe-header-img{transition:transform .25s ease;}.recipe-header-img:hover{transform:scale(1.05);}.recipe-header-btn{transition:transform .2s ease;}.recipe-header-btn:hover{transform:scale(1.05);}</style>` +
+        
         `<div id="wprm-recipe-card" class="wprm-recipe wprm-recipe-template-meadow" style="background:${colorBgCard};border-top:1px solid ${colorBorder};${cardSide}border-top-left-radius:8px;border-top-right-radius:8px;padding:0;margin:40px 0 0 0;overflow:hidden;font-family:${recipeFontCss};">` +
         `<div class="wprm-layout-container meadow-header" style="padding:32px;background:${colorBgCard};">` +
         `<div style="display:flex;gap:24px;flex-wrap:wrap;align-items:stretch;">` +

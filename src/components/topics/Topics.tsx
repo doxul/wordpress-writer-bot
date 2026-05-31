@@ -368,7 +368,7 @@ export function Topics() {
                           <div className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
                             <Globe className="w-4 h-4" />
                             {siteId === 'unassigned' ? 'Unassigned' : getSiteName(siteId)}
-                            <Badge variant="secondary" className="text-xs">{siteTopics.length}</Badge>
+                            <Badge variant="secondary" className="text-xs">{(topicCountsBySite[siteId] ?? siteTopics.length).toLocaleString()}</Badge>
                           </div>
                           <div className="flex items-center gap-1">
                             {isAllSiteTopicsSelected(siteId) ? (

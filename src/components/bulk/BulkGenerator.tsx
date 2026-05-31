@@ -607,8 +607,13 @@ export function BulkGenerator() {
                 </CardDescription>
               </div>
               <div className="flex items-center gap-2">
+                {selectedSiteId && (
+                  <Badge variant="outline" className="border-primary/40 text-primary">
+                    {(topicCountsBySite[selectedSiteId] ?? topicStatuses.length).toLocaleString()} total
+                  </Badge>
+                )}
                 <Badge variant="secondary">
-                  {selectedCount} / {topicStatuses.length} selected
+                  {selectedCount} / {topicStatuses.length} loaded selected
                 </Badge>
               </div>
             </div>

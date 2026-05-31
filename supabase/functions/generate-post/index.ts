@@ -3293,97 +3293,89 @@ serve(async (req) => {
         `</div></div></div>`;
       blocks.push(wpHtml(headerBlock));
 
-      // Scoped CSS override so the WP theme can't re-introduce list bullets,
-      // numbering, or vertical gaps between the recipe card sections.
-      // No ancestor required — the background-color attribute match is unique
-      // to the recipe-card sections, so the rules apply regardless of theme.
-      blocks.push(wpHtml(
-        `<style>` +
-        `h2.wp-block-heading[style*="${colorBgLight}"]{margin:0 !important;padding:20px 32px 12px 32px !important;}` +
-        `.wp-block-group.has-background[style*="${colorBgLight}"]{margin-top:0 !important;margin-bottom:0 !important;padding-top:0 !important;}` +
-        `.wp-block-group.has-background[style*="${colorBgLight}"] ul,` +
-        `.wp-block-group.has-background[style*="${colorBgLight}"] ol{list-style:none !important;list-style-type:none !important;margin:0 !important;padding:0 !important;}` +
-        `.wp-block-group.has-background[style*="${colorBgLight}"] ul.wp-block-list,` +
-        `.wp-block-group.has-background[style*="${colorBgLight}"] ol.wp-block-list{list-style:none !important;padding-left:0 !important;}` +
-        `.wp-block-group.has-background[style*="${colorBgLight}"] li{list-style:none !important;list-style-type:none !important;margin:0 0 8px 0 !important;padding:0 !important;display:flex !important;align-items:flex-start !important;}` +
-        `.wp-block-group.has-background[style*="${colorBgLight}"] li::before{content:none !important;}` +
-        `.wp-block-group.has-background[style*="${colorBgLight}"] li::marker{content:'' !important;color:transparent !important;font-size:0 !important;}` +
-        `</style>`
-      ));
+      // ===== Recipe card BODY — single wp:html block =====
+      // Rendering all body sections (Ingredients/Directions/Equipment/Nutrition/Notes)
+      // inside ONE wp:html block prevents Gutenberg from re-serializing them into
+      // wp-block-list / wp-block-group markup, which the WP theme then re-decorates
+      // with bullets, numbers, and vertical gaps. Raw HTML passes through verbatim.
+      // Version marker so we can confirm deployed function output: RECIPE-CARD-V3
+      const sectionTitleStyle =
+        `margin:0;padding:20px 32px 12px 32px;background:${colorBgLight};${cardSide}line-height:1.3;font-family:${recipeFontCss};`;
+      const sectionBodyStyle = (extra = '') =>
+        `margin:0;padding:0 32px 24px 32px;background:${colorBgLight};${cardSide}border-bottom:1px solid ${colorBorder};${extra}`;
+      const radiusStyleRaw = `border-bottom-left-radius:8px;border-bottom-right-radius:8px;`;
+      const ulReset = `list-style:none !important;list-style-type:none !important;margin:0;padding:0;`;
+      const liReset = `list-style:none !important;list-style-type:none !important;margin:0 0 8px 0;padding:0;display:flex;align-items:flex-start;`;
 
-      const radiusStyle = `border-bottom-left-radius:8px;border-bottom-right-radius:8px;`;
+      const renderRawList = (items: string[], ordered: boolean) => {
+        const tag = ordered ? 'ol' : 'ul';
+        const li = items.map((inner, i) => {
+          const numAttr = ordered ? ` value="${i + 1}"` : '';
+          return `<li${numAttr} style="${liReset}">${inner}</li>`;
+        }).join('');
+        return `<${tag} style="${ulReset}">${li}</${tag}>`;
+      };
 
-      // -------- Ingredients (heading + group of native blocks) --------
-      blocks.push(wpHeading(2, `<span style="color:#E74C3C;margin-right:8px;">🥘</span>Ingredients`, cardHeadingStyle(colorBgLight)));
+      const bodyParts: string[] = ['<!-- RECIPE-CARD-V3 -->'];
+
+      // Ingredients
       {
         const groups = recipeData.ingredientGroups || [];
         const inner: string[] = [];
         for (const group of groups) {
           if (group?.heading) {
-            inner.push(wpHeading(3, group.heading));
+            inner.push(`<h3 style="margin:12px 0 8px 0;font-family:${recipeFontCss};">${group.heading}</h3>`);
           }
           const items = (group?.items || []).map((item: string) => `${dotSpan}${item}`);
-          if (items.length) inner.push(wpRawList(items, false));
+          if (items.length) inner.push(renderRawList(items, false));
         }
-        blocks.push(wpGroup(inner.join('\n\n'), ''));
+        bodyParts.push(
+          `<h2 style="${sectionTitleStyle}"><span style="color:#E74C3C;margin-right:8px;">🥘</span>Ingredients</h2>` +
+          `<div style="${sectionBodyStyle()}">${inner.join('')}</div>`
+        );
       }
 
-      // -------- Directions (heading + ordered list of native list-items) --------
-      blocks.push(wpHeading(2, `<span style="color:#3498DB;margin-right:8px;">👨‍🍳</span>Directions`, cardHeadingStyle(colorBgLight)));
+      // Directions
       {
         const items = (recipeData.instructions || []).map((inst: any) => `${stepCircleSpan(inst.step)}${inst.text}`);
-        const list = wpRawList(items, true);
-        blocks.push(wpGroup(list, lastCardKey === 'instructions' ? radiusStyle : ''));
+        const isLast = lastCardKey === 'instructions';
+        bodyParts.push(
+          `<h2 style="${sectionTitleStyle}"><span style="color:#3498DB;margin-right:8px;">👨‍🍳</span>Directions</h2>` +
+          `<div style="${sectionBodyStyle(isLast ? radiusStyleRaw : '')}">${renderRawList(items, true)}</div>`
+        );
       }
 
-      // -------- Equipment (heading + native list) --------
+      // Equipment
       if (hasEquipment) {
-        blocks.push(wpHeading(2, `<span style="color:#E67E22;margin-right:8px;">🔧</span>Equipment`, cardHeadingStyle(colorBgLight)));
         const items = (recipeData.equipment || []).map((item: string) => `${arrowSpan}${item}`);
-        const list = wpRawList(items, false);
-        blocks.push(wpGroup(list, lastCardKey === 'equipment' ? radiusStyle : ''));
+        const isLast = lastCardKey === 'equipment';
+        bodyParts.push(
+          `<h2 style="${sectionTitleStyle}"><span style="color:#E67E22;margin-right:8px;">🔧</span>Equipment</h2>` +
+          `<div style="${sectionBodyStyle(isLast ? radiusStyleRaw : '')}">${renderRawList(items, false)}</div>`
+        );
       }
 
-
-      // -------- Nutrition (heading + pill grid stays wp:html — tabular layout) --------
+      // Nutrition
       if (hasNutrition) {
-        blocks.push(wpHeading(2, `<span style="color:#27AE60;margin-right:8px;">📊</span>Nutrition Facts <span style="font-weight:400;font-size:0.8rem;color:${colorTextMuted};">(per serving)</span>`, cardHeadingStyle(colorBgLight)));
-        blocks.push(wpGroup(wpHtml(nutritionBodyHtml), lastCardKey === 'nutrition' ? radiusStyle : ''));
+        const isLast = lastCardKey === 'nutrition';
+        bodyParts.push(
+          `<h2 style="${sectionTitleStyle}"><span style="color:#27AE60;margin-right:8px;">📊</span>Nutrition Facts <span style="font-weight:400;font-size:0.8rem;color:${colorTextMuted};">(per serving)</span></h2>` +
+          `<div style="${sectionBodyStyle(isLast ? radiusStyleRaw : '')}">${nutritionBodyHtml}</div>`
+        );
       }
 
-      // -------- Notes (heading + native paragraphs/lists inside callout group) --------
+      // Notes
       if (hasNotes) {
-        blocks.push(wpHeading(2, `<span style="color:#9B59B6;margin-right:8px;">📝</span>Notes`, cardHeadingStyle(colorBgLight)));
-        // Convert the normalized notes HTML into a sequence of native blocks
-        // (paragraphs + lists). Anything we can't safely parse falls back to wp:html.
-        const noteBlocks: string[] = [];
-        // Split the notes HTML by top-level <p>...</p> and <ul>...</ul> chunks.
-        const chunkRegex = /<p[^>]*>([\s\S]*?)<\/p>|<ul[^>]*>([\s\S]*?)<\/ul>/gi;
-        let lastIndex = 0;
-        let match: RegExpExecArray | null;
-        let consumed = false;
-        while ((match = chunkRegex.exec(notesHtml)) !== null) {
-          consumed = true;
-          // Any text between matches → ignored (notes normalizer only emits p/ul).
-          if (match[1] !== undefined) {
-            noteBlocks.push(wpParagraph(match[1]));
-          } else if (match[2] !== undefined) {
-            const liItems = [...match[2].matchAll(/<li[^>]*>([\s\S]*?)<\/li>/gi)].map(m => wpListItem(m[1]));
-            if (liItems.length) noteBlocks.push(wpList(liItems));
-          }
-          lastIndex = chunkRegex.lastIndex;
-        }
-        if (!consumed) {
-          // Plain text — emit as a single paragraph
-          noteBlocks.push(wpParagraph(notesHtml));
-        }
-        // Wrap the note blocks in a styled callout div via a nested wp:group
-        // so the left-border + accent-tint callout is preserved while leaving
-        // each paragraph individually editable.
-        const calloutInner = noteBlocks.join('\n\n');
-        const calloutWrapper = `<!-- wp:group {"style":{"color":{"background":"${colorAccentLight}"},"spacing":{"padding":{"top":"14px","right":"18px","bottom":"14px","left":"18px"}},"border":{"left":{"color":"${colorAccent}","style":"solid","width":"4px"},"radius":{"topRight":"6px","bottomRight":"6px"}}},"layout":{"type":"constrained"}} -->\n<div class="wp-block-group has-background" style="border-left-color:${colorAccent};border-left-style:solid;border-left-width:4px;border-top-right-radius:6px;border-bottom-right-radius:6px;background-color:${colorAccentLight};padding-top:14px;padding-right:18px;padding-bottom:14px;padding-left:18px">\n${calloutInner}\n</div>\n<!-- /wp:group -->`;
-        blocks.push(wpGroup(calloutWrapper, lastCardKey === 'notes' ? radiusStyle : ''));
+        const isLast = lastCardKey === 'notes';
+        const callout =
+          `<div style="border-left:4px solid ${colorAccent};border-top-right-radius:6px;border-bottom-right-radius:6px;background:${colorAccentLight};padding:14px 18px;">${notesHtml}</div>`;
+        bodyParts.push(
+          `<h2 style="${sectionTitleStyle}"><span style="color:#9B59B6;margin-right:8px;">📝</span>Notes</h2>` +
+          `<div style="${sectionBodyStyle(isLast ? radiusStyleRaw : '')}">${callout}</div>`
+        );
       }
+
+      blocks.push(wpHtml(bodyParts.join('')));
 
       // -------- YouTube video (heading + body) --------
       if (youtubeContent) {

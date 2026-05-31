@@ -12,8 +12,6 @@ export function useCloudSync(user: User | null) {
     setWordPressSites,
     setTemplates,
     setTopics,
-    setTopicCountTotal,
-    setTopicCountsBySite,
     setAISettingsFromCloud,
     setDefaultSiteId,
   } = useAppStore();

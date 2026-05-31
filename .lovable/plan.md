@@ -1,35 +1,33 @@
-## Plan
+I checked the latest live post and it is still being published with the old recipe markup:
 
-1. **Confirm this post is still using the old recipe renderer**
-   - The published HTML for `hummus-recipe-without-tahini` still contains the old values:
-     - `padding:24px 32px 8px 32px`
-     - group `padding-top:8px`
-     - normal `<ul class="wp-block-list">` / `<ol class="wp-block-list">` with unstyled `<li>` tags
-   - That means the already-published post did not include the latest hardening code, or the bulk worker generated it with an older function version.
+- Section headings still have `padding:24px 32px 8px 32px`
+- Groups still have `padding-top:8px` / `padding-bottom:32px`
+- Ingredients, Directions, and Equipment are still normal Gutenberg `<ul class="wp-block-list">` / `<ol class="wp-block-list">` lists, so the WordPress theme keeps adding bullets/numbers
+- The current source file already contains newer code, which means the deployed/running generator is likely still using an older deployed function version or another publish path is reserializing the blocks
 
-2. **Make the renderer impossible for WordPress/theme CSS to override**
-   - Move the recipe sections into the same recipe-card wrapper instead of closing `#wprm-recipe-card` before Ingredients/Directions/Equipment.
-   - Put the scoped `<style>` inside the recipe card itself.
-   - Use raw HTML lists for Ingredients, Directions, and Equipment with:
-     - `list-style:none !important`
-     - `padding-left:0 !important`
-     - hidden `::marker`
-     - flex-aligned custom theme dots / numbered circles only
+Plan:
 
-3. **Remove the visible gaps between card sections at the source**
-   - Keep headings and body groups as one continuous card stack.
-   - Force heading/group margins to `0` and remove the old top padding.
-   - Keep only the intended internal padding so the card reads as one connected section.
+1. Make the recipe card sections plain HTML instead of Gutenberg heading/group/list blocks
+   - Render Ingredients, Directions, Equipment, Nutrition, and Notes inside one `wp:html` recipe-card block.
+   - This prevents WordPress from converting them back into `wp-block-list` and restoring bullets.
 
-4. **Verification**
-   - After implementation, generate or republish one recipe and inspect the published HTML for:
-     - no `wp-block-list` in Ingredients/Directions/Equipment
-     - no old `padding:24px 32px 8px 32px`
-     - no group `padding-top:8px`
-     - the scoped CSS present inside the recipe card
+2. Remove the old spacing at the source
+   - Replace the heading/group pair pattern with direct `<section>` rows inside the recipe card.
+   - Use `margin:0`, no top gaps, and controlled internal padding only.
 
-## Technical details
+3. Keep the visible custom markers only
+   - Ingredients: custom colored dot span only.
+   - Directions: custom numbered circle only.
+   - Equipment: custom arrow only.
+   - Add inline `list-style:none !important` on every `<ul>`, `<ol>`, and `<li>` as a fallback.
 
-- File to update: `supabase/functions/generate-post/index.ts`
-- Scope: recipe template only.
-- Existing published posts will not change unless they are republished/regenerated; this fix applies to new output and republished posts.
+4. Add a deployment-safe version marker
+   - Add a small HTML comment/version marker inside the generated recipe card so we can confirm future published posts are using the corrected deployed function.
+
+5. Verify after implementation
+   - Check source for no old recipe values in the active recipe section.
+   - Generate/republish a recipe and inspect the live/published HTML for:
+     - no `wp-block-list` in recipe card lists
+     - no `padding:24px 32px 8px 32px`
+     - no `padding-top:8px`
+     - the new version marker present

@@ -411,14 +411,34 @@ export function Topics() {
               <Button
                 variant="outline"
                 size="sm"
-                onClick={deselectAllTopics}
+                onClick={() => {
+                  deselectAllTopics();
+                  setFullySelectedSiteId(null);
+                }}
                 className="text-xs"
-                disabled={selectedTopicIds.size === 0}
+                disabled={selectedTopicIds.size === 0 && !fullySelectedSiteId}
               >
                 <XSquare className="w-3 h-3 mr-1" />
                 Deselect
               </Button>
-              {selectedTopicIds.size > 0 && (
+              {fullySelectedSiteId ? (
+                <Button
+                  variant="destructive"
+                  size="sm"
+                  onClick={async () => {
+                    const sid = fullySelectedSiteId;
+                    await handleDeleteAllForSite(sid);
+                    setFullySelectedSiteId(null);
+                  }}
+                  disabled={deletingAllSiteId === fullySelectedSiteId}
+                  className="text-xs"
+                >
+                  <Trash2 className="w-3 h-3 mr-1" />
+                  {deletingAllSiteId === fullySelectedSiteId
+                    ? 'Deleting...'
+                    : `Delete all ${(remainingTopicCountsBySite[fullySelectedSiteId] ?? topicCountsBySite[fullySelectedSiteId] ?? 0).toLocaleString()} topics from ${fullySelectedSiteId === 'unassigned' ? 'Unassigned' : getSiteName(fullySelectedSiteId)}`}
+                </Button>
+              ) : selectedTopicIds.size > 0 ? (
                 <Button
                   variant="destructive"
                   size="sm"
@@ -429,7 +449,7 @@ export function Topics() {
                   <Trash2 className="w-3 h-3 mr-1" />
                   {isDeleting ? 'Deleting...' : `Delete ${selectedTopicIds.size} Selected`}
                 </Button>
-              )}
+              ) : null}
             </div>
           )}
           {visibleSiteIds.length > 0 && (

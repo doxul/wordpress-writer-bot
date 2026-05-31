@@ -1,6 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 
-const BUILD_TAG = 'v2026-05-31-recipe-card-v3';
+const BUILD_TAG = 'v2026-05-31-recipe-card-v4';
 console.log(`generate-post BUILD=${BUILD_TAG} (module load)`);
 
 const corsHeaders = {
@@ -3074,10 +3074,10 @@ serve(async (req) => {
       // Per-item HTML fragments (only the "visual marker" spans — dots, circles,
       // arrows — stay inline so the design survives; the text itself becomes
       // editable WP list-item/paragraph content).
-      const dotSpan = `<span style="display:inline-block;width:10px;height:10px;min-width:10px;border-radius:50%;background:${colorAccent};margin-right:10px;vertical-align:middle;"></span>`;
-      const arrowSpan = `<span style="display:inline-block;width:0;height:0;border-top:5px solid transparent;border-bottom:5px solid transparent;border-left:8px solid ${colorAccent};margin-right:8px;vertical-align:middle;"></span>`;
+      const dotSpan = `<span style="display:inline-block;width:10px;height:10px;min-width:10px;flex:0 0 10px;border-radius:50%;background:${colorAccent};margin-top:0.5em;"></span>`;
+      const arrowSpan = `<span style="display:inline-block;width:0;height:0;flex:0 0 auto;border-top:5px solid transparent;border-bottom:5px solid transparent;border-left:8px solid ${colorAccent};margin-top:0.5em;"></span>`;
       const stepCircleSpan = (n: number | string) =>
-        `<span style="display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;background:${colorAccent};color:#fff;border-radius:50%;font-weight:700;font-size:0.8rem;margin-right:10px;vertical-align:middle;">${n}</span>`;
+        `<span style="display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;min-width:28px;flex:0 0 28px;background:${colorAccent};color:#fff;border-radius:50%;font-weight:700;font-size:0.8rem;line-height:1;margin-top:0.05em;">${n}</span>`;
 
       // Build nutrition data (rendered later as a single wp:html block — grid layout)
       const nutrition = recipeData.nutrition || {};

@@ -3119,8 +3119,8 @@ serve(async (req) => {
       // typography controls pass through to inner blocks. `extraStyle` lets the
       // LAST card section add the bottom border-radius.
       const wpGroup = (innerBlocks: string, extraStyle = '') => {
-        const styleAttr = `border-left-color:#E8E8E8;border-left-style:solid;border-left-width:1px;border-right-color:#E8E8E8;border-right-style:solid;border-right-width:1px;border-bottom-color:#E8E8E8;border-bottom-style:solid;border-bottom-width:1px;background-color:${colorBgLight};padding-top:8px;padding-right:32px;padding-bottom:32px;padding-left:32px;${extraStyle}`;
-        const blockJson = `{"style":{"color":{"background":"${colorBgLight}"},"spacing":{"padding":{"top":"8px","right":"32px","bottom":"32px","left":"32px"}},"border":{"left":{"color":"#E8E8E8","style":"solid","width":"1px"},"right":{"color":"#E8E8E8","style":"solid","width":"1px"},"bottom":{"color":"#E8E8E8","style":"solid","width":"1px"}}},"layout":{"type":"constrained"}}`;
+        const styleAttr = `margin-top:0;margin-bottom:0;border-left-color:#E8E8E8;border-left-style:solid;border-left-width:1px;border-right-color:#E8E8E8;border-right-style:solid;border-right-width:1px;border-bottom-color:#E8E8E8;border-bottom-style:solid;border-bottom-width:1px;background-color:${colorBgLight};padding-top:0;padding-right:32px;padding-bottom:24px;padding-left:32px;${extraStyle}`;
+        const blockJson = `{"style":{"color":{"background":"${colorBgLight}"},"spacing":{"margin":{"top":"0","bottom":"0"},"padding":{"top":"0","right":"32px","bottom":"24px","left":"32px"}},"border":{"left":{"color":"#E8E8E8","style":"solid","width":"1px"},"right":{"color":"#E8E8E8","style":"solid","width":"1px"},"bottom":{"color":"#E8E8E8","style":"solid","width":"1px"}}},"layout":{"type":"constrained"}}`;
         return `<!-- wp:group ${blockJson} -->\n<div class="wp-block-group has-background" style="${styleAttr}">\n${innerBlocks}\n</div>\n<!-- /wp:group -->`;
       };
       const wpProseBlocks = (prose: string): string => {

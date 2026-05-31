@@ -3240,7 +3240,7 @@ serve(async (req) => {
       const notesHtml = normalizeNotes(recipeData.notes);
 
       // Which card section is the LAST visible one? (drives the bottom radius)
-      const hasEquipment = !!equipmentBodyHtml;
+      const hasEquipment = Array.isArray(recipeData.equipment) && recipeData.equipment.length > 0;
       const hasNutrition = !!nutritionBodyHtml;
       const hasNotes = !!notesHtml;
       const lastCardKey: 'notes' | 'nutrition' | 'equipment' | 'instructions' =

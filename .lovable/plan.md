@@ -1,24 +1,29 @@
-# Fix: Site button (e.g. recipe rummage) not selecting on click
+# Site-scoped bulk select + delete on Topics tab
 
-## Root cause
+## Behavior
 
-In `src/components/topics/Topics.tsx`, each site chip in the Sites row calls `selectAllTopicsForSite(siteId)`, which only iterates over `topicsBySite[siteId]` — the in-memory slice. Sites outside the initial preview slice (like recipe rummage) have an empty array there, so the click is a no-op even though the badge shows a non-zero total. Clicking again still does nothing because `isAllSiteTopicsSelected` returns false (length 0).
+1. Clicking a site chip marks that **entire site** as fully selected — including unloaded topics — without needing to load all rows.
+2. While a site is fully selected, the destructive button changes to **"Delete all N topics from <site>"** and calls `delete_all_topics_for_site(site_id)`, scoped to that site only. Other sites' topics are untouched.
+3. Clicking the chip again deselects the whole site.
+4. Per-topic checkbox selection (existing) still works for loaded slices; bulk delete in that mode still does per-id deletes as today.
 
-Currently the only way to load those topics is the per-site "Load topics" button inside the site's group below.
+## Changes (Topics.tsx only)
 
-## Change
-
-Update the site chip click handler in `Topics.tsx` only:
-
-1. When the chip is clicked and `topicsBySite[siteId]` is empty but `topicCountsBySite[siteId] > 0`, first call `loadTopicsForSite(siteId, 0, 100)` (already imported). Show the existing `Loader2` spinner on that chip while loading by reusing/adding a small `loadingSelectSiteId` state.
-2. After the load resolves, call `selectAllTopicsForSite(siteId)` so the user gets the intended "click to select all loaded" behavior.
-3. If topics are already loaded, keep current toggle behavior (select all ↔ deselect all).
-4. Disable the chip while loading to prevent double clicks.
-
-No store, schema, or other component changes. Pure UX fix scoped to the Sites chip row in `Topics.tsx`.
+- Add state `fullySelectedSiteId: string | null`.
+- Site chip click handler:
+  - If `fullySelectedSiteId === siteId` → clear it (and clear per-id selections for that site).
+  - Else → set `fullySelectedSiteId = siteId`, also call existing `selectAllTopicsForSite(siteId)` so the loaded slice shows checked rows. No need to load all pages.
+  - Style: chip variant `default` when fully selected.
+- Replace the top "Delete N Selected" button logic:
+  - If `fullySelectedSiteId` is set → show `Delete all {remaining/total} topics from {siteName}`; on click, confirm, then call `deleteAllTopicsForSite(fullySelectedSiteId)` (already wired to `delete_all_topics_for_site` RPC), clear `fullySelectedSiteId` and per-id selection, toast result.
+  - Else if `selectedTopicIds.size > 0` → keep existing per-id `handleBulkDelete`.
+- "Deselect" button also clears `fullySelectedSiteId`.
+- Keep existing per-site "Delete all (N)" button in each group header (already does the same thing for the per-group case) — unchanged.
 
 ## Validation
 
-- Click recipe rummage chip: topics load, chip turns to selected state, count badge stays as `remaining / total`.
-- Click again: deselects (current behavior).
-- cinenetworth and other already-loaded sites behave exactly as today.
+- Click recipe rummage chip with e.g. 1,200 topics → chip turns solid, top button reads "Delete all 1,200 topics from recipe rummage".
+- Click delete → confirm → only recipe rummage topics removed; cinenetworth and others remain. Chip disappears (site no longer in visibleSiteIds).
+- Click chip again to toggle off; per-id selection flow still works normally.
+
+No DB or store changes; reuses existing `deleteAllTopicsForSite` action and `delete_all_topics_for_site` RPC.

@@ -3301,8 +3301,8 @@ serve(async (req) => {
       // -------- Directions (heading + ordered list of native list-items) --------
       blocks.push(wpHeading(2, `<span style="color:#3498DB;margin-right:8px;">👨‍🍳</span>Directions`, cardHeadingStyle(colorBgLight)));
       {
-        const items = (recipeData.instructions || []).map((inst: any) => wpListItem(`${stepCircleSpan(inst.step)}${inst.text}`));
-        const list = wpList(items, true);
+        const items = (recipeData.instructions || []).map((inst: any) => wpListItem(`${stepCircleSpan(inst.step)}${inst.text}`, true));
+        const list = wpList(items, true, true);
         blocks.push(wpGroup(list, lastCardKey === 'instructions' ? radiusStyle : ''));
       }
 

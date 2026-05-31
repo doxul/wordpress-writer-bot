@@ -277,6 +277,27 @@ export function Topics() {
     }
   };
 
+  const handleDeleteAllForSite = async (siteId: string) => {
+    const total = topicCountsBySite[siteId] ?? topicsBySite[siteId]?.length ?? 0;
+    const label = siteId === 'unassigned' ? 'Unassigned' : getSiteName(siteId);
+    if (!window.confirm(`Delete ALL ${total.toLocaleString()} topics for ${label}? This cannot be undone.`)) {
+      return;
+    }
+    setDeletingAllSiteId(siteId);
+    try {
+      const removed = await deleteAllTopicsForSite(siteId);
+      setSelectedTopicIds(new Set());
+      toast({
+        title: 'All topics deleted',
+        description: `Removed ${removed.toLocaleString()} topics from ${label}.`,
+      });
+    } catch {
+      toast({ title: 'Delete failed', variant: 'destructive' });
+    } finally {
+      setDeletingAllSiteId(null);
+    }
+  };
+
   const headerTotal = remainingTotalAcrossSites || topicCountTotal || topics.length;
 
   return (

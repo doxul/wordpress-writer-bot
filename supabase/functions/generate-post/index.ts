@@ -3309,8 +3309,8 @@ serve(async (req) => {
       // -------- Equipment (heading + native list) --------
       if (hasEquipment) {
         blocks.push(wpHeading(2, `<span style="color:#E67E22;margin-right:8px;">🔧</span>Equipment`, cardHeadingStyle(colorBgLight)));
-        const items = (recipeData.equipment || []).map((item: string) => wpListItem(`${arrowSpan}${item}`));
-        const list = wpList(items);
+        const items = (recipeData.equipment || []).map((item: string) => wpListItem(`${arrowSpan}${item}`, true));
+        const list = wpList(items, false, true);
         blocks.push(wpGroup(list, lastCardKey === 'equipment' ? radiusStyle : ''));
       }
 

@@ -512,6 +512,20 @@ export function Topics() {
                               Match & remove published ({(total - remaining).toLocaleString()})
                             </Button>
                           )}
+                          <Button
+                            variant="destructive"
+                            size="sm"
+                            onClick={() => handleDeleteAllForSite(siteId)}
+                            disabled={isDeletingAll}
+                            className="text-xs h-7"
+                            title="Delete every topic for this site"
+                          >
+                            {isDeletingAll ? (
+                              <Loader2 className="w-3 h-3 mr-1 animate-spin" />
+                            ) : (
+                              <Trash2 className="w-3 h-3 mr-1" />
+                            )}
+                            Delete all ({total.toLocaleString()})
                           {isAllSiteTopicsSelected(siteId) ? (
                             <Button
                               variant="ghost"

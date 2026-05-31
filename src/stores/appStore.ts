@@ -55,6 +55,7 @@ interface AppState {
   loadTopicCounts: () => Promise<void>;
   loadTopicsForSite: (siteId: string, page?: number, pageSize?: number) => Promise<number>;
   dedupeAgainstSlugCache: (siteId: string) => Promise<number>;
+  deleteAllTopicsForSite: (siteId: string) => Promise<number>;
 
   // AI Settings
   aiSettings: AISettings;

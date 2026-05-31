@@ -3114,6 +3114,18 @@ serve(async (req) => {
         const listStyle = plain ? ` style="list-style:none;margin:0;padding:0;"` : '';
         return `<!-- wp:list${attr} -->\n<${tag}${listStyle}>\n${itemsHtml.join('\n')}\n</${tag}>\n<!-- /wp:list -->`;
       };
+      // Raw list rendered inside a wp:html block. Gutenberg's wp:list parser
+      // re-serializes list blocks and can strip inline `style` attrs on <ul>/<li>.
+      // wp:html is passed through verbatim, so our list-style:none + flex-row
+      // layout survive untouched. Used only for the recipe card sections.
+      const wpRawList = (items: string[], ordered = false) => {
+        const tag = ordered ? 'ol' : 'ul';
+        const liHtml = items.map((inner, i) => {
+          const numAttr = ordered ? ` value="${i + 1}"` : '';
+          return `<li${numAttr} style="list-style:none;margin:0 0 8px 0;padding:0;display:flex;align-items:flex-start;">${inner}</li>`;
+        }).join('');
+        return wpHtml(`<${tag} style="list-style:none;margin:0;padding:0;">${liHtml}</${tag}>`);
+      };
       // Group wrapper that preserves the recipe-card body strip styling (grey
       // background, side+bottom borders, inner padding) while letting WP
       // typography controls pass through to inner blocks. `extraStyle` lets the
@@ -3281,6 +3293,21 @@ serve(async (req) => {
         `</div></div></div>`;
       blocks.push(wpHtml(headerBlock));
 
+      // Scoped CSS override so the WP theme can't re-introduce list bullets,
+      // numbering, or vertical gaps between the recipe card sections.
+      blocks.push(wpHtml(
+        `<style>` +
+        `#wprm-recipe-card + h2.wp-block-heading,` +
+        `#wprm-recipe-card ~ h2.wp-block-heading,` +
+        `.single-content h2.wp-block-heading[style*="${colorBgLight}"]{margin:0 !important;}` +
+        `.single-content .wp-block-group.has-background[style*="${colorBgLight}"]{margin-top:0 !important;margin-bottom:0 !important;}` +
+        `.single-content .wp-block-group.has-background[style*="${colorBgLight}"] ul,` +
+        `.single-content .wp-block-group.has-background[style*="${colorBgLight}"] ol{list-style:none !important;margin:0 !important;padding:0 !important;}` +
+        `.single-content .wp-block-group.has-background[style*="${colorBgLight}"] li{list-style:none !important;margin:0 0 8px 0 !important;padding:0 !important;display:flex !important;align-items:flex-start !important;}` +
+        `.single-content .wp-block-group.has-background[style*="${colorBgLight}"] li::marker{content:'' !important;}` +
+        `</style>`
+      ));
+
       const radiusStyle = `border-bottom-left-radius:8px;border-bottom-right-radius:8px;`;
 
       // -------- Ingredients (heading + group of native blocks) --------
@@ -3292,8 +3319,8 @@ serve(async (req) => {
           if (group?.heading) {
             inner.push(wpHeading(3, group.heading));
           }
-          const items = (group?.items || []).map((item: string) => wpListItem(`${dotSpan}${item}`, true));
-          if (items.length) inner.push(wpList(items, false, true));
+          const items = (group?.items || []).map((item: string) => `${dotSpan}${item}`);
+          if (items.length) inner.push(wpRawList(items, false));
         }
         blocks.push(wpGroup(inner.join('\n\n'), ''));
       }
@@ -3301,18 +3328,19 @@ serve(async (req) => {
       // -------- Directions (heading + ordered list of native list-items) --------
       blocks.push(wpHeading(2, `<span style="color:#3498DB;margin-right:8px;">👨‍🍳</span>Directions`, cardHeadingStyle(colorBgLight)));
       {
-        const items = (recipeData.instructions || []).map((inst: any) => wpListItem(`${stepCircleSpan(inst.step)}${inst.text}`, true));
-        const list = wpList(items, true, true);
+        const items = (recipeData.instructions || []).map((inst: any) => `${stepCircleSpan(inst.step)}${inst.text}`);
+        const list = wpRawList(items, true);
         blocks.push(wpGroup(list, lastCardKey === 'instructions' ? radiusStyle : ''));
       }
 
       // -------- Equipment (heading + native list) --------
       if (hasEquipment) {
         blocks.push(wpHeading(2, `<span style="color:#E67E22;margin-right:8px;">🔧</span>Equipment`, cardHeadingStyle(colorBgLight)));
-        const items = (recipeData.equipment || []).map((item: string) => wpListItem(`${arrowSpan}${item}`, true));
-        const list = wpList(items, false, true);
+        const items = (recipeData.equipment || []).map((item: string) => `${arrowSpan}${item}`);
+        const list = wpRawList(items, false);
         blocks.push(wpGroup(list, lastCardKey === 'equipment' ? radiusStyle : ''));
       }
+
 
       // -------- Nutrition (heading + pill grid stays wp:html — tabular layout) --------
       if (hasNutrition) {

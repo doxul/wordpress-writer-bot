@@ -458,18 +458,19 @@ export function Topics() {
               {visibleSiteIds.map((siteId) => {
                 const total = topicCountsBySite[siteId] ?? topicsBySite[siteId]?.length ?? 0;
                 const remaining = remainingTopicCountsBySite[siteId] ?? total;
-                const allSelected = isAllSiteTopicsSelected(siteId);
+                const isFully = fullySelectedSiteId === siteId;
                 const someSelected = isSomeSiteTopicsSelected(siteId);
                 const loadedCount = topicsBySite[siteId]?.length ?? 0;
                 const isLoadingSelect = loadingSelectSiteId === siteId;
                 return (
                   <Button
                     key={siteId}
-                    variant={allSelected ? 'default' : someSelected ? 'secondary' : 'outline'}
+                    variant={isFully ? 'default' : someSelected ? 'secondary' : 'outline'}
                     size="sm"
                     disabled={isLoadingSelect}
                     onClick={async () => {
-                      if (allSelected) {
+                      if (isFully) {
+                        setFullySelectedSiteId(null);
                         deselectAllTopicsForSite(siteId);
                         return;
                       }
@@ -481,6 +482,7 @@ export function Topics() {
                           setLoadingSelectSiteId(null);
                         }
                       }
+                      setFullySelectedSiteId(siteId);
                       selectAllTopicsForSite(siteId);
                     }}
                     className="text-xs h-7"

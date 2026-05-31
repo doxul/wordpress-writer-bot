@@ -3292,7 +3292,7 @@ serve(async (req) => {
           const items = (group?.items || []).map((item: string) => wpListItem(`${dotSpan}${item}`));
           if (items.length) inner.push(wpList(items));
         }
-        blocks.push(wpGroup(inner.join('\n\n'), lastCardKey === 'instructions' ? '' /* not last */ : ''));
+        blocks.push(wpGroup(inner.join('\n\n'), ''));
       }
 
       // -------- Directions (heading + ordered list of native list-items) --------

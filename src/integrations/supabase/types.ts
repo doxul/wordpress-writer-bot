@@ -566,6 +566,10 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      delete_all_topics_for_site: {
+        Args: { p_site_id: string }
+        Returns: number
+      }
       delete_topics_matching_slug_cache: {
         Args: { p_site_id: string }
         Returns: number

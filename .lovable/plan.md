@@ -1,51 +1,51 @@
-## Goal
+## Problem
 
-Two small, surgical additions to the recipe-card header in `supabase/functions/generate-post/index.ts` (lines ~3267–3281). Nothing else changes — no colors, no backgrounds, no layout, no copy.
+On the live post (https://www.reciperummage.com/cottage-cheese-recipe/), font-size rules added in **Appearance → Customize → Additional CSS** don't take effect on the recipe header text.
 
-## Change 1 — Make font sizes WordPress-controllable
+## Root cause
 
-Add semantic class names to the four text elements so WP Additional CSS can override their `font-size`:
+The injected default `<style>` block lives inside the post body (it's emitted as part of the `headerBlock` HTML). The browser parses it *after* the WP theme + Customizer "Additional CSS" in `<head>`. Both the user's rule and our default use the same selector specificity (`#wprm-recipe-card .recipe-header-title`), so the later one — ours — wins. Result: user CSS gets overridden by our defaults.
 
-| Element | Class added |
-|---|---|
-| Title `<h2>` | `recipe-header-title` |
-| Stars + "X from Y votes" line | `recipe-header-rating` |
-| Tagline `<p>` | `recipe-header-desc` |
-| Action buttons (all 3) | `recipe-header-btn` |
+## Fix (one-line change in `supabase/functions/generate-post/index.ts`, line 3270)
 
-The existing inline `font-size` stays as the default. We inject a tiny `<style>` block right before the header that re-declares the same font-sizes using the new classes with a slightly more specific selector (`#wprm-recipe-card .recipe-header-title { font-size: 1.6rem; }` etc.). Because the WP theme's Additional CSS loads after this, any rule the user writes in **Appearance → Customize → Additional CSS** wins.
+Lower the specificity of our default font-size rules so any `#wprm-recipe-card …` rule the user writes in Additional CSS beats them. Keep hover/transition rules as they are.
 
-After deploy you'll be able to do:
+Change the injected `<style>` from:
+
+```css
+#wprm-recipe-card .recipe-header-title{font-size:1.6rem;}
+#wprm-recipe-card .recipe-header-rating{font-size:0.85rem;}
+#wprm-recipe-card .recipe-header-desc{font-size:0.95rem;}
+#wprm-recipe-card .recipe-header-btn{font-size:0.8rem;}
+#wprm-recipe-card .recipe-header-img{transition:transform .25s ease;}
+#wprm-recipe-card .recipe-header-img:hover{transform:scale(1.05);}
+#wprm-recipe-card .recipe-header-btn{transition:transform .2s ease;}
+#wprm-recipe-card .recipe-header-btn:hover{transform:scale(1.05);}
+```
+
+to:
+
+```css
+.recipe-header-title{font-size:1.6rem;}
+.recipe-header-rating{font-size:0.85rem;}
+.recipe-header-desc{font-size:0.95rem;}
+.recipe-header-btn{font-size:0.8rem;}
+.recipe-header-img{transition:transform .25s ease;}
+.recipe-header-img:hover{transform:scale(1.05);}
+.recipe-header-btn{transition:transform .2s ease;}
+.recipe-header-btn:hover{transform:scale(1.05);}
+```
+
+After deploy, this WP Additional CSS will now actually take effect on new posts:
+
 ```css
 #wprm-recipe-card .recipe-header-title { font-size: 2rem; }
 #wprm-recipe-card .recipe-header-desc  { font-size: 1rem; }
 #wprm-recipe-card .recipe-header-btn   { font-size: 0.9rem; }
 ```
 
-## Change 2 — Hover effects on image and buttons
+## Notes
 
-Baked into the same injected `<style>` block, no class changes needed beyond what's added above plus a `recipe-header-img` class on the `<img>`:
-
-```css
-#wprm-recipe-card .recipe-header-img {
-  transition: transform .25s ease;
-}
-#wprm-recipe-card .recipe-header-img:hover {
-  transform: scale(1.05);
-}
-#wprm-recipe-card .recipe-header-btn {
-  transition: transform .2s ease;
-}
-#wprm-recipe-card .recipe-header-btn:hover {
-  transform: scale(1.05);
-}
-```
-
-That's it — just a 5% scale on hover for image and buttons. No color, border, or background changes.
-
-## Out of scope (explicitly NOT touching)
-
-- Colors, backgrounds, borders, padding, margins, layout, flex rules
-- The stars SVGs, the rating text wording, the button labels/icons
-- Existing published posts (they keep their old HTML; only new posts get the classes)
-- Times row, badges, ingredients, instructions, notes — none of those
+- Hover/transition rules are unaffected — no specificity battle there.
+- The existing published cottage-cheese post will **not** retroactively change; only newly generated posts include these classes. To control the existing one right now, the user can target it with the same low-specificity selectors (`.recipe-header-title { … }`) in Additional CSS — but that post doesn't have the classes yet, so it needs to be regenerated to be controllable.
+- No colors, layout, copy, or other styling touched.

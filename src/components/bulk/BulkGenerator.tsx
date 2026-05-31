@@ -252,6 +252,41 @@ export function BulkGenerator() {
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) throw new Error('Not authenticated');
 
+      // If user selected ALL loaded topics and the site has more topics in DB
+      // than were loaded into memory, fetch the full list from DB so the bulk
+      // job runs against every topic for this site.
+      const fullSiteCount = topicCountsBySite[selectedSiteId] ?? topicStatuses.length;
+      let topicsForJob: Array<{ name: string; keywords: string[] }> =
+        selectedTopics.map(t => ({ name: t.name, keywords: [] }));
+
+      if (
+        selectedTopics.length === topicStatuses.length &&
+        fullSiteCount > topicStatuses.length
+      ) {
+        toast({
+          title: 'Loading all topics…',
+          description: `Fetching all ${fullSiteCount} topics for this site.`,
+        });
+        const PAGE = 1000;
+        const all: Array<{ name: string; keywords: string[] }> = [];
+        let from = 0;
+        while (true) {
+          const { data, error } = await supabase
+            .from('topics')
+            .select('name, keywords')
+            .eq('site_id', selectedSiteId)
+            .order('sort_order', { ascending: true, nullsFirst: false })
+            .order('created_at', { ascending: true })
+            .range(from, from + PAGE - 1);
+          if (error) throw error;
+          if (!data || data.length === 0) break;
+          all.push(...data.map((d: any) => ({ name: d.name, keywords: d.keywords ?? [] })));
+          if (data.length < PAGE) break;
+          from += PAGE;
+        }
+        if (all.length > 0) topicsForJob = all;
+      }
+
       // Create the job in the database
       const { data: job, error: createError } = await supabase
         .from('bulk_generation_jobs')
@@ -259,10 +294,10 @@ export function BulkGenerator() {
           user_id: user.id,
           site_id: selectedSiteId,
           template_id: selectedTemplateId,
-          topics: selectedTopics.map(t => ({ name: t.name, keywords: [] })),
+          topics: topicsForJob,
           status: 'pending',
           current_index: 0,
-          total_count: selectedTopics.length,
+          total_count: topicsForJob.length,
           auto_publish: autoPublish,
           schedule_interval_hours: scheduleEnabled ? scheduleIntervalHours : 0,
           schedule_first_immediate: true,

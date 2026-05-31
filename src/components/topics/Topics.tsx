@@ -52,6 +52,7 @@ export function Topics() {
     loadTopicCounts,
     loadTopicsForSite,
     dedupeAgainstSlugCache,
+    deleteAllTopicsForSite,
   } = useAppStore();
   const [bulkTopics, setBulkTopics] = useState('');
   const [bulkSiteId, setBulkSiteId] = useState<string>('');

@@ -526,6 +526,7 @@ export function Topics() {
                               <Trash2 className="w-3 h-3 mr-1" />
                             )}
                             Delete all ({total.toLocaleString()})
+                          </Button>
                           {isAllSiteTopicsSelected(siteId) ? (
                             <Button
                               variant="ghost"

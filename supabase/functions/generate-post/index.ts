@@ -3104,20 +3104,23 @@ serve(async (req) => {
       const wpParagraph = (htmlInside: string, styleAttr = '') =>
         `<!-- wp:paragraph -->\n<p${styleAttr ? ` style="${styleAttr}"` : ''}>${htmlInside}</p>\n<!-- /wp:paragraph -->`;
       const wpHtml = (raw: string) => `<!-- wp:html -->\n${raw}\n<!-- /wp:html -->`;
-      const wpListItem = (htmlInside: string) =>
-        `<!-- wp:list-item -->\n<li>${htmlInside}</li>\n<!-- /wp:list-item -->`;
-      const wpList = (itemsHtml: string[], ordered = false) => {
+      const wpListItem = (htmlInside: string, plain = false) => {
+        const liStyle = plain ? ` style="list-style:none;margin:0 0 8px 0;padding:0;display:flex;align-items:flex-start;"` : '';
+        return `<!-- wp:list-item -->\n<li${liStyle}>${htmlInside}</li>\n<!-- /wp:list-item -->`;
+      };
+      const wpList = (itemsHtml: string[], ordered = false, plain = false) => {
         const tag = ordered ? 'ol' : 'ul';
         const attr = ordered ? ' {"ordered":true}' : '';
-        return `<!-- wp:list${attr} -->\n<${tag}>\n${itemsHtml.join('\n')}\n</${tag}>\n<!-- /wp:list -->`;
+        const listStyle = plain ? ` style="list-style:none;margin:0;padding:0;"` : '';
+        return `<!-- wp:list${attr} -->\n<${tag}${listStyle}>\n${itemsHtml.join('\n')}\n</${tag}>\n<!-- /wp:list -->`;
       };
       // Group wrapper that preserves the recipe-card body strip styling (grey
       // background, side+bottom borders, inner padding) while letting WP
       // typography controls pass through to inner blocks. `extraStyle` lets the
       // LAST card section add the bottom border-radius.
       const wpGroup = (innerBlocks: string, extraStyle = '') => {
-        const styleAttr = `border-left-color:#E8E8E8;border-left-style:solid;border-left-width:1px;border-right-color:#E8E8E8;border-right-style:solid;border-right-width:1px;border-bottom-color:#E8E8E8;border-bottom-style:solid;border-bottom-width:1px;background-color:${colorBgLight};padding-top:8px;padding-right:32px;padding-bottom:32px;padding-left:32px;${extraStyle}`;
-        const blockJson = `{"style":{"color":{"background":"${colorBgLight}"},"spacing":{"padding":{"top":"8px","right":"32px","bottom":"32px","left":"32px"}},"border":{"left":{"color":"#E8E8E8","style":"solid","width":"1px"},"right":{"color":"#E8E8E8","style":"solid","width":"1px"},"bottom":{"color":"#E8E8E8","style":"solid","width":"1px"}}},"layout":{"type":"constrained"}}`;
+        const styleAttr = `margin-top:0;margin-bottom:0;border-left-color:#E8E8E8;border-left-style:solid;border-left-width:1px;border-right-color:#E8E8E8;border-right-style:solid;border-right-width:1px;border-bottom-color:#E8E8E8;border-bottom-style:solid;border-bottom-width:1px;background-color:${colorBgLight};padding-top:0;padding-right:32px;padding-bottom:24px;padding-left:32px;${extraStyle}`;
+        const blockJson = `{"style":{"color":{"background":"${colorBgLight}"},"spacing":{"margin":{"top":"0","bottom":"0"},"padding":{"top":"0","right":"32px","bottom":"24px","left":"32px"}},"border":{"left":{"color":"#E8E8E8","style":"solid","width":"1px"},"right":{"color":"#E8E8E8","style":"solid","width":"1px"},"bottom":{"color":"#E8E8E8","style":"solid","width":"1px"}}},"layout":{"type":"constrained"}}`;
         return `<!-- wp:group ${blockJson} -->\n<div class="wp-block-group has-background" style="${styleAttr}">\n${innerBlocks}\n</div>\n<!-- /wp:group -->`;
       };
       const wpProseBlocks = (prose: string): string => {
@@ -3146,7 +3149,7 @@ serve(async (req) => {
       // body group below it (same grey bg, side borders, top padding).
       const cardSide = `border-left:1px solid ${colorBorder};border-right:1px solid ${colorBorder};`;
       const cardHeadingStyle = (bg: string) =>
-        `background:${bg};padding:24px 32px 8px 32px;margin:0;${cardSide}line-height:1.3;`;
+        `background:${bg};padding:20px 32px 12px 32px;margin:0;${cardSide}line-height:1.3;`;
 
 
 
@@ -3289,8 +3292,8 @@ serve(async (req) => {
           if (group?.heading) {
             inner.push(wpHeading(3, group.heading));
           }
-          const items = (group?.items || []).map((item: string) => wpListItem(`${dotSpan}${item}`));
-          if (items.length) inner.push(wpList(items));
+          const items = (group?.items || []).map((item: string) => wpListItem(`${dotSpan}${item}`, true));
+          if (items.length) inner.push(wpList(items, false, true));
         }
         blocks.push(wpGroup(inner.join('\n\n'), ''));
       }
@@ -3298,16 +3301,16 @@ serve(async (req) => {
       // -------- Directions (heading + ordered list of native list-items) --------
       blocks.push(wpHeading(2, `<span style="color:#3498DB;margin-right:8px;">👨‍🍳</span>Directions`, cardHeadingStyle(colorBgLight)));
       {
-        const items = (recipeData.instructions || []).map((inst: any) => wpListItem(`${stepCircleSpan(inst.step)}${inst.text}`));
-        const list = wpList(items, true);
+        const items = (recipeData.instructions || []).map((inst: any) => wpListItem(`${stepCircleSpan(inst.step)}${inst.text}`, true));
+        const list = wpList(items, true, true);
         blocks.push(wpGroup(list, lastCardKey === 'instructions' ? radiusStyle : ''));
       }
 
       // -------- Equipment (heading + native list) --------
       if (hasEquipment) {
         blocks.push(wpHeading(2, `<span style="color:#E67E22;margin-right:8px;">🔧</span>Equipment`, cardHeadingStyle(colorBgLight)));
-        const items = (recipeData.equipment || []).map((item: string) => wpListItem(`${arrowSpan}${item}`));
-        const list = wpList(items);
+        const items = (recipeData.equipment || []).map((item: string) => wpListItem(`${arrowSpan}${item}`, true));
+        const list = wpList(items, false, true);
         blocks.push(wpGroup(list, lastCardKey === 'equipment' ? radiusStyle : ''));
       }
 

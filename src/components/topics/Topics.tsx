@@ -64,6 +64,7 @@ export function Topics() {
   const [loadingSiteId, setLoadingSiteId] = useState<string | null>(null);
   const [deletingAllSiteId, setDeletingAllSiteId] = useState<string | null>(null);
   const [loadingSelectSiteId, setLoadingSelectSiteId] = useState<string | null>(null);
+  const [fullySelectedSiteId, setFullySelectedSiteId] = useState<string | null>(null);
 
   const sites = wordpressConfig?.sites || [];
 

@@ -3278,36 +3278,83 @@ serve(async (req) => {
         `</div></div></div>`;
       blocks.push(wpHtml(headerBlock));
 
-      // -------- Ingredients (heading + body) --------
+      const radiusStyle = `border-bottom-left-radius:8px;border-bottom-right-radius:8px;`;
+
+      // -------- Ingredients (heading + group of native blocks) --------
       blocks.push(wpHeading(2, `<span style="color:#E74C3C;margin-right:8px;">🥘</span>Ingredients`, cardHeadingStyle(colorBgLight)));
-      blocks.push(wpHtml(`<div style="${cardBodyStyle(colorBgLight, false)}">${ingredientGroupsHtml}</div>`));
+      {
+        const groups = recipeData.ingredientGroups || [];
+        const inner: string[] = [];
+        for (const group of groups) {
+          if (group?.heading) {
+            inner.push(wpHeading(3, group.heading));
+          }
+          const items = (group?.items || []).map((item: string) => wpListItem(`${dotSpan}${item}`));
+          if (items.length) inner.push(wpList(items));
+        }
+        blocks.push(wpGroup(inner.join('\n\n'), lastCardKey === 'instructions' ? '' /* not last */ : ''));
+      }
 
-      // -------- Directions (heading + body) --------
+      // -------- Directions (heading + ordered list of native list-items) --------
       blocks.push(wpHeading(2, `<span style="color:#3498DB;margin-right:8px;">👨‍🍳</span>Directions`, cardHeadingStyle(colorBgLight)));
-      blocks.push(wpHtml(`<div style="${cardBodyStyle(colorBgLight, lastCardKey === 'instructions')}"><ol class="wprm-recipe-instructions" style="list-style:none;padding:0;margin:0;">${instructionsHtml}</ol></div>`));
+      {
+        const items = (recipeData.instructions || []).map((inst: any) => wpListItem(`${stepCircleSpan(inst.step)}${inst.text}`));
+        const list = wpList(items, true);
+        blocks.push(wpGroup(list, lastCardKey === 'instructions' ? radiusStyle : ''));
+      }
 
-      // -------- Equipment (heading + body) --------
+      // -------- Equipment (heading + native list) --------
       if (hasEquipment) {
         blocks.push(wpHeading(2, `<span style="color:#E67E22;margin-right:8px;">🔧</span>Equipment`, cardHeadingStyle(colorBgLight)));
-        blocks.push(wpHtml(`<div style="${cardBodyStyle(colorBgLight, lastCardKey === 'equipment')}">${equipmentBodyHtml}</div>`));
+        const items = (recipeData.equipment || []).map((item: string) => wpListItem(`${arrowSpan}${item}`));
+        const list = wpList(items);
+        blocks.push(wpGroup(list, lastCardKey === 'equipment' ? radiusStyle : ''));
       }
 
-      // -------- Nutrition (heading + body) --------
+      // -------- Nutrition (heading + pill grid stays wp:html — tabular layout) --------
       if (hasNutrition) {
         blocks.push(wpHeading(2, `<span style="color:#27AE60;margin-right:8px;">📊</span>Nutrition Facts <span style="font-weight:400;font-size:0.8rem;color:${colorTextMuted};">(per serving)</span>`, cardHeadingStyle(colorBgLight)));
-        blocks.push(wpHtml(`<div style="${cardBodyStyle(colorBgLight, lastCardKey === 'nutrition')}">${nutritionBodyHtml}</div>`));
+        blocks.push(wpGroup(wpHtml(nutritionBodyHtml), lastCardKey === 'nutrition' ? radiusStyle : ''));
       }
 
-      // -------- Notes (heading + body) --------
+      // -------- Notes (heading + native paragraphs/lists inside callout group) --------
       if (hasNotes) {
         blocks.push(wpHeading(2, `<span style="color:#9B59B6;margin-right:8px;">📝</span>Notes`, cardHeadingStyle(colorBgLight)));
-        blocks.push(wpHtml(`<div style="${cardBodyStyle(colorBgLight, lastCardKey === 'notes')}"><div class="wprm-recipe-notes" style="background:${colorAccentLight};border-left:4px solid ${colorAccent};padding:14px 18px;border-radius:0 6px 6px 0;font-size:0.95rem;line-height:1.7;color:${colorTextDark};font-family:${recipeFontCss};">${notesHtml}</div></div>`));
+        // Convert the normalized notes HTML into a sequence of native blocks
+        // (paragraphs + lists). Anything we can't safely parse falls back to wp:html.
+        const noteBlocks: string[] = [];
+        // Split the notes HTML by top-level <p>...</p> and <ul>...</ul> chunks.
+        const chunkRegex = /<p[^>]*>([\s\S]*?)<\/p>|<ul[^>]*>([\s\S]*?)<\/ul>/gi;
+        let lastIndex = 0;
+        let match: RegExpExecArray | null;
+        let consumed = false;
+        while ((match = chunkRegex.exec(notesHtml)) !== null) {
+          consumed = true;
+          // Any text between matches → ignored (notes normalizer only emits p/ul).
+          if (match[1] !== undefined) {
+            noteBlocks.push(wpParagraph(match[1]));
+          } else if (match[2] !== undefined) {
+            const liItems = [...match[2].matchAll(/<li[^>]*>([\s\S]*?)<\/li>/gi)].map(m => wpListItem(m[1]));
+            if (liItems.length) noteBlocks.push(wpList(liItems));
+          }
+          lastIndex = chunkRegex.lastIndex;
+        }
+        if (!consumed) {
+          // Plain text — emit as a single paragraph
+          noteBlocks.push(wpParagraph(notesHtml));
+        }
+        // Wrap the note blocks in a styled callout div via a nested wp:group
+        // so the left-border + accent-tint callout is preserved while leaving
+        // each paragraph individually editable.
+        const calloutInner = noteBlocks.join('\n\n');
+        const calloutWrapper = `<!-- wp:group {"style":{"color":{"background":"${colorAccentLight}"},"spacing":{"padding":{"top":"14px","right":"18px","bottom":"14px","left":"18px"}},"border":{"left":{"color":"${colorAccent}","style":"solid","width":"4px"},"radius":{"topRight":"6px","bottomRight":"6px"}}},"layout":{"type":"constrained"}} -->\n<div class="wp-block-group has-background" style="border-left-color:${colorAccent};border-left-style:solid;border-left-width:4px;border-top-right-radius:6px;border-bottom-right-radius:6px;background-color:${colorAccentLight};padding-top:14px;padding-right:18px;padding-bottom:14px;padding-left:18px">\n${calloutInner}\n</div>\n<!-- /wp:group -->`;
+        blocks.push(wpGroup(calloutWrapper, lastCardKey === 'notes' ? radiusStyle : ''));
       }
 
       // -------- YouTube video (heading + body) --------
       if (youtubeContent) {
         const videoTitle = recipeData.title || topic;
-        blocks.push(wpHeading(2, `<span style="margin-right:8px;"><svg style="width:24px;height:24px;vertical-align:middle;display:inline-block;" viewBox="0 0 24 24"><path d="M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814z" fill="#FF0000"/><path d="M9.545 15.568V8.432L15.818 12z" fill="#fff"/></svg></span>Watch Video Of How ${videoTitle} Works`, `font-size:1.2rem;font-weight:700;color:${colorTextDark};margin:32px 0 16px 0;font-family:${recipeFontCss};`));
+        blocks.push(wpHeading(2, `<span style="margin-right:8px;"><svg style="width:24px;height:24px;vertical-align:middle;display:inline-block;" viewBox="0 0 24 24"><path d="M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814z" fill="#FF0000"/><path d="M9.545 15.568V8.432L15.818 12z" fill="#fff"/></svg></span>Watch Video Of How ${videoTitle} Works`, `margin:32px 0 16px 0;`));
         blocks.push(wpHtml(`<div id="wprm-recipe-video" class="wprm-recipe-video" style="margin:0 0 32px 0;">${youtubeContent}</div>`));
       }
 
@@ -3327,7 +3374,7 @@ serve(async (req) => {
           .replace(/\b\d{4}\b/g, '')
           .replace(/\s+/g, ' ')
           .trim();
-        blocks.push(wpHeading(2, `❓ Frequently Asked Questions About ${foodName}`, `font-weight:700;margin:48px 0 20px 0;font-family:${recipeFontCss};`));
+        blocks.push(wpHeading(2, `❓ Frequently Asked Questions About ${foodName}`, `margin:48px 0 20px 0;`));
         blocks.push(wpHtml(section2Content));
       }
 

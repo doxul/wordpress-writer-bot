@@ -3216,7 +3216,7 @@ serve(async (req) => {
         const renderList = (arr: any[]): string => {
           const items = arr.map(extract).filter(Boolean);
           if (!items.length) return '';
-          return `<ul style="margin:0;padding-left:20px;">${items.map(i => `<li style="margin-bottom:6px;">${i}</li>`).join('')}</ul>`;
+          return `<div role="list" style="margin:0;padding:0;display:flex;flex-direction:column;gap:6px;">${items.map(i => `<div role="listitem" style="margin:0;padding:0;display:flex;align-items:flex-start;gap:8px;line-height:1.6;"><span style="display:inline-block;width:7px;height:7px;min-width:7px;flex:0 0 7px;border-radius:50%;background:${colorAccent};margin-top:0.55em;"></span><span style="display:block;min-width:0;flex:1;">${i}</span></div>`).join('')}</div>`;
         };
         if (Array.isArray(n)) return renderList(n);
         if (typeof n === 'object') {

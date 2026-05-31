@@ -8,6 +8,7 @@ export function useCloudSync(user: User | null) {
   const {
     wordpressConfig,
     setPosts,
+    setPostCounts,
     setWordPressSites,
     setTemplates,
     setTopics,

@@ -1,37 +1,15 @@
-The hover CSS failed because the live page does not have `id="wprm-recipe-card"`, so CSS starting with `#wprm-recipe-card ...` will never match.
+I inspected the live watermelon rind post. It is still old generated HTML: the recipe card image and header buttons do not have `recipe-header-img` / `recipe-header-btn` classes, and several inline `font-size` values are still present, so WordPress typography settings and your hover CSS cannot control them.
 
 Plan:
-1. Do not change any template design, colors, layout, backgrounds, or font sizing.
-2. Keep WordPress theme typography in control of font sizes.
-3. Give you corrected hover CSS that targets the classes actually present in the generated post: `.recipe-header-img` and `.recipe-header-btn`.
-4. Optional code change: if you want, I can make future generated recipe cards include the stable `id="wprm-recipe-card"` again, so anchor links and old `#wprm-recipe-card` CSS selectors work consistently.
+1. Update only the Recipe template output in `supabase/functions/generate-post/index.ts`.
+2. Remove inline `font-size` from the recipe card header title, rating text, description, header buttons, time labels/values, and meta chips so WordPress theme typography can control sizing.
+3. Add stable classes to the generated recipe card elements:
+   - `recipe-header-img`
+   - `recipe-header-title`
+   - `recipe-header-rating`
+   - `recipe-header-desc`
+   - `recipe-header-btn`
+4. Keep the existing layout, colors, backgrounds, borders, copy, and recipe structure unchanged.
+5. Give you the matching WordPress Additional CSS for hover effects after the code change.
 
-Use this CSS in WordPress Additional CSS now:
-
-```css
-.recipe-header-img,
-.recipe-header-btn {
-  transition: transform .25s ease;
-}
-
-.recipe-header-img:hover,
-.recipe-header-btn:hover {
-  transform: scale(1.05);
-}
-```
-
-If Kadence/theme CSS overrides transforms, use this stronger version:
-
-```css
-.entry-content .recipe-header-img,
-.entry-content .recipe-header-btn {
-  transition: transform .25s ease !important;
-}
-
-.entry-content .recipe-header-img:hover,
-.entry-content .recipe-header-btn:hover {
-  transform: scale(1.05) !important;
-}
-```
-
-Technical note: I inspected the live page and found `.recipe-header-img` and `.recipe-header-btn` exist, but `#wprm-recipe-card` does not, which explains why the previous CSS did nothing.
+Important: this will fix newly generated/republished recipe posts. The existing watermelon rind post is cached and already contains old HTML, so it must be republished/regenerated after the function update for the classes and removed font sizes to appear on that URL.

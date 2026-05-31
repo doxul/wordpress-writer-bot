@@ -207,9 +207,11 @@ export function Topics() {
     [topics],
   );
 
-  // Site IDs to render: every connected site, plus 'unassigned' if any topics lack a site_id.
+  // Site IDs to render: only sites that actually have topics.
   const visibleSiteIds = useMemo(() => {
-    const ids = sites.map((s) => s.id);
+    const ids = sites
+      .map((s) => s.id)
+      .filter((id) => (topicCountsBySite[id] ?? topicsBySite[id]?.length ?? 0) > 0);
     const hasUnassigned =
       (topicsBySite['unassigned']?.length ?? 0) > 0 ||
       (topicCountsBySite['unassigned'] ?? 0) > 0;

@@ -671,7 +671,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
       throw error;
     }
     const deleted = Number(data) || 0;
-    await useAppStore.getState().loadTopicCounts();
+    await get().loadTopicCounts();
     set((state) => ({
       topics: state.topics.filter((t) => t.siteId !== siteId),
     }));

@@ -3,9 +3,19 @@ import { supabase } from '@/integrations/supabase/client';
 import type { GeneratedPost, WordPressConfig, WordPressSite, AISettings, ContentTemplate, Topic } from '@/types';
 import { toast } from '@/hooks/use-toast';
 
+export interface PostCounts {
+  total: number;
+  published: number;
+  scheduled: number;
+  ready: number;
+  draft: number;
+}
+
 interface AppState {
   // Posts
   posts: GeneratedPost[];
+  postCounts: PostCounts;
+  setPostCounts: (counts: PostCounts) => void;
   addPost: (post: Omit<GeneratedPost, 'id' | 'createdAt'>) => Promise<void>;
   updatePost: (id: string, updates: Partial<GeneratedPost>) => Promise<void>;
   removePost: (id: string) => Promise<void>;
@@ -114,7 +124,10 @@ const getUserId = async () => {
 export const useAppStore = create<AppState>()((set, get) => ({
   // Posts
   posts: [],
+  postCounts: { total: 0, published: 0, scheduled: 0, ready: 0, draft: 0 },
+  setPostCounts: (counts) => set({ postCounts: counts }),
   setPosts: (posts) => set({ posts }),
+  
   
   addPost: async (post) => {
     const userId = await getUserId();

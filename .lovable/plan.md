@@ -1,49 +1,58 @@
-Root issue:
+# Why the app is slow (and why animations aren't the cause)
 
-The fried-fish post is still using the old recipe-card HTML. In its published HTML, Ingredients/Directions/Equipment/Notes are plain `<div>`, `<ul>`, `<ol>`, and `<span>` markup with inline `font-size:0.95rem`, not native Gutenberg block comments like `<!-- wp:list -->`, `<!-- wp:list-item -->`, `<!-- wp:paragraph -->`, or `<!-- wp:group -->`. That means WordPress treats those sections as HTML, so typography controls cannot target the individual text.
+I checked the codebase and the database before answering. The animations in this app are extremely lightweight — just a few CSS `fade-in` keyframes, `transition-colors`, and a `backdrop-blur` on the header. Removing them would make the app feel cheaper but would not measurably change performance.
 
-Why this happened:
+The real cause of slowness is data volume:
 
-The current `generate-post` code already contains part of the intended native-block refactor, but the live fried-fish post was generated from the older deployed/output version. Also, even in the current code, some inline styles and wrapper choices can still make WordPress preserve content as custom HTML or prevent clean typography overrides.
+- **`posts` table: 106,912 rows**
+- **`topics` table: 8,227 rows**
+- On every login, `src/hooks/useCloudSync.ts` paginates through **all** posts (1000 at a time → ~107 sequential round-trips) and **all** topics, then dumps them into a single Zustand store in memory.
+- `src/components/posts/AllPosts.tsx` then filters/sorts/renders the entire list in the DOM with no virtualization. `Dashboard.tsx` and `Sidebar.tsx` also do `posts.filter(...)` over the full array on every render.
 
-Plan to fix:
+So the slowness is: huge network payload on startup + huge JS array in memory + tens of thousands of DOM nodes. Animations are not the bottleneck.
 
-1. Update the recipe generator only
-   - Keep changes limited to `supabase/functions/generate-post/index.ts` recipe branch.
-   - Do not change AI prompts, recipe layout, other templates, image handling, or publishing logic.
+# Proposed plan
 
-2. Make Ingredients fully native Gutenberg blocks
-   - Ingredient group names become `wp:heading` level 3.
-   - Ingredient rows become real `wp:list` / `wp:list-item` blocks.
-   - Keep only the visual dot marker as inline span.
-   - Remove all inline `font-size` from actual ingredient text.
+Skip the animation rollback. Fix the actual cause in two phases.
 
-3. Make Directions fully native Gutenberg blocks
-   - Directions become an ordered `wp:list` with individual `wp:list-item` blocks.
-   - Keep the numbered circle as inline span.
-   - Remove inline `font-size` from the instruction text itself.
+## Phase 1 — Stop loading all posts on startup (biggest win)
 
-4. Make Equipment fully native Gutenberg blocks
-   - Equipment becomes a real `wp:list` / `wp:list-item` block.
-   - Keep the arrow marker as inline span.
-   - Remove inline `font-size` from equipment text.
+Change `useCloudSync.ts` so it loads only what the UI needs immediately:
 
-5. Make Notes native paragraphs/lists
-   - Notes become `wp:paragraph` and/or `wp:list` blocks inside a styled `wp:group` callout.
-   - Remove note-body inline `font-size` so WordPress typography controls can win.
+1. Load only the **most recent 200 posts** initially (single query, no pagination loop).
+2. Load aggregate **counts by status** via a lightweight `select('status', { count: 'exact', head: true })` for dashboard/sidebar badges, instead of counting in JS.
+3. Keep topics + templates + sites loading as-is (topics are 8k, still acceptable, but we'll paginate lazily if needed in Phase 2).
+4. Update `Dashboard.tsx` and `Sidebar.tsx` to read those counts from the store instead of `posts.filter(...).length`.
 
-6. Keep the visual card design intact
-   - Preserve grey card backgrounds, side borders, padding, accent dots/circles/arrows, and bottom radius using `wp:group` wrappers and non-typography styles.
-   - Section H2 headings keep the card strip styling but no inline font-size/font-family/font-weight/color.
+This alone should make login/first-paint go from many seconds to near-instant.
 
-7. Leave intentionally non-editable layout fragments alone for now
-   - Header flex layout, time grid, action buttons, and nutrition pill grid can remain HTML because they are layout widgets, not prose sections.
-   - If you later want those typography controls too, that should be a separate header/grid redesign.
+## Phase 2 — Server-side search/filter + virtualized list in All Posts
 
-8. Verify output structure
-   - Inspect the generated template string locally for recipe sections and confirm it contains native Gutenberg block markers around Ingredients, Directions, Equipment, and Notes.
-   - Confirm no old section body classes like `wprm-recipe-ingredient`, `wprm-recipe-instruction-text`, or `wprm-recipe-equipment-item` remain in the recipe section output.
+`AllPosts.tsx` currently filters 107k posts in JS on every keystroke.
 
-Important note:
+1. Move search + status filter to a Supabase query (`ilike` on title, `eq` on status, `range` for pagination, `order by created_at desc`).
+2. Add a simple "Load more" button or infinite scroll (page size 50).
+3. Optional: add `react-window` for virtualization if the user wants to scroll through hundreds of rows smoothly.
 
-Existing WordPress posts, including `fried-fish-recipe`, will not change automatically. The fix applies to newly generated recipes. To fix that exact live URL, it must be regenerated/republished after the generator is corrected.
+## Phase 3 — Optional, only if still slow after 1 & 2
+
+- Memoize the heavier `posts.filter(...).sort(...)` derivations with `useMemo`.
+- Add a DB index on `posts(status, created_at desc)` if status-filtered queries feel slow.
+- Leave animations exactly as they are.
+
+# What I will NOT change
+
+- Templates, recipe card output, generate-post / publish-post edge functions, AI prompts, image handling — all untouched.
+- The visual design (gradients, glow, fade-ins) — untouched. They are not the problem.
+
+# Files that will change
+
+- `src/hooks/useCloudSync.ts` — limit initial post load, fetch status counts
+- `src/stores/appStore.ts` — add `postCounts` state + setter, add `appendPosts` for pagination
+- `src/components/dashboard/Dashboard.tsx` — read counts from store
+- `src/components/layout/Sidebar.tsx` — read counts from store
+- `src/components/posts/AllPosts.tsx` — server-side search/filter + paginated fetch
+
+# Quick answer to your question
+
+Decreasing animations will not speed this app up — the bottleneck is loading 100k+ posts into memory on every session. Want me to proceed with Phase 1 first (the biggest win, smallest change), or do Phase 1 + 2 together?

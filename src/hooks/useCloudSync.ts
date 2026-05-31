@@ -8,6 +8,7 @@ export function useCloudSync(user: User | null) {
   const {
     wordpressConfig,
     setPosts,
+    setPostCounts,
     setWordPressSites,
     setTemplates,
     setTopics,
@@ -103,80 +104,76 @@ export function useCloudSync(user: User | null) {
           setTemplates([...mappedTemplates, ...defaultsToKeep]);
         }
 
-        // Load topics with pagination (Supabase default limit is 1000)
-        const allTopics: Topic[] = [];
-        let topicsPage = 0;
-        const topicsPageSize = 1000;
-        let hasMoreTopics = true;
-        
-        while (hasMoreTopics) {
-          const { data: cloudTopics } = await supabase
-            .from('topics')
-            .select('*')
-            .order('sort_order', { ascending: true, nullsFirst: false })
-            .order('created_at', { ascending: true })
-            .range(topicsPage * topicsPageSize, (topicsPage + 1) * topicsPageSize - 1);
+        // Load first 1000 topics (single request, no pagination loop).
+        // Older topics can be added later via a dedicated paginated view if needed.
+        const { data: cloudTopics } = await supabase
+          .from('topics')
+          .select('*')
+          .order('sort_order', { ascending: true, nullsFirst: false })
+          .order('created_at', { ascending: true })
+          .limit(1000);
 
-          if (cloudTopics && cloudTopics.length > 0) {
-            const mappedTopics: Topic[] = cloudTopics.map((t) => ({
-              id: t.id,
-              name: t.name,
-              keywords: t.keywords ?? [],
-              postsCount: t.posts_count ?? 0,
-              siteId: t.site_id ?? undefined,
-            }));
-            allTopics.push(...mappedTopics);
-            topicsPage++;
-            hasMoreTopics = cloudTopics.length === topicsPageSize;
-          } else {
-            hasMoreTopics = false;
-          }
-        }
-        
-        if (allTopics.length > 0) {
-          setTopics(allTopics);
+        if (cloudTopics && cloudTopics.length > 0) {
+          const mappedTopics: Topic[] = cloudTopics.map((t) => ({
+            id: t.id,
+            name: t.name,
+            keywords: t.keywords ?? [],
+            postsCount: t.posts_count ?? 0,
+            siteId: t.site_id ?? undefined,
+          }));
+          setTopics(mappedTopics);
         }
 
-        // Load posts with pagination (Supabase default limit is 1000)
-        const allPosts: GeneratedPost[] = [];
-        let postsPage = 0;
-        const postsPageSize = 1000;
-        let hasMorePosts = true;
-
-        while (hasMorePosts) {
-          const { data: cloudPosts } = await supabase
+        // Load only the 500 most recent posts (single request) +
+        // lightweight aggregate counts in parallel. Loading all 100k+ posts
+        // on every login was the main cause of app slowness.
+        const [
+          recentRes,
+          totalRes,
+          publishedRes,
+          scheduledRes,
+          readyRes,
+          draftRes,
+        ] = await Promise.all([
+          supabase
             .from('posts')
             .select('*')
             .order('created_at', { ascending: false })
-            .range(postsPage * postsPageSize, (postsPage + 1) * postsPageSize - 1);
+            .limit(500),
+          supabase.from('posts').select('id', { count: 'exact', head: true }),
+          supabase.from('posts').select('id', { count: 'exact', head: true }).eq('status', 'published'),
+          supabase.from('posts').select('id', { count: 'exact', head: true }).eq('status', 'scheduled'),
+          supabase.from('posts').select('id', { count: 'exact', head: true }).eq('status', 'ready'),
+          supabase.from('posts').select('id', { count: 'exact', head: true }).eq('status', 'draft'),
+        ]);
 
-          if (cloudPosts && cloudPosts.length > 0) {
-            const mappedPosts: GeneratedPost[] = cloudPosts.map((p) => ({
-              id: p.id,
-              title: p.title,
-              content: p.content ?? '',
-              excerpt: p.excerpt ?? '',
-              keywords: p.keywords ?? [],
-              status: p.status as GeneratedPost['status'],
-              scheduledTime: p.scheduled_time ? new Date(p.scheduled_time) : undefined,
-              publishedAt: p.published_at ? new Date(p.published_at) : undefined,
-              aiProvider: p.ai_provider as GeneratedPost['aiProvider'],
-              aiModel: p.ai_model,
-              createdAt: new Date(p.created_at),
-              wordpressPostId: p.wordpress_post_id ?? undefined,
-              error: p.error ?? undefined,
-            }));
-            allPosts.push(...mappedPosts);
-            postsPage++;
-            hasMorePosts = cloudPosts.length === postsPageSize;
-          } else {
-            hasMorePosts = false;
-          }
+        const cloudPosts = recentRes.data;
+        if (cloudPosts && cloudPosts.length > 0) {
+          const mappedPosts: GeneratedPost[] = cloudPosts.map((p) => ({
+            id: p.id,
+            title: p.title,
+            content: p.content ?? '',
+            excerpt: p.excerpt ?? '',
+            keywords: p.keywords ?? [],
+            status: p.status as GeneratedPost['status'],
+            scheduledTime: p.scheduled_time ? new Date(p.scheduled_time) : undefined,
+            publishedAt: p.published_at ? new Date(p.published_at) : undefined,
+            aiProvider: p.ai_provider as GeneratedPost['aiProvider'],
+            aiModel: p.ai_model,
+            createdAt: new Date(p.created_at),
+            wordpressPostId: p.wordpress_post_id ?? undefined,
+            error: p.error ?? undefined,
+          }));
+          setPosts(mappedPosts);
         }
 
-        if (allPosts.length > 0) {
-          setPosts(allPosts);
-        }
+        setPostCounts({
+          total: totalRes.count ?? 0,
+          published: publishedRes.count ?? 0,
+          scheduled: scheduledRes.count ?? 0,
+          ready: readyRes.count ?? 0,
+          draft: draftRes.count ?? 0,
+        });
 
         // Load AI settings
         const { data: cloudSettings } = await supabase

@@ -24,10 +24,11 @@ const navItems = [
 ];
 
 export function Sidebar() {
-  const { activeTab, setActiveTab, posts } = useAppStore();
-  
-  const scheduledCount = posts.filter(p => p.status === 'scheduled').length;
-  const readyCount = posts.filter(p => p.status === 'ready').length;
+  const { activeTab, setActiveTab, postCounts } = useAppStore();
+
+  const scheduledCount = postCounts.scheduled;
+  const readyCount = postCounts.ready;
+
 
   return (
     <aside className="w-64 h-screen bg-sidebar border-r border-sidebar-border flex flex-col">
@@ -81,9 +82,9 @@ export function Sidebar() {
             <span className="text-xs text-muted-foreground">Total Posts</span>
             <LayoutDashboard className="w-4 h-4 text-muted-foreground" />
           </div>
-          <div className="text-2xl font-bold text-sidebar-foreground">{posts.length}</div>
+          <div className="text-2xl font-bold text-sidebar-foreground">{postCounts.total}</div>
           <div className="flex gap-3 mt-2 text-xs">
-            <span className="text-success">{posts.filter(p => p.status === 'published').length} published</span>
+            <span className="text-success">{postCounts.published} published</span>
             <span className="text-warning">{scheduledCount} scheduled</span>
           </div>
         </div>

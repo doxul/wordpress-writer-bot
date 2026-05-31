@@ -3,9 +3,19 @@ import { supabase } from '@/integrations/supabase/client';
 import type { GeneratedPost, WordPressConfig, WordPressSite, AISettings, ContentTemplate, Topic } from '@/types';
 import { toast } from '@/hooks/use-toast';
 
+export interface PostCounts {
+  total: number;
+  published: number;
+  scheduled: number;
+  ready: number;
+  draft: number;
+}
+
 interface AppState {
   // Posts
   posts: GeneratedPost[];
+  postCounts: PostCounts;
+  setPostCounts: (counts: PostCounts) => void;
   addPost: (post: Omit<GeneratedPost, 'id' | 'createdAt'>) => Promise<void>;
   updatePost: (id: string, updates: Partial<GeneratedPost>) => Promise<void>;
   removePost: (id: string) => Promise<void>;

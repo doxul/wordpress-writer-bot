@@ -1,20 +1,33 @@
-Sort all WordPress site names alphabetically (A-Z) everywhere they appear in the app.
+Show real topic counts everywhere without loading all 8000+ topic rows into memory.
 
-**Scope:**
-- Settings tab (Connected Sites list)
-- Bulk Generator website dropdown
-- Generate Form website dropdown
-- Topics tab website dropdown
-- Any other component that reads from the sites store
+**Approach:**
 
-**How:**
-Apply alphabetical sorting by `site.name` in `src/stores/appStore.ts` at the three store mutation points that set the `sites` array:
-1. `setWordPressSites` — sorts the incoming array when loading from cloud on login.
-2. `addWordPressSite` — inserts the new site then sorts the combined array.
-3. `updateWordPressSite` — applies the update then sorts the array (handles renames that could change alphabetical position).
+1. **`src/hooks/useCloudSync.ts`** — keep loading topics but cap at a small slice (e.g. 200 most recent) just to populate the in-memory list used for editing/dropdown previews. Add a parallel `head: true` count query per site to get exact totals.
 
-`removeWordPressSite` does not need changes because removing an item preserves relative order of the rest.
+2. **New store fields in `src/stores/appStore.ts`:**
+   - `topicCountTotal: number` — global total topics count
+   - `topicCountsBySite: Record<string, number>` — site_id → exact topic count
+   - setters for both
 
-This single-store change propagates automatically to every dropdown and list in the UI. No individual components need editing.
+3. **In `useCloudSync.ts`** load these in parallel with the topics slice:
+   ```ts
+   // Total count (head only, no rows transferred)
+   supabase.from('topics').select('id', { count: 'exact', head: true })
+   // Per-site counts via a grouped query — use a single fetch with group by site_id
+   // Postgres-supported via .select('site_id') is not aggregated by PostgREST,
+   // so do N parallel head-count queries, one per site (small N = number of WP sites)
+   ```
+   Since the user only has a handful of WordPress sites (not thousands), running one `count: 'exact', head: true` per site in `Promise.all` is fast and returns no row data.
 
-**Topics/keywords order is untouched.** The sorting only applies to the `wordpress_sites` array. Topic arrays (`topics`) remain in their existing `sort_order` / `created_at` sequence.
+4. **Display the real numbers in the UI:**
+   - **Bulk Generator** (`src/components/bulk/BulkGenerator.tsx`): next to the website dropdown / selected-website label, show `"{topicCountsBySite[siteId] ?? 0} topics"` instead of relying on the loaded `topics.length`. The selectable list inside the card already uses `filteredTopics` from the loaded slice — that stays for selecting, but show the **total** count as a separate badge so the user knows the true number.
+   - **Topics tab** (`src/components/topics/Topics.tsx`): show per-site topic count badges sourced from `topicCountsBySite`. Leave the editable list as-is (it operates on what's loaded).
+   - **Dashboard / Sidebar**: if topic totals are shown anywhere, swap to `topicCountTotal`.
+
+**What this does NOT change:**
+- Topic ordering, keyword order, or any generation logic
+- WordPress site sorting (already A-Z)
+- Posts loading (already optimized)
+- Templates, prompts, edge functions
+
+**Trade-off the user accepted:** Only ~200 topics are kept in browser memory for instant operations. The displayed counts everywhere reflect the true database totals.

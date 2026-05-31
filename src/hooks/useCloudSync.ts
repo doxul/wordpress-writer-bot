@@ -12,6 +12,8 @@ export function useCloudSync(user: User | null) {
     setWordPressSites,
     setTemplates,
     setTopics,
+    setTopicCountTotal,
+    setTopicCountsBySite,
     setAISettingsFromCloud,
     setDefaultSiteId,
   } = useAppStore();
@@ -104,15 +106,28 @@ export function useCloudSync(user: User | null) {
           setTemplates([...mappedTemplates, ...defaultsToKeep]);
         }
 
-        // Load first 1000 topics (single request, no pagination loop).
-        // Older topics can be added later via a dedicated paginated view if needed.
-        const { data: cloudTopics } = await supabase
-          .from('topics')
-          .select('*')
-          .order('sort_order', { ascending: true, nullsFirst: false })
-          .order('created_at', { ascending: true })
-          .limit(1000);
+        // Load only a small slice of topics for fast UI rendering.
+        // Real per-site counts are fetched via head-only count queries.
+        const TOPICS_PREVIEW_LIMIT = 2000;
+        const sitesForCounts = useAppStore.getState().wordpressConfig.sites;
 
+        const [topicsSliceRes, topicTotalRes, ...siteCountResults] = await Promise.all([
+          supabase
+            .from('topics')
+            .select('*')
+            .order('sort_order', { ascending: true, nullsFirst: false })
+            .order('created_at', { ascending: true })
+            .limit(TOPICS_PREVIEW_LIMIT),
+          supabase.from('topics').select('id', { count: 'exact', head: true }),
+          ...sitesForCounts.map((s) =>
+            supabase
+              .from('topics')
+              .select('id', { count: 'exact', head: true })
+              .eq('site_id', s.id)
+          ),
+        ]);
+
+        const cloudTopics = topicsSliceRes.data;
         if (cloudTopics && cloudTopics.length > 0) {
           const mappedTopics: Topic[] = cloudTopics.map((t) => ({
             id: t.id,
@@ -123,6 +138,13 @@ export function useCloudSync(user: User | null) {
           }));
           setTopics(mappedTopics);
         }
+
+        setTopicCountTotal(topicTotalRes.count ?? 0);
+        const countsBySite: Record<string, number> = {};
+        sitesForCounts.forEach((s, i) => {
+          countsBySite[s.id] = siteCountResults[i]?.count ?? 0;
+        });
+        setTopicCountsBySite(countsBySite);
 
         // Load only the 500 most recent posts (single request) +
         // lightweight aggregate counts in parallel. Loading all 100k+ posts

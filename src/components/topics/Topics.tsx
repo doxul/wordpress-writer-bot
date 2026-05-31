@@ -20,7 +20,7 @@ interface ExistingPost {
 
 export function Topics() {
   const { toast } = useToast();
-  const { topics, addTopicsBulk, removeTopic, removeTopicsBulk, wordpressConfig } = useAppStore();
+  const { topics, addTopicsBulk, removeTopic, removeTopicsBulk, wordpressConfig, topicCountTotal, topicCountsBySite } = useAppStore();
   const [bulkTopics, setBulkTopics] = useState('');
   const [bulkSiteId, setBulkSiteId] = useState<string>('');
   const [isBulkAdding, setIsBulkAdding] = useState(false);
@@ -282,7 +282,7 @@ export function Topics() {
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
               <Tags className="w-5 h-5" />
-              Your Topics ({topics.length})
+              Your Topics ({(topicCountTotal || topics.length).toLocaleString()})
             </CardTitle>
             {topics.length > 0 && (
               <div className="flex flex-wrap items-center gap-2 pt-2">
@@ -340,7 +340,7 @@ export function Topics() {
                       <Globe className="w-3 h-3 mr-1" />
                       {siteId === 'unassigned' ? 'Unassigned' : getSiteName(siteId)}
                       <Badge variant="secondary" className="ml-2 text-[10px] px-1.5 py-0">
-                        {siteTopics.length}
+                        {(topicCountsBySite[siteId] ?? siteTopics.length).toLocaleString()}
                       </Badge>
                     </Button>
                   );
@@ -368,7 +368,7 @@ export function Topics() {
                           <div className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
                             <Globe className="w-4 h-4" />
                             {siteId === 'unassigned' ? 'Unassigned' : getSiteName(siteId)}
-                            <Badge variant="secondary" className="text-xs">{siteTopics.length}</Badge>
+                            <Badge variant="secondary" className="text-xs">{(topicCountsBySite[siteId] ?? siteTopics.length).toLocaleString()}</Badge>
                           </div>
                           <div className="flex items-center gap-1">
                             {isAllSiteTopicsSelected(siteId) ? (

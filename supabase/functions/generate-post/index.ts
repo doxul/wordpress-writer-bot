@@ -3071,31 +3071,15 @@ serve(async (req) => {
       const colorBorder = '#E8E8E8';
       const colorBgLight = '#F8F8F8';
 
-      // Build ingredient groups HTML
-      const ingredientGroupsHtml = (recipeData.ingredientGroups || []).map((group: any) => `
-        <div class="wprm-recipe-ingredient-group" style="margin-bottom: 16px;">
-          ${group.heading ? `<div class="wprm-recipe-group-name" style="font-size: 0.95rem; font-weight: 700; color: ${colorAccent}; margin: 0 0 8px 0; font-family:${recipeFontCss};">${group.heading}</div>` : ''}
-          <ul class="wprm-recipe-ingredients" style="list-style: none; padding: 0; margin: 0;">
-            ${(group.items || []).map((item: string) => `<li class="wprm-recipe-ingredient" style="list-style-type: none; border-bottom: 1px solid ${colorBorder}; padding: 8px 0; font-size: 0.95rem; color: ${colorTextDark}; display: flex; align-items: center; gap: 10px; font-family:${recipeFontCss};"><span style="display: inline-block; width: 10px; height: 10px; min-width: 10px; border-radius: 50%; background: ${colorAccent};"></span>${item}</li>`).join('\n            ')}
-          </ul>
-        </div>`).join('\n');
+      // Per-item HTML fragments (only the "visual marker" spans — dots, circles,
+      // arrows — stay inline so the design survives; the text itself becomes
+      // editable WP list-item/paragraph content).
+      const dotSpan = `<span style="display:inline-block;width:10px;height:10px;min-width:10px;border-radius:50%;background:${colorAccent};margin-right:10px;vertical-align:middle;"></span>`;
+      const arrowSpan = `<span style="display:inline-block;width:0;height:0;border-top:5px solid transparent;border-bottom:5px solid transparent;border-left:8px solid ${colorAccent};margin-right:8px;vertical-align:middle;"></span>`;
+      const stepCircleSpan = (n: number | string) =>
+        `<span style="display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;background:${colorAccent};color:#fff;border-radius:50%;font-weight:700;font-size:0.8rem;margin-right:10px;vertical-align:middle;">${n}</span>`;
 
-      // Build equipment body HTML (title emitted separately as wp:heading)
-      const equipmentBodyHtml = (recipeData.equipment || []).length > 0 ? `
-        <ul class="wprm-recipe-equipment" style="list-style: none; padding: 0; margin: 0;">
-          ${(recipeData.equipment || []).map((item: string) => `<li class="wprm-recipe-equipment-item" style="display:flex;align-items:center;gap:8px;list-style-type:none;border-bottom:1px solid ${colorBorder};padding:6px 0;font-size:0.95rem;color:${colorTextDark};font-family:${recipeFontCss};"><span style="display:inline-block;width:0;height:0;border-top:5px solid transparent;border-bottom:5px solid transparent;border-left:8px solid ${colorAccent};flex-shrink:0;"></span>${item}</li>`).join('\n          ')}
-        </ul>` : '';
-
-      // Build instructions HTML
-      const instructionsHtml = (recipeData.instructions || []).map((inst: any) => `
-        <li class="wprm-recipe-instruction" style="margin-bottom: 16px; padding-bottom: 16px; border-bottom: 1px solid ${colorBorder};">
-          <div class="wprm-recipe-instruction-group" style="display: flex; gap: 14px; align-items: flex-start;">
-            <span class="wprm-recipe-instruction-step" style="display: flex; align-items: center; justify-content: center; min-width: 28px; height: 28px; background: ${colorAccent}; color: #fff; border-radius: 50%; font-weight: 700; font-size: 0.8rem; flex-shrink: 0;">${inst.step}</span>
-            <span class="wprm-recipe-instruction-text" style="font-size: 0.95rem; line-height: 1.7; color: ${colorTextDark}; padding-top: 3px;">${inst.text}</span>
-          </div>
-        </li>`).join('\n');
-
-      // Build nutrition HTML
+      // Build nutrition data (rendered later as a single wp:html block — grid layout)
       const nutrition = recipeData.nutrition || {};
       const nutritionItems = [
         { label: 'Calories', value: nutrition.calories, unit: 'kcal', icon: '🔥', color: '#E74C3C' },
@@ -3109,24 +3093,35 @@ serve(async (req) => {
         { label: 'Protein', value: nutrition.protein, unit: '', icon: '🥩', color: '#8E44AD' },
       ].filter(n => n.value);
 
-      // Nutrition pill grid body (title is emitted separately as wp:heading)
       const nutritionBodyHtml = nutritionItems.length > 0 ? `
         <div class="wprm-nutrition-label" style="display: flex; flex-wrap: wrap; gap: 12px 24px;">
           ${nutritionItems.map((n) => `<span class="wprm-nutrition-item" style="display: inline-flex; align-items: center; gap: 6px; padding: 6px 14px; font-size: 0.85rem; color: ${colorTextDark}; background: ${n.color}15; border-radius: 8px; border: 1px solid ${n.color}30;"><span style="font-size: 1.1rem;">${n.icon}</span><strong style="color: ${n.color};">${n.label}</strong>: ${n.value}${n.unit ? ' ' + n.unit : ''}</span>`).join('')}
         </div>` : '';
 
       // ===== Gutenberg block helpers =====
-      // Emit each logical section as its own top-level WP block so:
-      //  (a) WP font-size dropdown works on real headings/paragraphs
-      //  (b) ad blocks can be inserted between any two sections.
       const wpHeading = (level: number, htmlInside: string, styleAttr = '') =>
         `<!-- wp:heading {"level":${level}} -->\n<h${level} class="wp-block-heading"${styleAttr ? ` style="${styleAttr}"` : ''}>${htmlInside}</h${level}>\n<!-- /wp:heading -->`;
       const wpParagraph = (htmlInside: string, styleAttr = '') =>
         `<!-- wp:paragraph -->\n<p${styleAttr ? ` style="${styleAttr}"` : ''}>${htmlInside}</p>\n<!-- /wp:paragraph -->`;
       const wpHtml = (raw: string) => `<!-- wp:html -->\n${raw}\n<!-- /wp:html -->`;
+      const wpListItem = (htmlInside: string) =>
+        `<!-- wp:list-item -->\n<li>${htmlInside}</li>\n<!-- /wp:list-item -->`;
+      const wpList = (itemsHtml: string[], ordered = false) => {
+        const tag = ordered ? 'ol' : 'ul';
+        const attr = ordered ? ' {"ordered":true}' : '';
+        return `<!-- wp:list${attr} -->\n<${tag}>\n${itemsHtml.join('\n')}\n</${tag}>\n<!-- /wp:list -->`;
+      };
+      // Group wrapper that preserves the recipe-card body strip styling (grey
+      // background, side+bottom borders, inner padding) while letting WP
+      // typography controls pass through to inner blocks. `extraStyle` lets the
+      // LAST card section add the bottom border-radius.
+      const wpGroup = (innerBlocks: string, extraStyle = '') => {
+        const styleAttr = `border-left-color:#E8E8E8;border-left-style:solid;border-left-width:1px;border-right-color:#E8E8E8;border-right-style:solid;border-right-width:1px;border-bottom-color:#E8E8E8;border-bottom-style:solid;border-bottom-width:1px;background-color:${colorBgLight};padding-top:8px;padding-right:32px;padding-bottom:32px;padding-left:32px;${extraStyle}`;
+        const blockJson = `{"style":{"color":{"background":"${colorBgLight}"},"spacing":{"padding":{"top":"8px","right":"32px","bottom":"32px","left":"32px"}},"border":{"left":{"color":"#E8E8E8","style":"solid","width":"1px"},"right":{"color":"#E8E8E8","style":"solid","width":"1px"},"bottom":{"color":"#E8E8E8","style":"solid","width":"1px"}}},"layout":{"type":"constrained"}}`;
+        return `<!-- wp:group ${blockJson} -->\n<div class="wp-block-group has-background" style="${styleAttr}">\n${innerBlocks}\n</div>\n<!-- /wp:group -->`;
+      };
       const wpProseBlocks = (prose: string): string => {
         if (!prose) return '';
-        // Normalise to paragraph-separated text, then emit each block.
         const normalized = prose
           .replace(/<\/p>\s*<p[^>]*>/gi, '\n\n')
           .replace(/<\/?p[^>]*>/gi, '')
@@ -3145,16 +3140,13 @@ serve(async (req) => {
           .join('\n\n');
       };
 
-      // Shared style strings so the section title (wp:heading) and its body
-      // (wp:html) read as a single seamless strip of the recipe card.
+      // Section-title h2 inline style — NO font-size / font-weight / color /
+      // font-family so the WP toolbar font-size dropdown actually wins.
+      // Keep only the styles that visually stitch the heading strip to the
+      // body group below it (same grey bg, side borders, top padding).
       const cardSide = `border-left:1px solid ${colorBorder};border-right:1px solid ${colorBorder};`;
       const cardHeadingStyle = (bg: string) =>
-        `background:${bg};padding:24px 32px 0 32px;margin:0;${cardSide}font-size:1.2rem;font-weight:700;color:${colorTextDark};font-family:${recipeFontCss};line-height:1.3;`;
-      const cardBodyStyle = (bg: string, isLast: boolean) =>
-        `background:${bg};padding:12px 32px 32px 32px;${cardSide}` +
-        (isLast
-          ? `border-bottom:1px solid ${colorBorder};border-bottom-left-radius:8px;border-bottom-right-radius:8px;`
-          : `border-bottom:1px solid ${colorBorder};`);
+        `background:${bg};padding:24px 32px 8px 32px;margin:0;${cardSide}line-height:1.3;`;
 
 
 
@@ -3166,7 +3158,8 @@ serve(async (req) => {
       blocks.push(wpHtml(`<style>.recipe-buttons{display:flex;gap:12px;margin:24px 0;flex-wrap:wrap;}.recipe-btn{display:inline-flex;align-items:center;gap:8px;background:#000;color:#fff;text-decoration:none;padding:10px 14px;border-radius:4px;font-weight:600;font-size:14px;transition:all .2s ease;border:none;}.recipe-btn:hover{background:#333;}.icon{display:flex;align-items:center;}.icon svg{width:16px;height:16px;fill:#fff;}</style><div class="recipe-buttons"><a href="#wprm-recipe-card" class="recipe-btn"><span class="icon"><svg viewBox="0 0 24 24"><path d="M5 20h14v-2H5v2zm7-18v10l4-4 1.4 1.4L12 16.8 6.6 9.4 8 8l4 4V2z"/></svg></span> Jump to Recipe</a><a href="#wprm-recipe-video" class="recipe-btn"><span class="icon"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></span> Jump to Video</a><a href="javascript:window.print()" class="recipe-btn"><span class="icon"><svg viewBox="0 0 24 24"><path d="M6 9V2h12v7H6zm12 2h2v7h-4v4H8v-4H4v-7h2v5h12v-5z"/></svg></span> Print Recipe</a></div>`));
 
       // "The Best {topic}" heading + intro blog content as real heading + paragraphs
-      blocks.push(wpHeading(2, `The Best ${topic}`, 'font-weight:700;line-height:1.3;'));
+      // (no inline typography → WP font-size dropdown wins)
+      blocks.push(wpHeading(2, `The Best ${topic}`, 'line-height:1.3;'));
       blocks.push(wpProseBlocks(blogContent));
 
       // ========== RECIPE CARD — WPRM Meadow Style ==========
@@ -3247,7 +3240,7 @@ serve(async (req) => {
       const notesHtml = normalizeNotes(recipeData.notes);
 
       // Which card section is the LAST visible one? (drives the bottom radius)
-      const hasEquipment = !!equipmentBodyHtml;
+      const hasEquipment = Array.isArray(recipeData.equipment) && recipeData.equipment.length > 0;
       const hasNutrition = !!nutritionBodyHtml;
       const hasNotes = !!notesHtml;
       const lastCardKey: 'notes' | 'nutrition' | 'equipment' | 'instructions' =
@@ -3285,36 +3278,83 @@ serve(async (req) => {
         `</div></div></div>`;
       blocks.push(wpHtml(headerBlock));
 
-      // -------- Ingredients (heading + body) --------
+      const radiusStyle = `border-bottom-left-radius:8px;border-bottom-right-radius:8px;`;
+
+      // -------- Ingredients (heading + group of native blocks) --------
       blocks.push(wpHeading(2, `<span style="color:#E74C3C;margin-right:8px;">🥘</span>Ingredients`, cardHeadingStyle(colorBgLight)));
-      blocks.push(wpHtml(`<div style="${cardBodyStyle(colorBgLight, false)}">${ingredientGroupsHtml}</div>`));
+      {
+        const groups = recipeData.ingredientGroups || [];
+        const inner: string[] = [];
+        for (const group of groups) {
+          if (group?.heading) {
+            inner.push(wpHeading(3, group.heading));
+          }
+          const items = (group?.items || []).map((item: string) => wpListItem(`${dotSpan}${item}`));
+          if (items.length) inner.push(wpList(items));
+        }
+        blocks.push(wpGroup(inner.join('\n\n'), ''));
+      }
 
-      // -------- Directions (heading + body) --------
+      // -------- Directions (heading + ordered list of native list-items) --------
       blocks.push(wpHeading(2, `<span style="color:#3498DB;margin-right:8px;">👨‍🍳</span>Directions`, cardHeadingStyle(colorBgLight)));
-      blocks.push(wpHtml(`<div style="${cardBodyStyle(colorBgLight, lastCardKey === 'instructions')}"><ol class="wprm-recipe-instructions" style="list-style:none;padding:0;margin:0;">${instructionsHtml}</ol></div>`));
+      {
+        const items = (recipeData.instructions || []).map((inst: any) => wpListItem(`${stepCircleSpan(inst.step)}${inst.text}`));
+        const list = wpList(items, true);
+        blocks.push(wpGroup(list, lastCardKey === 'instructions' ? radiusStyle : ''));
+      }
 
-      // -------- Equipment (heading + body) --------
+      // -------- Equipment (heading + native list) --------
       if (hasEquipment) {
         blocks.push(wpHeading(2, `<span style="color:#E67E22;margin-right:8px;">🔧</span>Equipment`, cardHeadingStyle(colorBgLight)));
-        blocks.push(wpHtml(`<div style="${cardBodyStyle(colorBgLight, lastCardKey === 'equipment')}">${equipmentBodyHtml}</div>`));
+        const items = (recipeData.equipment || []).map((item: string) => wpListItem(`${arrowSpan}${item}`));
+        const list = wpList(items);
+        blocks.push(wpGroup(list, lastCardKey === 'equipment' ? radiusStyle : ''));
       }
 
-      // -------- Nutrition (heading + body) --------
+      // -------- Nutrition (heading + pill grid stays wp:html — tabular layout) --------
       if (hasNutrition) {
         blocks.push(wpHeading(2, `<span style="color:#27AE60;margin-right:8px;">📊</span>Nutrition Facts <span style="font-weight:400;font-size:0.8rem;color:${colorTextMuted};">(per serving)</span>`, cardHeadingStyle(colorBgLight)));
-        blocks.push(wpHtml(`<div style="${cardBodyStyle(colorBgLight, lastCardKey === 'nutrition')}">${nutritionBodyHtml}</div>`));
+        blocks.push(wpGroup(wpHtml(nutritionBodyHtml), lastCardKey === 'nutrition' ? radiusStyle : ''));
       }
 
-      // -------- Notes (heading + body) --------
+      // -------- Notes (heading + native paragraphs/lists inside callout group) --------
       if (hasNotes) {
         blocks.push(wpHeading(2, `<span style="color:#9B59B6;margin-right:8px;">📝</span>Notes`, cardHeadingStyle(colorBgLight)));
-        blocks.push(wpHtml(`<div style="${cardBodyStyle(colorBgLight, lastCardKey === 'notes')}"><div class="wprm-recipe-notes" style="background:${colorAccentLight};border-left:4px solid ${colorAccent};padding:14px 18px;border-radius:0 6px 6px 0;font-size:0.95rem;line-height:1.7;color:${colorTextDark};font-family:${recipeFontCss};">${notesHtml}</div></div>`));
+        // Convert the normalized notes HTML into a sequence of native blocks
+        // (paragraphs + lists). Anything we can't safely parse falls back to wp:html.
+        const noteBlocks: string[] = [];
+        // Split the notes HTML by top-level <p>...</p> and <ul>...</ul> chunks.
+        const chunkRegex = /<p[^>]*>([\s\S]*?)<\/p>|<ul[^>]*>([\s\S]*?)<\/ul>/gi;
+        let lastIndex = 0;
+        let match: RegExpExecArray | null;
+        let consumed = false;
+        while ((match = chunkRegex.exec(notesHtml)) !== null) {
+          consumed = true;
+          // Any text between matches → ignored (notes normalizer only emits p/ul).
+          if (match[1] !== undefined) {
+            noteBlocks.push(wpParagraph(match[1]));
+          } else if (match[2] !== undefined) {
+            const liItems = [...match[2].matchAll(/<li[^>]*>([\s\S]*?)<\/li>/gi)].map(m => wpListItem(m[1]));
+            if (liItems.length) noteBlocks.push(wpList(liItems));
+          }
+          lastIndex = chunkRegex.lastIndex;
+        }
+        if (!consumed) {
+          // Plain text — emit as a single paragraph
+          noteBlocks.push(wpParagraph(notesHtml));
+        }
+        // Wrap the note blocks in a styled callout div via a nested wp:group
+        // so the left-border + accent-tint callout is preserved while leaving
+        // each paragraph individually editable.
+        const calloutInner = noteBlocks.join('\n\n');
+        const calloutWrapper = `<!-- wp:group {"style":{"color":{"background":"${colorAccentLight}"},"spacing":{"padding":{"top":"14px","right":"18px","bottom":"14px","left":"18px"}},"border":{"left":{"color":"${colorAccent}","style":"solid","width":"4px"},"radius":{"topRight":"6px","bottomRight":"6px"}}},"layout":{"type":"constrained"}} -->\n<div class="wp-block-group has-background" style="border-left-color:${colorAccent};border-left-style:solid;border-left-width:4px;border-top-right-radius:6px;border-bottom-right-radius:6px;background-color:${colorAccentLight};padding-top:14px;padding-right:18px;padding-bottom:14px;padding-left:18px">\n${calloutInner}\n</div>\n<!-- /wp:group -->`;
+        blocks.push(wpGroup(calloutWrapper, lastCardKey === 'notes' ? radiusStyle : ''));
       }
 
       // -------- YouTube video (heading + body) --------
       if (youtubeContent) {
         const videoTitle = recipeData.title || topic;
-        blocks.push(wpHeading(2, `<span style="margin-right:8px;"><svg style="width:24px;height:24px;vertical-align:middle;display:inline-block;" viewBox="0 0 24 24"><path d="M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814z" fill="#FF0000"/><path d="M9.545 15.568V8.432L15.818 12z" fill="#fff"/></svg></span>Watch Video Of How ${videoTitle} Works`, `font-size:1.2rem;font-weight:700;color:${colorTextDark};margin:32px 0 16px 0;font-family:${recipeFontCss};`));
+        blocks.push(wpHeading(2, `<span style="margin-right:8px;"><svg style="width:24px;height:24px;vertical-align:middle;display:inline-block;" viewBox="0 0 24 24"><path d="M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814z" fill="#FF0000"/><path d="M9.545 15.568V8.432L15.818 12z" fill="#fff"/></svg></span>Watch Video Of How ${videoTitle} Works`, `margin:32px 0 16px 0;`));
         blocks.push(wpHtml(`<div id="wprm-recipe-video" class="wprm-recipe-video" style="margin:0 0 32px 0;">${youtubeContent}</div>`));
       }
 
@@ -3334,7 +3374,7 @@ serve(async (req) => {
           .replace(/\b\d{4}\b/g, '')
           .replace(/\s+/g, ' ')
           .trim();
-        blocks.push(wpHeading(2, `❓ Frequently Asked Questions About ${foodName}`, `font-weight:700;margin:48px 0 20px 0;font-family:${recipeFontCss};`));
+        blocks.push(wpHeading(2, `❓ Frequently Asked Questions About ${foodName}`, `margin:48px 0 20px 0;`));
         blocks.push(wpHtml(section2Content));
       }
 

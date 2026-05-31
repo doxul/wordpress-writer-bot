@@ -1,33 +1,24 @@
-I checked the latest live post and it is still being published with the old recipe markup:
-
-- Section headings still have `padding:24px 32px 8px 32px`
-- Groups still have `padding-top:8px` / `padding-bottom:32px`
-- Ingredients, Directions, and Equipment are still normal Gutenberg `<ul class="wp-block-list">` / `<ol class="wp-block-list">` lists, so the WordPress theme keeps adding bullets/numbers
-- The current source file already contains newer code, which means the deployed/running generator is likely still using an older deployed function version or another publish path is reserializing the blocks
+I found the issue: the live Fish Taco Slaw post was created by the bulk publisher, and its saved database content still contains the old recipe-card spacing (`padding:24px 32px 8px 32px`) with no `RECIPE-CARD-V3` marker. The current `generate-post` source has V3 code, but the deployed function logs still show the old build tag (`v2026-05-27-subject-proximity-guard`), so the running backend is not using the newly edited recipe renderer yet.
 
 Plan:
 
-1. Make the recipe card sections plain HTML instead of Gutenberg heading/group/list blocks
-   - Render Ingredients, Directions, Equipment, Nutrition, and Notes inside one `wp:html` recipe-card block.
-   - This prevents WordPress from converting them back into `wp-block-list` and restoring bullets.
+1. Update the deployed recipe generator version marker
+   - Change `BUILD_TAG` in `supabase/functions/generate-post/index.ts` so logs prove the corrected build is live.
+   - Keep recipe template structure locked except for the previously approved bug fix around recipe-card body rendering.
 
-2. Remove the old spacing at the source
-   - Replace the heading/group pair pattern with direct `<section>` rows inside the recipe card.
-   - Use `margin:0`, no top gaps, and controlled internal padding only.
+2. Deploy the affected backend functions
+   - Deploy `generate-post` so the V3 recipe-card HTML actually reaches the running backend.
+   - Deploy `bulk-generate` as well if needed, because bulk jobs are the path creating these live posts.
 
-3. Keep the visible custom markers only
-   - Ingredients: custom colored dot span only.
-   - Directions: custom numbered circle only.
-   - Equipment: custom arrow only.
-   - Add inline `list-style:none !important` on every `<ul>`, `<ol>`, and `<li>` as a fallback.
+3. Validate with a direct backend generation test
+   - Call `generate-post` for a small recipe topic.
+   - Confirm returned content contains `RECIPE-CARD-V3`.
+   - Confirm returned content does not contain old recipe-card spacing (`padding:24px 32px 8px 32px`, `padding-top:8px`) or recipe-card `wp-block-list` output.
 
-4. Add a deployment-safe version marker
-   - Add a small HTML comment/version marker inside the generated recipe card so we can confirm future published posts are using the corrected deployed function.
+4. Validate deployed logs
+   - Check `generate-post` logs for the new build tag.
+   - This confirms the backend is no longer running the old function code.
 
-5. Verify after implementation
-   - Check source for no old recipe values in the active recipe section.
-   - Generate/republish a recipe and inspect the live/published HTML for:
-     - no `wp-block-list` in recipe card lists
-     - no `padding:24px 32px 8px 32px`
-     - no `padding-top:8px`
-     - the new version marker present
+5. Optional follow-up for already-published posts
+   - Existing WordPress posts like `fish-taco-slaw-recipe` will not change automatically.
+   - If you want, I can add/use a republish/repair path after the generator is confirmed live.

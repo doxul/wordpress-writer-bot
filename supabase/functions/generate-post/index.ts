@@ -1,6 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 
-const BUILD_TAG = 'v2026-05-27-subject-proximity-guard';
+const BUILD_TAG = 'v2026-05-31-recipe-card-v3';
 console.log(`generate-post BUILD=${BUILD_TAG} (module load)`);
 
 const corsHeaders = {

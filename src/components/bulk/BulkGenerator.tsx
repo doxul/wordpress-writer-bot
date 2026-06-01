@@ -813,7 +813,7 @@ export function BulkGenerator() {
                 <div>
                   <Label>Skip Duplicate Check</Label>
                   <p className="text-xs text-muted-foreground mt-1">
-                    Skip checking WordPress for existing posts
+                    Bypass slug match. WordPress will publish with a -2 suffix if the slug already exists. Use for test publishing of Skip Topics.
                   </p>
                 </div>
                 <Switch

@@ -360,6 +360,20 @@ export function Topics() {
           <div className="flex items-center justify-between text-sm text-muted-foreground">
             <span>{bulkTopics.split('\n').filter((t) => t.trim()).length} topics</span>
           </div>
+
+          <div className="flex items-center justify-between p-3 rounded-lg border border-border bg-secondary/20">
+            <div className="flex items-start gap-2">
+              <FlaskConical className="w-4 h-4 mt-0.5 text-amber-600" />
+              <div>
+                <Label className="text-sm">Mark as Skip Topics (test publishing)</Label>
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  Bypass slug match on add. Pair with "Skip Duplicate Check" in Bulk Generate so WordPress publishes with a -2 slug suffix.
+                </p>
+              </div>
+            </div>
+            <Switch checked={markAsSkip} onCheckedChange={setMarkAsSkip} />
+          </div>
+
           <Button
             variant="gradient"
             className="w-full"
@@ -369,12 +383,12 @@ export function Topics() {
             {isBulkAdding ? (
               <>
                 <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                Matching & Adding...
+                {markAsSkip ? 'Adding Skip Topics...' : 'Matching & Adding...'}
               </>
             ) : (
               <>
-                <Plus className="w-4 h-4 mr-2" />
-                Add Remaining Topics
+                {markAsSkip ? <FlaskConical className="w-4 h-4 mr-2" /> : <Plus className="w-4 h-4 mr-2" />}
+                {markAsSkip ? 'Add Skip Topics' : 'Add Remaining Topics'}
               </>
             )}
           </Button>

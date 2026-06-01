@@ -687,7 +687,15 @@ export function Topics() {
                               className="mt-1"
                             />
                             <div className="flex-1">
-                              <h4 className="font-medium">{topic.name}</h4>
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <h4 className="font-medium">{topic.name}</h4>
+                                {topic.isSkip && (
+                                  <Badge variant="outline" className="text-[10px] px-1.5 py-0 border-amber-500 text-amber-600 gap-1">
+                                    <FlaskConical className="w-2.5 h-2.5" />
+                                    Skip
+                                  </Badge>
+                                )}
+                              </div>
                               {topic.keywords.length > 0 && (
                                 <div className="flex flex-wrap gap-1 mt-2">
                                   {topic.keywords.map((keyword) => (

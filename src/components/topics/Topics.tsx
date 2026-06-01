@@ -95,17 +95,20 @@ export function Topics() {
     });
 
     // Slugify and look up against wp_slug_cache for this site.
+    // Skip-topic mode bypasses dedup so duplicates can be force-published with -2 suffix.
     const slugs = uniqueLines.map((line) => slugifyTopic(line));
-    const existingSlugs = await findExistingSlugs(bulkSiteId, slugs);
+    const existingSlugs = markAsSkip
+      ? new Set<string>()
+      : await findExistingSlugs(bulkSiteId, slugs);
 
-    const toAdd: { name: string; keywords: string[]; postsCount: number; siteId: string }[] = [];
+    const toAdd: { name: string; keywords: string[]; postsCount: number; siteId: string; isSkip?: boolean }[] = [];
     const skipped: SkippedTopic[] = [];
     uniqueLines.forEach((line, i) => {
       const slug = slugs[i];
       if (existingSlugs.has(slug)) {
         skipped.push({ topicName: line, slug });
       } else {
-        toAdd.push({ name: line, keywords: [], postsCount: 0, siteId: bulkSiteId });
+        toAdd.push({ name: line, keywords: [], postsCount: 0, siteId: bulkSiteId, isSkip: markAsSkip });
       }
     });
 
@@ -121,8 +124,10 @@ export function Topics() {
     setIsBulkAdding(false);
 
     toast({
-      title: 'Bulk topics processed',
-      description: `Added ${toAdd.length.toLocaleString()}, skipped ${skipped.length.toLocaleString()} already published, total ${uniqueLines.length.toLocaleString()}.`,
+      title: markAsSkip ? 'Skip topics added' : 'Bulk topics processed',
+      description: markAsSkip
+        ? `Added ${toAdd.length.toLocaleString()} skip topics (dup check bypassed). Toggle "Skip Duplicate Check" in Bulk Generate to publish with -2 slugs.`
+        : `Added ${toAdd.length.toLocaleString()}, skipped ${skipped.length.toLocaleString()} already published, total ${uniqueLines.length.toLocaleString()}.`,
     });
   };
 

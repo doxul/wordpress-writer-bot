@@ -114,4 +114,5 @@ export interface Topic {
   keywords: string[];
   postsCount: number;
   siteId?: string;
+  isSkip?: boolean;
 }

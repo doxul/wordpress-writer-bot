@@ -745,11 +745,12 @@ export const useAppStore = create<AppState>()((set, get) => ({
         posts_count: topic.postsCount,
         site_id: topic.siteId || null,
         sort_order: base + idx,
+        is_skip: topic.isSkip ?? false,
       }));
 
       const { data, error } = await supabase
         .from('topics')
-        .insert(insertData)
+        .insert(insertData as any)
         .select();
 
       if (!error && data) {
@@ -759,6 +760,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
           keywords: d.keywords ?? [],
           postsCount: d.posts_count ?? 0,
           siteId: d.site_id ?? undefined,
+          isSkip: (d as any).is_skip ?? false,
         }));
         allNewTopics.push(...mappedTopics);
       }

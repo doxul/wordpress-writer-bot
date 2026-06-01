@@ -709,7 +709,8 @@ export const useAppStore = create<AppState>()((set, get) => ({
         posts_count: topic.postsCount,
         site_id: topic.siteId || null,
         sort_order: Date.now() * 1000,
-      })
+        is_skip: topic.isSkip ?? false,
+      } as any)
       .select()
       .single();
 
@@ -720,6 +721,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
         keywords: data.keywords ?? [],
         postsCount: data.posts_count ?? 0,
         siteId: data.site_id ?? undefined,
+        isSkip: (data as any).is_skip ?? false,
       };
       set((state) => ({ topics: [...state.topics, newTopic] }));
     }

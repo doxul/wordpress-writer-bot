@@ -654,6 +654,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
       keywords: t.keywords ?? [],
       postsCount: t.posts_count ?? 0,
       siteId: t.site_id ?? undefined,
+      isSkip: (t as any).is_skip ?? false,
     }));
     set((state) => {
       const existing = new Set(state.topics.map((t) => t.id));

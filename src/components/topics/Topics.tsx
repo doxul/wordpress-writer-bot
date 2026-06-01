@@ -58,6 +58,7 @@ export function Topics() {
   const [bulkTopics, setBulkTopics] = useState('');
   const [bulkSiteId, setBulkSiteId] = useState<string>('');
   const [isBulkAdding, setIsBulkAdding] = useState(false);
+  const [markAsSkip, setMarkAsSkip] = useState(false);
   const [selectedTopicIds, setSelectedTopicIds] = useState<Set<string>>(new Set());
   const [isDeleting, setIsDeleting] = useState(false);
   const [skippedTopics, setSkippedTopics] = useState<SkippedTopic[]>([]);

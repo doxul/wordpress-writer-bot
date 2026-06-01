@@ -413,6 +413,7 @@ export type Database = {
         Row: {
           created_at: string
           id: string
+          is_skip: boolean
           keywords: string[] | null
           name: string
           posts_count: number | null
@@ -424,6 +425,7 @@ export type Database = {
         Insert: {
           created_at?: string
           id?: string
+          is_skip?: boolean
           keywords?: string[] | null
           name: string
           posts_count?: number | null
@@ -435,6 +437,7 @@ export type Database = {
         Update: {
           created_at?: string
           id?: string
+          is_skip?: boolean
           keywords?: string[] | null
           name?: string
           posts_count?: number | null

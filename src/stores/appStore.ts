@@ -654,6 +654,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
       keywords: t.keywords ?? [],
       postsCount: t.posts_count ?? 0,
       siteId: t.site_id ?? undefined,
+      isSkip: (t as any).is_skip ?? false,
     }));
     set((state) => {
       const existing = new Set(state.topics.map((t) => t.id));
@@ -708,7 +709,8 @@ export const useAppStore = create<AppState>()((set, get) => ({
         posts_count: topic.postsCount,
         site_id: topic.siteId || null,
         sort_order: Date.now() * 1000,
-      })
+        is_skip: topic.isSkip ?? false,
+      } as any)
       .select()
       .single();
 
@@ -719,6 +721,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
         keywords: data.keywords ?? [],
         postsCount: data.posts_count ?? 0,
         siteId: data.site_id ?? undefined,
+        isSkip: (data as any).is_skip ?? false,
       };
       set((state) => ({ topics: [...state.topics, newTopic] }));
     }
@@ -742,11 +745,12 @@ export const useAppStore = create<AppState>()((set, get) => ({
         posts_count: topic.postsCount,
         site_id: topic.siteId || null,
         sort_order: base + idx,
+        is_skip: topic.isSkip ?? false,
       }));
 
       const { data, error } = await supabase
         .from('topics')
-        .insert(insertData)
+        .insert(insertData as any)
         .select();
 
       if (!error && data) {
@@ -756,6 +760,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
           keywords: d.keywords ?? [],
           postsCount: d.posts_count ?? 0,
           siteId: d.site_id ?? undefined,
+          isSkip: (d as any).is_skip ?? false,
         }));
         allNewTopics.push(...mappedTopics);
       }

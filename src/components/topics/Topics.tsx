@@ -1,5 +1,5 @@
 import { useState, useMemo, useCallback } from 'react';
-import { Tags, Plus, Trash2, FileText, Globe, CheckSquare, XSquare, Loader2, AlertCircle, ChevronLeft, ChevronRight, Filter, RefreshCw } from 'lucide-react';
+import { Tags, Plus, Trash2, FileText, Globe, CheckSquare, XSquare, Loader2, AlertCircle, ChevronLeft, ChevronRight, Filter, RefreshCw, FlaskConical } from 'lucide-react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
@@ -8,6 +8,7 @@ import { ScrollArea } from '@/components/ui/scroll-area';
 import { Textarea } from '@/components/ui/textarea';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Checkbox } from '@/components/ui/checkbox';
+import { Switch } from '@/components/ui/switch';
 import { useToast } from '@/hooks/use-toast';
 import { useAppStore } from '@/stores/appStore';
 import { supabase } from '@/integrations/supabase/client';
@@ -57,6 +58,7 @@ export function Topics() {
   const [bulkTopics, setBulkTopics] = useState('');
   const [bulkSiteId, setBulkSiteId] = useState<string>('');
   const [isBulkAdding, setIsBulkAdding] = useState(false);
+  const [markAsSkip, setMarkAsSkip] = useState(false);
   const [selectedTopicIds, setSelectedTopicIds] = useState<Set<string>>(new Set());
   const [isDeleting, setIsDeleting] = useState(false);
   const [skippedTopics, setSkippedTopics] = useState<SkippedTopic[]>([]);
@@ -93,17 +95,20 @@ export function Topics() {
     });
 
     // Slugify and look up against wp_slug_cache for this site.
+    // Skip-topic mode bypasses dedup so duplicates can be force-published with -2 suffix.
     const slugs = uniqueLines.map((line) => slugifyTopic(line));
-    const existingSlugs = await findExistingSlugs(bulkSiteId, slugs);
+    const existingSlugs = markAsSkip
+      ? new Set<string>()
+      : await findExistingSlugs(bulkSiteId, slugs);
 
-    const toAdd: { name: string; keywords: string[]; postsCount: number; siteId: string }[] = [];
+    const toAdd: { name: string; keywords: string[]; postsCount: number; siteId: string; isSkip?: boolean }[] = [];
     const skipped: SkippedTopic[] = [];
     uniqueLines.forEach((line, i) => {
       const slug = slugs[i];
       if (existingSlugs.has(slug)) {
         skipped.push({ topicName: line, slug });
       } else {
-        toAdd.push({ name: line, keywords: [], postsCount: 0, siteId: bulkSiteId });
+        toAdd.push({ name: line, keywords: [], postsCount: 0, siteId: bulkSiteId, isSkip: markAsSkip });
       }
     });
 
@@ -119,8 +124,10 @@ export function Topics() {
     setIsBulkAdding(false);
 
     toast({
-      title: 'Bulk topics processed',
-      description: `Added ${toAdd.length.toLocaleString()}, skipped ${skipped.length.toLocaleString()} already published, total ${uniqueLines.length.toLocaleString()}.`,
+      title: markAsSkip ? 'Skip topics added' : 'Bulk topics processed',
+      description: markAsSkip
+        ? `Added ${toAdd.length.toLocaleString()} skip topics (dup check bypassed). Toggle "Skip Duplicate Check" in Bulk Generate to publish with -2 slugs.`
+        : `Added ${toAdd.length.toLocaleString()}, skipped ${skipped.length.toLocaleString()} already published, total ${uniqueLines.length.toLocaleString()}.`,
     });
   };
 
@@ -353,6 +360,20 @@ export function Topics() {
           <div className="flex items-center justify-between text-sm text-muted-foreground">
             <span>{bulkTopics.split('\n').filter((t) => t.trim()).length} topics</span>
           </div>
+
+          <div className="flex items-center justify-between p-3 rounded-lg border border-border bg-secondary/20">
+            <div className="flex items-start gap-2">
+              <FlaskConical className="w-4 h-4 mt-0.5 text-amber-600" />
+              <div>
+                <Label className="text-sm">Mark as Skip Topics (test publishing)</Label>
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  Bypass slug match on add. Pair with "Skip Duplicate Check" in Bulk Generate so WordPress publishes with a -2 slug suffix.
+                </p>
+              </div>
+            </div>
+            <Switch checked={markAsSkip} onCheckedChange={setMarkAsSkip} />
+          </div>
+
           <Button
             variant="gradient"
             className="w-full"
@@ -362,12 +383,12 @@ export function Topics() {
             {isBulkAdding ? (
               <>
                 <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                Matching & Adding...
+                {markAsSkip ? 'Adding Skip Topics...' : 'Matching & Adding...'}
               </>
             ) : (
               <>
-                <Plus className="w-4 h-4 mr-2" />
-                Add Remaining Topics
+                {markAsSkip ? <FlaskConical className="w-4 h-4 mr-2" /> : <Plus className="w-4 h-4 mr-2" />}
+                {markAsSkip ? 'Add Skip Topics' : 'Add Remaining Topics'}
               </>
             )}
           </Button>
@@ -666,7 +687,15 @@ export function Topics() {
                               className="mt-1"
                             />
                             <div className="flex-1">
-                              <h4 className="font-medium">{topic.name}</h4>
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <h4 className="font-medium">{topic.name}</h4>
+                                {topic.isSkip && (
+                                  <Badge variant="outline" className="text-[10px] px-1.5 py-0 border-amber-500 text-amber-600 gap-1">
+                                    <FlaskConical className="w-2.5 h-2.5" />
+                                    Skip
+                                  </Badge>
+                                )}
+                              </div>
                               {topic.keywords.length > 0 && (
                                 <div className="flex flex-wrap gap-1 mt-2">
                                   {topic.keywords.map((keyword) => (

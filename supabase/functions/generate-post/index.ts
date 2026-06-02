@@ -5318,7 +5318,60 @@ TASK:
                     const lData = await lResp.json();
                     const labelOf = (id: string): string | null => lData?.entities?.[id]?.labels?.en?.value || null;
                     const join = (ids: string[]) => ids.map(labelOf).filter(Boolean).join(', ');
-                    if (refs.birthPlace.length) { const v = join(refs.birthPlace); if (v) out.birthPlace = v; }
+                    if (refs.birthPlace.length) {
+                      const cityLabel = join(refs.birthPlace);
+                      if (cityLabel) {
+                        // Enrich the city Q-id with its admin region (P131) and
+                        // country (P17) so we render "City, State, Country" the
+                        // way Google's Knowledge Panel does (e.g. Tom Cruise →
+                        // "Syracuse, New York, USA"). Falls back to the bare
+                        // city label if the enrichment call fails.
+                        out.birthPlace = cityLabel;
+                        try {
+                          const cityQid = refs.birthPlace[0];
+                          const eUrl2 = `https://www.wikidata.org/wiki/Special:EntityData/${cityQid}.json`;
+                          const eResp2 = await timedFetch(eUrl2, 6000, { 'Accept': 'application/json' });
+                          if (eResp2 && eResp2.ok) {
+                            const eData2 = await eResp2.json();
+                            const cClaims = eData2?.entities?.[cityQid]?.claims || {};
+                            // First admin entity (state / region) — use the
+                            // top-level value, do not walk recursively.
+                            const adminId: string | null = cClaims?.P131?.[0]?.mainsnak?.datavalue?.value?.id || null;
+                            const countryId: string | null = cClaims?.P17?.[0]?.mainsnak?.datavalue?.value?.id || null;
+                            const enrichIds = [adminId, countryId].filter(Boolean) as string[];
+                            if (enrichIds.length > 0) {
+                              const lUrl2 = `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${enrichIds.join('|')}&props=labels&languages=en&format=json&origin=*`;
+                              const lResp2 = await timedFetch(lUrl2, 6000, { 'Accept': 'application/json' });
+                              if (lResp2 && lResp2.ok) {
+                                const lData2 = await lResp2.json();
+                                const adminLabel = adminId ? (lData2?.entities?.[adminId]?.labels?.en?.value || '') : '';
+                                let countryLabel = countryId ? (lData2?.entities?.[countryId]?.labels?.en?.value || '') : '';
+                                // Normalize common country names.
+                                if (/^United States of America$/i.test(countryLabel)) countryLabel = 'USA';
+                                if (/^United Kingdom$/i.test(countryLabel)) countryLabel = 'UK';
+                                const parts = [cityLabel, adminLabel, countryLabel]
+                                  .map(s => (s || '').trim())
+                                  .filter(s => s.length > 0);
+                                // Dedupe (case-insensitive) preserving order.
+                                const seen = new Set<string>();
+                                const finalParts = parts.filter(p => {
+                                  const k = p.toLowerCase();
+                                  if (seen.has(k)) return false;
+                                  seen.add(k);
+                                  return true;
+                                });
+                                if (finalParts.length > 1) {
+                                  out.birthPlace = finalParts.join(', ');
+                                  console.log(`Bio birthPlace enriched: "${out.birthPlace}"`);
+                                }
+                              }
+                            }
+                          }
+                        } catch (e) {
+                          console.log('Bio birthPlace enrichment failed:', e instanceof Error ? e.message : e);
+                        }
+                      }
+                    }
                     if (refs.nationality.length) { const v = join(refs.nationality); if (v) out.nationality = v; }
                     if (marriages.length) {
                       // Build "Name (m. YYYY–YYYY)" / "Name (m. YYYY–present)" / "Name"
@@ -5337,11 +5390,21 @@ TASK:
                     if (refs.parents.length) {
                       const v = filterSelfFromList(join(refs.parents), name);
                       if (v) out.parents = v;
+                      else console.log(`Bio: wikidata parents resolved to empty label set subject="${name}" ids=${refs.parents.join(',')}`);
+                    } else {
+                      console.log(`Bio: wikidata returned no P22/P25 claims for subject="${name}"`);
                     }
                     if (refs.children.length) {
-                      const names = (refs.children.map(labelOf).filter(Boolean) as string[])
+                      const rawLabels = refs.children.map(labelOf);
+                      const names = (rawLabels.filter(Boolean) as string[])
                         .filter(n => !isSelfName(n, name));
-                      if (names.length) out.children = names.length <= 3 ? names.join(', ') : `${names.length} (incl. ${names.slice(0, 2).join(', ')})`;
+                      if (names.length) {
+                        out.children = names.length <= 3 ? names.join(', ') : `${names.length} (incl. ${names.slice(0, 2).join(', ')})`;
+                      } else {
+                        console.log(`Bio: wikidata children labels empty subject="${name}" ids=${refs.children.join(',')} rawLabels=[${rawLabels.join('|')}]`);
+                      }
+                    } else {
+                      console.log(`Bio: wikidata returned no P40 claims for subject="${name}"`);
                     }
                     if (refs.profession.length) { const v = join(refs.profession); if (v) out.profession = v; }
                     if (refs.gender.length && !out.gender) {
@@ -5350,8 +5413,14 @@ TASK:
                       else if (/male|man|boy/.test(g)) out.gender = 'Male';
                       else if (g) out.gender = join(refs.gender);
                     }
+                  } else {
+                    console.log(`Bio: wikidata label batch HTTP fail status=${lResp?.status ?? 'no-response'} ids=${allIds.length}`);
                   }
-                } catch { /* ignore */ }
+                } catch (e) {
+                  // Previously swallowed silently — this was the main reason
+                  // children/parents quietly disappeared for some celebrities.
+                  console.log(`Bio: wikidata label batch threw subject="${name}" err=${e instanceof Error ? e.message : String(e)}`);
+                }
               }
 
               // Social handles (string-valued claims)

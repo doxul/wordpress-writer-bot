@@ -167,7 +167,7 @@ serve(async (req) => {
     let finalContent = baseContent;
     if (featuredUrl) {
       const altSafe = (post.title || '').replace(/"/g, '&quot;');
-      const imgTag = `<img src="${featuredUrl}" alt="${altSafe}" class="hotlinked-featured" style="width:100%;height:auto;display:block;margin-bottom:1rem;" />`;
+      const imgTag = `<img src="${featuredUrl}" alt="${altSafe}" class="hotlinked-featured skip-lazy no-lazyload" loading="eager" fetchpriority="high" decoding="async" data-skip-lazy="1" data-no-lazy="1" style="width:100%;height:auto;display:block;margin-bottom:1rem;" />`;
       finalContent = `${imgTag}\n${baseContent}`;
     }
 

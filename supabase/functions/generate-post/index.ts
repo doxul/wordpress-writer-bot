@@ -1,6 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 
-const BUILD_TAG = 'v2026-06-02-birthplace-hk-networth-dedupe-image-alternates';
+const BUILD_TAG = 'v2026-06-02-skip-lazy-trusted-networth-birthplace-enrich';
 console.log(`generate-post BUILD=${BUILD_TAG} (module load)`);
 
 const corsHeaders = {
@@ -4326,11 +4326,12 @@ WEB EVIDENCE:
 ${snippets}
 
 TASK:
-1. List every distinct net worth dollar figure that is explicitly attributed to "${t}" (NOT to other people mentioned in the snippets). Format: "$X (Million|Billion|Thousand) — source domain".
+1. List every distinct net worth dollar figure that is explicitly attributed to "${t}" (NOT to other people mentioned in the snippets). Format EXACTLY: "$X (Million|Billion|Thousand) — <source-host>" where <source-host> is the domain of the source (e.g. celebritynetworth.com, forbes.com, wikipedia.org). One per line.
 2. Then on a final line output: FINAL: $X Million  (or Billion / Thousand / exact dollars)
-3. Pick the MEDIAN of the on-subject figures. If a range like "$1.5–$3 million" is given, use the midpoint ($2 million).
-4. If ZERO figures are attributable to "${t}" in the evidence, output exactly: FINAL: NONE
-5. Do NOT speculate. Do NOT use figures from snippets that are about other people.`;
+3. Prefer figures from authoritative sources (celebritynetworth.com, wikipedia.org, forbes.com, wealthypersons.com, idolnetworth.com, thethings.com) over random blogs. If multiple authoritative sources agree, use their median.
+4. If a range like "$1.5–$3 million" is given, use the midpoint ($2 million).
+5. If ZERO figures are attributable to "${t}" in the evidence, output exactly: FINAL: NONE
+6. Do NOT speculate. Do NOT use figures from snippets that are about other people.`;
 
         const raw = await generateWithAI(extractionPrompt, true);
         const text = (raw || '').replace(/\r/g, '');
@@ -4346,6 +4347,60 @@ TASK:
         let picked = (fig ? fig[0] : finalLine).replace(/\bk\b/i, 'Thousand').replace(/\bm\b/i, 'Million').replace(/\bb\b/i, 'Billion');
         console.log(`Net worth extractor candidates:\n${text.substring(0, 600)}`);
         console.log(`Net worth extractor picked (pre-sanity): ${picked}`);
+
+        // Trusted-source bias: parse listed "$X ... — host" lines, group by trusted vs not.
+        // If any trusted-source figures exist, replace `picked` with the median of THAT group.
+        const TRUSTED_HOSTS = [
+          'celebritynetworth.com',
+          'wikipedia.org',
+          'forbes.com',
+          'wealthypersons.com',
+          'idolnetworth.com',
+          'thethings.com',
+        ];
+        try {
+          const figureToUsdLocal = (s: string): number | null => {
+            const mm = s.match(/\$\s*([\d,]+(?:\.\d+)?)\s*(million|billion|thousand|k|m|b)?/i);
+            if (!mm) return null;
+            const n = parseFloat(mm[1].replace(/,/g, ''));
+            if (!isFinite(n) || n <= 0) return null;
+            const u = (mm[2] || '').toLowerCase();
+            const mult = u.startsWith('b') ? 1e9 : u.startsWith('m') ? 1e6 : (u.startsWith('t') || u.startsWith('k')) ? 1e3 : 1;
+            return n * mult;
+          };
+          const formatUsdLocal = (v: number): string => {
+            if (v >= 1e9) return `$${+(v / 1e9).toFixed(2)} Billion`;
+            if (v >= 1e6) return `$${+(v / 1e6).toFixed(2)} Million`;
+            if (v >= 1e3) return `$${+(v / 1e3).toFixed(2)} Thousand`;
+            return `$${Math.round(v)}`;
+          };
+          // Match lines like: $600 Million — celebritynetworth.com
+          const lineRe = /(\$\s*[\d,]+(?:\.\d+)?\s*(?:million|billion|thousand|k|m|b)?)\s*[—–\-]\s*([a-z0-9.\-]+\.(?:com|org|net|io|co|tv|us|uk))/gi;
+          const trustedUsds: number[] = [];
+          for (const lm of text.matchAll(lineRe)) {
+            const host = (lm[2] || '').toLowerCase();
+            if (!TRUSTED_HOSTS.some(h => host.endsWith(h))) continue;
+            const usd = figureToUsdLocal(lm[1]);
+            if (usd) trustedUsds.push(usd);
+          }
+          if (trustedUsds.length >= 1) {
+            const sorted = [...trustedUsds].sort((a, b) => a - b);
+            const mid = Math.floor(sorted.length / 2);
+            const median = sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+            // Prefer the MAX of trusted figures when they cluster within 2x (most
+            // celebrity-net-worth queries want the headline flagship figure).
+            const max = sorted[sorted.length - 1];
+            const useFigure = (max <= median * 2) ? max : median;
+            const replaced = formatUsdLocal(useFigure);
+            const pickedUsd = figureToUsdLocal(picked) || 0;
+            console.log(`Net worth trusted-source bias: trusted=${trustedUsds.length} median=${formatUsdLocal(median)} max=${formatUsdLocal(max)} → using ${replaced} (was ${picked})`);
+            if (pickedUsd !== useFigure) picked = replaced;
+          } else {
+            console.log('Net worth trusted-source bias: no trusted-host figures found, keeping median path');
+          }
+        } catch (e) {
+          console.log('Trusted-source bias error:', e instanceof Error ? e.message : e);
+        }
 
         // Sanity check: parse ALL candidate figures from the LLM's listing and
         // compute a deterministic median. If picked is an outlier (>3x median)
@@ -7769,6 +7824,41 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         [/^buenos aires(,|$)/i,    'Buenos Aires, Argentina'],
         [/^mexico city(,|$)/i,     'Mexico City, Mexico'],
       ];
+      // Enrichment: if birthPlace is a single token (no comma) like "Hong Kong"
+      // or "Syracuse", scan the cleaned snippets for a richer "<City>, ..., <currentValue>"
+      // phrase (e.g. "born in Victoria Peak, Hong Kong") and promote to that.
+      // Runs BEFORE the pre-clean / CITY_HIERARCHY so the canonical hierarchy
+      // upgrade can then add a full City, Region, Country form.
+      if (
+        bioData.birthPlace &&
+        bioData.birthPlace !== 'Unknown' &&
+        !bioData.birthPlace.includes(',') &&
+        typeof cleanedSnippets === 'string' && cleanedSnippets.length > 0
+      ) {
+        const current = bioData.birthPlace.trim();
+        const currentEsc = current.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        // Look for "in <City>, [Region, ]<current>" anchored on "born", "in", or sentence start.
+        const enrichPatterns: RegExp[] = [
+          new RegExp(`\\bborn\\s+(?:in\\s+)?(?:[A-Z][\\w''\\-]*(?:\\s+[A-Z][\\w''\\-]*)*\\s+on\\s+[^,]+,\\s+)?in\\s+([A-Z][A-Za-z''\\-]+(?:\\s+[A-Z][A-Za-z''\\-]+){0,3}),\\s+(?:[A-Z][A-Za-z''\\-]+(?:\\s+[A-Z][A-Za-z''\\-]+){0,2},\\s+)?${currentEsc}\\b`, 'i'),
+          new RegExp(`\\bin\\s+([A-Z][A-Za-z''\\-]+(?:\\s+[A-Z][A-Za-z''\\-]+){0,3}),\\s+${currentEsc}\\b`, 'i'),
+        ];
+        for (const re of enrichPatterns) {
+          const m = cleanedSnippets.match(re);
+          if (m && m[1]) {
+            const city = m[1].trim();
+            // Reject if "city" is actually a noise word or matches the current value.
+            const cityLC = city.toLowerCase();
+            const bad = ['the', 'a', 'an', 'and', 'but', 'his', 'her', 'their', 'born', 'son', 'daughter'];
+            if (city.length >= 3 && !bad.includes(cityLC) && cityLC !== current.toLowerCase()) {
+              const enriched = `${city}, ${current}`;
+              console.log(`Bio birthPlace enrichment: "${current}" → "${enriched}" (from snippet match)`);
+              bioData.birthPlace = enriched;
+              break;
+            }
+          }
+        }
+      }
+
       // Pre-clean birthPlace: strip leaked DOB/age prefixes (e.g.
       // "July 3, 1962 (age 63), Syracuse, New York, U.S." -> "Syracuse, New York, U.S.")
       // and normalize bare "U.S." / "US" / "U S A" segments to "USA" so the

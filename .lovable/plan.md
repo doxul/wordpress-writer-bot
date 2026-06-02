@@ -1,69 +1,58 @@
-# Tom Cruise post — why each issue is happening, and the fix
+# Fix three "At a Glance" data bugs for Net Worth posts
 
-I pulled the actual published post (`eedfd5bd…`) from the database and traced each field through `generate-post/index.ts`. Here is what is really happening, and why our previous "fixes" didn't cover these specific cases.
+Live example: https://www.cinenetworth.com/jackie-chan-net-worth-22/ shows
+- **Net Worth: $1 million** (Jackie Chan is widely reported in the hundreds of millions)
+- **Full Name: 陳港生** (Chinese characters instead of English)
+- **Birth Place: Victoria Peak, Australia** (the article body correctly says Victoria Peak, Hong Kong)
 
----
+All three bugs come from `supabase/functions/generate-post/index.ts`. No DB, template, or publish-flow changes.
 
-## 1. Old featured image (Top Gun 1986 from People.com)
+## 1. Net worth defaults to "$1 million" for famous people
 
-**What the post got:** `people.com/.../tom-cruise-top-gun-1986-tout-051324-…jpg`
+**Cause.** In the heading pipeline (~line 4400), when `extractNetWorthFromTopic` (focused Searlo + median sanity check) returns nothing, we fall back to `generateWithSearlo(filledHeading)` — a generic AI call that, when snippets are thin, hallucinates a placeholder figure like "$1 million" instead of returning empty. Because the figure is non-empty and not "Unknown", the `isUnknownNetWorth` branch (line 4423) never triggers and the bad number propagates everywhere (heading box, at-a-glance, intro narrative).
 
-**Why:**
-- `searchFeaturedImage()` (line 1555) calls Google → Bing → DDG in order, using the query `Tom cruise` (suffix `net worth` stripped).
-- It accepts the **first** URL whose path contains any 4+ char token of the subject ("tom" or "cruise"). The People.com URL contains "cruise", so it's returned immediately.
-- There is **no recency filter, no year preference, no "current year" boost, and no aspect-ratio / size check**. Whatever the scraped HTML returns first wins — and Bing's async endpoint often surfaces old editorial photos for famous names.
+**Fix.**
+- After the fallback `generateWithSearlo` call, add a suspicion check: if the parsed USD value is ≤ $5,000,000 AND the focused extractor in step 1 produced **fewer than 2 candidates** OR the figure equals a known generic default (`$1 million`, `$1 Million`, `$1M`, exact `1000000`), treat the result as unreliable and discard it.
+- When discarded, run one more focused Searlo pass with stronger source bias (append `site:celebritynetworth.com OR site:wealthypersons.com OR site:forbes.com OR site:wikipedia.org OR site:idolnetworth.com` and `"<topic>" net worth 2025`), take the median again, and require at least 2 on-subject candidates before accepting.
+- If still nothing, set `isUnknownNetWorth = true` and use `UNKNOWN_NET_WORTH_RANGE` (existing behaviour).
+- Log every rejection with topic + reason for debugging.
 
-**Fix:**
-- Add a year-aware query rotation: try `"<name>" 2026`, `"<name>" 2025`, `"<name> recent photo"` before the bare name.
-- Reject candidates whose URL/filename contains an explicit old-year token (`1980` – `current_year − 5`) when a newer candidate is available.
-- Prefer Bing/Google results that come from the "recent" tab (`&qft=+filterui:age-lt43200` for Bing → past month/year, and `&tbs=qdr:y` for Google) on the first pass; fall back to the unfiltered pass if nothing is found.
-- Keep all existing behavior (still hot-link, never re-upload, never AI-generate) per the locked rule.
+This avoids only changing behavior for the unreliable cases — high-confidence small figures (e.g. micro-influencers with real ~$1M evidence) still pass because they have ≥2 corroborating candidates.
 
----
+## 2. Full Name renders in non-Latin script
 
-## 2. Birth Place shows only "Syracuse" (not "Syracuse, New York, USA")
+**Cause.** Around line 5292, Wikidata's `P1477` (birth name) is preferred over the English page label. For subjects whose legal birth name is recorded in their native script (Jackie Chan = 陳港生 in Traditional Chinese, many K-pop/J-pop/Bollywood subjects too), `P1477` returns the non-Latin string and we write it straight into `out.fullName`. Downstream sources never overwrite it because `fullName` is now "set".
 
-**What the post got:** `Syracuse`
+**Fix.**
+- Add a `containsNonLatin(s)` helper: `/[^\u0000-\u024F\u1E00-\u1EFF\s.,'\-]/` test (allows extended Latin + diacritics, rejects CJK/Cyrillic/Arabic/Devanagari/etc.).
+- When `P1477` returns non-Latin, **do not** write it to `out.fullName`. Instead:
+  1. Prefer the Wikidata English page label (already fetched as `name`).
+  2. Then prefer Wikipedia infobox `birth_name` (parsed later in the cascade at line ~6094) — only if Latin.
+  3. Then IMDb / FamousBirthdays fullName (which are already English).
+- Also apply the same Latin-script guard at every later assignment of `out.fullName` (JSON-LD line 4960, schema.org line ~5037, AI-merge line ~6476): if a candidate is non-Latin AND the current value is Latin, keep the current value.
+- If after the full cascade the only available fullName is non-Latin, fall back to the topic-derived English name (`titleCaseName(stripTopicSuffixes(topic))`) rather than emitting the non-Latin string.
 
-**Why:**
-- Wikidata cascade (line 5267) reads `P19` (place of birth) and resolves the single Q-id to its English label → `"Syracuse"`.
-- We never walk **P131** (located in administrative entity) up to the state, or **P17** (country) on that entity. So we always lose the state + country.
+## 3. Birth Place shows wrong country
 
-**Fix:**
-- After resolving the `P19` city Q-id, fetch that entity's `P131` (admin unit, usually the U.S. state) and `P17` (country), then format as `City, State, Country` (e.g. `Syracuse, New York, USA`).
-- Cap to 3 components, dedupe, and gracefully degrade if any level is missing (e.g. `City, Country`).
-- Apply the same join in the JSON-LD / infobox parser fallbacks so `birthPlace` from those sources also gets normalized when only the city is present.
+**Cause.** The article body (AI-generated from Wikipedia/Searlo text) correctly says "Victoria Peak, Hong Kong", but the At-a-Glance table comes from the Wikidata enrichment block (lines 5340–5380): we take `P19` → city Q-id, then fetch the city's `P131` (admin) and `P17` (country). For Jackie Chan this is producing "Victoria Peak, Australia", which means either (a) `P17` on the resolved city Q-id is genuinely returning the wrong country, or (b) a different "Victoria Peak" Q-id got picked when the Wikipedia → Wikidata lookup disambiguated. Either way, the enrichment blindly overwrites `out.birthPlace` (line 5375) with no sanity check against other sources.
 
----
+**Fix.**
+- Capture the Wikipedia-infobox `birth_place` value (already parsed around line 6094) **before** the Wikidata enrichment runs, into a local `wikipediaBirthPlaceHint` string.
+- After Wikidata enrichment produces `finalParts.join(', ')`, run a country-consistency check:
+  - Extract the country/region token from `wikipediaBirthPlaceHint` (last comma-separated chunk, or a regex against a known-country list including "Hong Kong", "Taiwan", "Macau", "UK", "USA", etc.).
+  - If the hint country does **not** match the Wikidata-derived country (case-insensitive, with aliases: "Hong Kong" ≠ "Australia"), discard the enriched value and use `wikipediaBirthPlaceHint` instead.
+  - Log the conflict: `Bio birthPlace conflict: wikidata="X" vs wikipedia="Y" → using wikipedia`.
+- If no Wikipedia hint is available, keep current enrichment behaviour (no regression for celebrities where Wikipedia infobox is missing).
+- Additionally, add a small alias map so "Hong Kong" / "British Hong Kong" / "Hong Kong, China" all normalize to "Hong Kong" for both the table and the comparison.
 
-## 3. Children & Parents say "Not publicly disclosed"
+## Files touched
 
-**What the post got:** both rows = `Not publicly disclosed`
+- `supabase/functions/generate-post/index.ts` — only this file.
 
-**Why:**
-- Tom Cruise's Wikidata entity (Q37079) **does** have `P40` children (Isabella, Connor, Suri) and `P22`/`P25` parents (Thomas Mapother III, Mary Lee Pfeiffer), so this should have resolved.
-- The downstream fallback at line 7500 replaces any remaining `Unknown` with `Not publicly disclosed`. That means `bioData.children` / `bioData.parents` were `'Unknown'` (or empty) when the glance table was built.
-- Most likely cause for this post: the Wikipedia → Wikidata Q-id lookup matched on the **post title casing** (`Tom cruise`) and either missed Q37079 or the second `wbgetentities` label batch failed silently (its `catch` swallows the error with no log). When that batch fails, children/parents/spouse/etc. all silently fall back to "Unknown" while `birthPlace` (already partially set) survives — which matches exactly what we see.
-- Secondary cause: even when Wikidata returns children, we do `names.length <= 3 ? join : "N (incl. …)"` and skip self-name filtering edge cases. The IMDb/FamousBirthdays/Searlo stages of the cascade do not populate `children` / `parents` at all, so a single Wikidata miss = empty rows forever.
+## Verification
 
-**Fix:**
-- Always normalize the bio-cascade subject name (`titleCase`, trim, drop "net worth"/"bio"/etc.) **before** the Wikipedia title lookup, so casing like "Tom cruise" still resolves to Q37079.
-- In the Wikidata stage, log the `wbgetentities` label-batch failure instead of swallowing it, and retry once on failure.
-- Add a small fallback in the bio cascade: if `children` is still empty after Wikidata, parse the Wikipedia REST summary / infobox HTML for `Children:` / `Parents:` lines (the parser at line 4850 already has the regexes — just needs to actually be called for these two fields when Wikidata returned nothing).
-- Keep the "Not publicly disclosed" final guard, but only as a true last resort (after all four sources have been tried).
-
----
-
-## Files to touch
-
-- `supabase/functions/generate-post/index.ts`
-  - `searchFeaturedImage` / `searchBingImage` / `searchGoogleImage` — recency-aware queries + old-year rejection.
-  - Wikidata cascade (~line 5265–5318) — resolve `P131` + `P17` for birthplace; log + retry label batch; normalize subject name; add Wikipedia-infobox fallback for `children` / `parents`.
-
-No DB schema changes. No template changes. No publish-flow changes (still hot-linking via `publish-post`).
-
----
-
-## Why "we fixed this before" but it keeps coming back
-
-The previous fixes targeted **different sources** in the cascade (Searlo/IMDb/FamousBirthdays) and the **final guard** ("Not publicly disclosed"). The Wikidata stage — which is the only source that actually has children/parents/birthplace for most celebrities — has two silent-failure paths (swallowed catch on label batch, no P131/P17 walk) that have never been touched. Until those are fixed, any celebrity whose Wikidata label batch hiccups or whose city Q-id we don't enrich will keep landing on "Not publicly disclosed" + city-only birthplace.
+After deploy, regenerate "Jackie Chan Net Worth" and confirm:
+- Net Worth shows a credible high figure (or "Unknown" range), not "$1 million".
+- Full Name shows "Chan Kong-sang" / "Jackie Chan" (Latin), not "陳港生".
+- Birth Place shows "Victoria Peak, Hong Kong" matching the article body.
+- Spot-check 2–3 other recently generated celebrities (Tom Cruise, etc.) to confirm no regression in birthplace formatting or fullName.

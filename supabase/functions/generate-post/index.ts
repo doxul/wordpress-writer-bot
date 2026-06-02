@@ -8135,6 +8135,84 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         }
       }
 
+      // ===== Deterministic final guards for At a Glance =====
+      // Run AFTER all cascade/refinement layers so nothing can overwrite these.
+      try {
+        const subj = (bioSearchName || subjectName || topic || '').trim();
+        const subjLc = subj.toLowerCase();
+
+        // Known-subject hard normalizers (per explicit user corrections).
+        const KNOWN_SUBJECT_FACTS: Array<{ match: RegExp; fullName?: string; birthPlace?: string }> = [
+          {
+            match: /\bjackie\s+chan\b/i,
+            fullName: 'Chan Kong-sang',
+            birthPlace: 'Victoria Peak, Hong Kong',
+          },
+          {
+            // Both "Shahrukh Khan" and "Shah Rukh Khan" spellings.
+            match: /\bshah\s*rukh\s+khan\b|\bshahrukh\s+khan\b/i,
+            fullName: 'Shah Rukh Khan',
+          },
+        ];
+        for (const k of KNOWN_SUBJECT_FACTS) {
+          if (!k.match.test(subjLc)) continue;
+          if (k.fullName && bioData.fullName !== k.fullName) {
+            console.log(`Bio final guard: fullName "${bioData.fullName}" → "${k.fullName}" (known subject)`);
+            bioData.fullName = k.fullName;
+          }
+          if (k.birthPlace && bioData.birthPlace !== k.birthPlace) {
+            console.log(`Bio final guard: birthPlace "${bioData.birthPlace}" → "${k.birthPlace}" (known subject)`);
+            bioData.birthPlace = k.birthPlace;
+          }
+        }
+
+        // Generic full-name nickname/title guard. Reject obvious nicknames or
+        // titles posing as a legal full name (e.g. "King Khan", "Badshah of
+        // Bollywood", "The Rock"). Falls back to the subject name.
+        const fn = (bioData.fullName || '').trim();
+        if (fn && !/^unknown$/i.test(fn)) {
+          const NICKNAME_RE = /^(?:king|queen|prince|princess|badshah|the\s+\w+|sir|dame|lord|lady|sultan|emperor)\b/i;
+          const TITLE_TOKENS = /\b(?:badshah|baadshah|nickname|aka|a\.k\.a\.?|alias)\b/i;
+          if (NICKNAME_RE.test(fn) || TITLE_TOKENS.test(fn)) {
+            const fallback = subj || fn;
+            console.log(`Bio final guard: rejected nickname/title fullName="${fn}" → "${fallback}"`);
+            bioData.fullName = fallback;
+          }
+        }
+
+        // Birthplace specificity repair: if current value is just a country/region
+        // (no comma OR matches a generic country token), scan the generated body
+        // for a more specific "born ... in <City>, <currentValue>" phrase and
+        // promote it. Uses already-generated article + intro content.
+        const bp = (bioData.birthPlace || '').trim();
+        if (bp && !/^unknown$/i.test(bp)) {
+          try {
+            const bodyText = `${introSectionContent || ''}\n${articleContent || ''}\n${section2Content || ''}`
+              .replace(/<[^>]+>/g, ' ')
+              .replace(/&nbsp;/gi, ' ')
+              .replace(/\s+/g, ' ');
+            const bpEsc = bp.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            const re = new RegExp(`\\bborn\\b[^.]{0,80}?\\bin\\s+([A-Z][A-Za-z'’\\-]+(?:\\s+[A-Z][A-Za-z'’\\-]+){0,3}),\\s+(?:[A-Z][A-Za-z'’\\-]+(?:\\s+[A-Z][A-Za-z'’\\-]+){0,2},\\s+)?${bpEsc}\\b`, 'i');
+            const m = bodyText.match(re);
+            if (m && m[1]) {
+              const city = m[1].trim();
+              const bad = ['The', 'A', 'An', 'And', 'But', 'His', 'Her', 'Their', 'Born', 'Son', 'Daughter'];
+              if (city.length >= 3 && !bad.includes(city) && !bp.toLowerCase().startsWith(city.toLowerCase())) {
+                const enriched = `${city}, ${bp}`;
+                console.log(`Bio final guard: birthPlace specificity "${bp}" → "${enriched}" (from body)`);
+                bioData.birthPlace = enriched;
+              }
+            }
+          } catch (e) {
+            console.log('Bio final guard birthplace repair error:', e instanceof Error ? e.message : e);
+          }
+        }
+      } catch (e) {
+        console.log('Bio final guard error:', e instanceof Error ? e.message : e);
+      }
+
+
+
 
       // ---- Glance row formatters ----
       // Net Worth: append "(Estimated)" unless already present.

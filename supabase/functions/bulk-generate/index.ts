@@ -392,11 +392,9 @@ async function processJob(jobId: string, supabaseUrl: string, serviceRoleKey: st
           // Hot-link the featured image URL directly (no Cloud upload).
           const republishUrl: string | null = post.featured_image_url || null;
 
-          let republishContent = stripAsterisks(post.content || '').replace(/^\s*<img\b[^>]*>\s*/i, '');
+          let republishContent = stripAsterisks(post.content || '').replace(FEATURED_LEAD_STRIP_RE, '');
           if (republishUrl) {
-            const altSafe = (post.title || '').replace(/"/g, '&quot;');
-            const imgTag = `<img src="${republishUrl}" alt="${altSafe}" class="hotlinked-featured skip-lazy no-lazyload" loading="eager" fetchpriority="high" decoding="async" data-skip-lazy="1" data-no-lazy="1" style="width:100%;height:auto;display:block;margin-bottom:1rem;" />`;
-            republishContent = `${imgTag}\n${republishContent}`;
+            republishContent = `${buildFeaturedImageBlock(republishUrl, post.title || '')}\n${republishContent}`;
           }
           const wpPostData: any = {
             title: post.title,

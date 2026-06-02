@@ -378,7 +378,7 @@ async function processJob(jobId: string, supabaseUrl: string, serviceRoleKey: st
           let republishContent = stripAsterisks(post.content || '').replace(/^\s*<img\b[^>]*>\s*/i, '');
           if (republishUrl) {
             const altSafe = (post.title || '').replace(/"/g, '&quot;');
-            const imgTag = `<img src="${republishUrl}" alt="${altSafe}" class="hotlinked-featured" style="width:100%;height:auto;display:block;margin-bottom:1rem;" />`;
+            const imgTag = `<img src="${republishUrl}" alt="${altSafe}" class="hotlinked-featured skip-lazy no-lazyload" loading="eager" fetchpriority="high" decoding="async" data-skip-lazy="1" data-no-lazy="1" style="width:100%;height:auto;display:block;margin-bottom:1rem;" />`;
             republishContent = `${imgTag}\n${republishContent}`;
           }
           const wpPostData: any = {
@@ -826,7 +826,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           wpContent = wpContent.replace(/^\s*<img\b[^>]*>\s*/i, '');
           if (featuredUrl) {
             const altSafe = (savedPost.title || '').replace(/"/g, '&quot;');
-            const imgTag = `<img src="${featuredUrl}" alt="${altSafe}" class="hotlinked-featured" style="width:100%;height:auto;display:block;margin-bottom:1rem;" />`;
+            const imgTag = `<img src="${featuredUrl}" alt="${altSafe}" class="hotlinked-featured skip-lazy no-lazyload" loading="eager" fetchpriority="high" decoding="async" data-skip-lazy="1" data-no-lazy="1" style="width:100%;height:auto;display:block;margin-bottom:1rem;" />`;
             wpContent = `${imgTag}\n${wpContent}`;
           }
 
@@ -1062,7 +1062,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
                 const patchWordPressImage = async (newImgUrl: string): Promise<boolean> => {
                   try {
                     const altSafe = (savedPost.title || '').replace(/"/g, '&quot;');
-                    const newImgTag = `<img src="${newImgUrl}" alt="${altSafe}" class="hotlinked-featured" style="width:100%;height:auto;display:block;margin-bottom:1rem;" />`;
+                    const newImgTag = `<img src="${newImgUrl}" alt="${altSafe}" class="hotlinked-featured skip-lazy no-lazyload" loading="eager" fetchpriority="high" decoding="async" data-skip-lazy="1" data-no-lazy="1" style="width:100%;height:auto;display:block;margin-bottom:1rem;" />`;
                     let body = (wpContent || '').replace(/^\s*<img\b[^>]*>\s*/i, '');
                     body = `${newImgTag}\n${body}`;
                     const patchResp = await fetch(`${wpApiUrl}/${wpResult.id}`, {

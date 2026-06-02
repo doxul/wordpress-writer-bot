@@ -57,6 +57,7 @@ interface TopicStatus {
   id: string;
   name: string;
   selected: boolean;
+  isSkip?: boolean;
   status: 'pending' | 'generating' | 'publishing' | 'done' | 'error';
   error?: string;
 }

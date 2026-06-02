@@ -1,60 +1,57 @@
-## Three fixes — all in edge function code
+## Findings
 
-### 1) Shahrukh Khan featured image not showing on WordPress
+### 1) Featured image still missing on the public page
 
-**Root cause:** the published HTML on the live page shows our `<img class="hotlinked-featured" src="https://images.indianexpress.com/...">` has been rewritten by a WordPress lazy-load plugin into:
+Pulled the raw + rendered content of the 5 posts (120725, 120727, 120729, 120730, 120732) directly from the WordPress REST API as the configured user.
 
+- Every post is saved with **`status: private`** (these are skip-topic outputs). That alone is why the public URLs 301 to the homepage for logged-out visitors — but that is intended.
+- The raw `<img>` we sent contained `class="hotlinked-featured skip-lazy no-lazyload"` plus `loading="eager" fetchpriority="high" decoding="async" data-skip-lazy="1" data-no-lazy="1"`. WordPress's `wp_kses_post` filter (the user we publish as does not have `unfiltered_html`) **stripped every one of those attributes** and even truncated the class list down to `hotlinked-featured` on save.
+- The rendered output is therefore a plain `<img class="hotlinked-featured" src="…" …>`, which the site's lazy-load plugin then replaces with a transparent SVG placeholder on the frontend — same root cause as before. Our previous skip-lazy fix never reached the browser because WP threw the attributes away before the plugin ever saw them.
+- All five image URLs (Indian Express, lisimg, alamy, wallpapersden) return HTTP 200 with no referer check, so the source is fine.
+
+### 2) Jackie Chan "Full Name" row says "Jackie Chan"
+
+The bio cascade does read Wikidata **P1477 (birth name)**, but P1477 for Jackie Chan is `"陳港生"` (Chinese script). The existing guard at `generate-post/index.ts` lines 5450–5459 correctly rejects non-Latin P1477 and falls back to the Wikipedia page label `"Jackie Chan"`. The romanized birth name `"Chan Kong-sang"` is present in the Wikipedia body but never harvested into `fullName`.
+
+## Fix plan — edge functions only, no template/frontend/DB changes
+
+### Fix A — bypass WordPress kses + lazy-load for the featured image
+
+Replace the bare `<img>` injection with markup that survives `wp_kses_post` and is invisible to lazy-load plugins. Two layers:
+
+1. **Wrap the image in `<noscript>`** as the always-visible fallback. `<noscript>` content is left alone by every WP lazy-load plugin (a3, WP Rocket, Smush, Optimole, Jetpack) and kses preserves `<noscript>` + a basic `<img>` inside it.
+2. **Use a CSS background div as the primary visual**, since lazy-load plugins only target `<img>` tags. The div carries `class="hotlinked-featured"` (kses-safe) and a `style="background-image:url(…); …"` (kses passes the `style` attribute through `safecss_filter_attr`, which already allows `background-image`).
+
+Concretely, the three injection sites in `supabase/functions/bulk-generate/index.ts` (lines 381, 829, 1065) and the one in `supabase/functions/publish-post/index.ts` (line ~170) all build a single `imgTag` string today. Replace that string with:
+
+```html
+<div class="hotlinked-featured" role="img" aria-label="…alt…"
+     style="width:100%;aspect-ratio:16/9;background-image:url('…src…');background-size:cover;background-position:center;margin-bottom:1rem;"></div>
+<noscript><img src="…src…" alt="…alt…" class="hotlinked-featured" style="width:100%;height:auto;display:block;margin-bottom:1rem;" /></noscript>
 ```
-<img data-lazyloaded="1"
-     src="data:image/svg+xml;base64,...transparent SVG..."
-     data-src="https://images.indianexpress.com/...shah-rukh-khan-riyadh.jpg?w=1600"
-     class="hotlinked-featured" ...>
-```
 
-The image hot-links fine via curl (HTTP 200, no referer protection). The plugin replaces `src` with a transparent placeholder and never swaps it back. The fix is to make the featured image opt out of lazy loading.
+Notes:
+- `class`, `style`, `role`, `aria-label` on `<div>` and `class`, `style`, `src`, `alt` on `<img>` are all in WP's default kses whitelist, so nothing gets stripped this time.
+- `aspect-ratio: 16/9` keeps a stable box even before the image loads.
+- The leading-image stripper regex (`/^\s*<img\b[^>]*>\s*/i`) must be extended to also strip a leading `<div class="hotlinked-featured" …></div>` and a following `<noscript>…</noscript>` so re-publishes stay idempotent.
+- Update the `BUILD_TAG` strings in both edge functions so we can verify the new code is the one running.
 
-**Fix:** in the three places we emit the `<img class="hotlinked-featured">` tag, add the standard skip-lazy attributes used by every major WP lazy plugin (a3 Lazy Load, WP Rocket, Smush, Optimole, Jetpack):
-- `loading="eager"`
-- `fetchpriority="high"`
-- `decoding="async"`
-- `data-skip-lazy="1"`
-- add `skip-lazy no-lazyload` to the class list
+### Fix B — romanized birth name for the At-a-Glance "Full Name" row
 
-Files: `supabase/functions/publish-post/index.ts` (line 170), `supabase/functions/bulk-generate/index.ts` (lines 381, 829, 1065). One-line change per site.
+In `supabase/functions/generate-post/index.ts`, immediately after the existing P1477 block (around lines 5450–5459) and again at the end of the cascade merge (around line 6402, where we already guard `fullName` for non-Latin), add a **romanized birth-name harvester**:
 
-### 2) Tom Cruise net worth showing $348.75M instead of the widely-cited $600M
+1. **Wikidata P1477 monolingual text**: P1477 values can carry a `language` qualifier. When the main snak's language is non-Latin (zh, ja, ko, ar, hi, ru, etc.), look at the same claim's `qualifiers.P1813` (short name) and aliases on the entity for a Latin variant. Many entities (including Q23437 / Jackie Chan) store the romanized form as an English alias such as `"Chan Kong-sang"`.
+2. **Wikipedia plaintext fallback** (already fetched as `wikipediaPlaintext`): scan the first 1500 chars for one of:
+   - `"born <Name> on …"`,
+   - `"born <Name>,"`,
+   - `"<Page Label> (born <Name>;"`,
+   - `"<Page Label> (born <Name> on …)"`.
+   Accept the captured `<Name>` only if it (a) is Latin-script, (b) is at least two tokens, (c) contains at least one token that is **not** in the page label (so we promote "Chan Kong-sang" over just re-capturing "Jackie Chan").
+3. Apply the harvested romanized name to `out.fullName` (and the final `merged.fullName`) whenever the current `fullName` is missing, equals the page label, or was set from a non-Latin P1477. Leave the existing non-Latin guard untouched.
 
-**Root cause:** `extractNetWorthFromTopic` in `generate-post/index.ts` (lines 4272–4399) asks the LLM to pick the **median** of every dollar figure found in the search snippets, then applies a sanity check that further pulls outliers toward the median. For Tom Cruise the snippets mix recent flagship figures ($600M from celebritynetworth.com, Forbes) with older / lower estimates from gossip sites, so the median collapses to ~$348M.
-
-**Fix:** introduce a source-priority bias before the median step.
-
-Inside `runRound` we already keep the citation URL per snippet. Use that to:
-1. Tag each candidate dollar figure with the host it came from.
-2. If 1+ figures come from a "trusted" host (`celebritynetworth.com`, `wikipedia.org`, `forbes.com`, `wealthypersons.com`, `idolnetworth.com`, `thethings.com`), restrict the median pool to those trusted figures only.
-3. Fall back to the existing all-snippet median only when no trusted-host figure was found.
-
-To make the LLM cooperate, change the extraction prompt to label each listed figure with its source host (e.g. `"$600 Million — celebritynetworth.com"`) and add a deterministic post-parse pass that:
-- regex-extracts `"$X (Million|Billion|…) — <host>"` lines,
-- groups by trusted vs non-trusted,
-- prefers the trusted group's median (rounded to a clean figure),
-- only falls back to the existing all-snippet sanity median when the trusted group is empty.
-
-Keep `lastNetWorthCandidateCount`, the unknown-fallback path, and the suspicion-retry untouched. No DB or frontend changes.
-
-### 3) Jackie Chan "At a Glance" birthplace says "Hong Kong" — should be "Victoria Peak, Hong Kong" (and in general: City, State/Region, Country)
-
-**Root cause:** the bio cascade (Wikidata P19) often returns just the top-level place (e.g. `"Hong Kong"`), and the table renderer prints whatever it gets. The body paragraph, sourced from Wikipedia plaintext, correctly says "Victoria Peak, Hong Kong" — proving the richer string is available somewhere in the cascade, just not picked for the table.
-
-**Fix:** in `generate-post/index.ts`, immediately after the bio cascade finishes and before the At-a-Glance table is built, run a **birthplace enrichment pass**:
-
-1. If `birthPlace` is a single token (no comma) AND the article body or any cascade source (`wikipediaPlaintext`, `wikidataNarrowLocation`, `imdbBio`, `famousBirthdaysBio`) contains a phrase of the form `"born … in <City>, <Region/State>, <Country>"` or `"born … in <City>, <Country>"` whose tail matches the current single-token value, replace it with the longer match.
-2. Apply the existing normalization aliases (`Victoria Peak, …` → `Victoria Peak, Hong Kong`, `British Hong Kong` → `Hong Kong`, etc.) that already live around lines 7707–7710.
-3. Add a generic "city completion" step keyed off Wikidata claims we already fetch: if the cascade has both a P19 (city) and a P17 (country) for that city, build `"<City>, <Country>"`; if a known administrative region is in the same Wikidata response, use `"<City>, <Region>, <Country>"`.
-
-Net effect: known-city birthplaces always print as `City, [Region,] Country`. Unknowns are unchanged.
+Result: Jackie Chan's table prints `Full Name: Chan Kong-sang`; subjects whose Wikipedia article uses only the stage name keep the page label as today.
 
 ## Out of scope
 
-- No template, frontend, or DB migration changes.
-- No changes to dedupe, scheduling, skip-topic logic, image search order, or the bio cascade order itself — only the post-cascade enrichment for birthplace and the post-extraction trusted-source bias for net worth.
-- No retroactive update of the three already-published posts; the user can republish them to pick up the fixes.
+- No template HTML/CSS changes, no frontend changes, no DB migrations, no retroactive updates of the five already-published posts (user can republish them after deploy).
+- No change to skip-topic → private behavior, image search order, bio cascade order, net-worth extraction, or birthplace enrichment.

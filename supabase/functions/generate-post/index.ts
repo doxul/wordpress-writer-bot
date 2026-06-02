@@ -1,6 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 
-const BUILD_TAG = 'v2026-06-02-skip-lazy-trusted-networth-birthplace-enrich';
+const BUILD_TAG = 'v2026-06-02-romanized-birthname-noscript-featured';
 console.log(`generate-post BUILD=${BUILD_TAG} (module load)`);
 
 const corsHeaders = {
@@ -5449,12 +5449,38 @@ TASK:
               // English page label (or downstream Latin source) wins.
               const birthNameRaw = getMain('P1477');
               const birthNameText = (typeof birthNameRaw === 'string') ? birthNameRaw : (birthNameRaw?.text || '');
+              let p1477NonLatin = false;
               if (birthNameText && birthNameText.trim()) {
                 const v = birthNameText.trim();
                 if (containsNonLatin(v)) {
-                  console.log(`Bio fullName: rejected P1477="${v}" (non-Latin script), keeping page label`);
+                  p1477NonLatin = true;
+                  console.log(`Bio fullName: rejected P1477="${v}" (non-Latin script), trying romanized fallbacks`);
                 } else {
                   out.fullName = v;
+                }
+              }
+
+              // Romanized fallback when P1477 was non-Latin (or absent and only the
+              // English page label exists): scan Wikidata entity aliases.en for a
+              // multi-word Latin name that is NOT just the page label.
+              if ((p1477NonLatin || !out.fullName || out.fullName === labels) && labels) {
+                const aliasesEn: string[] = (eData?.entities?.[qid]?.aliases?.en || [])
+                  .map((a: any) => (a?.value || '').trim())
+                  .filter(Boolean);
+                const labelLc = String(labels).toLowerCase();
+                const labelTokens = new Set(labelLc.split(/\s+/));
+                const cand = aliasesEn.find((a) => {
+                  if (containsNonLatin(a)) return false;
+                  const tokens = a.split(/\s+/);
+                  if (tokens.length < 2) return false;
+                  if (a.toLowerCase() === labelLc) return false;
+                  // Must contain at least one token outside the page label, so we
+                  // promote "Chan Kong-sang" over re-capturing "Jackie Chan".
+                  return tokens.some(t => !labelTokens.has(t.toLowerCase()));
+                });
+                if (cand) {
+                  out.fullName = cand;
+                  console.log(`Bio fullName: romanized from Wikidata alias="${cand}" (page label "${labels}")`);
                 }
               }
 
@@ -5618,8 +5644,11 @@ TASK:
           }
         }
 
-        // Stage 2: Wikipedia REST summary as backup for fields still missing
-        if (!out.birthDate || !out.birthPlace || !out.profession) {
+        // Stage 2: Wikipedia REST summary as backup for fields still missing.
+        // Also runs when we need a romanized birth name (fullName missing or equal
+        // to the English page label) so we can promote forms like "Chan Kong-sang".
+        const needSummaryName = !out.fullName || (typeof name === 'string' && out.fullName.toLowerCase() === name.toLowerCase());
+        if (!out.birthDate || !out.birthPlace || !out.profession || needSummaryName) {
           try {
             const wUrl = `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(name.replace(/\s+/g, '_'))}`;
             const wResp = await timedFetch(wUrl, 6000, { 'Accept': 'application/json' });
@@ -5635,10 +5664,36 @@ TASK:
                   const m = extract.match(/born[^.]*?in\s+([A-Z][A-Za-z\s,.]{3,80}?)(?:\.|,\s*(?:is|was|and))/);
                   if (m) out.birthPlace = m[1].trim();
                 }
+                // Romanized birth-name harvest: "X (born <Romanized Name>; …)" or
+                // "X (born <Romanized Name> on …)" or "born <Name>," patterns.
+                // Accept only Latin-script multi-token names that introduce at least
+                // one token not present in the current fullName (so we promote birth
+                // names over re-capturing the page label).
+                if (needSummaryName) {
+                  const patterns: RegExp[] = [
+                    /\(born\s+([A-Z][A-Za-z'’\-]+(?:\s+[A-Z][A-Za-z'’\-]+){1,4})\s*[;,]/,
+                    /\(born\s+([A-Z][A-Za-z'’\-]+(?:\s+[A-Z][A-Za-z'’\-]+){1,4})\s+on\s+[A-Z]/,
+                    /\bborn\s+([A-Z][A-Za-z'’\-]+(?:\s+[A-Z][A-Za-z'’\-]+){1,4})\s*[;,]/,
+                  ];
+                  const currentTokens = new Set((out.fullName || '').toLowerCase().split(/\s+/).filter(Boolean));
+                  for (const re of patterns) {
+                    const m = extract.match(re);
+                    if (!m) continue;
+                    const cand = m[1].trim();
+                    if (containsNonLatin(cand)) continue;
+                    const tokens = cand.split(/\s+/);
+                    const hasNew = tokens.some(t => !currentTokens.has(t.toLowerCase()));
+                    if (!hasNew) continue;
+                    out.fullName = cand;
+                    console.log(`Bio fullName: romanized from Wikipedia extract="${cand}"`);
+                    break;
+                  }
+                }
               }
             }
           } catch { /* ignore */ }
         }
+
 
         console.log(`Wikipedia/Wikidata: qid=${qid || 'none'}, parsedFields=[${Object.keys(out).join(',')}]`);
         return Object.keys(out).length > 0 ? out : null;

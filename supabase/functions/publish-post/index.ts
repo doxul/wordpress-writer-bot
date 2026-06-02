@@ -6,6 +6,9 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
 
+const PUBLISH_BUILD_TAG = 'v2026-06-02-featured-image-div-noscript';
+console.log(`publish-post BUILD=${PUBLISH_BUILD_TAG} (module load)`);
+
 function stripAsterisks(s: string | null | undefined): string {
   if (!s) return s || '';
   return s
@@ -13,6 +16,17 @@ function stripAsterisks(s: string | null | undefined): string {
     .replace(/\*([^*\n]+)\*/g, '$1')
     .replace(/\*/g, '');
 }
+
+// WP kses strips loading/fetchpriority/data-*/extra class tokens, and lazy-load
+// plugins only target <img>. Render the featured image as a background-image div
+// (kses-safe: class+style only) plus a <noscript><img> fallback.
+function buildFeaturedImageBlock(src: string, alt: string): string {
+  const altSafe = (alt || '').replace(/"/g, '&quot;');
+  const srcSafe = src.replace(/'/g, '%27').replace(/"/g, '%22');
+  return `<div class="hotlinked-featured" role="img" aria-label="${altSafe}" style="width:100%;aspect-ratio:16/9;background-image:url('${srcSafe}');background-size:cover;background-position:center;margin-bottom:1rem;"></div>\n<noscript><img src="${src}" alt="${altSafe}" class="hotlinked-featured" style="width:100%;height:auto;display:block;margin-bottom:1rem;" /></noscript>`;
+}
+
+const FEATURED_LEAD_STRIP_RE = /^\s*(?:<div\b[^>]*class="[^"]*hotlinked-featured[^"]*"[^>]*>\s*<\/div>\s*(?:<noscript>\s*<img\b[^>]*>\s*<\/noscript>\s*)?|<img\b[^>]*>\s*)/i;
 
 interface PublishRequest {
   postId: string;
@@ -161,14 +175,12 @@ serve(async (req) => {
       console.warn(imageError);
     }
 
-    // Build content with a single inline <img> at top (idempotent — strip any
-    // pre-existing leading <img> first so we never end up with two).
-    const baseContent = stripAsterisks(post.content || '').replace(/^\s*<img\b[^>]*>\s*/i, '');
+    // Build content with the featured-image block at top (idempotent — strip any
+    // pre-existing leading block/<img> first so we never end up with two).
+    const baseContent = stripAsterisks(post.content || '').replace(FEATURED_LEAD_STRIP_RE, '');
     let finalContent = baseContent;
     if (featuredUrl) {
-      const altSafe = (post.title || '').replace(/"/g, '&quot;');
-      const imgTag = `<img src="${featuredUrl}" alt="${altSafe}" class="hotlinked-featured skip-lazy no-lazyload" loading="eager" fetchpriority="high" decoding="async" data-skip-lazy="1" data-no-lazy="1" style="width:100%;height:auto;display:block;margin-bottom:1rem;" />`;
-      finalContent = `${imgTag}\n${baseContent}`;
+      finalContent = `${buildFeaturedImageBlock(featuredUrl, post.title || '')}\n${baseContent}`;
     }
 
     // Prepare the post data for WordPress

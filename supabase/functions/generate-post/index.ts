@@ -1595,8 +1595,30 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
     freshHits.push(u);
   };
 
-  // Pass 1 (recency-biased): prefer current/recent-year queries so the search
-  // engine surfaces fresher results. Pass 2: plain queries as before.
+  // Group/multi-person rejection heuristic — looks for tokens in the URL path
+  // (filename usually encodes the subject). Reject obvious group/event/duo shots.
+  const GROUP_HINTS = [
+    'with-', '-with-', '_with_', '-and-', '_and_',
+    'cast', 'premiere', 'red-carpet', 'redcarpet', 'red_carpet',
+    'group', 'duo', 'couple', 'family', 'together', 'wife', 'husband',
+    'ceremony', 'gala', 'panel', 'attends', 'attend-', 'hosts', 'pose', 'poses',
+    'posing', 'guests',
+  ];
+  const isLikelyGroup = (url: string): boolean => {
+    if (!url) return false;
+    const u = url.toLowerCase();
+    return GROUP_HINTS.some(h => u.includes(h));
+  };
+
+  const subjectForQuery = (subjectName || cleanQuery || '').trim();
+  // Pass 1 (solo-preferred): portrait/headshot/solo queries surface single-subject framing.
+  const soloQueries = [
+    `${subjectForQuery} portrait`,
+    `${subjectForQuery} headshot`,
+    `${subjectForQuery} solo photo`,
+    `${subjectForQuery} face close up`,
+  ];
+  // Pass 2 (recency-biased): prefer current/recent-year queries.
   const recentQueries = [
     `${cleanQuery} ${currentYear}`,
     `${cleanQuery} ${currentYear - 1}`,
@@ -1604,7 +1626,9 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
   ];
   const baseQueries = [cleanQuery, `${cleanQuery} actor`, `${cleanQuery} celebrity`, `${cleanQuery} biography`];
   if (cleanQuery !== topic) baseQueries.push(topic);
-  const queries = [...recentQueries, ...baseQueries];
+  const queries = [...soloQueries, ...recentQueries, ...baseQueries];
+
+  const groupFallback: string[] = [];
 
   for (const q of queries) {
     for (const src of [
@@ -1616,14 +1640,19 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
       if (!u) continue;
       const onSubject = isOnSubject(u);
       const oldImg = isOldImage(u);
-      if (onSubject && !oldImg) {
-        console.log(`Image on-subject fresh hit (${src.name}, q="${q}"): ${u.substring(0, 80)}`);
+      const groupImg = isLikelyGroup(u);
+      if (onSubject && !oldImg && !groupImg) {
+        console.log(`Image solo on-subject fresh (${src.name}, q="${q}"): ${u.substring(0, 80)}`);
         pushAlt(u);
-        // Stop early once we have a healthy pool of relevant candidates.
         if (freshHits.length >= 6) {
           (searchFeaturedImage as any)._lastAlternates = freshHits.slice(1);
           return freshHits[0];
         }
+        continue;
+      }
+      if (onSubject && !oldImg && groupImg) {
+        console.log(`Image on-subject but GROUP-like (${src.name}, q="${q}"): ${u.substring(0, 80)} — held as fallback`);
+        if (groupFallback.length < 4) groupFallback.push(u);
         continue;
       }
       if (onSubject && oldImg) {
@@ -1638,6 +1667,11 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
   if (freshHits.length > 0) {
     (searchFeaturedImage as any)._lastAlternates = freshHits.slice(1);
     return freshHits[0];
+  }
+  if (groupFallback.length > 0) {
+    console.log(`No solo image found; using group-like on-subject fallback: ${groupFallback[0].substring(0, 80)}`);
+    (searchFeaturedImage as any)._lastAlternates = groupFallback.slice(1);
+    return groupFallback[0];
   }
   if (softFallback) {
     console.log(`No on-subject fresh image; using soft fallback: ${softFallback.substring(0, 80)}`);

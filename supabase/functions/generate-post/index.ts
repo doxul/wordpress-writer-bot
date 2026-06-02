@@ -7703,12 +7703,18 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       };
 
       // Full Name: only fall back to the cleaned topic name if Wikipedia/Wikidata
-      // (P1477 birth name) AND Searlo all failed.
+      // (P1477 birth name) AND Searlo all failed. Also enforce Latin script —
+      // if every upstream source only produced a non-Latin name (e.g. CJK),
+      // render the topic-derived English name instead of foreign characters.
       const fullNameVal = (() => {
         const fn = (bioData.fullName || '').trim();
-        if (fn && !/^unknown$/i.test(fn)) return titleCaseGlance(fn);
+        if (fn && !/^unknown$/i.test(fn) && !containsNonLatin(fn)) return titleCaseGlance(fn);
+        if (fn && containsNonLatin(fn)) {
+          console.log(`Full Name render: dropped non-Latin "${fn}", using topic-derived "${glanceName}"`);
+        }
         return titleCaseGlance(glanceName); // last-resort fallback
       })();
+
 
       const glanceRowsRaw: { label: string; value: string }[] = [
         { label: 'Net Worth',     value: formatNetWorth(headingFigure || 'Unknown') },

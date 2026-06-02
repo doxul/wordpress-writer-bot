@@ -4489,7 +4489,7 @@ TASK:
           console.log('Heading figure fallback used (unknown person):', figure);
         }
 
-        headingFigure = prettyFormatRawDollars(cleanAIContent(figure));
+        headingFigure = dedupeWorthRange(prettyFormatRawDollars(cleanAIContent(figure)));
         console.log('Heading figure extracted:', headingFigure, 'unknown=', isUnknownNetWorth);
       }
 

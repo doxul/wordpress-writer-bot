@@ -63,6 +63,7 @@ interface BulkGenerateRequest {
 interface TopicItem {
   name: string;
   keywords: string[];
+  is_skip?: boolean;
 }
 
 // Time threshold for considering a job as stuck (3 minutes).

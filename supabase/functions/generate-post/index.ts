@@ -7742,10 +7742,18 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       // for cities not in the hierarchy table above.
       if (bioData.birthPlace && bioData.birthPlace !== 'Unknown') {
         const bp = bioData.birthPlace;
+        // Recognize common country aliases (USA/UK/UAE) as "already has country"
+        // so we don't double-append "United States" after "..., USA".
+        const COUNTRY_ALIASES: Record<string, RegExp> = {
+          'United States':  /\b(?:USA|U\.?S\.?A?\.?|United States)\b/i,
+          'United Kingdom': /\b(?:UK|U\.?K\.?|United Kingdom|Britain|England|Scotland|Wales|Northern Ireland)\b/i,
+          'United Arab Emirates': /\b(?:UAE|United Arab Emirates)\b/i,
+        };
         const matched = COUNTRY_TABLE.find(([re]) => re.test(bp));
         if (matched) {
           const [, country] = matched;
-          const hasCountry = new RegExp(`\\b${country.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(bp);
+          const aliasRe = COUNTRY_ALIASES[country] || new RegExp(`\\b${country.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i');
+          const hasCountry = aliasRe.test(bp);
           if (!hasCountry) {
             bioData.birthPlace = `${bp.replace(/[,\s]+$/, '')}, ${country}`;
           }

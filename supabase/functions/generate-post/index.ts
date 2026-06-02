@@ -7732,13 +7732,22 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
           .replace(/&nbsp;|&#160;/gi, ' ')
           .replace(/\s+/g, ' ')
           .trim();
-        // Strip leading "Month D, YYYY (age N years)?, " or "YYYY, " prefix.
+        // Strip leading "Month D, YYYY (age N years)?, ", "D Month YYYY, " or "YYYY, " prefix.
         bp = bp.replace(
-          /^(?:(?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2},?\s+\d{4}|\d{4})(?:\s*\(\s*age\s+\d{1,3}(?:\s+years?)?\s*\))?\s*[,;:\-–—]\s*/i,
+          /^(?:(?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2},?\s+\d{4}|\d{1,2}\s+(?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{4}|\d{4})(?:\s*\(\s*age\s+\d{1,3}(?:\s+years?)?\s*\))?\s*[,;:\-–—]\s*/i,
           ''
         );
         // Drop any remaining "(age NN years?)" anywhere in the string.
         bp = bp.replace(/\s*\(\s*age\s+\d{1,3}(?:\s+years?)?\s*\)\s*/gi, ' ').replace(/\s+/g, ' ').trim();
+        // Normalize historical/colonial labels to modern names so the city
+        // hierarchy table below can upgrade them properly.
+        bp = bp
+          .replace(/\bBritish\s+Hong\s+Kong\b/gi, 'Hong Kong')
+          .replace(/\bPortuguese\s+Macau\b/gi, 'Macau')
+          .replace(/\bBritish\s+India\b/gi, 'India')
+          .replace(/\bBritish\s+Raj\b/gi, 'India')
+          .replace(/\bSoviet\s+Union\b/gi, 'Russia')
+          .replace(/\bUSSR\b/g, 'Russia');
         // Normalize US/UK/UAE acronym segments so titleCase doesn't break them.
         const normalizeCountryToken = (s: string) => s
           .replace(/(^|,\s*)U\.?\s*S\.?\s*A?\.?\s*(?=,|$)/gi, '$1USA')

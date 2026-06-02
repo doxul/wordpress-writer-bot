@@ -8086,9 +8086,13 @@ ${fullContent}
           // Force every $X (Million|Billion|Thousand) figure and every "$X – $Y unit"
           // range across the WHOLE article to match the chosen headingFigure so no
           // outlier figure (e.g. "$10 Million") can survive anywhere in the body.
+          // IMPORTANT: range pattern accepts k/m/b suffixes too so "$500k – $1 Million"
+          // is recognized as one range and not re-expanded by the single pass.
           const figRe = /\$[\d,.]+\s*(?:million|billion|thousand)/gi;
-          const rangeRe = /\$[\d,.]+\s*(?:–|-|to)\s*\$?[\d,.]+\s*(?:million|billion|thousand)/gi;
+          const rangeRe = /\$[\d,.]+\s*(?:million|billion|thousand|k|m|b)?\s*(?:–|—|-|to)\s*\$?[\d,.]+\s*(?:million|billion|thousand|k|m|b)/gi;
           content = content.replace(rangeRe, headingFigure).replace(figRe, headingFigure);
+          // Collapse any duplicated tokens like "$500k – $500k – $1 Million".
+          content = content.split('\n').map(dedupeWorthRange).join('\n');
           console.log('Final HTML sanitizer: normalized ALL net-worth figures to', headingFigure);
         }
       } catch (e) {

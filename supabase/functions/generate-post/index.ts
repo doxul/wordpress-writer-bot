@@ -7444,14 +7444,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         // artifact words ("Biography", "Wiki", "Net Worth", etc.) or the subject's
         // own last name. Runs BEFORE the role-overlap loop so junk can't promote.
         try {
-          const FINAL_ARTIFACT_RE = /\b(Biography|Bio|Wiki(?:pedia)?|Net\s*Worth|Networth|Career|Height|Age|Family|Children|Parents|Husband|Wife|Spouse|Profile|IMDb|Fandom|Facts|Lifestyle|Salary|Quotes)\b/i;
-          const subjTokens = (bioSearchName || '').trim().split(/\s+/).filter(t => t.length >= 3);
-          const subjLastFinal = (subjTokens[subjTokens.length - 1] || '').toLowerCase();
-          const containsSubjLast = (v: string): boolean => {
-            if (!subjLastFinal) return false;
-            const escaped = subjLastFinal.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-            return new RegExp(`\\b${escaped}\\b`, 'i').test(v);
-          };
+          const FINAL_ARTIFACT_RE = /\b(Biography|Wiki(?:pedia)?|Net\s*Worth|Networth|Career|Profile|IMDb|Fandom|Lifestyle|Salary|Quotes)\b/i;
           for (const field of ['spouse', 'children', 'parents'] as const) {
             const val = ((bioData as Record<string, string>)[field] || '').trim();
             if (!val || /^unknown$/i.test(val)) continue;
@@ -7462,11 +7455,11 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
               (bioData as Record<string, string>)[field] = 'Unknown';
               continue;
             }
-            if (containsSubjLast(val)) {
-              console.log(`Bio final backstop: rejected ${field}="${val}" — contains subject's own last name "${subjLastFinal}"`);
-              (bioData as Record<string, string>)[field] = 'Unknown';
-              continue;
-            }
+            // NOTE: previously we rejected any value containing the subject's own
+            // last name. That was wrong — relatives normally share a surname
+            // (Suri Cruise, Charles Chan, Aryan Khan). The full-name self-match
+            // is still handled by isSelfName/filterSelfFromList earlier in the
+            // pipeline, which requires multi-token overlap.
             if (field !== 'children' && !looksLikePersonName(val)) {
               console.log(`Bio final backstop: rejected ${field}="${val}" — not a person name`);
               (bioData as Record<string, string>)[field] = 'Unknown';

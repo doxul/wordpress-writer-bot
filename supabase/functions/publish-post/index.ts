@@ -175,14 +175,12 @@ serve(async (req) => {
       console.warn(imageError);
     }
 
-    // Build content with a single inline <img> at top (idempotent — strip any
-    // pre-existing leading <img> first so we never end up with two).
-    const baseContent = stripAsterisks(post.content || '').replace(/^\s*<img\b[^>]*>\s*/i, '');
+    // Build content with the featured-image block at top (idempotent — strip any
+    // pre-existing leading block/<img> first so we never end up with two).
+    const baseContent = stripAsterisks(post.content || '').replace(FEATURED_LEAD_STRIP_RE, '');
     let finalContent = baseContent;
     if (featuredUrl) {
-      const altSafe = (post.title || '').replace(/"/g, '&quot;');
-      const imgTag = `<img src="${featuredUrl}" alt="${altSafe}" class="hotlinked-featured skip-lazy no-lazyload" loading="eager" fetchpriority="high" decoding="async" data-skip-lazy="1" data-no-lazy="1" style="width:100%;height:auto;display:block;margin-bottom:1rem;" />`;
-      finalContent = `${imgTag}\n${baseContent}`;
+      finalContent = `${buildFeaturedImageBlock(featuredUrl, post.title || '')}\n${baseContent}`;
     }
 
     // Prepare the post data for WordPress

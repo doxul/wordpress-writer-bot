@@ -6514,6 +6514,29 @@ TASK:
           }
         }
 
+        // Page-label override: if merged.fullName is just the page label (e.g.
+        // "Jackie Chan") AND wiki-infobox has a longer Latin name with at least
+        // one new token (e.g. "Chan Kong-sang"), promote the infobox form.
+        try {
+          const labelLc = String(name || '').trim().toLowerCase();
+          const currentFn = (merged.fullName || '').trim();
+          const isJustLabel = currentFn && currentFn.toLowerCase() === labelLc;
+          if (isJustLabel || !currentFn) {
+            const infoFN = (wikiInfo.status === 'fulfilled' && wikiInfo.value && (wikiInfo.value as Record<string, string>).fullName) || '';
+            if (infoFN && !containsNonLatin(infoFN) && infoFN.toLowerCase() !== labelLc) {
+              const curTokens = new Set(currentFn.toLowerCase().split(/\s+/).filter(Boolean));
+              const hasNew = infoFN.split(/\s+/).some(t => !curTokens.has(t.toLowerCase()));
+              if (hasNew) {
+                console.log(`Bio fullName: page-label override "${currentFn || '(empty)'}" → infobox "${infoFN}"`);
+                merged.fullName = infoFN;
+                sources.fullName = 'wiki-infobox';
+              }
+            }
+          }
+        } catch (e) {
+          console.log('Bio fullName page-label override error:', e instanceof Error ? e.message : e);
+        }
+
         const wikiKeyCount = ['birthDate','birthPlace','spouse','children','parents','height']
           .filter(k => merged[k]).length;
         console.log(`[${name}] Bio source wikipedia: filled=[${Object.keys(merged).join(',')}] keyFields=${wikiKeyCount}`);

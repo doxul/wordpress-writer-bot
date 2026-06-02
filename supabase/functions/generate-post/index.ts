@@ -6265,9 +6265,51 @@ TASK:
         ]);
         if (wiki.status === 'fulfilled') merge(wiki.value, 'wikidata');
         if (wikiInfo.status === 'fulfilled') merge(wikiInfo.value, 'wiki-infobox');
+
+        // Birth-place reconciliation: when Wikidata's P19 → P131/P17 enrichment
+        // and Wikipedia's hand-written infobox disagree on the country word
+        // (e.g. Jackie Chan → wikidata "Victoria Peak, Australia" vs infobox
+        // "Victoria Peak, British Hong Kong"), trust the human-written infobox.
+        try {
+          const wikiBP   = (wiki.status === 'fulfilled' && wiki.value && (wiki.value as Record<string, string>).birthPlace) || '';
+          const infoBP   = (wikiInfo.status === 'fulfilled' && wikiInfo.value && (wikiInfo.value as Record<string, string>).birthPlace) || '';
+          const lastTok  = (s: string) => (s.split(',').pop() || '').trim().toLowerCase().replace(/[.\s]+$/, '');
+          if (wikiBP && infoBP && wikiBP !== infoBP) {
+            const wikiCountry = lastTok(wikiBP);
+            const infoCountry = lastTok(infoBP);
+            const matches = wikiCountry === infoCountry
+              || wikiCountry.includes(infoCountry) || infoCountry.includes(wikiCountry);
+            if (!matches) {
+              console.log(`Bio birthPlace conflict: wikidata="${wikiBP}" vs infobox="${infoBP}" → using infobox`);
+              merged.birthPlace = infoBP;
+              sources.birthPlace = 'wiki-infobox';
+            }
+          }
+        } catch (e) {
+          console.log('Bio birthPlace reconciliation error:', e instanceof Error ? e.message : e);
+        }
+
+        // Full-name guard: if the cascade landed on a non-Latin fullName (e.g.
+        // a Wikidata label fallback in CJK script), prefer the Wikipedia infobox
+        // fullName if it's Latin, otherwise clear it so downstream sources or the
+        // topic-derived English name win.
+        if (merged.fullName && containsNonLatin(merged.fullName)) {
+          const infoFN = (wikiInfo.status === 'fulfilled' && wikiInfo.value && (wikiInfo.value as Record<string, string>).fullName) || '';
+          if (infoFN && !containsNonLatin(infoFN)) {
+            console.log(`Bio fullName: replaced non-Latin "${merged.fullName}" with infobox "${infoFN}"`);
+            merged.fullName = infoFN;
+            sources.fullName = 'wiki-infobox';
+          } else {
+            console.log(`Bio fullName: clearing non-Latin "${merged.fullName}" (no Latin alternative yet)`);
+            delete merged.fullName;
+            delete sources.fullName;
+          }
+        }
+
         const wikiKeyCount = ['birthDate','birthPlace','spouse','children','parents','height']
           .filter(k => merged[k]).length;
         console.log(`[${name}] Bio source wikipedia: filled=[${Object.keys(merged).join(',')}] keyFields=${wikiKeyCount}`);
+
 
         // Step 2: IMDb bio — secondary
         const imdbNeeded = ['fullName','birthDate','birthPlace','height','spouse','children','parents']

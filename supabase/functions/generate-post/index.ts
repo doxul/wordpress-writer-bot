@@ -7206,20 +7206,22 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       if (headingFigure) {
         // Extract the dollar figure pattern from headingFigure (e.g. "$1.2 Million" -> we use it as-is)
         const normalizeNetWorthMentions = (html: string, correctFigure: string): string => {
-          // Match patterns like "$X million", "$X-$Y million", "$X to $Y million" near "net worth"
-          // We look for dollar amounts and replace them only when near net worth context
+          // The chosen headingFigure may itself be a range like "$500k – $1 Million".
+          // If we just do a global $X-million replace, we'll turn the range into
+          // "$500k – $500k – $1 Million" (the single "$1 Million" inside the range
+          // gets re-expanded to the full range). To prevent that:
+          //   1) Replace longer ranges first.
+          //   2) Then replace single $X (million|billion|thousand|k|m|b) figures.
+          //   3) Collapse any duplicated range tokens left behind.
+          const rangePattern = /\$[\d,.]+\s*(?:million|billion|thousand|k|m|b)?\s*(?:–|—|-|to)\s*\$?[\d,.]+\s*(?:million|billion|thousand|k|m|b)/gi;
+          const singlePattern = /\$[\d,.]+\s*(?:million|billion|thousand)/gi;
           const lines = html.split('\n');
           return lines.map(line => {
             const lineLC = line.toLowerCase();
-            // Only modify lines that mention "net worth" or "estimated" + "worth"
             if (lineLC.includes('net worth') || (lineLC.includes('estimated') && lineLC.includes('worth'))) {
-              // Replace dollar ranges like "$4 million to $6 million", "$10–15 million", "$4-$6 million"
-              const rangePattern = /\$[\d,.]+\s*(?:–|-|to)\s*\$?[\d,.]+\s*(?:million|billion|thousand)/gi;
-              // Replace single dollar amounts like "$10 million", "$1.2 Million"
-              const singlePattern = /\$[\d,.]+\s*(?:million|billion|thousand)/gi;
-              
               let modified = line.replace(rangePattern, correctFigure);
               modified = modified.replace(singlePattern, correctFigure);
+              modified = dedupeWorthRange(modified);
               return modified;
             }
             return line;

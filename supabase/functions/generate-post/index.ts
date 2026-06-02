@@ -6462,23 +6462,36 @@ TASK:
         if (wikiInfo.status === 'fulfilled') merge(wikiInfo.value, 'wiki-infobox');
 
         // Birth-place reconciliation: when Wikidata's P19 → P131/P17 enrichment
-        // and Wikipedia's hand-written infobox disagree on the country word
-        // (e.g. Jackie Chan → wikidata "Victoria Peak, Australia" vs infobox
-        // "Victoria Peak, British Hong Kong"), trust the human-written infobox.
+        // and Wikipedia's hand-written infobox disagree, trust whichever is MORE
+        // specific. The infobox usually has the full "City, Region, Country" form
+        // (e.g. Jackie Chan → infobox "Victoria Peak, British Hong Kong" vs.
+        // wikidata bare "Hong Kong"); prefer it when it has more comma segments
+        // OR contains the wikidata value as a tail substring.
         try {
           const wikiBP   = (wiki.status === 'fulfilled' && wiki.value && (wiki.value as Record<string, string>).birthPlace) || '';
           const infoBP   = (wikiInfo.status === 'fulfilled' && wikiInfo.value && (wikiInfo.value as Record<string, string>).birthPlace) || '';
-          const lastTok  = (s: string) => (s.split(',').pop() || '').trim().toLowerCase().replace(/[.\s]+$/, '');
           if (wikiBP && infoBP && wikiBP !== infoBP) {
-            const wikiCountry = lastTok(wikiBP);
-            const infoCountry = lastTok(infoBP);
-            const matches = wikiCountry === infoCountry
-              || wikiCountry.includes(infoCountry) || infoCountry.includes(wikiCountry);
-            if (!matches) {
-              console.log(`Bio birthPlace conflict: wikidata="${wikiBP}" vs infobox="${infoBP}" → using infobox`);
+            const wikiCommas = (wikiBP.match(/,/g) || []).length;
+            const infoCommas = (infoBP.match(/,/g) || []).length;
+            const infoContainsWiki = infoBP.toLowerCase().includes(wikiBP.toLowerCase());
+            if (infoCommas > wikiCommas || infoContainsWiki) {
+              console.log(`Bio birthPlace reconcile: wikidata="${wikiBP}" → infobox="${infoBP}" (more specific)`);
               merged.birthPlace = infoBP;
               sources.birthPlace = 'wiki-infobox';
+            } else {
+              // Last-token country mismatch still wins for infobox (original rule).
+              const lastTok = (s: string) => (s.split(',').pop() || '').trim().toLowerCase().replace(/[.\s]+$/, '');
+              const wc = lastTok(wikiBP), ic = lastTok(infoBP);
+              const matches = wc === ic || wc.includes(ic) || ic.includes(wc);
+              if (!matches) {
+                console.log(`Bio birthPlace conflict: wikidata="${wikiBP}" vs infobox="${infoBP}" → using infobox`);
+                merged.birthPlace = infoBP;
+                sources.birthPlace = 'wiki-infobox';
+              }
             }
+          } else if (!wikiBP && infoBP) {
+            merged.birthPlace = infoBP;
+            sources.birthPlace = 'wiki-infobox';
           }
         } catch (e) {
           console.log('Bio birthPlace reconciliation error:', e instanceof Error ? e.message : e);

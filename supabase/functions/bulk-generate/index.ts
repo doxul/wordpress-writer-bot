@@ -1072,10 +1072,8 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
                 // Patch the WordPress post content with a different image URL.
                 const patchWordPressImage = async (newImgUrl: string): Promise<boolean> => {
                   try {
-                    const altSafe = (savedPost.title || '').replace(/"/g, '&quot;');
-                    const newImgTag = `<img src="${newImgUrl}" alt="${altSafe}" class="hotlinked-featured skip-lazy no-lazyload" loading="eager" fetchpriority="high" decoding="async" data-skip-lazy="1" data-no-lazy="1" style="width:100%;height:auto;display:block;margin-bottom:1rem;" />`;
-                    let body = (wpContent || '').replace(/^\s*<img\b[^>]*>\s*/i, '');
-                    body = `${newImgTag}\n${body}`;
+                    let body = (wpContent || '').replace(FEATURED_LEAD_STRIP_RE, '');
+                    body = `${buildFeaturedImageBlock(newImgUrl, savedPost.title || '')}\n${body}`;
                     const patchResp = await fetch(`${wpApiUrl}/${wpResult.id}`, {
                       method: 'POST',
                       headers: { 'Authorization': `Basic ${credentials}`, 'Content-Type': 'application/json' },

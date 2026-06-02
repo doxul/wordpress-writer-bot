@@ -1,0 +1,1 @@
+ALTER TABLE public.bulk_generation_jobs ADD COLUMN IF NOT EXISTS schedule_interval_minutes integer NOT NULL DEFAULT 0;

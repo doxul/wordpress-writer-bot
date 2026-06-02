@@ -999,13 +999,113 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
             const wpResult = JSON.parse(wpResponseText);
             console.log(`WordPress post created with ID: ${wpResult.id}, status: ${wpPostStatus}`);
 
-            // Inline <img> already injected into wpContent above; FIFU is no longer used.
+            // ===== Post-publish image verification + retry with alternates =====
+            // Some image hosts block hotlinking. The first <img> tag is in the WP
+            // content but won't render in browsers. We fetch the live WP URL,
+            // check whether the chosen image is actually usable, and rewrite the
+            // post with the next ranked alternate if not. Up to 4 tries total.
+            let finalImageUrl: string | null = featuredUrl;
+            let finalImageError: string | null = bulkImageError;
+            if (featuredUrl && wpResult.link && wpPostStatus === 'publish') {
+              try {
+                const alternates: string[] = Array.isArray(generateResult.featuredImageAlternates)
+                  ? generateResult.featuredImageAlternates.filter((u: string) => !!u && u !== featuredUrl)
+                  : [];
+                const candidates: string[] = [featuredUrl, ...alternates].slice(0, 4);
+                console.log(`[${savedPost.title}] image verify: ${candidates.length} candidate(s) to try`);
+
+                // Verify a URL by HEAD/GET from the WP origin — checks the host
+                // allows direct fetch with a browser-like UA + referer matching
+                // the WP site (closest proxy for what the user's browser sees).
+                const verifyImage = async (imgUrl: string): Promise<{ ok: boolean; reason: string }> => {
+                  try {
+                    const ctl = new AbortController();
+                    const t = setTimeout(() => ctl.abort(), 6000);
+                    const r = await fetch(imgUrl, {
+                      method: 'GET',
+                      signal: ctl.signal,
+                      headers: {
+                        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36',
+                        'Accept': 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
+                        'Referer': wpUrl,
+                        'Sec-Fetch-Dest': 'image',
+                        'Sec-Fetch-Mode': 'no-cors',
+                        'Sec-Fetch-Site': 'cross-site',
+                      },
+                      redirect: 'follow',
+                    });
+                    clearTimeout(t);
+                    if (!r.ok) return { ok: false, reason: `http ${r.status}` };
+                    const ct = (r.headers.get('content-type') || '').toLowerCase();
+                    if (!ct.startsWith('image/')) return { ok: false, reason: `content-type ${ct || 'unknown'}` };
+                    const cl = parseInt(r.headers.get('content-length') || '0', 10);
+                    if (cl && cl < 1024) return { ok: false, reason: `too small ${cl}b` };
+                    // Read a small slice to ensure body is real
+                    const buf = await r.arrayBuffer();
+                    if (!buf || buf.byteLength < 1024) return { ok: false, reason: `body too small ${buf?.byteLength || 0}b` };
+                    return { ok: true, reason: `ok ${buf.byteLength}b` };
+                  } catch (e) {
+                    return { ok: false, reason: (e as Error)?.message || 'fetch error' };
+                  }
+                };
+
+                // Patch the WordPress post content with a different image URL.
+                const patchWordPressImage = async (newImgUrl: string): Promise<boolean> => {
+                  try {
+                    const altSafe = (savedPost.title || '').replace(/"/g, '&quot;');
+                    const newImgTag = `<img src="${newImgUrl}" alt="${altSafe}" class="hotlinked-featured" style="width:100%;height:auto;display:block;margin-bottom:1rem;" />`;
+                    let body = (wpContent || '').replace(/^\s*<img\b[^>]*>\s*/i, '');
+                    body = `${newImgTag}\n${body}`;
+                    const patchResp = await fetch(`${wpApiUrl}/${wpResult.id}`, {
+                      method: 'POST',
+                      headers: { 'Authorization': `Basic ${credentials}`, 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ content: body }),
+                    });
+                    return patchResp.ok;
+                  } catch (e) {
+                    console.warn(`[${savedPost.title}] WP patch failed:`, (e as Error)?.message || e);
+                    return false;
+                  }
+                };
+
+                let chosen: string | null = null;
+                for (let i = 0; i < candidates.length; i++) {
+                  const cand = candidates[i];
+                  const v = await verifyImage(cand);
+                  console.log(`[${savedPost.title}] image candidate ${i + 1}/${candidates.length}: ${v.ok ? 'OK' : 'FAIL'} (${v.reason}) ${cand.substring(0, 100)}`);
+                  if (v.ok) { chosen = cand; break; }
+                }
+                if (!chosen) {
+                  console.warn(`[${savedPost.title}] image verify: all ${candidates.length} candidates failed`);
+                  finalImageError = `published without image: all ${candidates.length} hotlink candidates failed`;
+                  finalImageUrl = null;
+                  // Strip the broken image from the live WP post.
+                  await patchWordPressImage('').catch(() => {});
+                  // Re-patch with empty img removed:
+                  try {
+                    const stripped = (wpContent || '').replace(/^\s*<img\b[^>]*>\s*/i, '');
+                    await fetch(`${wpApiUrl}/${wpResult.id}`, {
+                      method: 'POST',
+                      headers: { 'Authorization': `Basic ${credentials}`, 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ content: stripped }),
+                    });
+                  } catch (_) { /* ignore */ }
+                } else if (chosen !== featuredUrl) {
+                  const ok = await patchWordPressImage(chosen);
+                  console.log(`[${savedPost.title}] swapped to alternate image (patch ${ok ? 'ok' : 'failed'}): ${chosen.substring(0, 100)}`);
+                  finalImageUrl = ok ? chosen : featuredUrl;
+                }
+              } catch (verifyErr) {
+                console.warn(`[${savedPost.title}] image verify error:`, (verifyErr as Error)?.message || verifyErr);
+              }
+            }
 
             const postStatus = wpPostStatus === 'future' ? 'scheduled' : 'published';
             const updateData: any = {
               status: postStatus,
               wordpress_post_id: wpResult.id,
-              error: featuredUrl ? null : (bulkImageError || 'published without image'),
+              featured_image_url: finalImageUrl,
+              error: finalImageUrl ? null : (finalImageError || 'published without image'),
             };
 
             if (wpPostStatus === 'future' && scheduledDate) {

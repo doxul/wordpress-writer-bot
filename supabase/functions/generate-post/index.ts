@@ -1,6 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 
-const BUILD_TAG = 'v2026-06-02-birthplace-cleanup-usa-and-surname-final-fix';
+const BUILD_TAG = 'v2026-06-02-birthplace-hk-networth-dedupe-image-alternates';
 console.log(`generate-post BUILD=${BUILD_TAG} (module load)`);
 
 const corsHeaders = {
@@ -1583,6 +1583,17 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
 
   let softFallback = '';
   let oldFallback = '';
+  // Collect all ranked, on-subject fresh hits so the publisher can retry with
+  // alternates when the first hot-link is blocked by the source host.
+  const freshHits: string[] = [];
+  const seenAlt = new Set<string>();
+  const pushAlt = (u: string) => {
+    if (!u) return;
+    const key = u.split('#')[0];
+    if (seenAlt.has(key)) return;
+    seenAlt.add(key);
+    freshHits.push(u);
+  };
 
   // Pass 1 (recency-biased): prefer current/recent-year queries so the search
   // engine surfaces fresher results. Pass 2: plain queries as before.
@@ -1607,7 +1618,13 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
       const oldImg = isOldImage(u);
       if (onSubject && !oldImg) {
         console.log(`Image on-subject fresh hit (${src.name}, q="${q}"): ${u.substring(0, 80)}`);
-        return u;
+        pushAlt(u);
+        // Stop early once we have a healthy pool of relevant candidates.
+        if (freshHits.length >= 6) {
+          (searchFeaturedImage as any)._lastAlternates = freshHits.slice(1);
+          return freshHits[0];
+        }
+        continue;
       }
       if (onSubject && oldImg) {
         if (!oldFallback) oldFallback = u;
@@ -1618,14 +1635,21 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
     }
   }
 
+  if (freshHits.length > 0) {
+    (searchFeaturedImage as any)._lastAlternates = freshHits.slice(1);
+    return freshHits[0];
+  }
   if (softFallback) {
     console.log(`No on-subject fresh image; using soft fallback: ${softFallback.substring(0, 80)}`);
+    (searchFeaturedImage as any)._lastAlternates = [];
     return softFallback;
   }
   if (oldFallback) {
     console.log(`Only OLD on-subject images found — skipping featured image entirely (URL was: ${oldFallback.substring(0, 80)})`);
+    (searchFeaturedImage as any)._lastAlternates = [];
     return '';
   }
+  (searchFeaturedImage as any)._lastAlternates = [];
   return '';
 }
 
@@ -4402,6 +4426,27 @@ TASK:
         });
       };
 
+      // Collapse repeated segments inside a net-worth range, e.g.
+      // "$500k – $500k – $1 Million" -> "$500k – $1 Million"
+      // "$500k – $500k – $500k – $1 Million" -> "$500k – $1 Million"
+      // Works on en-dash, em-dash, hyphen, and the word "to" as separators.
+      const dedupeWorthRange = (s: string): string => {
+        if (!s) return s;
+        let out = s.replace(/\s+/g, ' ').trim();
+        // Repeatedly collapse "<X> SEP <X>" into "<X>" (X = dollar token).
+        const SEP = '\\s*(?:–|—|-|to)\\s*';
+        const TOK = '\\$\\s*[\\d.,]+\\s*(?:million|billion|thousand|k|m|b)?';
+        const dupRe = new RegExp(`(${TOK})${SEP}\\1(?=${SEP}|\\s|$)`, 'gi');
+        let prev = '';
+        let guard = 0;
+        while (prev !== out && guard++ < 5) {
+          prev = out;
+          out = out.replace(dupRe, '$1');
+        }
+        return out;
+      };
+
+
       let isUnknownNetWorth = false;
       if (headingPrompt) {
         const filledHeading = headingPrompt
@@ -4468,7 +4513,7 @@ TASK:
           console.log('Heading figure fallback used (unknown person):', figure);
         }
 
-        headingFigure = prettyFormatRawDollars(cleanAIContent(figure));
+        headingFigure = dedupeWorthRange(prettyFormatRawDollars(cleanAIContent(figure)));
         console.log('Heading figure extracted:', headingFigure, 'unknown=', isUnknownNetWorth);
       }
 
@@ -7185,20 +7230,22 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       if (headingFigure) {
         // Extract the dollar figure pattern from headingFigure (e.g. "$1.2 Million" -> we use it as-is)
         const normalizeNetWorthMentions = (html: string, correctFigure: string): string => {
-          // Match patterns like "$X million", "$X-$Y million", "$X to $Y million" near "net worth"
-          // We look for dollar amounts and replace them only when near net worth context
+          // The chosen headingFigure may itself be a range like "$500k – $1 Million".
+          // If we just do a global $X-million replace, we'll turn the range into
+          // "$500k – $500k – $1 Million" (the single "$1 Million" inside the range
+          // gets re-expanded to the full range). To prevent that:
+          //   1) Replace longer ranges first.
+          //   2) Then replace single $X (million|billion|thousand|k|m|b) figures.
+          //   3) Collapse any duplicated range tokens left behind.
+          const rangePattern = /\$[\d,.]+\s*(?:million|billion|thousand|k|m|b)?\s*(?:–|—|-|to)\s*\$?[\d,.]+\s*(?:million|billion|thousand|k|m|b)/gi;
+          const singlePattern = /\$[\d,.]+\s*(?:million|billion|thousand)/gi;
           const lines = html.split('\n');
           return lines.map(line => {
             const lineLC = line.toLowerCase();
-            // Only modify lines that mention "net worth" or "estimated" + "worth"
             if (lineLC.includes('net worth') || (lineLC.includes('estimated') && lineLC.includes('worth'))) {
-              // Replace dollar ranges like "$4 million to $6 million", "$10–15 million", "$4-$6 million"
-              const rangePattern = /\$[\d,.]+\s*(?:–|-|to)\s*\$?[\d,.]+\s*(?:million|billion|thousand)/gi;
-              // Replace single dollar amounts like "$10 million", "$1.2 Million"
-              const singlePattern = /\$[\d,.]+\s*(?:million|billion|thousand)/gi;
-              
               let modified = line.replace(rangePattern, correctFigure);
               modified = modified.replace(singlePattern, correctFigure);
+              modified = dedupeWorthRange(modified);
               return modified;
             }
             return line;
@@ -7732,13 +7779,22 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
           .replace(/&nbsp;|&#160;/gi, ' ')
           .replace(/\s+/g, ' ')
           .trim();
-        // Strip leading "Month D, YYYY (age N years)?, " or "YYYY, " prefix.
+        // Strip leading "Month D, YYYY (age N years)?, ", "D Month YYYY, " or "YYYY, " prefix.
         bp = bp.replace(
-          /^(?:(?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2},?\s+\d{4}|\d{4})(?:\s*\(\s*age\s+\d{1,3}(?:\s+years?)?\s*\))?\s*[,;:\-–—]\s*/i,
+          /^(?:(?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2},?\s+\d{4}|\d{1,2}\s+(?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{4}|\d{4})(?:\s*\(\s*age\s+\d{1,3}(?:\s+years?)?\s*\))?\s*[,;:\-–—]\s*/i,
           ''
         );
         // Drop any remaining "(age NN years?)" anywhere in the string.
         bp = bp.replace(/\s*\(\s*age\s+\d{1,3}(?:\s+years?)?\s*\)\s*/gi, ' ').replace(/\s+/g, ' ').trim();
+        // Normalize historical/colonial labels to modern names so the city
+        // hierarchy table below can upgrade them properly.
+        bp = bp
+          .replace(/\bBritish\s+Hong\s+Kong\b/gi, 'Hong Kong')
+          .replace(/\bPortuguese\s+Macau\b/gi, 'Macau')
+          .replace(/\bBritish\s+India\b/gi, 'India')
+          .replace(/\bBritish\s+Raj\b/gi, 'India')
+          .replace(/\bSoviet\s+Union\b/gi, 'Russia')
+          .replace(/\bUSSR\b/g, 'Russia');
         // Normalize US/UK/UAE acronym segments so titleCase doesn't break them.
         const normalizeCountryToken = (s: string) => s
           .replace(/(^|,\s*)U\.?\s*S\.?\s*A?\.?\s*(?=,|$)/gi, '$1USA')
@@ -8054,9 +8110,13 @@ ${fullContent}
           // Force every $X (Million|Billion|Thousand) figure and every "$X – $Y unit"
           // range across the WHOLE article to match the chosen headingFigure so no
           // outlier figure (e.g. "$10 Million") can survive anywhere in the body.
+          // IMPORTANT: range pattern accepts k/m/b suffixes too so "$500k – $1 Million"
+          // is recognized as one range and not re-expanded by the single pass.
           const figRe = /\$[\d,.]+\s*(?:million|billion|thousand)/gi;
-          const rangeRe = /\$[\d,.]+\s*(?:–|-|to)\s*\$?[\d,.]+\s*(?:million|billion|thousand)/gi;
+          const rangeRe = /\$[\d,.]+\s*(?:million|billion|thousand|k|m|b)?\s*(?:–|—|-|to)\s*\$?[\d,.]+\s*(?:million|billion|thousand|k|m|b)/gi;
           content = content.replace(rangeRe, headingFigure).replace(figRe, headingFigure);
+          // Collapse any duplicated tokens like "$500k – $500k – $1 Million".
+          content = content.split('\n').map(dedupeWorthRange).join('\n');
           console.log('Final HTML sanitizer: normalized ALL net-worth figures to', headingFigure);
         }
       } catch (e) {
@@ -8068,6 +8128,11 @@ ${fullContent}
       console.log('Article generation complete!');
       console.log('Article image URL:', articleImageUrl || 'none found');
       
+      const articleImageAlternates: string[] = Array.isArray((searchFeaturedImage as any)._lastAlternates)
+        ? (searchFeaturedImage as any)._lastAlternates.slice(0, 6)
+        : [];
+      console.log('Article image alternates:', articleImageAlternates.length);
+
       return new Response(
         JSON.stringify({
           success: true,
@@ -8075,6 +8140,7 @@ ${fullContent}
           content,
           excerpt,
           featuredImageUrl: articleImageUrl || null,
+          featuredImageAlternates: articleImageAlternates,
           products: [],
           tags: [],
           keywords: keywords || [],

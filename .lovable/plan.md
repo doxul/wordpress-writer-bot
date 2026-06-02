@@ -1,93 +1,141 @@
-## What is actually happening
+I checked the two live posts, the saved database rows, and the generator/publisher code paths. The issue is not WordPress cache for the table values: the bad values are saved inside the generated post HTML.
 
-These posts were generated at **2026-06-02 10:35 UTC** in the latest bulk job, and the saved database rows confirm the bad values are in the generated HTML itself — this is not a WordPress display/cache issue.
+## What is happening now
 
-### 1. Tom Cruise old image
-The selected image URL is:
-
-```text
-people.com/.../tom-cruise-top-gun-1986-...
-```
-
-The current image search still allows an old on-subject image as a fallback when it cannot find a “fresh” on-subject result. So even though old-image detection exists in code, the logic still says: “if nothing better is found, use the old image.” That is why the 1986 Top Gun image can still win.
-
-### 2. Birthplace still missing region/country
-For Tom Cruise, the table shows only `Syracuse`; for Jackie Chan it shows `Victoria Peak, Australia`.
-
-There are two causes:
-
-- The current Wikidata enrichment is too shallow. It takes the immediate place label, then tries one admin/country lookup, but it does not robustly walk/validate the place hierarchy.
-- The reconciliation with Wikipedia infobox data is not strong enough. Jackie’s article body correctly says Hong Kong, but the table path still trusts the bad structured value.
-
-### 3. Children/parents are being erased even when source data exists
-Wikidata does have the missing family data:
+### Tom Cruise birthplace
+Live row:
 
 ```text
-Tom Cruise parents: Thomas Cruise Mapother III, Mary Lee Pfeiffer
-Tom Cruise children: Suri Cruise, Isabella Jane Cruise, Connor Cruise
-
-Jackie Chan parents: Charles Chan, Lee-Lee Chan
-Jackie Chan children: Jaycee Chan / Etta Ng style data depending source labels
-
-Shah Rukh Khan spouse: Gauri Khan
-Shah Rukh Khan children: Aryan Khan, Suhana Khan, Abram Khan
-Shah Rukh Khan parents: Taj Mohammed Khan, Lateef Fatima
+Birth Place: July 3, 1962 (age 63), Syracuse, New York, U.s
 ```
 
-The generator’s final sanitizer is the main bug here. It rejects spouse/children/parents if the value contains the subject’s last name. That was added to prevent self-contamination, but it is wrong for real families because relatives often share the same surname:
+Root cause:
+
+- The birth-place extractor is still allowed to parse the combined `Born` field from Google/Bing-style knowledge text.
+- That combined field contains date + place in one string, so the date is leaking into `birthPlace`.
+- The final city hierarchy fix runs too early and only corrects clean city tokens like `Syracuse`; it does not first remove the leaked date prefix.
+- The title-case formatter then changes `U.S` / `U.S.` into `U.s`, so even when the country is detected, it renders incorrectly instead of `USA`.
+
+### Tom Cruise children and parents
+Live row:
 
 ```text
-Suri Cruise contains “Cruise” → rejected
-Thomas Cruise Mapother III contains “Cruise” → rejected
-Aryan Khan contains “Khan” → rejected
-Charles Chan contains “Chan” → rejected
+Children: Unknown
+Parents: Unknown
 ```
 
-After that, the table renderer masks the failure as `Not publicly disclosed`.
+Root cause:
 
-### 4. Jackie Chan full name still non-English
-The code now contains a Latin-script guard, but this published post still rendered `陳港生`. That means either:
+- Wikidata does have the correct family data, but later final HTML sanitizing still rejects family rows if they contain the subject’s last-name token.
+- This exact old bug still exists in one later sanitizer block even though it was removed from an earlier sanitizer.
+- So values like `Suri Cruise`, `Connor Cruise`, and `Thomas Cruise Mapother III` can still be replaced with `Unknown` at the very end.
 
-- the deployed generator version that created the 10:35 job did not include the latest guard yet, or
-- another downstream merge/render path still allowed the non-Latin value before final output.
+### Shah Rukh Khan spouse, children, parents
+Live row:
 
-Either way, the fix needs a deployment/version check plus a final hard guard immediately before rendering.
+```text
+Spouse: Unknown
+Children: Unknown
+Parents: Unknown
+```
 
-## Plan to fix it properly
+Root cause:
 
-1. **Add a generator version log**
-   - Add a clear `generate-post version` log line so we can prove future posts are using the latest deployed code.
+- The same final sanitizer/backstop is still too aggressive for people sharing a surname.
+- The validation also treats some valid family formats as invalid unless they match a narrow person-name pattern.
+- For Shah Rukh Khan, correct values such as `Gauri Khan`, `Aryan Khan`, `Suhana Khan`, `AbRam Khan`, `Meer Taj Mohammed Khan`, and `Lateef Fatima Khan` are vulnerable to being stripped or rejected because they overlap with `Khan`.
 
-2. **Fix featured image selection**
-   - Treat old/movie-era image URLs as disallowed, not acceptable fallbacks.
-   - Bias queries toward `current year`, `latest`, `recent`, `red carpet`, `2026`, `2025`.
-   - If all search sources only return old/movie-still images, publish without a featured image rather than using an obviously old one.
+### Shah Rukh Khan top image
+Saved database row has:
 
-3. **Fix family-field sanitizer**
-   - Remove the blanket “contains subject last name” rejection.
-   - Replace it with a stricter self-match check that only rejects the subject’s own full/stage/legal name, not relatives sharing a surname.
-   - Keep the existing junk/status phrase protections.
+```text
+featured_image_url: https://images.indianexpress.com/2026/01/shah-rukh-khan-riyadh.jpg?w=1600
+```
 
-4. **Make Wikidata family data authoritative for public figures**
-   - Prefer structured Wikidata `P26`, `P40`, `P22`, `P25` for spouse, children, and parents.
-   - Do not let later Searlo/Mistral/body-mining overwrite good structured names with `Unknown` or generic text.
+I also checked the URL and it returns a valid JPEG. The fetched live page markdown also shows an image at the top. So this one is different from the table issue:
 
-5. **Fix birthplace hierarchy and validation**
-   - Resolve place of birth to `City, Region, Country` reliably.
-   - Normalize examples like `United States of America → USA`, `Hong Kong / British Hong Kong / Hong Kong, China → Hong Kong`.
-   - Cross-check against Wikipedia/intro text and reject impossible mismatches like `Victoria Peak, Australia`.
+- The generator did select an image.
+- The database saved the image URL.
+- The publisher should inject it as an inline hot-linked image.
+- If it appears missing in your browser, the most likely cause is the WordPress/rendering layer, cache, lazy loading, hotlink display behavior, or browser/ad-block behavior rather than no image being generated.
 
-6. **Enforce English/Latin full name at final render**
-   - If `fullName` contains CJK/Cyrillic/Arabic/etc., render the English Wikidata label or cleaned topic name instead.
-   - For Jackie Chan, this should render `Jackie Chan` or a Latin birth-name alternative, never `陳港生`.
+That said, the current image system is still fragile because it hot-links external images directly. If the external host changes behavior or blocks display, the image can fail even though the URL exists.
 
-7. **Validate with the exact three cases before finishing**
-   - Generate/test Tom Cruise, Jackie Chan, and Shah Rukh Khan through the function.
-   - Confirm:
-     - Tom: recent/non-1986 image; `Syracuse, New York, USA`; children/parents populated.
-     - Jackie: English full name; `Victoria Peak, Hong Kong`; parents populated.
-     - Shah Rukh Khan: spouse, children, and parents populated.
+## Why previous fixes did not fully work
 
-8. **Republish/regenerate the affected posts if you want these live URLs corrected**
-   - Code fixes only affect future generations.
-   - The existing WordPress URLs need to be republished or regenerated after the generator is fixed.
+The previous fixes patched individual stages, but this generator has several independent stages that can overwrite or sanitize the same fields:
+
+1. Wikidata/Wikipedia extraction
+2. Google/Bing/DDG/Searlo extraction
+3. Mistral refinement
+4. body mining fallback
+5. final family sanitizer
+6. final HTML sanitizer
+7. publisher image injection
+
+I fixed earlier stages, but one later sanitizer still contained the old “contains subject last name” rejection behavior. Because it runs at the end, it can erase correct values after they were already fixed upstream.
+
+Also, there is no dedicated regression test for the exact public-figure cases, so a change can appear correct in one part of the function but still fail after final rendering.
+
+## Implementation plan
+
+### 1. Fix birthplace normalization at the final render stage
+- Add a final `normalizeBirthPlaceDisplay()` function before the At-a-Glance table renders.
+- Strip leaked date/age prefixes from `birthPlace`, e.g. `July 3, 1962 (age 63), Syracuse...` → `Syracuse...`.
+- Normalize all US variants to `USA`, never `U.s`.
+- Apply city hierarchy after cleanup, not before cleanup.
+- Confirm Tom renders exactly:
+
+```text
+Syracuse, New York, USA
+```
+
+### 2. Remove the remaining surname-based family rejection
+- Delete the final HTML sanitizer condition that rejects `Spouse`, `Children`, or `Parents` just because the row contains the subject’s last name.
+- Keep only true self-match checks, e.g. reject `Tom Cruise` as Tom Cruise’s child, but allow `Suri Cruise`.
+
+### 3. Make structured family data protected once found
+- Mark Wikidata/Wikipedia family values as authoritative.
+- Prevent later Mistral/body-mining/final-sanitizer passes from downgrading real structured family values to `Unknown`.
+- Preserve valid known family rows for Tom Cruise and Shah Rukh Khan.
+
+### 4. Relax valid family formatting safely
+- Allow comma-separated full names, marriage annotations, and child lists with count + names.
+- Do not require every child list to match one narrow regex.
+- Still reject junk like `Biography`, `Net Worth`, `Unknown`, `private`, or sentence fragments.
+
+### 5. Add exact regression tests/debug checks for the three known cases
+Validate generated output for:
+
+```text
+Tom Cruise
+- Birth Place: Syracuse, New York, USA
+- Children: Suri Cruise, Isabella Jane Cruise, Connor Cruise or equivalent public list
+- Parents: Thomas Cruise Mapother III, Mary Lee Pfeiffer
+
+Shah Rukh Khan
+- Spouse: Gauri Khan
+- Children: Aryan Khan, Suhana Khan, AbRam Khan
+- Parents: Meer Taj Mohammed Khan, Lateef Fatima Khan
+
+Jackie Chan
+- Full Name: English/Latin only
+- Birth Place: Victoria Peak, Hong Kong
+- Parents: Charles Chan, Lee-Lee Chan
+```
+
+### 6. Improve image visibility diagnostics
+- Keep the current hot-link strategy because project memory says featured images must be search-result hot-links.
+- Add logging that records whether the selected image URL was injected into WordPress content.
+- For the SRK case, treat it as a display/publish verification issue, not an image-selection miss, because the image URL exists and responds.
+
+## Expected result after implementation
+
+Future regenerated/republished posts should no longer show:
+
+```text
+July 3, 1962 (age 63), Syracuse, New York, U.s
+Unknown family rows for famous public figures
+```
+
+Existing WordPress posts will still need to be regenerated/republished after the code fix, because their current bad table values are already saved into WordPress.

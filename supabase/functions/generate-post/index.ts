@@ -4402,6 +4402,27 @@ TASK:
         });
       };
 
+      // Collapse repeated segments inside a net-worth range, e.g.
+      // "$500k – $500k – $1 Million" -> "$500k – $1 Million"
+      // "$500k – $500k – $500k – $1 Million" -> "$500k – $1 Million"
+      // Works on en-dash, em-dash, hyphen, and the word "to" as separators.
+      const dedupeWorthRange = (s: string): string => {
+        if (!s) return s;
+        let out = s.replace(/\s+/g, ' ').trim();
+        // Repeatedly collapse "<X> SEP <X>" into "<X>" (X = dollar token).
+        const SEP = '\\s*(?:–|—|-|to)\\s*';
+        const TOK = '\\$\\s*[\\d.,]+\\s*(?:million|billion|thousand|k|m|b)?';
+        const dupRe = new RegExp(`(${TOK})${SEP}\\1(?=${SEP}|\\s|$)`, 'gi');
+        let prev = '';
+        let guard = 0;
+        while (prev !== out && guard++ < 5) {
+          prev = out;
+          out = out.replace(dupRe, '$1');
+        }
+        return out;
+      };
+
+
       let isUnknownNetWorth = false;
       if (headingPrompt) {
         const filledHeading = headingPrompt

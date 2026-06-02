@@ -7769,6 +7769,41 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         [/^buenos aires(,|$)/i,    'Buenos Aires, Argentina'],
         [/^mexico city(,|$)/i,     'Mexico City, Mexico'],
       ];
+      // Enrichment: if birthPlace is a single token (no comma) like "Hong Kong"
+      // or "Syracuse", scan the cleaned snippets for a richer "<City>, ..., <currentValue>"
+      // phrase (e.g. "born in Victoria Peak, Hong Kong") and promote to that.
+      // Runs BEFORE the pre-clean / CITY_HIERARCHY so the canonical hierarchy
+      // upgrade can then add a full City, Region, Country form.
+      if (
+        bioData.birthPlace &&
+        bioData.birthPlace !== 'Unknown' &&
+        !bioData.birthPlace.includes(',') &&
+        typeof cleanedSnippets === 'string' && cleanedSnippets.length > 0
+      ) {
+        const current = bioData.birthPlace.trim();
+        const currentEsc = current.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        // Look for "in <City>, [Region, ]<current>" anchored on "born", "in", or sentence start.
+        const enrichPatterns: RegExp[] = [
+          new RegExp(`\\bborn\\s+(?:in\\s+)?(?:[A-Z][\\w''\\-]*(?:\\s+[A-Z][\\w''\\-]*)*\\s+on\\s+[^,]+,\\s+)?in\\s+([A-Z][A-Za-z''\\-]+(?:\\s+[A-Z][A-Za-z''\\-]+){0,3}),\\s+(?:[A-Z][A-Za-z''\\-]+(?:\\s+[A-Z][A-Za-z''\\-]+){0,2},\\s+)?${currentEsc}\\b`, 'i'),
+          new RegExp(`\\bin\\s+([A-Z][A-Za-z''\\-]+(?:\\s+[A-Z][A-Za-z''\\-]+){0,3}),\\s+${currentEsc}\\b`, 'i'),
+        ];
+        for (const re of enrichPatterns) {
+          const m = cleanedSnippets.match(re);
+          if (m && m[1]) {
+            const city = m[1].trim();
+            // Reject if "city" is actually a noise word or matches the current value.
+            const cityLC = city.toLowerCase();
+            const bad = ['the', 'a', 'an', 'and', 'but', 'his', 'her', 'their', 'born', 'son', 'daughter'];
+            if (city.length >= 3 && !bad.includes(cityLC) && cityLC !== current.toLowerCase()) {
+              const enriched = `${city}, ${current}`;
+              console.log(`Bio birthPlace enrichment: "${current}" → "${enriched}" (from snippet match)`);
+              bioData.birthPlace = enriched;
+              break;
+            }
+          }
+        }
+      }
+
       // Pre-clean birthPlace: strip leaked DOB/age prefixes (e.g.
       // "July 3, 1962 (age 63), Syracuse, New York, U.S." -> "Syracuse, New York, U.S.")
       // and normalize bare "U.S." / "US" / "U S A" segments to "USA" so the

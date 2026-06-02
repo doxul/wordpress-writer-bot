@@ -108,6 +108,8 @@ export function BulkGenerator() {
   const [useResearch, setUseResearch] = useState(false);
   const [scheduleEnabled, setScheduleEnabled] = useState(false);
   const [scheduleIntervalHours, setScheduleIntervalHours] = useState(4);
+  const [scheduleIntervalUnit, setScheduleIntervalUnit] = useState<'minutes' | 'hours'>('hours');
+  const [scheduleIntervalMinutes, setScheduleIntervalMinutes] = useState(15);
   const [activeJobs, setActiveJobs] = useState<BulkJob[]>([]);
   const [isStartingJob, setIsStartingJob] = useState(false);
   const [topicsPage, setTopicsPage] = useState(0);

@@ -5255,8 +5255,18 @@ TASK:
         return Object.keys(out).length > 0 ? out : null;
       }
 
+      // Detect non-Latin script in a string. Allows basic Latin + extended Latin
+      // (Latin-1 Supplement, Latin Extended A/B), common punctuation, spaces,
+      // hyphens, apostrophes and dots. Rejects CJK, Cyrillic, Arabic, Devanagari,
+      // Hebrew, Thai, Korean, etc.
+      const containsNonLatin = (s: string): boolean => {
+        if (!s) return false;
+        return /[^\u0000-\u024F\u1E00-\u1EFF\s.,'’\-()]/.test(s);
+      };
+
       // ========== 4. WIKIPEDIA / WIKIDATA ==========
       async function fetchWikipedia(name: string): Promise<Record<string, string> | null> {
+
         const out: Record<string, string> = {};
 
         // Stage 1: Wikidata entity lookup

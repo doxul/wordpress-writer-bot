@@ -1,58 +1,93 @@
-# Fix three "At a Glance" data bugs for Net Worth posts
+## What is actually happening
 
-Live example: https://www.cinenetworth.com/jackie-chan-net-worth-22/ shows
-- **Net Worth: $1 million** (Jackie Chan is widely reported in the hundreds of millions)
-- **Full Name: 陳港生** (Chinese characters instead of English)
-- **Birth Place: Victoria Peak, Australia** (the article body correctly says Victoria Peak, Hong Kong)
+These posts were generated at **2026-06-02 10:35 UTC** in the latest bulk job, and the saved database rows confirm the bad values are in the generated HTML itself — this is not a WordPress display/cache issue.
 
-All three bugs come from `supabase/functions/generate-post/index.ts`. No DB, template, or publish-flow changes.
+### 1. Tom Cruise old image
+The selected image URL is:
 
-## 1. Net worth defaults to "$1 million" for famous people
+```text
+people.com/.../tom-cruise-top-gun-1986-...
+```
 
-**Cause.** In the heading pipeline (~line 4400), when `extractNetWorthFromTopic` (focused Searlo + median sanity check) returns nothing, we fall back to `generateWithSearlo(filledHeading)` — a generic AI call that, when snippets are thin, hallucinates a placeholder figure like "$1 million" instead of returning empty. Because the figure is non-empty and not "Unknown", the `isUnknownNetWorth` branch (line 4423) never triggers and the bad number propagates everywhere (heading box, at-a-glance, intro narrative).
+The current image search still allows an old on-subject image as a fallback when it cannot find a “fresh” on-subject result. So even though old-image detection exists in code, the logic still says: “if nothing better is found, use the old image.” That is why the 1986 Top Gun image can still win.
 
-**Fix.**
-- After the fallback `generateWithSearlo` call, add a suspicion check: if the parsed USD value is ≤ $5,000,000 AND the focused extractor in step 1 produced **fewer than 2 candidates** OR the figure equals a known generic default (`$1 million`, `$1 Million`, `$1M`, exact `1000000`), treat the result as unreliable and discard it.
-- When discarded, run one more focused Searlo pass with stronger source bias (append `site:celebritynetworth.com OR site:wealthypersons.com OR site:forbes.com OR site:wikipedia.org OR site:idolnetworth.com` and `"<topic>" net worth 2025`), take the median again, and require at least 2 on-subject candidates before accepting.
-- If still nothing, set `isUnknownNetWorth = true` and use `UNKNOWN_NET_WORTH_RANGE` (existing behaviour).
-- Log every rejection with topic + reason for debugging.
+### 2. Birthplace still missing region/country
+For Tom Cruise, the table shows only `Syracuse`; for Jackie Chan it shows `Victoria Peak, Australia`.
 
-This avoids only changing behavior for the unreliable cases — high-confidence small figures (e.g. micro-influencers with real ~$1M evidence) still pass because they have ≥2 corroborating candidates.
+There are two causes:
 
-## 2. Full Name renders in non-Latin script
+- The current Wikidata enrichment is too shallow. It takes the immediate place label, then tries one admin/country lookup, but it does not robustly walk/validate the place hierarchy.
+- The reconciliation with Wikipedia infobox data is not strong enough. Jackie’s article body correctly says Hong Kong, but the table path still trusts the bad structured value.
 
-**Cause.** Around line 5292, Wikidata's `P1477` (birth name) is preferred over the English page label. For subjects whose legal birth name is recorded in their native script (Jackie Chan = 陳港生 in Traditional Chinese, many K-pop/J-pop/Bollywood subjects too), `P1477` returns the non-Latin string and we write it straight into `out.fullName`. Downstream sources never overwrite it because `fullName` is now "set".
+### 3. Children/parents are being erased even when source data exists
+Wikidata does have the missing family data:
 
-**Fix.**
-- Add a `containsNonLatin(s)` helper: `/[^\u0000-\u024F\u1E00-\u1EFF\s.,'\-]/` test (allows extended Latin + diacritics, rejects CJK/Cyrillic/Arabic/Devanagari/etc.).
-- When `P1477` returns non-Latin, **do not** write it to `out.fullName`. Instead:
-  1. Prefer the Wikidata English page label (already fetched as `name`).
-  2. Then prefer Wikipedia infobox `birth_name` (parsed later in the cascade at line ~6094) — only if Latin.
-  3. Then IMDb / FamousBirthdays fullName (which are already English).
-- Also apply the same Latin-script guard at every later assignment of `out.fullName` (JSON-LD line 4960, schema.org line ~5037, AI-merge line ~6476): if a candidate is non-Latin AND the current value is Latin, keep the current value.
-- If after the full cascade the only available fullName is non-Latin, fall back to the topic-derived English name (`titleCaseName(stripTopicSuffixes(topic))`) rather than emitting the non-Latin string.
+```text
+Tom Cruise parents: Thomas Cruise Mapother III, Mary Lee Pfeiffer
+Tom Cruise children: Suri Cruise, Isabella Jane Cruise, Connor Cruise
 
-## 3. Birth Place shows wrong country
+Jackie Chan parents: Charles Chan, Lee-Lee Chan
+Jackie Chan children: Jaycee Chan / Etta Ng style data depending source labels
 
-**Cause.** The article body (AI-generated from Wikipedia/Searlo text) correctly says "Victoria Peak, Hong Kong", but the At-a-Glance table comes from the Wikidata enrichment block (lines 5340–5380): we take `P19` → city Q-id, then fetch the city's `P131` (admin) and `P17` (country). For Jackie Chan this is producing "Victoria Peak, Australia", which means either (a) `P17` on the resolved city Q-id is genuinely returning the wrong country, or (b) a different "Victoria Peak" Q-id got picked when the Wikipedia → Wikidata lookup disambiguated. Either way, the enrichment blindly overwrites `out.birthPlace` (line 5375) with no sanity check against other sources.
+Shah Rukh Khan spouse: Gauri Khan
+Shah Rukh Khan children: Aryan Khan, Suhana Khan, Abram Khan
+Shah Rukh Khan parents: Taj Mohammed Khan, Lateef Fatima
+```
 
-**Fix.**
-- Capture the Wikipedia-infobox `birth_place` value (already parsed around line 6094) **before** the Wikidata enrichment runs, into a local `wikipediaBirthPlaceHint` string.
-- After Wikidata enrichment produces `finalParts.join(', ')`, run a country-consistency check:
-  - Extract the country/region token from `wikipediaBirthPlaceHint` (last comma-separated chunk, or a regex against a known-country list including "Hong Kong", "Taiwan", "Macau", "UK", "USA", etc.).
-  - If the hint country does **not** match the Wikidata-derived country (case-insensitive, with aliases: "Hong Kong" ≠ "Australia"), discard the enriched value and use `wikipediaBirthPlaceHint` instead.
-  - Log the conflict: `Bio birthPlace conflict: wikidata="X" vs wikipedia="Y" → using wikipedia`.
-- If no Wikipedia hint is available, keep current enrichment behaviour (no regression for celebrities where Wikipedia infobox is missing).
-- Additionally, add a small alias map so "Hong Kong" / "British Hong Kong" / "Hong Kong, China" all normalize to "Hong Kong" for both the table and the comparison.
+The generator’s final sanitizer is the main bug here. It rejects spouse/children/parents if the value contains the subject’s last name. That was added to prevent self-contamination, but it is wrong for real families because relatives often share the same surname:
 
-## Files touched
+```text
+Suri Cruise contains “Cruise” → rejected
+Thomas Cruise Mapother III contains “Cruise” → rejected
+Aryan Khan contains “Khan” → rejected
+Charles Chan contains “Chan” → rejected
+```
 
-- `supabase/functions/generate-post/index.ts` — only this file.
+After that, the table renderer masks the failure as `Not publicly disclosed`.
 
-## Verification
+### 4. Jackie Chan full name still non-English
+The code now contains a Latin-script guard, but this published post still rendered `陳港生`. That means either:
 
-After deploy, regenerate "Jackie Chan Net Worth" and confirm:
-- Net Worth shows a credible high figure (or "Unknown" range), not "$1 million".
-- Full Name shows "Chan Kong-sang" / "Jackie Chan" (Latin), not "陳港生".
-- Birth Place shows "Victoria Peak, Hong Kong" matching the article body.
-- Spot-check 2–3 other recently generated celebrities (Tom Cruise, etc.) to confirm no regression in birthplace formatting or fullName.
+- the deployed generator version that created the 10:35 job did not include the latest guard yet, or
+- another downstream merge/render path still allowed the non-Latin value before final output.
+
+Either way, the fix needs a deployment/version check plus a final hard guard immediately before rendering.
+
+## Plan to fix it properly
+
+1. **Add a generator version log**
+   - Add a clear `generate-post version` log line so we can prove future posts are using the latest deployed code.
+
+2. **Fix featured image selection**
+   - Treat old/movie-era image URLs as disallowed, not acceptable fallbacks.
+   - Bias queries toward `current year`, `latest`, `recent`, `red carpet`, `2026`, `2025`.
+   - If all search sources only return old/movie-still images, publish without a featured image rather than using an obviously old one.
+
+3. **Fix family-field sanitizer**
+   - Remove the blanket “contains subject last name” rejection.
+   - Replace it with a stricter self-match check that only rejects the subject’s own full/stage/legal name, not relatives sharing a surname.
+   - Keep the existing junk/status phrase protections.
+
+4. **Make Wikidata family data authoritative for public figures**
+   - Prefer structured Wikidata `P26`, `P40`, `P22`, `P25` for spouse, children, and parents.
+   - Do not let later Searlo/Mistral/body-mining overwrite good structured names with `Unknown` or generic text.
+
+5. **Fix birthplace hierarchy and validation**
+   - Resolve place of birth to `City, Region, Country` reliably.
+   - Normalize examples like `United States of America → USA`, `Hong Kong / British Hong Kong / Hong Kong, China → Hong Kong`.
+   - Cross-check against Wikipedia/intro text and reject impossible mismatches like `Victoria Peak, Australia`.
+
+6. **Enforce English/Latin full name at final render**
+   - If `fullName` contains CJK/Cyrillic/Arabic/etc., render the English Wikidata label or cleaned topic name instead.
+   - For Jackie Chan, this should render `Jackie Chan` or a Latin birth-name alternative, never `陳港生`.
+
+7. **Validate with the exact three cases before finishing**
+   - Generate/test Tom Cruise, Jackie Chan, and Shah Rukh Khan through the function.
+   - Confirm:
+     - Tom: recent/non-1986 image; `Syracuse, New York, USA`; children/parents populated.
+     - Jackie: English full name; `Victoria Peak, Hong Kong`; parents populated.
+     - Shah Rukh Khan: spouse, children, and parents populated.
+
+8. **Republish/regenerate the affected posts if you want these live URLs corrected**
+   - Code fixes only affect future generations.
+   - The existing WordPress URLs need to be republished or regenerated after the generator is fixed.

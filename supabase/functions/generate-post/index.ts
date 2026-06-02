@@ -1595,8 +1595,30 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
     freshHits.push(u);
   };
 
-  // Pass 1 (recency-biased): prefer current/recent-year queries so the search
-  // engine surfaces fresher results. Pass 2: plain queries as before.
+  // Group/multi-person rejection heuristic — looks for tokens in the URL path
+  // (filename usually encodes the subject). Reject obvious group/event/duo shots.
+  const GROUP_HINTS = [
+    'with-', '-with-', '_with_', '-and-', '_and_',
+    'cast', 'premiere', 'red-carpet', 'redcarpet', 'red_carpet',
+    'group', 'duo', 'couple', 'family', 'together', 'wife', 'husband',
+    'ceremony', 'gala', 'panel', 'attends', 'attend-', 'hosts', 'pose', 'poses',
+    'posing', 'guests',
+  ];
+  const isLikelyGroup = (url: string): boolean => {
+    if (!url) return false;
+    const u = url.toLowerCase();
+    return GROUP_HINTS.some(h => u.includes(h));
+  };
+
+  const subjectForQuery = (subjectName || cleanQuery || '').trim();
+  // Pass 1 (solo-preferred): portrait/headshot/solo queries surface single-subject framing.
+  const soloQueries = [
+    `${subjectForQuery} portrait`,
+    `${subjectForQuery} headshot`,
+    `${subjectForQuery} solo photo`,
+    `${subjectForQuery} face close up`,
+  ];
+  // Pass 2 (recency-biased): prefer current/recent-year queries.
   const recentQueries = [
     `${cleanQuery} ${currentYear}`,
     `${cleanQuery} ${currentYear - 1}`,
@@ -1604,7 +1626,9 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
   ];
   const baseQueries = [cleanQuery, `${cleanQuery} actor`, `${cleanQuery} celebrity`, `${cleanQuery} biography`];
   if (cleanQuery !== topic) baseQueries.push(topic);
-  const queries = [...recentQueries, ...baseQueries];
+  const queries = [...soloQueries, ...recentQueries, ...baseQueries];
+
+  const groupFallback: string[] = [];
 
   for (const q of queries) {
     for (const src of [
@@ -1616,14 +1640,19 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
       if (!u) continue;
       const onSubject = isOnSubject(u);
       const oldImg = isOldImage(u);
-      if (onSubject && !oldImg) {
-        console.log(`Image on-subject fresh hit (${src.name}, q="${q}"): ${u.substring(0, 80)}`);
+      const groupImg = isLikelyGroup(u);
+      if (onSubject && !oldImg && !groupImg) {
+        console.log(`Image solo on-subject fresh (${src.name}, q="${q}"): ${u.substring(0, 80)}`);
         pushAlt(u);
-        // Stop early once we have a healthy pool of relevant candidates.
         if (freshHits.length >= 6) {
           (searchFeaturedImage as any)._lastAlternates = freshHits.slice(1);
           return freshHits[0];
         }
+        continue;
+      }
+      if (onSubject && !oldImg && groupImg) {
+        console.log(`Image on-subject but GROUP-like (${src.name}, q="${q}"): ${u.substring(0, 80)} — held as fallback`);
+        if (groupFallback.length < 4) groupFallback.push(u);
         continue;
       }
       if (onSubject && oldImg) {
@@ -1638,6 +1667,11 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
   if (freshHits.length > 0) {
     (searchFeaturedImage as any)._lastAlternates = freshHits.slice(1);
     return freshHits[0];
+  }
+  if (groupFallback.length > 0) {
+    console.log(`No solo image found; using group-like on-subject fallback: ${groupFallback[0].substring(0, 80)}`);
+    (searchFeaturedImage as any)._lastAlternates = groupFallback.slice(1);
+    return groupFallback[0];
   }
   if (softFallback) {
     console.log(`No on-subject fresh image; using soft fallback: ${softFallback.substring(0, 80)}`);
@@ -5787,12 +5821,21 @@ TASK:
               mother = value;
             } else if (/born/.test(label)) {
               if (!out.birthDate) {
-                const d = value.match(/([A-Z][a-z]+\s+\d{1,2},?\s+\d{4})/) || value.match(/(\d{4})/);
+                const d = value.match(/([A-Z][a-z]+\s+\d{1,2},?\s+\d{4})/) || value.match(/(\d{1,2}\s+[A-Z][a-z]+\s+\d{4})/) || value.match(/(\d{4})/);
                 if (d) out.birthDate = d[1];
               }
               if (!out.birthPlace) {
-                const p = value.match(/\d{4}\s*\(?[^)]*\)?\s*[,\)]\s*(.+)$/);
-                if (p) out.birthPlace = p[1].trim();
+                // (a) "...<year>, <Place>" or (b) tail after the year without a comma
+                // (e.g. "...1954 Victoria Peak, British Hong Kong").
+                const a = value.match(/\d{4}\s*\(?[^)]*\)?\s*[,\)]\s*(.+)$/);
+                const b = value.match(/\d{4}\s*(?:\(.*?\)\s*)?[,\s]+([A-Z][^,]+(?:,\s*[A-Z][^,]+){0,3})\s*$/);
+                const place = (a?.[1] || b?.[1] || '').trim();
+                if (place && place.length >= 3) out.birthPlace = place;
+              }
+              if (!out.fullName) {
+                // Romanized name often leads the Born cell (e.g. "Chan Kong-sang 7 April 1954 ...")
+                const fn = value.match(/^([A-Z][A-Za-z\u2019\u2018\-]+(?:\s+[A-Z][A-Za-z\u2019\u2018\-]+){1,4})\s+(?:\d{1,2}\s+[A-Z][a-z]+\s+\d{4}|[A-Z][a-z]+\s+\d{1,2},?\s+\d{4})/);
+                if (fn && !/[^\u0000-\u024F\u1E00-\u1EFF\s.,\u2019\u2018\-()]/.test(fn[1])) out.fullName = fn[1].trim();
               }
             } else {
               if (unmatched.length < 8) unmatched.push(label);
@@ -6428,23 +6471,36 @@ TASK:
         if (wikiInfo.status === 'fulfilled') merge(wikiInfo.value, 'wiki-infobox');
 
         // Birth-place reconciliation: when Wikidata's P19 → P131/P17 enrichment
-        // and Wikipedia's hand-written infobox disagree on the country word
-        // (e.g. Jackie Chan → wikidata "Victoria Peak, Australia" vs infobox
-        // "Victoria Peak, British Hong Kong"), trust the human-written infobox.
+        // and Wikipedia's hand-written infobox disagree, trust whichever is MORE
+        // specific. The infobox usually has the full "City, Region, Country" form
+        // (e.g. Jackie Chan → infobox "Victoria Peak, British Hong Kong" vs.
+        // wikidata bare "Hong Kong"); prefer it when it has more comma segments
+        // OR contains the wikidata value as a tail substring.
         try {
           const wikiBP   = (wiki.status === 'fulfilled' && wiki.value && (wiki.value as Record<string, string>).birthPlace) || '';
           const infoBP   = (wikiInfo.status === 'fulfilled' && wikiInfo.value && (wikiInfo.value as Record<string, string>).birthPlace) || '';
-          const lastTok  = (s: string) => (s.split(',').pop() || '').trim().toLowerCase().replace(/[.\s]+$/, '');
           if (wikiBP && infoBP && wikiBP !== infoBP) {
-            const wikiCountry = lastTok(wikiBP);
-            const infoCountry = lastTok(infoBP);
-            const matches = wikiCountry === infoCountry
-              || wikiCountry.includes(infoCountry) || infoCountry.includes(wikiCountry);
-            if (!matches) {
-              console.log(`Bio birthPlace conflict: wikidata="${wikiBP}" vs infobox="${infoBP}" → using infobox`);
+            const wikiCommas = (wikiBP.match(/,/g) || []).length;
+            const infoCommas = (infoBP.match(/,/g) || []).length;
+            const infoContainsWiki = infoBP.toLowerCase().includes(wikiBP.toLowerCase());
+            if (infoCommas > wikiCommas || infoContainsWiki) {
+              console.log(`Bio birthPlace reconcile: wikidata="${wikiBP}" → infobox="${infoBP}" (more specific)`);
               merged.birthPlace = infoBP;
               sources.birthPlace = 'wiki-infobox';
+            } else {
+              // Last-token country mismatch still wins for infobox (original rule).
+              const lastTok = (s: string) => (s.split(',').pop() || '').trim().toLowerCase().replace(/[.\s]+$/, '');
+              const wc = lastTok(wikiBP), ic = lastTok(infoBP);
+              const matches = wc === ic || wc.includes(ic) || ic.includes(wc);
+              if (!matches) {
+                console.log(`Bio birthPlace conflict: wikidata="${wikiBP}" vs infobox="${infoBP}" → using infobox`);
+                merged.birthPlace = infoBP;
+                sources.birthPlace = 'wiki-infobox';
+              }
             }
+          } else if (!wikiBP && infoBP) {
+            merged.birthPlace = infoBP;
+            sources.birthPlace = 'wiki-infobox';
           }
         } catch (e) {
           console.log('Bio birthPlace reconciliation error:', e instanceof Error ? e.message : e);
@@ -6465,6 +6521,29 @@ TASK:
             delete merged.fullName;
             delete sources.fullName;
           }
+        }
+
+        // Page-label override: if merged.fullName is just the page label (e.g.
+        // "Jackie Chan") AND wiki-infobox has a longer Latin name with at least
+        // one new token (e.g. "Chan Kong-sang"), promote the infobox form.
+        try {
+          const labelLc = String(name || '').trim().toLowerCase();
+          const currentFn = (merged.fullName || '').trim();
+          const isJustLabel = currentFn && currentFn.toLowerCase() === labelLc;
+          if (isJustLabel || !currentFn) {
+            const infoFN = (wikiInfo.status === 'fulfilled' && wikiInfo.value && (wikiInfo.value as Record<string, string>).fullName) || '';
+            if (infoFN && !containsNonLatin(infoFN) && infoFN.toLowerCase() !== labelLc) {
+              const curTokens = new Set(currentFn.toLowerCase().split(/\s+/).filter(Boolean));
+              const hasNew = infoFN.split(/\s+/).some(t => !curTokens.has(t.toLowerCase()));
+              if (hasNew) {
+                console.log(`Bio fullName: page-label override "${currentFn || '(empty)'}" → infobox "${infoFN}"`);
+                merged.fullName = infoFN;
+                sources.fullName = 'wiki-infobox';
+              }
+            }
+          }
+        } catch (e) {
+          console.log('Bio fullName page-label override error:', e instanceof Error ? e.message : e);
         }
 
         const wikiKeyCount = ['birthDate','birthPlace','spouse','children','parents','height']

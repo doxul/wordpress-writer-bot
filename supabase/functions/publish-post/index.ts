@@ -6,7 +6,7 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
 
-const PUBLISH_BUILD_TAG = 'v2026-06-02-featured-image-div-noscript';
+const PUBLISH_BUILD_TAG = 'v2026-06-02-weserv-proxy-solo-image';
 console.log(`publish-post BUILD=${PUBLISH_BUILD_TAG} (module load)`);
 
 function stripAsterisks(s: string | null | undefined): string {
@@ -17,16 +17,30 @@ function stripAsterisks(s: string | null | undefined): string {
     .replace(/\*/g, '');
 }
 
-// WP kses strips loading/fetchpriority/data-*/extra class tokens, and lazy-load
-// plugins only target <img>. Render the featured image as a background-image div
-// (kses-safe: class+style only) plus a <noscript><img> fallback.
-function buildFeaturedImageBlock(src: string, alt: string): string {
-  const altSafe = (alt || '').replace(/"/g, '&quot;');
-  const srcSafe = src.replace(/'/g, '%27').replace(/"/g, '%22');
-  return `<div class="hotlinked-featured" role="img" aria-label="${altSafe}" style="width:100%;aspect-ratio:16/9;background-image:url('${srcSafe}');background-size:cover;background-position:center;margin-bottom:1rem;"></div>\n<noscript><img src="${src}" alt="${altSafe}" class="hotlinked-featured" style="width:100%;height:auto;display:block;margin-bottom:1rem;" /></noscript>`;
+// Wrap the source URL through images.weserv.nl so the WP frontend isn't blocked
+// by hotlink protection / Referer policy on hosts like lisimg.com, indianexpress.com,
+// justjaredjr.com. weserv strips the cross-site Referer and serves bytes with
+// permissive CORS — the image renders for every visitor regardless of source host.
+function toProxiedImageUrl(src: string): string {
+  if (!src) return src;
+  // Strip protocol for weserv (it expects host/path with no scheme).
+  const stripped = src.replace(/^https?:\/\//i, '');
+  return `https://images.weserv.nl/?url=${encodeURIComponent(stripped)}&w=1200&output=jpg&q=85`;
 }
 
-const FEATURED_LEAD_STRIP_RE = /^\s*(?:<div\b[^>]*class="[^"]*hotlinked-featured[^"]*"[^>]*>\s*<\/div>\s*(?:<noscript>\s*<img\b[^>]*>\s*<\/noscript>\s*)?|<img\b[^>]*>\s*)/i;
+// Featured-image block: render as a real <img> so the browser always shows it,
+// but route src through the weserv proxy to defeat hotlink blocks. Mark the tag
+// with multiple skip-lazy hints so the WP lazy-load plugin won't replace it
+// with an SVG placeholder.
+function buildFeaturedImageBlock(src: string, alt: string): string {
+  const altSafe = (alt || '').replace(/"/g, '&quot;');
+  const proxied = toProxiedImageUrl(src);
+  return `<img src="${proxied}" alt="${altSafe}" class="hotlinked-featured skip-lazy no-lazyload" style="width:100%;height:auto;display:block;margin-bottom:1rem;" />`;
+}
+
+// Idempotent stripper: removes any prior featured-image block (img, div, or
+// div+noscript) so re-publishing never doubles up.
+const FEATURED_LEAD_STRIP_RE = /^\s*(?:<div\b[^>]*class="[^"]*hotlinked-featured[^"]*"[^>]*>\s*<\/div>\s*(?:<noscript>\s*<img\b[^>]*>\s*<\/noscript>\s*)?|<img\b[^>]*class="[^"]*hotlinked-featured[^"]*"[^>]*\/?>\s*|<img\b[^>]*>\s*)/i;
 
 interface PublishRequest {
   postId: string;

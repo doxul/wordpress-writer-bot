@@ -10,22 +10,30 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
 
-const BULK_BUILD_TAG = 'v2026-06-02-featured-image-div-noscript';
+const BULK_BUILD_TAG = 'v2026-06-02-weserv-proxy-solo-image';
 console.log(`bulk-generate BUILD=${BULK_BUILD_TAG} (module load)`);
 
-// Build a featured-image block that survives WordPress wp_kses_post (which strips
-// loading/fetchpriority/data-*/extra class tokens) and bypasses lazy-load plugins
-// (they only target <img> tags, not background-image divs). The <noscript> <img>
-// keeps it accessible/crawlable as a final fallback.
-function buildFeaturedImageBlock(src: string, alt: string): string {
-  const altSafe = (alt || '').replace(/"/g, '&quot;');
-  const srcSafe = src.replace(/'/g, '%27').replace(/"/g, '%22');
-  return `<div class="hotlinked-featured" role="img" aria-label="${altSafe}" style="width:100%;aspect-ratio:16/9;background-image:url('${srcSafe}');background-size:cover;background-position:center;margin-bottom:1rem;"></div>\n<noscript><img src="${src}" alt="${altSafe}" class="hotlinked-featured" style="width:100%;height:auto;display:block;margin-bottom:1rem;" /></noscript>`;
+// Wrap the source URL through images.weserv.nl so hotlink-protected hosts
+// (lisimg.com, indianexpress.com, justjaredjr.com, etc.) still render the
+// image on the WordPress frontend. weserv strips the cross-site Referer.
+function toProxiedImageUrl(src: string): string {
+  if (!src) return src;
+  const stripped = src.replace(/^https?:\/\//i, '');
+  return `https://images.weserv.nl/?url=${encodeURIComponent(stripped)}&w=1200&output=jpg&q=85`;
 }
 
-// Idempotent stripper: removes any prior featured-image block (div + optional
-// <noscript>) OR a legacy leading <img> so re-publishing never doubles up.
-const FEATURED_LEAD_STRIP_RE = /^\s*(?:<div\b[^>]*class="[^"]*hotlinked-featured[^"]*"[^>]*>\s*<\/div>\s*(?:<noscript>\s*<img\b[^>]*>\s*<\/noscript>\s*)?|<img\b[^>]*>\s*)/i;
+// Featured-image block: real <img> (always renders) routed through the weserv
+// proxy (bypasses hotlink blocks) with skip-lazy classes so the WP lazy-load
+// plugin won't replace it with an SVG placeholder.
+function buildFeaturedImageBlock(src: string, alt: string): string {
+  const altSafe = (alt || '').replace(/"/g, '&quot;');
+  const proxied = toProxiedImageUrl(src);
+  return `<img src="${proxied}" alt="${altSafe}" class="hotlinked-featured skip-lazy no-lazyload" style="width:100%;height:auto;display:block;margin-bottom:1rem;" />`;
+}
+
+// Idempotent stripper: removes any prior featured-image block (img with our
+// class, div+noscript, OR any legacy leading <img>) so re-publishing never doubles up.
+const FEATURED_LEAD_STRIP_RE = /^\s*(?:<div\b[^>]*class="[^"]*hotlinked-featured[^"]*"[^>]*>\s*<\/div>\s*(?:<noscript>\s*<img\b[^>]*>\s*<\/noscript>\s*)?|<img\b[^>]*class="[^"]*hotlinked-featured[^"]*"[^>]*\/?>\s*|<img\b[^>]*>\s*)/i;
 
 // Strip markdown asterisks anywhere in content/excerpt before saving or publishing.
 function stripAsterisks(s: string | null | undefined): string {

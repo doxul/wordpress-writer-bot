@@ -860,20 +860,41 @@ export function BulkGenerator() {
 
                   {scheduleEnabled && (
                     <div className="space-y-2 pl-6 border-l-2 border-primary/30">
-                      <Label>Hours between posts</Label>
+                      <Label>Interval between posts</Label>
                       <div className="flex items-center gap-2">
-                        <Input
-                          type="number"
-                          min={1}
-                          max={72}
-                          value={scheduleIntervalHours}
-                          onChange={(e) => setScheduleIntervalHours(Math.max(1, Math.min(72, parseInt(e.target.value) || 4)))}
-                          className="w-20 bg-input"
-                        />
-                        <span className="text-sm text-muted-foreground">hours</span>
+                        {scheduleIntervalUnit === 'hours' ? (
+                          <Input
+                            type="number"
+                            min={1}
+                            max={72}
+                            value={scheduleIntervalHours}
+                            onChange={(e) => setScheduleIntervalHours(Math.max(1, Math.min(72, parseInt(e.target.value) || 4)))}
+                            className="w-20 bg-input"
+                          />
+                        ) : (
+                          <Input
+                            type="number"
+                            min={1}
+                            max={1440}
+                            value={scheduleIntervalMinutes}
+                            onChange={(e) => setScheduleIntervalMinutes(Math.max(1, Math.min(1440, parseInt(e.target.value) || 5)))}
+                            className="w-20 bg-input"
+                          />
+                        )}
+                        <Select value={scheduleIntervalUnit} onValueChange={(v) => setScheduleIntervalUnit(v as 'minutes' | 'hours')}>
+                          <SelectTrigger className="w-32 bg-input">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="minutes">Minutes</SelectItem>
+                            <SelectItem value="hours">Hours</SelectItem>
+                          </SelectContent>
+                        </Select>
                       </div>
                       <p className="text-xs text-muted-foreground">
-                        E.g. with {selectedCount} posts at {scheduleIntervalHours}h intervals, last post schedules ~{Math.round((selectedCount - 1) * scheduleIntervalHours)} hours from now
+                        {scheduleIntervalUnit === 'hours'
+                          ? `E.g. with ${selectedCount} posts at ${scheduleIntervalHours}h intervals, last post schedules ~${Math.round((selectedCount - 1) * scheduleIntervalHours)} hours from now`
+                          : `E.g. with ${selectedCount} posts at ${scheduleIntervalMinutes}-minute intervals, last post schedules ~${(selectedCount - 1) * scheduleIntervalMinutes} minutes from now`}
                       </p>
                     </div>
                   )}

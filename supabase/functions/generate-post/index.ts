@@ -4241,8 +4241,10 @@ Answer concisely and factually, based strictly on the evidence above.`;
 
       const headingPrompt = request.headingPrompt?.trim();
       let headingFigure = '';
+      let lastNetWorthCandidateCount = 0;
 
       // Focused net-worth lookup: clean topic-based Searlo queries + on-subject filter + median.
+
       async function extractNetWorthFromTopic(topicName: string): Promise<string> {
         if (!useResearch) return '';
         const t = topicName.trim();
@@ -4337,6 +4339,8 @@ TASK:
           };
           const all = Array.from(text.matchAll(/\$[\d,]+(?:\.\d+)?\s*(?:million|billion|thousand|k|m|b)?/gi)).map(m => m[0]);
           const usds = all.map(figureToUsd).filter((n): n is number => n !== null);
+          lastNetWorthCandidateCount = usds.length;
+
           // Skip the final line's figure itself appearing once — but ratios still hold either way.
           if (usds.length >= 3) {
             const sorted = [...usds].sort((a, b) => a - b);
@@ -4419,12 +4423,51 @@ TASK:
           figure = (headingResult || '').replace(/["'`\n]/g, '').trim();
           if (isJunkFigure(figure)) figure = '';
         }
+        // 2b) Suspicion check: the generic AI fallback often hallucinates a
+        // placeholder like "$1 million" when snippets are thin. If the picked
+        // figure parses to a small USD value AND the focused extractor saw few
+        // candidates (or value matches a known generic default), discard it and
+        // try one more focused pass with stronger source bias.
+        if (figure) {
+          const parseUsd = (s: string): number => {
+            const m = (s || '').match(/\$\s*([\d,]+(?:\.\d+)?)\s*(million|billion|thousand|k|m|b)?/i);
+            if (!m) return 0;
+            const n = parseFloat(m[1].replace(/,/g, ''));
+            if (!isFinite(n) || n <= 0) return 0;
+            const u = (m[2] || '').toLowerCase();
+            const mult = u.startsWith('b') ? 1e9 : u.startsWith('m') ? 1e6 : (u.startsWith('t') || u.startsWith('k')) ? 1e3 : 1;
+            return n * mult;
+          };
+          const usd = parseUsd(figure);
+          const isGenericOne = /^\s*\$?\s*1(\.0+)?\s*(million|m)?\s*$/i.test(figure.trim()) || usd === 1_000_000;
+          const suspicious = usd > 0 && usd <= 5_000_000 && (lastNetWorthCandidateCount < 2 || isGenericOne);
+          if (suspicious) {
+            console.log(`Net worth suspicion: figure="${figure}" usd=${usd} candidates=${lastNetWorthCandidateCount} → retrying with stronger source bias`);
+            let retryFig = '';
+            try {
+              // Force a stronger source-biased query set by appending a richer topic suffix
+              retryFig = await extractNetWorthFromTopic(`${topic} celebritynetworth wealthypersons forbes wikipedia`);
+            } catch (err) {
+              console.log('Net worth retry error:', err instanceof Error ? err.message : err);
+            }
+            if (isJunkFigure(retryFig)) retryFig = '';
+            const retryUsd = parseUsd(retryFig);
+            if (retryFig && retryUsd >= 5_000_000 && lastNetWorthCandidateCount >= 2) {
+              console.log(`Net worth retry accepted: "${retryFig}" (candidates=${lastNetWorthCandidateCount})`);
+              figure = retryFig;
+            } else {
+              console.log(`Net worth retry rejected: "${retryFig}" candidates=${lastNetWorthCandidateCount} → marking Unknown`);
+              figure = '';
+            }
+          }
+        }
         // 3) Unknown: use the fixed user-requested range so the box always renders.
         if (!figure) {
           figure = UNKNOWN_NET_WORTH_RANGE;
           isUnknownNetWorth = true;
           console.log('Heading figure fallback used (unknown person):', figure);
         }
+
         headingFigure = prettyFormatRawDollars(cleanAIContent(figure));
         console.log('Heading figure extracted:', headingFigure, 'unknown=', isUnknownNetWorth);
       }
@@ -5212,8 +5255,18 @@ TASK:
         return Object.keys(out).length > 0 ? out : null;
       }
 
+      // Detect non-Latin script in a string. Allows basic Latin + extended Latin
+      // (Latin-1 Supplement, Latin Extended A/B), common punctuation, spaces,
+      // hyphens, apostrophes and dots. Rejects CJK, Cyrillic, Arabic, Devanagari,
+      // Hebrew, Thai, Korean, etc.
+      const containsNonLatin = (s: string): boolean => {
+        if (!s) return false;
+        return /[^\u0000-\u024F\u1E00-\u1EFF\s.,'’\-()]/.test(s);
+      };
+
       // ========== 4. WIKIPEDIA / WIKIDATA ==========
       async function fetchWikipedia(name: string): Promise<Record<string, string> | null> {
+
         const out: Record<string, string> = {};
 
         // Stage 1: Wikidata entity lookup
@@ -5235,7 +5288,7 @@ TASK:
               const eData = await eResp.json();
               const claims = eData?.entities?.[qid]?.claims || {};
               const labels = eData?.entities?.[qid]?.labels?.en?.value;
-              if (labels) out.fullName = labels;
+              if (labels && !containsNonLatin(labels)) out.fullName = labels;
 
               const getMain = (p: string) => claims[p]?.[0]?.mainsnak?.datavalue?.value;
               const getAll = (p: string) => (claims[p] || []).map((c: any) => c?.mainsnak?.datavalue?.value).filter(Boolean);
@@ -5289,10 +5342,22 @@ TASK:
               };
               if (genderId && genderFastMap[genderId]) out.gender = genderFastMap[genderId];
 
-              // P1477 (birth name) — prefer the legal full name over the page label.
+              // P1477 (birth name) — prefer the legal full name over the page label,
+              // but ONLY if it's in Latin script. Many Wikidata P1477 values are
+              // stored in the subject's native script (e.g. Jackie Chan → "陳港生",
+              // K-pop / J-pop / Bollywood subjects). Reject non-Latin so the
+              // English page label (or downstream Latin source) wins.
               const birthNameRaw = getMain('P1477');
               const birthNameText = (typeof birthNameRaw === 'string') ? birthNameRaw : (birthNameRaw?.text || '');
-              if (birthNameText && birthNameText.trim()) out.fullName = birthNameText.trim();
+              if (birthNameText && birthNameText.trim()) {
+                const v = birthNameText.trim();
+                if (containsNonLatin(v)) {
+                  console.log(`Bio fullName: rejected P1477="${v}" (non-Latin script), keeping page label`);
+                } else {
+                  out.fullName = v;
+                }
+              }
+
 
               // P26 spouse claims with P580 (start) / P582 (end) qualifiers — capture
               // marriage years so we can render "Name (m. YYYY–YYYY)" like Google's KP.
@@ -6187,11 +6252,17 @@ TASK:
           if (!src) return;
           for (const [k, v] of Object.entries(src)) {
             if (v && v.trim() && !/^unknown$/i.test(v.trim()) && !merged[k]) {
+              // Never let a non-Latin fullName win — keep waiting for a Latin source.
+              if (k === 'fullName' && containsNonLatin(v.trim())) {
+                console.log(`Bio merge: skipped non-Latin fullName="${v.trim()}" from ${label}`);
+                continue;
+              }
               merged[k] = v.trim();
               sources[k] = label;
             }
           }
         };
+
 
         // Step 1: Wikipedia (Wikidata + REST summary + Infobox) — PRIMARY authoritative source
         const [wiki, wikiInfo] = await Promise.allSettled([
@@ -6200,9 +6271,51 @@ TASK:
         ]);
         if (wiki.status === 'fulfilled') merge(wiki.value, 'wikidata');
         if (wikiInfo.status === 'fulfilled') merge(wikiInfo.value, 'wiki-infobox');
+
+        // Birth-place reconciliation: when Wikidata's P19 → P131/P17 enrichment
+        // and Wikipedia's hand-written infobox disagree on the country word
+        // (e.g. Jackie Chan → wikidata "Victoria Peak, Australia" vs infobox
+        // "Victoria Peak, British Hong Kong"), trust the human-written infobox.
+        try {
+          const wikiBP   = (wiki.status === 'fulfilled' && wiki.value && (wiki.value as Record<string, string>).birthPlace) || '';
+          const infoBP   = (wikiInfo.status === 'fulfilled' && wikiInfo.value && (wikiInfo.value as Record<string, string>).birthPlace) || '';
+          const lastTok  = (s: string) => (s.split(',').pop() || '').trim().toLowerCase().replace(/[.\s]+$/, '');
+          if (wikiBP && infoBP && wikiBP !== infoBP) {
+            const wikiCountry = lastTok(wikiBP);
+            const infoCountry = lastTok(infoBP);
+            const matches = wikiCountry === infoCountry
+              || wikiCountry.includes(infoCountry) || infoCountry.includes(wikiCountry);
+            if (!matches) {
+              console.log(`Bio birthPlace conflict: wikidata="${wikiBP}" vs infobox="${infoBP}" → using infobox`);
+              merged.birthPlace = infoBP;
+              sources.birthPlace = 'wiki-infobox';
+            }
+          }
+        } catch (e) {
+          console.log('Bio birthPlace reconciliation error:', e instanceof Error ? e.message : e);
+        }
+
+        // Full-name guard: if the cascade landed on a non-Latin fullName (e.g.
+        // a Wikidata label fallback in CJK script), prefer the Wikipedia infobox
+        // fullName if it's Latin, otherwise clear it so downstream sources or the
+        // topic-derived English name win.
+        if (merged.fullName && containsNonLatin(merged.fullName)) {
+          const infoFN = (wikiInfo.status === 'fulfilled' && wikiInfo.value && (wikiInfo.value as Record<string, string>).fullName) || '';
+          if (infoFN && !containsNonLatin(infoFN)) {
+            console.log(`Bio fullName: replaced non-Latin "${merged.fullName}" with infobox "${infoFN}"`);
+            merged.fullName = infoFN;
+            sources.fullName = 'wiki-infobox';
+          } else {
+            console.log(`Bio fullName: clearing non-Latin "${merged.fullName}" (no Latin alternative yet)`);
+            delete merged.fullName;
+            delete sources.fullName;
+          }
+        }
+
         const wikiKeyCount = ['birthDate','birthPlace','spouse','children','parents','height']
           .filter(k => merged[k]).length;
         console.log(`[${name}] Bio source wikipedia: filled=[${Object.keys(merged).join(',')}] keyFields=${wikiKeyCount}`);
+
 
         // Step 2: IMDb bio — secondary
         const imdbNeeded = ['fullName','birthDate','birthPlace','height','spouse','children','parents']
@@ -7590,12 +7703,18 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       };
 
       // Full Name: only fall back to the cleaned topic name if Wikipedia/Wikidata
-      // (P1477 birth name) AND Searlo all failed.
+      // (P1477 birth name) AND Searlo all failed. Also enforce Latin script —
+      // if every upstream source only produced a non-Latin name (e.g. CJK),
+      // render the topic-derived English name instead of foreign characters.
       const fullNameVal = (() => {
         const fn = (bioData.fullName || '').trim();
-        if (fn && !/^unknown$/i.test(fn)) return titleCaseGlance(fn);
+        if (fn && !/^unknown$/i.test(fn) && !containsNonLatin(fn)) return titleCaseGlance(fn);
+        if (fn && containsNonLatin(fn)) {
+          console.log(`Full Name render: dropped non-Latin "${fn}", using topic-derived "${glanceName}"`);
+        }
         return titleCaseGlance(glanceName); // last-resort fallback
       })();
+
 
       const glanceRowsRaw: { label: string; value: string }[] = [
         { label: 'Net Worth',     value: formatNetWorth(headingFigure || 'Unknown') },

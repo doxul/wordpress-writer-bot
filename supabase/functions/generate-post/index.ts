@@ -1565,9 +1565,35 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
     return subjTokens.some(t => u.includes(t));
   };
 
+  // Reject URLs whose filename contains an obviously old year token (older than
+  // ~5 years). Prevents picking up 1986 "Top Gun" style editorial photos when a
+  // recent photo is available. We still keep them as a last-resort fallback.
+  const currentYear = new Date().getFullYear();
+  const cutoffYear = currentYear - 5;
+  const isOldImage = (url: string): boolean => {
+    if (!url) return false;
+    const yearMatches = url.match(/(?:^|[^0-9])(19\d{2}|20\d{2})(?:[^0-9]|$)/g);
+    if (!yearMatches) return false;
+    for (const ym of yearMatches) {
+      const y = parseInt(ym.replace(/[^0-9]/g, ''), 10);
+      if (y >= 1900 && y < cutoffYear) return true;
+    }
+    return false;
+  };
+
   let softFallback = '';
-  const queries = [cleanQuery, `${cleanQuery} actor`, `${cleanQuery} celebrity`, `${cleanQuery} biography`];
-  if (cleanQuery !== topic) queries.push(topic);
+  let oldFallback = '';
+
+  // Pass 1 (recency-biased): prefer current/recent-year queries so the search
+  // engine surfaces fresher results. Pass 2: plain queries as before.
+  const recentQueries = [
+    `${cleanQuery} ${currentYear}`,
+    `${cleanQuery} ${currentYear - 1}`,
+    `${cleanQuery} recent`,
+  ];
+  const baseQueries = [cleanQuery, `${cleanQuery} actor`, `${cleanQuery} celebrity`, `${cleanQuery} biography`];
+  if (cleanQuery !== topic) baseQueries.push(topic);
+  const queries = [...recentQueries, ...baseQueries];
 
   for (const q of queries) {
     for (const src of [
@@ -1577,17 +1603,28 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
     ]) {
       const u = await src.fn(q);
       if (!u) continue;
-      if (isOnSubject(u)) {
-        console.log(`Image on-subject hit (${src.name}, q="${q}"): ${u.substring(0, 80)}`);
+      const onSubject = isOnSubject(u);
+      const oldImg = isOldImage(u);
+      if (onSubject && !oldImg) {
+        console.log(`Image on-subject fresh hit (${src.name}, q="${q}"): ${u.substring(0, 80)}`);
         return u;
+      }
+      if (onSubject && oldImg) {
+        if (!oldFallback) oldFallback = u;
+        console.log(`Image on-subject but OLD (${src.name}, q="${q}"): ${u.substring(0, 80)} — keeping as last-resort fallback`);
+        continue;
       }
       if (!softFallback) softFallback = u;
     }
   }
 
   if (softFallback) {
-    console.log(`No on-subject image after all sources; using soft fallback: ${softFallback.substring(0, 80)}`);
+    console.log(`No on-subject fresh image; using soft fallback: ${softFallback.substring(0, 80)}`);
     return softFallback;
+  }
+  if (oldFallback) {
+    console.log(`No fresh image found anywhere; using old on-subject fallback: ${oldFallback.substring(0, 80)}`);
+    return oldFallback;
   }
   return '';
 }
@@ -4647,12 +4684,23 @@ TASK:
       }
       console.log(`Research block applied to: main${researchBlock ? ' + intro' : ''}${researchBlock && section2Prompt ? ' + section2' : ''}`);
       
-      // "At a Glance" biographical data — multi-step live search extraction pipeline
-      const bioSearchName = topic
+      // "At a Glance" biographical data — multi-step live search extraction pipeline.
+      // Also title-case the cleaned name so Wikipedia's exact-title lookups
+      // (infobox parse API) match pages like "Tom_Cruise" even when the topic
+      // was typed as "tom cruise net worth".
+      const bioSearchNameRaw = topic
         .replace(/\b(net\s*worth|biography|bio|age|height|weight|wiki|salary|income|career|lifestyle)\b/gi, '')
         .replace(/\s+/g, ' ')
         .trim() || topic;
-      console.log('Bio search: cleaned name =', bioSearchName);
+      const bioSearchName = bioSearchNameRaw
+        .split(' ')
+        .map(w => w.length === 0
+          ? w
+          : /^[A-Z']+$/.test(w) // keep ALL-CAPS abbreviations like "JFK", "AOC"
+            ? w
+            : w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
+        .join(' ');
+      console.log('Bio search: cleaned name =', bioSearchName, '(raw was:', bioSearchNameRaw + ')');
 
       // Helper: run a Searlo web-search query and return { content, citations }.
       async function searloSearch(query: string): Promise<{ content: string; citations: string[] }> {
@@ -5281,7 +5329,60 @@ TASK:
                     const lData = await lResp.json();
                     const labelOf = (id: string): string | null => lData?.entities?.[id]?.labels?.en?.value || null;
                     const join = (ids: string[]) => ids.map(labelOf).filter(Boolean).join(', ');
-                    if (refs.birthPlace.length) { const v = join(refs.birthPlace); if (v) out.birthPlace = v; }
+                    if (refs.birthPlace.length) {
+                      const cityLabel = join(refs.birthPlace);
+                      if (cityLabel) {
+                        // Enrich the city Q-id with its admin region (P131) and
+                        // country (P17) so we render "City, State, Country" the
+                        // way Google's Knowledge Panel does (e.g. Tom Cruise →
+                        // "Syracuse, New York, USA"). Falls back to the bare
+                        // city label if the enrichment call fails.
+                        out.birthPlace = cityLabel;
+                        try {
+                          const cityQid = refs.birthPlace[0];
+                          const eUrl2 = `https://www.wikidata.org/wiki/Special:EntityData/${cityQid}.json`;
+                          const eResp2 = await timedFetch(eUrl2, 6000, { 'Accept': 'application/json' });
+                          if (eResp2 && eResp2.ok) {
+                            const eData2 = await eResp2.json();
+                            const cClaims = eData2?.entities?.[cityQid]?.claims || {};
+                            // First admin entity (state / region) — use the
+                            // top-level value, do not walk recursively.
+                            const adminId: string | null = cClaims?.P131?.[0]?.mainsnak?.datavalue?.value?.id || null;
+                            const countryId: string | null = cClaims?.P17?.[0]?.mainsnak?.datavalue?.value?.id || null;
+                            const enrichIds = [adminId, countryId].filter(Boolean) as string[];
+                            if (enrichIds.length > 0) {
+                              const lUrl2 = `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${enrichIds.join('|')}&props=labels&languages=en&format=json&origin=*`;
+                              const lResp2 = await timedFetch(lUrl2, 6000, { 'Accept': 'application/json' });
+                              if (lResp2 && lResp2.ok) {
+                                const lData2 = await lResp2.json();
+                                const adminLabel = adminId ? (lData2?.entities?.[adminId]?.labels?.en?.value || '') : '';
+                                let countryLabel = countryId ? (lData2?.entities?.[countryId]?.labels?.en?.value || '') : '';
+                                // Normalize common country names.
+                                if (/^United States of America$/i.test(countryLabel)) countryLabel = 'USA';
+                                if (/^United Kingdom$/i.test(countryLabel)) countryLabel = 'UK';
+                                const parts = [cityLabel, adminLabel, countryLabel]
+                                  .map(s => (s || '').trim())
+                                  .filter(s => s.length > 0);
+                                // Dedupe (case-insensitive) preserving order.
+                                const seen = new Set<string>();
+                                const finalParts = parts.filter(p => {
+                                  const k = p.toLowerCase();
+                                  if (seen.has(k)) return false;
+                                  seen.add(k);
+                                  return true;
+                                });
+                                if (finalParts.length > 1) {
+                                  out.birthPlace = finalParts.join(', ');
+                                  console.log(`Bio birthPlace enriched: "${out.birthPlace}"`);
+                                }
+                              }
+                            }
+                          }
+                        } catch (e) {
+                          console.log('Bio birthPlace enrichment failed:', e instanceof Error ? e.message : e);
+                        }
+                      }
+                    }
                     if (refs.nationality.length) { const v = join(refs.nationality); if (v) out.nationality = v; }
                     if (marriages.length) {
                       // Build "Name (m. YYYY–YYYY)" / "Name (m. YYYY–present)" / "Name"
@@ -5300,11 +5401,21 @@ TASK:
                     if (refs.parents.length) {
                       const v = filterSelfFromList(join(refs.parents), name);
                       if (v) out.parents = v;
+                      else console.log(`Bio: wikidata parents resolved to empty label set subject="${name}" ids=${refs.parents.join(',')}`);
+                    } else {
+                      console.log(`Bio: wikidata returned no P22/P25 claims for subject="${name}"`);
                     }
                     if (refs.children.length) {
-                      const names = (refs.children.map(labelOf).filter(Boolean) as string[])
+                      const rawLabels = refs.children.map(labelOf);
+                      const names = (rawLabels.filter(Boolean) as string[])
                         .filter(n => !isSelfName(n, name));
-                      if (names.length) out.children = names.length <= 3 ? names.join(', ') : `${names.length} (incl. ${names.slice(0, 2).join(', ')})`;
+                      if (names.length) {
+                        out.children = names.length <= 3 ? names.join(', ') : `${names.length} (incl. ${names.slice(0, 2).join(', ')})`;
+                      } else {
+                        console.log(`Bio: wikidata children labels empty subject="${name}" ids=${refs.children.join(',')} rawLabels=[${rawLabels.join('|')}]`);
+                      }
+                    } else {
+                      console.log(`Bio: wikidata returned no P40 claims for subject="${name}"`);
                     }
                     if (refs.profession.length) { const v = join(refs.profession); if (v) out.profession = v; }
                     if (refs.gender.length && !out.gender) {
@@ -5313,8 +5424,14 @@ TASK:
                       else if (/male|man|boy/.test(g)) out.gender = 'Male';
                       else if (g) out.gender = join(refs.gender);
                     }
+                  } else {
+                    console.log(`Bio: wikidata label batch HTTP fail status=${lResp?.status ?? 'no-response'} ids=${allIds.length}`);
                   }
-                } catch { /* ignore */ }
+                } catch (e) {
+                  // Previously swallowed silently — this was the main reason
+                  // children/parents quietly disappeared for some celebrities.
+                  console.log(`Bio: wikidata label batch threw subject="${name}" err=${e instanceof Error ? e.message : String(e)}`);
+                }
               }
 
               // Social handles (string-valued claims)

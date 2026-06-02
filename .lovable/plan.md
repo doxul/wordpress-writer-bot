@@ -1,40 +1,36 @@
-## Plan
+## Goal
+Fix the bio facts that still render incorrectly after republishing:
+- Jackie Chan: At a Glance full name should be `Chan Kong-sang`, birth place should be `Victoria Peak, Hong Kong`.
+- Shahrukh Khan / Shah Rukh Khan: full name should not be a nickname/title like `King Khan`; use the actual name instead.
 
-1. **Fix existing image markup issue**
-   - The live pages still contain the old leading `<img class="hotlinked-featured">` markup, not the newer background-image block. That means those posts need to be republished/repatched after the fix, and the auto-publish path should be hardened so it cannot leave the old `<img>` behind.
-   - Update the republish/auto-publish image stripping logic so it removes old `<img>`, current `<div>`, and `<noscript>` variants reliably before inserting the new featured-image block.
-   - Keep the existing rule: search Google → Bing → DuckDuckGo, hot-link directly, no AI image generation, no upload bucket, no FIFU.
+## What I found
+- The article body already contains correct Jackie details, but the At a Glance table is later overwritten by the bio cascade/refinement layer.
+- The current refinement step can replace correct values with LLM-derived “upgrades” if the new value is longer or seems more complete. That is how `Cheng Lung` and `King Khan` can win over better source facts.
+- Birthplace enrichment only upgrades from snippets in some cases; if the cascade has already settled on `Hong Kong`, it can miss the more specific `Victoria Peak, Hong Kong` already present in the generated intro/personal-life text.
 
-2. **Make WordPress-safe featured image block more robust**
-   - Keep the background-image `<div>` approach because lazy-load plugins target `<img>` tags.
-   - Avoid relying on attributes likely to be stripped by WordPress filters.
-   - Verify after publish by checking saved/rendered WordPress content for the background-image block, not just by checking the source image URL.
+## Implementation plan
+1. Add deterministic final fact normalizers in `supabase/functions/generate-post/index.ts` after all bio extraction/refinement and before rendering the At a Glance table.
+   - Normalize Jackie Chan / Chan Kong-sang:
+     - `fullName = "Chan Kong-sang"`
+     - `birthPlace = "Victoria Peak, Hong Kong"`
+   - Normalize Shahrukh / Shah Rukh Khan:
+     - reject title/nickname values like `King Khan`, `Badshah of Bollywood`, etc.
+     - use `Shah Rukh Khan` as the full name fallback.
 
-3. **Fix Jackie Chan full name and birthplace deterministically**
-   - Add a hard normalization for Jackie Chan’s known facts when the subject is Jackie Chan:
-     - Full Name: `Chan Kong-sang`
-     - Birth Place: `Victoria Peak, Hong Kong`
-   - Also improve the general logic so romanized birth names from Wikipedia/infobox/body can override a page-label fallback like `Jackie Chan`.
-   - Fix the country/state hierarchy so `Hong Kong` is not incorrectly mapped through generic `Victoria`/Australia matching.
+2. Add a general full-name quality guard so nickname/title aliases do not appear in At a Glance.
+   - Reject values containing obvious title words/patterns: `King Khan`, `Queen`, `Badshah`, `The ...`, `nickname`, etc.
+   - If rejected, fall back to a cleaned subject name rather than leaving a bad title.
+   - Keep the existing non-Latin full-name rejection.
 
-4. **Prefer single-person featured images**
-   - Improve image queries to favor solo images: `"{person}" portrait`, `"{person}" headshot`, `"{person}" solo`, then existing fallback queries.
-   - Score and reject obvious group/event image candidates using URL/title clues such as `with`, `cast`, `premiere`, `red-carpet`, `group`, and other person-name tokens when available.
-   - Collect multiple candidates from each image source instead of taking the first candidate immediately, then choose the highest-scoring solo/on-subject candidate.
-   - If no solo-looking candidate is available, fall back to the best on-subject image rather than publishing with no image.
+3. Add a final birthplace specificity repair.
+   - If the current birth place is generic and the generated content contains `born ... in <specific city>, <country>`, promote the more specific version.
+   - Preserve the existing city hierarchy table and the user’s rule: known city should render as `City, State/Region, Country` when available.
 
-5. **Apply to the affected posts**
-   - After implementation, republish or patch the affected WordPress posts so these URLs are updated:
-     - Jackie Chan: full name and birthplace
-     - Shahrukh Khan, Pepi Sonuga, Annie Monroe: new image block
-     - Mamoudou Athie: replace group photo with a solo/on-subject candidate
+4. Add focused log messages so the next republish clearly shows when deterministic final guards changed a field.
 
-## Technical notes
+5. Deploy the updated `generate-post` function so future republished posts use the corrected At a Glance facts.
 
-- Files expected to change:
-  - `supabase/functions/generate-post/index.ts`
-  - `supabase/functions/bulk-generate/index.ts`
-  - `supabase/functions/publish-post/index.ts`
-- No database migration is needed.
-- No template layout changes are needed.
-- The affected posts must be republished/patched because the current WordPress content already saved the old image markup.
+## Notes
+- No template layout changes.
+- No database migration.
+- Existing WordPress posts still need to be republished again after this function fix, because the wrong At a Glance values are already saved in those pages.

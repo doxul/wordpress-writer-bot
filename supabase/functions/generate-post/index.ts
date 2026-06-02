@@ -1,6 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 
-const BUILD_TAG = 'v2026-06-02-family-surname-and-city-hierarchy-fix';
+const BUILD_TAG = 'v2026-06-02-birthplace-cleanup-usa-and-surname-final-fix';
 console.log(`generate-post BUILD=${BUILD_TAG} (module load)`);
 
 const corsHeaders = {
@@ -7722,6 +7722,37 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         [/^buenos aires(,|$)/i,    'Buenos Aires, Argentina'],
         [/^mexico city(,|$)/i,     'Mexico City, Mexico'],
       ];
+      // Pre-clean birthPlace: strip leaked DOB/age prefixes (e.g.
+      // "July 3, 1962 (age 63), Syracuse, New York, U.S." -> "Syracuse, New York, U.S.")
+      // and normalize bare "U.S." / "US" / "U S A" segments to "USA" so the
+      // title-case formatter does not produce "U.s". Runs BEFORE the
+      // CITY_HIERARCHY upgrade so the city token is clean.
+      if (bioData.birthPlace && bioData.birthPlace !== 'Unknown') {
+        let bp = bioData.birthPlace
+          .replace(/&nbsp;|&#160;/gi, ' ')
+          .replace(/\s+/g, ' ')
+          .trim();
+        // Strip leading "Month D, YYYY (age N years)?, " or "YYYY, " prefix.
+        bp = bp.replace(
+          /^(?:(?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2},?\s+\d{4}|\d{4})(?:\s*\(\s*age\s+\d{1,3}(?:\s+years?)?\s*\))?\s*[,;:\-–—]\s*/i,
+          ''
+        );
+        // Drop any remaining "(age NN years?)" anywhere in the string.
+        bp = bp.replace(/\s*\(\s*age\s+\d{1,3}(?:\s+years?)?\s*\)\s*/gi, ' ').replace(/\s+/g, ' ').trim();
+        // Normalize US/UK/UAE acronym segments so titleCase doesn't break them.
+        const normalizeCountryToken = (s: string) => s
+          .replace(/(^|,\s*)U\.?\s*S\.?\s*A?\.?\s*(?=,|$)/gi, '$1USA')
+          .replace(/(^|,\s*)United\s+States(?:\s+of\s+America)?\s*(?=,|$)/gi, '$1USA')
+          .replace(/(^|,\s*)U\.?\s*K\.?\s*(?=,|$)/gi, '$1UK')
+          .replace(/(^|,\s*)United\s+Kingdom\s*(?=,|$)/gi, '$1UK')
+          .replace(/(^|,\s*)U\.?\s*A\.?\s*E\.?\s*(?=,|$)/gi, '$1UAE');
+        bp = normalizeCountryToken(bp).replace(/\s*,\s*/g, ', ').replace(/^[,\s]+|[,\s]+$/g, '');
+        if (bp && bp !== bioData.birthPlace) {
+          console.log(`Bio birthPlace pre-clean: "${bioData.birthPlace}" → "${bp}"`);
+          bioData.birthPlace = bp;
+        }
+      }
+
       if (bioData.birthPlace && bioData.birthPlace !== 'Unknown') {
         const bp = bioData.birthPlace.trim();
         // Compare only the first comma-separated segment (the city) so we can
@@ -7773,14 +7804,26 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         }
       }
 
-      // Title-case helper: capitalize each word but preserve digits/units/punctuation tokens
+      // Title-case helper: capitalize each word but preserve digits/units/punctuation tokens.
+      // Also preserves dotted acronyms (U.S., U.K., U.A.E., D.C., etc.) and bare
+      // all-caps country/region codes (USA, UK, UAE) so we never render "U.s".
       const titleCaseGlance = (s: string): string => {
         if (!s || s === 'Unknown') return s;
         const SMALL = new Set(['of','the','and','de','la','le','von','van','der','den','di','du','y']);
+        const ACRONYM_WHITELIST = new Set(['usa','us','uk','uae','dc','usaf','uss','ussr','eu','un','nyc','la','sf','dr','st','mr','mrs','ms']);
         return s.split(/(\s+|[,\/\-])/).map((tok, idx) => {
           if (/^\s+$/.test(tok) || /^[,\/\-]$/.test(tok)) return tok;
           if (/\d/.test(tok)) return tok; // dates, heights, cm
-          if (/^[A-Z]{2,}$/.test(tok)) return tok; // acronyms
+          if (/^[A-Z]{2,}$/.test(tok)) return tok; // bare acronyms
+          // Dotted acronyms like U.S., U.S.A., D.C., U.K. → uppercase preserve
+          const dotStripped = tok.replace(/\./g, '');
+          if (/^[A-Za-z]{2,5}$/.test(dotStripped) && /\./.test(tok) && ACRONYM_WHITELIST.has(dotStripped.toLowerCase())) {
+            return tok.toUpperCase();
+          }
+          // Plain whitelisted acronyms in any case
+          if (/^[A-Za-z]{2,5}$/.test(tok) && ACRONYM_WHITELIST.has(tok.toLowerCase())) {
+            return tok.toUpperCase();
+          }
           const lower = tok.toLowerCase();
           if (idx > 0 && SMALL.has(lower)) return lower;
           return lower.charAt(0).toUpperCase() + lower.slice(1);
@@ -7973,11 +8016,6 @@ ${fullContent}
       //    "net worth" to the chosen headingFigure, so no $10 Million stragglers remain.
       try {
         const ARTIFACT_HTML_RE = /\b(Biography|Bio|Wiki(?:pedia)?|Net\s*Worth|Networth|Career|Height|Age|Family|Profile|IMDb|Fandom|Facts|Lifestyle|Salary|Quotes)\b/i;
-        const subjTok = (subjectName || topic || '').trim().split(/\s+/).filter(t => t.length >= 3);
-        const subjLastTok = (subjTok[subjTok.length - 1] || '').toLowerCase();
-        const subjLastRe = subjLastTok
-          ? new RegExp(`\\b${subjLastTok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i')
-          : null;
 
         for (const label of ['Spouse', 'Children', 'Parents'] as const) {
           const rowRe = new RegExp(
@@ -7989,8 +8027,12 @@ ${fullContent}
             if (!v || /^unknown$/i.test(v)) return `${open}${value}${close}`;
             // Children can legitimately be a number — only check artifact words.
             if (label === 'Children' && /^\d+$/.test(v)) return `${open}${value}${close}`;
-            if (ARTIFACT_HTML_RE.test(v) || (subjLastRe && subjLastRe.test(v))) {
-              console.log(`Final HTML sanitizer: replaced ${label}="${v}" with Unknown`);
+            // ONLY reject obvious page-title artifact words. Do NOT reject for
+            // surname overlap — relatives normally share a surname (Suri Cruise,
+            // Aryan Khan, Charles Chan). Self-name rejection already runs upstream
+            // via isSelfName/filterSelfFromList with multi-token overlap checks.
+            if (ARTIFACT_HTML_RE.test(v)) {
+              console.log(`Final HTML sanitizer: replaced ${label}="${v}" with Unknown (artifact word)`);
               return `${open}Unknown${close}`;
             }
             return `${open}${value}${close}`;

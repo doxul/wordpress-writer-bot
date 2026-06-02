@@ -1623,8 +1623,8 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
     return softFallback;
   }
   if (oldFallback) {
-    console.log(`No fresh image found anywhere; using old on-subject fallback: ${oldFallback.substring(0, 80)}`);
-    return oldFallback;
+    console.log(`Only OLD on-subject images found — skipping featured image entirely (URL was: ${oldFallback.substring(0, 80)})`);
+    return '';
   }
   return '';
 }

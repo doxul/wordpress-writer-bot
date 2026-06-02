@@ -1565,9 +1565,35 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
     return subjTokens.some(t => u.includes(t));
   };
 
+  // Reject URLs whose filename contains an obviously old year token (older than
+  // ~5 years). Prevents picking up 1986 "Top Gun" style editorial photos when a
+  // recent photo is available. We still keep them as a last-resort fallback.
+  const currentYear = new Date().getFullYear();
+  const cutoffYear = currentYear - 5;
+  const isOldImage = (url: string): boolean => {
+    if (!url) return false;
+    const yearMatches = url.match(/(?:^|[^0-9])(19\d{2}|20\d{2})(?:[^0-9]|$)/g);
+    if (!yearMatches) return false;
+    for (const ym of yearMatches) {
+      const y = parseInt(ym.replace(/[^0-9]/g, ''), 10);
+      if (y >= 1900 && y < cutoffYear) return true;
+    }
+    return false;
+  };
+
   let softFallback = '';
-  const queries = [cleanQuery, `${cleanQuery} actor`, `${cleanQuery} celebrity`, `${cleanQuery} biography`];
-  if (cleanQuery !== topic) queries.push(topic);
+  let oldFallback = '';
+
+  // Pass 1 (recency-biased): prefer current/recent-year queries so the search
+  // engine surfaces fresher results. Pass 2: plain queries as before.
+  const recentQueries = [
+    `${cleanQuery} ${currentYear}`,
+    `${cleanQuery} ${currentYear - 1}`,
+    `${cleanQuery} recent`,
+  ];
+  const baseQueries = [cleanQuery, `${cleanQuery} actor`, `${cleanQuery} celebrity`, `${cleanQuery} biography`];
+  if (cleanQuery !== topic) baseQueries.push(topic);
+  const queries = [...recentQueries, ...baseQueries];
 
   for (const q of queries) {
     for (const src of [
@@ -1577,17 +1603,28 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
     ]) {
       const u = await src.fn(q);
       if (!u) continue;
-      if (isOnSubject(u)) {
-        console.log(`Image on-subject hit (${src.name}, q="${q}"): ${u.substring(0, 80)}`);
+      const onSubject = isOnSubject(u);
+      const oldImg = isOldImage(u);
+      if (onSubject && !oldImg) {
+        console.log(`Image on-subject fresh hit (${src.name}, q="${q}"): ${u.substring(0, 80)}`);
         return u;
+      }
+      if (onSubject && oldImg) {
+        if (!oldFallback) oldFallback = u;
+        console.log(`Image on-subject but OLD (${src.name}, q="${q}"): ${u.substring(0, 80)} — keeping as last-resort fallback`);
+        continue;
       }
       if (!softFallback) softFallback = u;
     }
   }
 
   if (softFallback) {
-    console.log(`No on-subject image after all sources; using soft fallback: ${softFallback.substring(0, 80)}`);
+    console.log(`No on-subject fresh image; using soft fallback: ${softFallback.substring(0, 80)}`);
     return softFallback;
+  }
+  if (oldFallback) {
+    console.log(`No fresh image found anywhere; using old on-subject fallback: ${oldFallback.substring(0, 80)}`);
+    return oldFallback;
   }
   return '';
 }

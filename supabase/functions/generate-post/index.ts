@@ -1583,6 +1583,17 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
 
   let softFallback = '';
   let oldFallback = '';
+  // Collect all ranked, on-subject fresh hits so the publisher can retry with
+  // alternates when the first hot-link is blocked by the source host.
+  const freshHits: string[] = [];
+  const seenAlt = new Set<string>();
+  const pushAlt = (u: string) => {
+    if (!u) return;
+    const key = u.split('#')[0];
+    if (seenAlt.has(key)) return;
+    seenAlt.add(key);
+    freshHits.push(u);
+  };
 
   // Pass 1 (recency-biased): prefer current/recent-year queries so the search
   // engine surfaces fresher results. Pass 2: plain queries as before.
@@ -1607,7 +1618,13 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
       const oldImg = isOldImage(u);
       if (onSubject && !oldImg) {
         console.log(`Image on-subject fresh hit (${src.name}, q="${q}"): ${u.substring(0, 80)}`);
-        return u;
+        pushAlt(u);
+        // Stop early once we have a healthy pool of relevant candidates.
+        if (freshHits.length >= 6) {
+          (searchFeaturedImage as any)._lastAlternates = freshHits.slice(1);
+          return freshHits[0];
+        }
+        continue;
       }
       if (onSubject && oldImg) {
         if (!oldFallback) oldFallback = u;
@@ -1618,14 +1635,21 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
     }
   }
 
+  if (freshHits.length > 0) {
+    (searchFeaturedImage as any)._lastAlternates = freshHits.slice(1);
+    return freshHits[0];
+  }
   if (softFallback) {
     console.log(`No on-subject fresh image; using soft fallback: ${softFallback.substring(0, 80)}`);
+    (searchFeaturedImage as any)._lastAlternates = [];
     return softFallback;
   }
   if (oldFallback) {
     console.log(`Only OLD on-subject images found — skipping featured image entirely (URL was: ${oldFallback.substring(0, 80)})`);
+    (searchFeaturedImage as any)._lastAlternates = [];
     return '';
   }
+  (searchFeaturedImage as any)._lastAlternates = [];
   return '';
 }
 

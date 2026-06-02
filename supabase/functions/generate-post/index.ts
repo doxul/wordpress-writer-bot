@@ -4684,12 +4684,23 @@ TASK:
       }
       console.log(`Research block applied to: main${researchBlock ? ' + intro' : ''}${researchBlock && section2Prompt ? ' + section2' : ''}`);
       
-      // "At a Glance" biographical data — multi-step live search extraction pipeline
-      const bioSearchName = topic
+      // "At a Glance" biographical data — multi-step live search extraction pipeline.
+      // Also title-case the cleaned name so Wikipedia's exact-title lookups
+      // (infobox parse API) match pages like "Tom_Cruise" even when the topic
+      // was typed as "tom cruise net worth".
+      const bioSearchNameRaw = topic
         .replace(/\b(net\s*worth|biography|bio|age|height|weight|wiki|salary|income|career|lifestyle)\b/gi, '')
         .replace(/\s+/g, ' ')
         .trim() || topic;
-      console.log('Bio search: cleaned name =', bioSearchName);
+      const bioSearchName = bioSearchNameRaw
+        .split(' ')
+        .map(w => w.length === 0
+          ? w
+          : /^[A-Z']+$/.test(w) // keep ALL-CAPS abbreviations like "JFK", "AOC"
+            ? w
+            : w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
+        .join(' ');
+      console.log('Bio search: cleaned name =', bioSearchName, '(raw was:', bioSearchNameRaw + ')');
 
       // Helper: run a Searlo web-search query and return { content, citations }.
       async function searloSearch(query: string): Promise<{ content: string; citations: string[] }> {

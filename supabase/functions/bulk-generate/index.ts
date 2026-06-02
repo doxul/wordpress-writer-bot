@@ -10,6 +10,23 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
 
+const BULK_BUILD_TAG = 'v2026-06-02-featured-image-div-noscript';
+console.log(`bulk-generate BUILD=${BULK_BUILD_TAG} (module load)`);
+
+// Build a featured-image block that survives WordPress wp_kses_post (which strips
+// loading/fetchpriority/data-*/extra class tokens) and bypasses lazy-load plugins
+// (they only target <img> tags, not background-image divs). The <noscript> <img>
+// keeps it accessible/crawlable as a final fallback.
+function buildFeaturedImageBlock(src: string, alt: string): string {
+  const altSafe = (alt || '').replace(/"/g, '&quot;');
+  const srcSafe = src.replace(/'/g, '%27').replace(/"/g, '%22');
+  return `<div class="hotlinked-featured" role="img" aria-label="${altSafe}" style="width:100%;aspect-ratio:16/9;background-image:url('${srcSafe}');background-size:cover;background-position:center;margin-bottom:1rem;"></div>\n<noscript><img src="${src}" alt="${altSafe}" class="hotlinked-featured" style="width:100%;height:auto;display:block;margin-bottom:1rem;" /></noscript>`;
+}
+
+// Idempotent stripper: removes any prior featured-image block (div + optional
+// <noscript>) OR a legacy leading <img> so re-publishing never doubles up.
+const FEATURED_LEAD_STRIP_RE = /^\s*(?:<div\b[^>]*class="[^"]*hotlinked-featured[^"]*"[^>]*>\s*<\/div>\s*(?:<noscript>\s*<img\b[^>]*>\s*<\/noscript>\s*)?|<img\b[^>]*>\s*)/i;
+
 // Strip markdown asterisks anywhere in content/excerpt before saving or publishing.
 function stripAsterisks(s: string | null | undefined): string {
   if (!s) return s || '';

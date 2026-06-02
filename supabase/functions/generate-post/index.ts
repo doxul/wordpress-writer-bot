@@ -7594,7 +7594,152 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         [/\bIraq\b|\bBaghdad\b/i, 'Iraq', 'Iraqi'],
       ];
 
-      // Ensure birthPlace contains a country (append if missing)
+      // City → canonical "City, Region, Country" hierarchy. Deterministic safety
+      // net for the most common celebrity birthplaces, applied BEFORE the
+      // COUNTRY_TABLE append so we always get the full hierarchy (not just a
+      // country tacked on). The Wikidata enrichment occasionally returns just
+      // a city label (e.g. "Syracuse") or the wrong country (e.g. "Victoria
+      // Peak, Australia" for Jackie Chan); this table corrects both cases.
+      const CITY_HIERARCHY: Array<[RegExp, string]> = [
+        // USA cities
+        [/^syracuse(,|$)/i,        'Syracuse, New York, USA'],
+        [/^los angeles(,|$)/i,     'Los Angeles, California, USA'],
+        [/^new york(,|$)/i,        'New York City, New York, USA'],
+        [/^brooklyn(,|$)/i,        'Brooklyn, New York, USA'],
+        [/^queens(,|$)/i,          'Queens, New York, USA'],
+        [/^manhattan(,|$)/i,       'Manhattan, New York, USA'],
+        [/^the bronx(,|$)/i,       'The Bronx, New York, USA'],
+        [/^chicago(,|$)/i,         'Chicago, Illinois, USA'],
+        [/^houston(,|$)/i,         'Houston, Texas, USA'],
+        [/^dallas(,|$)/i,          'Dallas, Texas, USA'],
+        [/^austin(,|$)/i,          'Austin, Texas, USA'],
+        [/^miami(,|$)/i,           'Miami, Florida, USA'],
+        [/^orlando(,|$)/i,         'Orlando, Florida, USA'],
+        [/^atlanta(,|$)/i,         'Atlanta, Georgia, USA'],
+        [/^boston(,|$)/i,          'Boston, Massachusetts, USA'],
+        [/^philadelphia(,|$)/i,    'Philadelphia, Pennsylvania, USA'],
+        [/^pittsburgh(,|$)/i,      'Pittsburgh, Pennsylvania, USA'],
+        [/^detroit(,|$)/i,         'Detroit, Michigan, USA'],
+        [/^minneapolis(,|$)/i,     'Minneapolis, Minnesota, USA'],
+        [/^seattle(,|$)/i,         'Seattle, Washington, USA'],
+        [/^portland(,|$)/i,        'Portland, Oregon, USA'],
+        [/^san francisco(,|$)/i,   'San Francisco, California, USA'],
+        [/^san diego(,|$)/i,       'San Diego, California, USA'],
+        [/^san jose(,|$)/i,        'San Jose, California, USA'],
+        [/^oakland(,|$)/i,         'Oakland, California, USA'],
+        [/^sacramento(,|$)/i,      'Sacramento, California, USA'],
+        [/^long beach(,|$)/i,      'Long Beach, California, USA'],
+        [/^las vegas(,|$)/i,       'Las Vegas, Nevada, USA'],
+        [/^phoenix(,|$)/i,         'Phoenix, Arizona, USA'],
+        [/^denver(,|$)/i,          'Denver, Colorado, USA'],
+        [/^washington(,|$)/i,      'Washington, D.C., USA'],
+        [/^new orleans(,|$)/i,     'New Orleans, Louisiana, USA'],
+        [/^honolulu(,|$)/i,        'Honolulu, Hawaii, USA'],
+        // UK / Ireland
+        [/^london(,|$)/i,          'London, England, UK'],
+        [/^manchester(,|$)/i,      'Manchester, England, UK'],
+        [/^liverpool(,|$)/i,       'Liverpool, England, UK'],
+        [/^birmingham(,|$)/i,      'Birmingham, England, UK'],
+        [/^leeds(,|$)/i,           'Leeds, England, UK'],
+        [/^glasgow(,|$)/i,         'Glasgow, Scotland, UK'],
+        [/^edinburgh(,|$)/i,       'Edinburgh, Scotland, UK'],
+        [/^cardiff(,|$)/i,         'Cardiff, Wales, UK'],
+        [/^belfast(,|$)/i,         'Belfast, Northern Ireland, UK'],
+        [/^dublin(,|$)/i,          'Dublin, Ireland'],
+        // Canada / Australia / NZ
+        [/^toronto(,|$)/i,         'Toronto, Ontario, Canada'],
+        [/^vancouver(,|$)/i,       'Vancouver, British Columbia, Canada'],
+        [/^montreal(,|$)/i,        'Montreal, Quebec, Canada'],
+        [/^ottawa(,|$)/i,          'Ottawa, Ontario, Canada'],
+        [/^sydney(,|$)/i,          'Sydney, New South Wales, Australia'],
+        [/^melbourne(,|$)/i,       'Melbourne, Victoria, Australia'],
+        [/^brisbane(,|$)/i,        'Brisbane, Queensland, Australia'],
+        [/^perth(,|$)/i,           'Perth, Western Australia, Australia'],
+        [/^auckland(,|$)/i,        'Auckland, New Zealand'],
+        // Hong Kong / Greater China / Taiwan / Macau
+        [/^victoria peak(,|$)/i,   'Victoria Peak, Hong Kong'],
+        [/^kowloon(,|$)/i,         'Kowloon, Hong Kong'],
+        [/^hong kong(,|$)/i,       'Hong Kong'],
+        [/^british hong kong(,|$)/i, 'Hong Kong'],
+        [/^macau(,|$)/i,           'Macau'],
+        [/^taipei(,|$)/i,          'Taipei, Taiwan'],
+        [/^beijing(,|$)/i,         'Beijing, China'],
+        [/^shanghai(,|$)/i,        'Shanghai, China'],
+        [/^guangzhou(,|$)/i,       'Guangzhou, China'],
+        [/^shenzhen(,|$)/i,        'Shenzhen, China'],
+        // India
+        [/^new delhi(,|$)/i,       'New Delhi, India'],
+        [/^delhi(,|$)/i,           'Delhi, India'],
+        [/^mumbai(,|$)/i,          'Mumbai, Maharashtra, India'],
+        [/^bombay(,|$)/i,          'Mumbai, Maharashtra, India'],
+        [/^bangalore(,|$)/i,       'Bangalore, Karnataka, India'],
+        [/^bengaluru(,|$)/i,       'Bengaluru, Karnataka, India'],
+        [/^chennai(,|$)/i,         'Chennai, Tamil Nadu, India'],
+        [/^madras(,|$)/i,          'Chennai, Tamil Nadu, India'],
+        [/^kolkata(,|$)/i,         'Kolkata, West Bengal, India'],
+        [/^calcutta(,|$)/i,        'Kolkata, West Bengal, India'],
+        [/^hyderabad(,|$)/i,       'Hyderabad, Telangana, India'],
+        [/^pune(,|$)/i,            'Pune, Maharashtra, India'],
+        // Pakistan / Bangladesh / SE Asia
+        [/^karachi(,|$)/i,         'Karachi, Pakistan'],
+        [/^lahore(,|$)/i,          'Lahore, Pakistan'],
+        [/^islamabad(,|$)/i,       'Islamabad, Pakistan'],
+        [/^dhaka(,|$)/i,           'Dhaka, Bangladesh'],
+        [/^bangkok(,|$)/i,         'Bangkok, Thailand'],
+        [/^manila(,|$)/i,          'Manila, Philippines'],
+        [/^jakarta(,|$)/i,         'Jakarta, Indonesia'],
+        [/^singapore(,|$)/i,       'Singapore'],
+        [/^kuala lumpur(,|$)/i,    'Kuala Lumpur, Malaysia'],
+        // Japan / Korea
+        [/^tokyo(,|$)/i,           'Tokyo, Japan'],
+        [/^osaka(,|$)/i,           'Osaka, Japan'],
+        [/^kyoto(,|$)/i,           'Kyoto, Japan'],
+        [/^seoul(,|$)/i,           'Seoul, South Korea'],
+        [/^busan(,|$)/i,           'Busan, South Korea'],
+        // Europe / Middle East / LATAM (cherry-picked)
+        [/^paris(,|$)/i,           'Paris, France'],
+        [/^berlin(,|$)/i,          'Berlin, Germany'],
+        [/^munich(,|$)/i,          'Munich, Germany'],
+        [/^rome(,|$)/i,            'Rome, Italy'],
+        [/^milan(,|$)/i,           'Milan, Italy'],
+        [/^madrid(,|$)/i,          'Madrid, Spain'],
+        [/^barcelona(,|$)/i,       'Barcelona, Spain'],
+        [/^amsterdam(,|$)/i,       'Amsterdam, Netherlands'],
+        [/^stockholm(,|$)/i,       'Stockholm, Sweden'],
+        [/^oslo(,|$)/i,            'Oslo, Norway'],
+        [/^moscow(,|$)/i,          'Moscow, Russia'],
+        [/^istanbul(,|$)/i,        'Istanbul, Turkey'],
+        [/^tel aviv(,|$)/i,        'Tel Aviv, Israel'],
+        [/^dubai(,|$)/i,           'Dubai, UAE'],
+        [/^abu dhabi(,|$)/i,       'Abu Dhabi, UAE'],
+        [/^cairo(,|$)/i,           'Cairo, Egypt'],
+        [/^lagos(,|$)/i,           'Lagos, Nigeria'],
+        [/^johannesburg(,|$)/i,    'Johannesburg, South Africa'],
+        [/^cape town(,|$)/i,       'Cape Town, South Africa'],
+        [/^rio de janeiro(,|$)/i,  'Rio de Janeiro, Brazil'],
+        [/^sao paulo(,|$)/i,       'São Paulo, Brazil'],
+        [/^são paulo(,|$)/i,       'São Paulo, Brazil'],
+        [/^buenos aires(,|$)/i,    'Buenos Aires, Argentina'],
+        [/^mexico city(,|$)/i,     'Mexico City, Mexico'],
+      ];
+      if (bioData.birthPlace && bioData.birthPlace !== 'Unknown') {
+        const bp = bioData.birthPlace.trim();
+        // Compare only the first comma-separated segment (the city) so we can
+        // upgrade "Victoria Peak, Australia" → "Victoria Peak, Hong Kong"
+        // and "Syracuse" → "Syracuse, New York, USA".
+        const cityToken = (bp.split(',')[0] || '').trim();
+        const hit = CITY_HIERARCHY.find(([re]) => re.test(cityToken + ','));
+        if (hit) {
+          const [, canonical] = hit;
+          if (canonical.toLowerCase() !== bp.toLowerCase()) {
+            console.log(`Bio birthPlace hierarchy: "${bp}" → "${canonical}"`);
+            bioData.birthPlace = canonical;
+          }
+        }
+      }
+
+      // Ensure birthPlace contains a country (append if missing) — second pass
+      // for cities not in the hierarchy table above.
       if (bioData.birthPlace && bioData.birthPlace !== 'Unknown') {
         const bp = bioData.birthPlace;
         const matched = COUNTRY_TABLE.find(([re]) => re.test(bp));

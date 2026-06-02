@@ -7722,6 +7722,37 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         [/^buenos aires(,|$)/i,    'Buenos Aires, Argentina'],
         [/^mexico city(,|$)/i,     'Mexico City, Mexico'],
       ];
+      // Pre-clean birthPlace: strip leaked DOB/age prefixes (e.g.
+      // "July 3, 1962 (age 63), Syracuse, New York, U.S." -> "Syracuse, New York, U.S.")
+      // and normalize bare "U.S." / "US" / "U S A" segments to "USA" so the
+      // title-case formatter does not produce "U.s". Runs BEFORE the
+      // CITY_HIERARCHY upgrade so the city token is clean.
+      if (bioData.birthPlace && bioData.birthPlace !== 'Unknown') {
+        let bp = bioData.birthPlace
+          .replace(/&nbsp;|&#160;/gi, ' ')
+          .replace(/\s+/g, ' ')
+          .trim();
+        // Strip leading "Month D, YYYY (age N years)?, " or "YYYY, " prefix.
+        bp = bp.replace(
+          /^(?:(?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2},?\s+\d{4}|\d{4})(?:\s*\(\s*age\s+\d{1,3}(?:\s+years?)?\s*\))?\s*[,;:\-–—]\s*/i,
+          ''
+        );
+        // Drop any remaining "(age NN years?)" anywhere in the string.
+        bp = bp.replace(/\s*\(\s*age\s+\d{1,3}(?:\s+years?)?\s*\)\s*/gi, ' ').replace(/\s+/g, ' ').trim();
+        // Normalize US/UK/UAE acronym segments so titleCase doesn't break them.
+        const normalizeCountryToken = (s: string) => s
+          .replace(/(^|,\s*)U\.?\s*S\.?\s*A?\.?\s*(?=,|$)/gi, '$1USA')
+          .replace(/(^|,\s*)United\s+States(?:\s+of\s+America)?\s*(?=,|$)/gi, '$1USA')
+          .replace(/(^|,\s*)U\.?\s*K\.?\s*(?=,|$)/gi, '$1UK')
+          .replace(/(^|,\s*)United\s+Kingdom\s*(?=,|$)/gi, '$1UK')
+          .replace(/(^|,\s*)U\.?\s*A\.?\s*E\.?\s*(?=,|$)/gi, '$1UAE');
+        bp = normalizeCountryToken(bp).replace(/\s*,\s*/g, ', ').replace(/^[,\s]+|[,\s]+$/g, '');
+        if (bp && bp !== bioData.birthPlace) {
+          console.log(`Bio birthPlace pre-clean: "${bioData.birthPlace}" → "${bp}"`);
+          bioData.birthPlace = bp;
+        }
+      }
+
       if (bioData.birthPlace && bioData.birthPlace !== 'Unknown') {
         const bp = bioData.birthPlace.trim();
         // Compare only the first comma-separated segment (the city) so we can

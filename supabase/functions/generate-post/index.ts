@@ -4241,8 +4241,10 @@ Answer concisely and factually, based strictly on the evidence above.`;
 
       const headingPrompt = request.headingPrompt?.trim();
       let headingFigure = '';
+      let lastNetWorthCandidateCount = 0;
 
       // Focused net-worth lookup: clean topic-based Searlo queries + on-subject filter + median.
+
       async function extractNetWorthFromTopic(topicName: string): Promise<string> {
         if (!useResearch) return '';
         const t = topicName.trim();

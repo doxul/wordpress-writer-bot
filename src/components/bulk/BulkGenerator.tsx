@@ -57,6 +57,7 @@ interface TopicStatus {
   id: string;
   name: string;
   selected: boolean;
+  isSkip?: boolean;
   status: 'pending' | 'generating' | 'publishing' | 'done' | 'error';
   error?: string;
 }
@@ -128,6 +129,7 @@ export function BulkGenerator() {
       id: t.id,
       name: t.name,
       selected: true,
+      isSkip: (t as any).isSkip ?? false,
       status: 'pending',
     })));
     setTopicsPage(0);
@@ -256,8 +258,8 @@ export function BulkGenerator() {
       // than were loaded into memory, fetch the full list from DB so the bulk
       // job runs against every topic for this site.
       const fullSiteCount = topicCountsBySite[selectedSiteId] ?? topicStatuses.length;
-      let topicsForJob: Array<{ name: string; keywords: string[] }> =
-        selectedTopics.map(t => ({ name: t.name, keywords: [] }));
+      let topicsForJob: Array<{ name: string; keywords: string[]; is_skip?: boolean }> =
+        selectedTopics.map(t => ({ name: t.name, keywords: [], is_skip: !!t.isSkip }));
 
       if (
         selectedTopics.length === topicStatuses.length &&
@@ -268,19 +270,19 @@ export function BulkGenerator() {
           description: `Fetching all ${fullSiteCount} topics for this site.`,
         });
         const PAGE = 1000;
-        const all: Array<{ name: string; keywords: string[] }> = [];
+        const all: Array<{ name: string; keywords: string[]; is_skip?: boolean }> = [];
         let from = 0;
         while (true) {
           const { data, error } = await supabase
             .from('topics')
-            .select('name, keywords')
+            .select('name, keywords, is_skip')
             .eq('site_id', selectedSiteId)
             .order('sort_order', { ascending: true, nullsFirst: false })
             .order('created_at', { ascending: true })
             .range(from, from + PAGE - 1);
           if (error) throw error;
           if (!data || data.length === 0) break;
-          all.push(...data.map((d: any) => ({ name: d.name, keywords: d.keywords ?? [] })));
+          all.push(...data.map((d: any) => ({ name: d.name, keywords: d.keywords ?? [], is_skip: !!d.is_skip })));
           if (data.length < PAGE) break;
           from += PAGE;
         }

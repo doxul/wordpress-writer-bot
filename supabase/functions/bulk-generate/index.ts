@@ -778,8 +778,12 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           
           let scheduledDate: Date | null = null;
           let wpPostStatus = 'publish';
+          const isSkipTopic = !!(topic as any).is_skip;
           
-          if (shouldSchedule) {
+          if (isSkipTopic) {
+            wpPostStatus = 'private';
+            console.log(`Skip topic "${topic.name}" — publishing as PRIVATE on WordPress.`);
+          } else if (shouldSchedule) {
             const hoursFromNow = isFirstPost ? 0 : topicIndex * scheduleIntervalHours;
             scheduledDate = new Date(Date.now() + hoursFromNow * 60 * 60 * 1000);
             wpPostStatus = 'future';

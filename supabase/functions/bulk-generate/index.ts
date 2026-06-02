@@ -63,6 +63,7 @@ interface BulkGenerateRequest {
 interface TopicItem {
   name: string;
   keywords: string[];
+  is_skip?: boolean;
 }
 
 // Time threshold for considering a job as stuck (3 minutes).
@@ -239,8 +240,8 @@ async function processJob(jobId: string, supabaseUrl: string, serviceRoleKey: st
   const topics: TopicItem[] = ((job.topics as any[]) || [])
     .map((t: any) =>
       typeof t === 'string'
-        ? { name: t, keywords: [] }
-        : { name: t?.name ?? '', keywords: t?.keywords ?? [] }
+        ? { name: t, keywords: [], is_skip: false }
+        : { name: t?.name ?? '', keywords: t?.keywords ?? [], is_skip: !!t?.is_skip }
     )
     .filter((t) => t.name);
   const completedPosts: any[] = job.completed_posts || [];

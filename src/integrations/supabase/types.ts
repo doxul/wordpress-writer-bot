@@ -78,6 +78,7 @@ export type Database = {
           prompt_tokens: number
           schedule_first_immediate: boolean | null
           schedule_interval_hours: number | null
+          schedule_interval_minutes: number
           site_id: string | null
           skip_duplicate_check: boolean
           status: string
@@ -104,6 +105,7 @@ export type Database = {
           prompt_tokens?: number
           schedule_first_immediate?: boolean | null
           schedule_interval_hours?: number | null
+          schedule_interval_minutes?: number
           site_id?: string | null
           skip_duplicate_check?: boolean
           status?: string
@@ -130,6 +132,7 @@ export type Database = {
           prompt_tokens?: number
           schedule_first_immediate?: boolean | null
           schedule_interval_hours?: number | null
+          schedule_interval_minutes?: number
           site_id?: string | null
           skip_duplicate_check?: boolean
           status?: string

@@ -770,11 +770,15 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       // If auto-publish is enabled, publish to WordPress directly
       if (job.auto_publish && siteInfo && savedPost) {
         try {
-          const scheduleIntervalHours = job.schedule_interval_hours || 0;
+          const scheduleIntervalHours = Number(job.schedule_interval_hours) || 0;
+          const scheduleIntervalMinutes = Number((job as any).schedule_interval_minutes) || 0;
+          const intervalMs = scheduleIntervalMinutes > 0
+            ? scheduleIntervalMinutes * 60 * 1000
+            : scheduleIntervalHours * 60 * 60 * 1000;
           const scheduleFirstImmediate = job.schedule_first_immediate ?? true;
           
           const isFirstPost = topicIndex === 0;
-          const shouldSchedule = scheduleIntervalHours > 0 && (!isFirstPost || !scheduleFirstImmediate);
+          const shouldSchedule = intervalMs > 0 && (!isFirstPost || !scheduleFirstImmediate);
           
           let scheduledDate: Date | null = null;
           let wpPostStatus = 'publish';
@@ -784,10 +788,10 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
             wpPostStatus = 'private';
             console.log(`Skip topic "${topic.name}" — publishing as PRIVATE on WordPress.`);
           } else if (shouldSchedule) {
-            const hoursFromNow = isFirstPost ? 0 : topicIndex * scheduleIntervalHours;
-            scheduledDate = new Date(Date.now() + hoursFromNow * 60 * 60 * 1000);
+            const offsetMs = isFirstPost ? 0 : topicIndex * intervalMs;
+            scheduledDate = new Date(Date.now() + offsetMs);
             wpPostStatus = 'future';
-            console.log(`Scheduling post for: ${scheduledDate.toISOString()} (${hoursFromNow} hours from now)`);
+            console.log(`Scheduling post for: ${scheduledDate.toISOString()} (${Math.round(offsetMs / 60000)} minutes from now)`);
           } else {
             console.log(`Publishing post immediately to WordPress: ${siteInfo.site_url}`);
           }

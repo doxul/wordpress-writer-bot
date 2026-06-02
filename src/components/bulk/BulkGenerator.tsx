@@ -108,6 +108,8 @@ export function BulkGenerator() {
   const [useResearch, setUseResearch] = useState(false);
   const [scheduleEnabled, setScheduleEnabled] = useState(false);
   const [scheduleIntervalHours, setScheduleIntervalHours] = useState(4);
+  const [scheduleIntervalUnit, setScheduleIntervalUnit] = useState<'minutes' | 'hours'>('hours');
+  const [scheduleIntervalMinutes, setScheduleIntervalMinutes] = useState(15);
   const [activeJobs, setActiveJobs] = useState<BulkJob[]>([]);
   const [isStartingJob, setIsStartingJob] = useState(false);
   const [topicsPage, setTopicsPage] = useState(0);
@@ -301,7 +303,8 @@ export function BulkGenerator() {
           current_index: 0,
           total_count: topicsForJob.length,
           auto_publish: autoPublish,
-          schedule_interval_hours: scheduleEnabled ? scheduleIntervalHours : 0,
+          schedule_interval_hours: scheduleEnabled && scheduleIntervalUnit === 'hours' ? scheduleIntervalHours : 0,
+          schedule_interval_minutes: scheduleEnabled && scheduleIntervalUnit === 'minutes' ? scheduleIntervalMinutes : 0,
           schedule_first_immediate: true,
           ai_provider: provider,
           ai_model: model,
@@ -471,7 +474,7 @@ export function BulkGenerator() {
                   <div>
                     <p className="font-medium">{getSiteName(job.site_id)}</p>
                     <p className="text-sm text-muted-foreground">
-                      Template: {getTemplateName(job.template_id)} • {job.auto_publish ? (job.schedule_interval_hours && job.schedule_interval_hours > 0 ? `Scheduled ${job.schedule_interval_hours}h apart` : 'Auto-publish') : 'Draft only'}
+                      Template: {getTemplateName(job.template_id)} • {job.auto_publish ? ((job as any).schedule_interval_minutes && (job as any).schedule_interval_minutes > 0 ? `Scheduled ${(job as any).schedule_interval_minutes}m apart` : (job.schedule_interval_hours && job.schedule_interval_hours > 0 ? `Scheduled ${job.schedule_interval_hours}h apart` : 'Auto-publish')) : 'Draft only'}
                     </p>
                   </div>
                   <div className="flex items-center gap-2">
@@ -857,20 +860,41 @@ export function BulkGenerator() {
 
                   {scheduleEnabled && (
                     <div className="space-y-2 pl-6 border-l-2 border-primary/30">
-                      <Label>Hours between posts</Label>
+                      <Label>Interval between posts</Label>
                       <div className="flex items-center gap-2">
-                        <Input
-                          type="number"
-                          min={1}
-                          max={72}
-                          value={scheduleIntervalHours}
-                          onChange={(e) => setScheduleIntervalHours(Math.max(1, Math.min(72, parseInt(e.target.value) || 4)))}
-                          className="w-20 bg-input"
-                        />
-                        <span className="text-sm text-muted-foreground">hours</span>
+                        {scheduleIntervalUnit === 'hours' ? (
+                          <Input
+                            type="number"
+                            min={1}
+                            max={72}
+                            value={scheduleIntervalHours}
+                            onChange={(e) => setScheduleIntervalHours(Math.max(1, Math.min(72, parseInt(e.target.value) || 4)))}
+                            className="w-20 bg-input"
+                          />
+                        ) : (
+                          <Input
+                            type="number"
+                            min={1}
+                            max={1440}
+                            value={scheduleIntervalMinutes}
+                            onChange={(e) => setScheduleIntervalMinutes(Math.max(1, Math.min(1440, parseInt(e.target.value) || 5)))}
+                            className="w-20 bg-input"
+                          />
+                        )}
+                        <Select value={scheduleIntervalUnit} onValueChange={(v) => setScheduleIntervalUnit(v as 'minutes' | 'hours')}>
+                          <SelectTrigger className="w-32 bg-input">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="minutes">Minutes</SelectItem>
+                            <SelectItem value="hours">Hours</SelectItem>
+                          </SelectContent>
+                        </Select>
                       </div>
                       <p className="text-xs text-muted-foreground">
-                        E.g. with {selectedCount} posts at {scheduleIntervalHours}h intervals, last post schedules ~{Math.round((selectedCount - 1) * scheduleIntervalHours)} hours from now
+                        {scheduleIntervalUnit === 'hours'
+                          ? `E.g. with ${selectedCount} posts at ${scheduleIntervalHours}h intervals, last post schedules ~${Math.round((selectedCount - 1) * scheduleIntervalHours)} hours from now`
+                          : `E.g. with ${selectedCount} posts at ${scheduleIntervalMinutes}-minute intervals, last post schedules ~${(selectedCount - 1) * scheduleIntervalMinutes} minutes from now`}
                       </p>
                     </div>
                   )}

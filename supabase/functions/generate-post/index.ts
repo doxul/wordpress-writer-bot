@@ -1,6 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 
-const BUILD_TAG = 'v2026-05-31-recipe-card-v5-theme-typo';
+const BUILD_TAG = 'v2026-06-02-family-surname-and-city-hierarchy-fix';
 console.log(`generate-post BUILD=${BUILD_TAG} (module load)`);
 
 const corsHeaders = {

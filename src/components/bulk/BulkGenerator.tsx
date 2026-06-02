@@ -129,6 +129,7 @@ export function BulkGenerator() {
       id: t.id,
       name: t.name,
       selected: true,
+      isSkip: (t as any).isSkip ?? false,
       status: 'pending',
     })));
     setTopicsPage(0);

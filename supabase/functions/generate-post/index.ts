@@ -6252,11 +6252,17 @@ TASK:
           if (!src) return;
           for (const [k, v] of Object.entries(src)) {
             if (v && v.trim() && !/^unknown$/i.test(v.trim()) && !merged[k]) {
+              // Never let a non-Latin fullName win — keep waiting for a Latin source.
+              if (k === 'fullName' && containsNonLatin(v.trim())) {
+                console.log(`Bio merge: skipped non-Latin fullName="${v.trim()}" from ${label}`);
+                continue;
+              }
               merged[k] = v.trim();
               sources[k] = label;
             }
           }
         };
+
 
         // Step 1: Wikipedia (Wikidata + REST summary + Infobox) — PRIMARY authoritative source
         const [wiki, wikiInfo] = await Promise.allSettled([

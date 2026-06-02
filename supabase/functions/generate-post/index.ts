@@ -8128,6 +8128,11 @@ ${fullContent}
       console.log('Article generation complete!');
       console.log('Article image URL:', articleImageUrl || 'none found');
       
+      const articleImageAlternates: string[] = Array.isArray((searchFeaturedImage as any)._lastAlternates)
+        ? (searchFeaturedImage as any)._lastAlternates.slice(0, 6)
+        : [];
+      console.log('Article image alternates:', articleImageAlternates.length);
+
       return new Response(
         JSON.stringify({
           success: true,
@@ -8135,6 +8140,7 @@ ${fullContent}
           content,
           excerpt,
           featuredImageUrl: articleImageUrl || null,
+          featuredImageAlternates: articleImageAlternates,
           products: [],
           tags: [],
           keywords: keywords || [],

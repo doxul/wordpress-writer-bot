@@ -4339,6 +4339,8 @@ TASK:
           };
           const all = Array.from(text.matchAll(/\$[\d,]+(?:\.\d+)?\s*(?:million|billion|thousand|k|m|b)?/gi)).map(m => m[0]);
           const usds = all.map(figureToUsd).filter((n): n is number => n !== null);
+          lastNetWorthCandidateCount = usds.length;
+
           // Skip the final line's figure itself appearing once — but ratios still hold either way.
           if (usds.length >= 3) {
             const sorted = [...usds].sort((a, b) => a - b);

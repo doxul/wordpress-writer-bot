@@ -8016,11 +8016,6 @@ ${fullContent}
       //    "net worth" to the chosen headingFigure, so no $10 Million stragglers remain.
       try {
         const ARTIFACT_HTML_RE = /\b(Biography|Bio|Wiki(?:pedia)?|Net\s*Worth|Networth|Career|Height|Age|Family|Profile|IMDb|Fandom|Facts|Lifestyle|Salary|Quotes)\b/i;
-        const subjTok = (subjectName || topic || '').trim().split(/\s+/).filter(t => t.length >= 3);
-        const subjLastTok = (subjTok[subjTok.length - 1] || '').toLowerCase();
-        const subjLastRe = subjLastTok
-          ? new RegExp(`\\b${subjLastTok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i')
-          : null;
 
         for (const label of ['Spouse', 'Children', 'Parents'] as const) {
           const rowRe = new RegExp(
@@ -8032,8 +8027,12 @@ ${fullContent}
             if (!v || /^unknown$/i.test(v)) return `${open}${value}${close}`;
             // Children can legitimately be a number — only check artifact words.
             if (label === 'Children' && /^\d+$/.test(v)) return `${open}${value}${close}`;
-            if (ARTIFACT_HTML_RE.test(v) || (subjLastRe && subjLastRe.test(v))) {
-              console.log(`Final HTML sanitizer: replaced ${label}="${v}" with Unknown`);
+            // ONLY reject obvious page-title artifact words. Do NOT reject for
+            // surname overlap — relatives normally share a surname (Suri Cruise,
+            // Aryan Khan, Charles Chan). Self-name rejection already runs upstream
+            // via isSelfName/filterSelfFromList with multi-token overlap checks.
+            if (ARTIFACT_HTML_RE.test(v)) {
+              console.log(`Final HTML sanitizer: replaced ${label}="${v}" with Unknown (artifact word)`);
               return `${open}Unknown${close}`;
             }
             return `${open}${value}${close}`;

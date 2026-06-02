@@ -5332,10 +5332,22 @@ TASK:
               };
               if (genderId && genderFastMap[genderId]) out.gender = genderFastMap[genderId];
 
-              // P1477 (birth name) — prefer the legal full name over the page label.
+              // P1477 (birth name) — prefer the legal full name over the page label,
+              // but ONLY if it's in Latin script. Many Wikidata P1477 values are
+              // stored in the subject's native script (e.g. Jackie Chan → "陳港生",
+              // K-pop / J-pop / Bollywood subjects). Reject non-Latin so the
+              // English page label (or downstream Latin source) wins.
               const birthNameRaw = getMain('P1477');
               const birthNameText = (typeof birthNameRaw === 'string') ? birthNameRaw : (birthNameRaw?.text || '');
-              if (birthNameText && birthNameText.trim()) out.fullName = birthNameText.trim();
+              if (birthNameText && birthNameText.trim()) {
+                const v = birthNameText.trim();
+                if (containsNonLatin(v)) {
+                  console.log(`Bio fullName: rejected P1477="${v}" (non-Latin script), keeping page label`);
+                } else {
+                  out.fullName = v;
+                }
+              }
+
 
               // P26 spouse claims with P580 (start) / P582 (end) qualifiers — capture
               // marriage years so we can render "Name (m. YYYY–YYYY)" like Google's KP.

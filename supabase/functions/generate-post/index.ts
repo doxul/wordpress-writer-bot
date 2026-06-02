@@ -5449,12 +5449,38 @@ TASK:
               // English page label (or downstream Latin source) wins.
               const birthNameRaw = getMain('P1477');
               const birthNameText = (typeof birthNameRaw === 'string') ? birthNameRaw : (birthNameRaw?.text || '');
+              let p1477NonLatin = false;
               if (birthNameText && birthNameText.trim()) {
                 const v = birthNameText.trim();
                 if (containsNonLatin(v)) {
-                  console.log(`Bio fullName: rejected P1477="${v}" (non-Latin script), keeping page label`);
+                  p1477NonLatin = true;
+                  console.log(`Bio fullName: rejected P1477="${v}" (non-Latin script), trying romanized fallbacks`);
                 } else {
                   out.fullName = v;
+                }
+              }
+
+              // Romanized fallback when P1477 was non-Latin (or absent and only the
+              // English page label exists): scan Wikidata entity aliases.en for a
+              // multi-word Latin name that is NOT just the page label.
+              if ((p1477NonLatin || !out.fullName || out.fullName === labels) && labels) {
+                const aliasesEn: string[] = (eData?.entities?.[qid]?.aliases?.en || [])
+                  .map((a: any) => (a?.value || '').trim())
+                  .filter(Boolean);
+                const labelLc = String(labels).toLowerCase();
+                const labelTokens = new Set(labelLc.split(/\s+/));
+                const cand = aliasesEn.find((a) => {
+                  if (containsNonLatin(a)) return false;
+                  const tokens = a.split(/\s+/);
+                  if (tokens.length < 2) return false;
+                  if (a.toLowerCase() === labelLc) return false;
+                  // Must contain at least one token outside the page label, so we
+                  // promote "Chan Kong-sang" over re-capturing "Jackie Chan".
+                  return tokens.some(t => !labelTokens.has(t.toLowerCase()));
+                });
+                if (cand) {
+                  out.fullName = cand;
+                  console.log(`Bio fullName: romanized from Wikidata alias="${cand}" (page label "${labels}")`);
                 }
               }
 

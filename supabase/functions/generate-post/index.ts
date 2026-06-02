@@ -5821,12 +5821,21 @@ TASK:
               mother = value;
             } else if (/born/.test(label)) {
               if (!out.birthDate) {
-                const d = value.match(/([A-Z][a-z]+\s+\d{1,2},?\s+\d{4})/) || value.match(/(\d{4})/);
+                const d = value.match(/([A-Z][a-z]+\s+\d{1,2},?\s+\d{4})/) || value.match(/(\d{1,2}\s+[A-Z][a-z]+\s+\d{4})/) || value.match(/(\d{4})/);
                 if (d) out.birthDate = d[1];
               }
               if (!out.birthPlace) {
-                const p = value.match(/\d{4}\s*\(?[^)]*\)?\s*[,\)]\s*(.+)$/);
-                if (p) out.birthPlace = p[1].trim();
+                // (a) "...<year>, <Place>" or (b) tail after the year without a comma
+                // (e.g. "...1954 Victoria Peak, British Hong Kong").
+                const a = value.match(/\d{4}\s*\(?[^)]*\)?\s*[,\)]\s*(.+)$/);
+                const b = value.match(/\d{4}\s*(?:\(.*?\)\s*)?[,\s]+([A-Z][^,]+(?:,\s*[A-Z][^,]+){0,3})\s*$/);
+                const place = (a?.[1] || b?.[1] || '').trim();
+                if (place && place.length >= 3) out.birthPlace = place;
+              }
+              if (!out.fullName) {
+                // Romanized name often leads the Born cell (e.g. "Chan Kong-sang 7 April 1954 ...")
+                const fn = value.match(/^([A-Z][A-Za-z\u2019\u2018\-]+(?:\s+[A-Z][A-Za-z\u2019\u2018\-]+){1,4})\s+(?:\d{1,2}\s+[A-Z][a-z]+\s+\d{4}|[A-Z][a-z]+\s+\d{1,2},?\s+\d{4})/);
+                if (fn && !/[^\u0000-\u024F\u1E00-\u1EFF\s.,\u2019\u2018\-()]/.test(fn[1])) out.fullName = fn[1].trim();
               }
             } else {
               if (unmatched.length < 8) unmatched.push(label);

@@ -5278,7 +5278,7 @@ TASK:
               const eData = await eResp.json();
               const claims = eData?.entities?.[qid]?.claims || {};
               const labels = eData?.entities?.[qid]?.labels?.en?.value;
-              if (labels) out.fullName = labels;
+              if (labels && !containsNonLatin(labels)) out.fullName = labels;
 
               const getMain = (p: string) => claims[p]?.[0]?.mainsnak?.datavalue?.value;
               const getAll = (p: string) => (claims[p] || []).map((c: any) => c?.mainsnak?.datavalue?.value).filter(Boolean);

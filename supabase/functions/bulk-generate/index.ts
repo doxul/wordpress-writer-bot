@@ -833,16 +833,12 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
             console.warn(`[${savedPost.title}] ${bulkImageError}`);
           }
 
-          // Inject inline <img> at top of content (idempotent — strip any pre-existing
-          // top image first so we cannot publish two featured images).
+          // Inject featured-image block at top of content (idempotent — strip any
+          // pre-existing top image/block first so we cannot publish two featured images).
           let wpContent = stripAsterisks(savedPost.content || '');
-          // Strip an existing leading <img ...> tag (with surrounding whitespace), whether
-          // or not it has the hotlinked-featured class.
-          wpContent = wpContent.replace(/^\s*<img\b[^>]*>\s*/i, '');
+          wpContent = wpContent.replace(FEATURED_LEAD_STRIP_RE, '');
           if (featuredUrl) {
-            const altSafe = (savedPost.title || '').replace(/"/g, '&quot;');
-            const imgTag = `<img src="${featuredUrl}" alt="${altSafe}" class="hotlinked-featured skip-lazy no-lazyload" loading="eager" fetchpriority="high" decoding="async" data-skip-lazy="1" data-no-lazy="1" style="width:100%;height:auto;display:block;margin-bottom:1rem;" />`;
-            wpContent = `${imgTag}\n${wpContent}`;
+            wpContent = `${buildFeaturedImageBlock(featuredUrl, savedPost.title || '')}\n${wpContent}`;
           }
 
 

@@ -4423,12 +4423,51 @@ TASK:
           figure = (headingResult || '').replace(/["'`\n]/g, '').trim();
           if (isJunkFigure(figure)) figure = '';
         }
+        // 2b) Suspicion check: the generic AI fallback often hallucinates a
+        // placeholder like "$1 million" when snippets are thin. If the picked
+        // figure parses to a small USD value AND the focused extractor saw few
+        // candidates (or value matches a known generic default), discard it and
+        // try one more focused pass with stronger source bias.
+        if (figure) {
+          const parseUsd = (s: string): number => {
+            const m = (s || '').match(/\$\s*([\d,]+(?:\.\d+)?)\s*(million|billion|thousand|k|m|b)?/i);
+            if (!m) return 0;
+            const n = parseFloat(m[1].replace(/,/g, ''));
+            if (!isFinite(n) || n <= 0) return 0;
+            const u = (m[2] || '').toLowerCase();
+            const mult = u.startsWith('b') ? 1e9 : u.startsWith('m') ? 1e6 : (u.startsWith('t') || u.startsWith('k')) ? 1e3 : 1;
+            return n * mult;
+          };
+          const usd = parseUsd(figure);
+          const isGenericOne = /^\s*\$?\s*1(\.0+)?\s*(million|m)?\s*$/i.test(figure.trim()) || usd === 1_000_000;
+          const suspicious = usd > 0 && usd <= 5_000_000 && (lastNetWorthCandidateCount < 2 || isGenericOne);
+          if (suspicious) {
+            console.log(`Net worth suspicion: figure="${figure}" usd=${usd} candidates=${lastNetWorthCandidateCount} → retrying with stronger source bias`);
+            let retryFig = '';
+            try {
+              // Force a stronger source-biased query set by appending a richer topic suffix
+              retryFig = await extractNetWorthFromTopic(`${topic} celebritynetworth wealthypersons forbes wikipedia`);
+            } catch (err) {
+              console.log('Net worth retry error:', err instanceof Error ? err.message : err);
+            }
+            if (isJunkFigure(retryFig)) retryFig = '';
+            const retryUsd = parseUsd(retryFig);
+            if (retryFig && retryUsd >= 5_000_000 && lastNetWorthCandidateCount >= 2) {
+              console.log(`Net worth retry accepted: "${retryFig}" (candidates=${lastNetWorthCandidateCount})`);
+              figure = retryFig;
+            } else {
+              console.log(`Net worth retry rejected: "${retryFig}" candidates=${lastNetWorthCandidateCount} → marking Unknown`);
+              figure = '';
+            }
+          }
+        }
         // 3) Unknown: use the fixed user-requested range so the box always renders.
         if (!figure) {
           figure = UNKNOWN_NET_WORTH_RANGE;
           isUnknownNetWorth = true;
           console.log('Heading figure fallback used (unknown person):', figure);
         }
+
         headingFigure = prettyFormatRawDollars(cleanAIContent(figure));
         console.log('Heading figure extracted:', headingFigure, 'unknown=', isUnknownNetWorth);
       }

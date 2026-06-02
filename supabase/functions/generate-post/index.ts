@@ -7804,14 +7804,26 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         }
       }
 
-      // Title-case helper: capitalize each word but preserve digits/units/punctuation tokens
+      // Title-case helper: capitalize each word but preserve digits/units/punctuation tokens.
+      // Also preserves dotted acronyms (U.S., U.K., U.A.E., D.C., etc.) and bare
+      // all-caps country/region codes (USA, UK, UAE) so we never render "U.s".
       const titleCaseGlance = (s: string): string => {
         if (!s || s === 'Unknown') return s;
         const SMALL = new Set(['of','the','and','de','la','le','von','van','der','den','di','du','y']);
+        const ACRONYM_WHITELIST = new Set(['usa','us','uk','uae','dc','usaf','uss','ussr','eu','un','nyc','la','sf','dr','st','mr','mrs','ms']);
         return s.split(/(\s+|[,\/\-])/).map((tok, idx) => {
           if (/^\s+$/.test(tok) || /^[,\/\-]$/.test(tok)) return tok;
           if (/\d/.test(tok)) return tok; // dates, heights, cm
-          if (/^[A-Z]{2,}$/.test(tok)) return tok; // acronyms
+          if (/^[A-Z]{2,}$/.test(tok)) return tok; // bare acronyms
+          // Dotted acronyms like U.S., U.S.A., D.C., U.K. → uppercase preserve
+          const dotStripped = tok.replace(/\./g, '');
+          if (/^[A-Za-z]{2,5}$/.test(dotStripped) && /\./.test(tok) && ACRONYM_WHITELIST.has(dotStripped.toLowerCase())) {
+            return tok.toUpperCase();
+          }
+          // Plain whitelisted acronyms in any case
+          if (/^[A-Za-z]{2,5}$/.test(tok) && ACRONYM_WHITELIST.has(tok.toLowerCase())) {
+            return tok.toUpperCase();
+          }
           const lower = tok.toLowerCase();
           if (idx > 0 && SMALL.has(lower)) return lower;
           return lower.charAt(0).toUpperCase() + lower.slice(1);

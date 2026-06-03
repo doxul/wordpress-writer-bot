@@ -6951,8 +6951,11 @@ TASK:
             }
           }
 
-          // Step 5b: Combined socials+bio probe — often returns Google's people-also-search card cluster
-          if (searloCallCount < SEARLO_MAX_CALLS) {
+          // Step 5b: Combined socials+bio probe — only when 5a didn't already
+          // yield enough socials. If we already have ≥3 social handles, this probe
+          // is almost always redundant (and costs a credit).
+          const socialsCountAfter5a = ['instagram','facebook','twitter','youtube','tiktok'].filter(k => merged[k]).length;
+          if (searloCallCount < SEARLO_MAX_CALLS && socialsCountAfter5a < 3) {
             const stillMissingAny = ['instagram','facebook','twitter','youtube','tiktok','birthDate','height','spouse']
               .some(k => !merged[k]);
             if (stillMissingAny) {
@@ -6965,18 +6968,20 @@ TASK:
                 if (sn) merge(sn, 'searlo-card');
               }
             }
+          } else if (socialsCountAfter5a >= 3) {
+            console.log(`[${name}] Step 5b skipped: already have ${socialsCountAfter5a} socials`);
           }
 
           // Step 5c: Targeted, per-field Searlo probes for any remaining bio gaps.
+          // Family keys (spouse/children/parents) are merged into ONE probe since they
+          // share evidence pages. Gender probe removed — gender is inferred from spouse/
+          // parents wording and KP pronouns in earlier sources.
           const probes: Array<{ keys: string[]; query: string }> = [
             { keys: ['fullName'],                              query: `${name} real name full name` },
             { keys: ['birthDate','birthPlace','nationality'],  query: `${name} date of birth and birthplace` },
             { keys: ['height'],                                query: `${name} height feet tall` },
             { keys: ['profession'],                            query: `${name} profession occupation career` },
-            { keys: ['spouse'],                                query: `${name} wife husband "married to"` },
-            { keys: ['children'],                              query: `${name} kids children daughter son names` },
-            { keys: ['parents'],                               query: `${name} "son of" OR "daughter of" OR "born to" parents mother father` },
-            { keys: ['gender'],                                query: `${name} biography` },
+            { keys: ['spouse','children','parents'],           query: `${name} wife husband children parents family` },
           ];
           for (const probe of probes) {
             if (searloCallCount >= SEARLO_MAX_CALLS) break;

@@ -6378,9 +6378,10 @@ TASK:
             console.log(`Bio: rejected children "${cv}" — snippet does not mention subject "${subject}"`);
           } else if (!pureInt && ARTIFACT_RE.test(cv)) {
             console.log(`Bio: rejected children "${cv}" — page-title artifact word`);
-          } else if (!pureInt && containsSubjectLast(cv)) {
-            console.log(`Bio: rejected children "${cv}" — contains subject's own last name`);
           } else {
+            // Note: children commonly share the subject's surname — don't reject
+            // the entire list for that reason. filterSelfFromList below handles
+            // the case where the subject's own name is mistakenly included.
             if (!pureInt) {
               const filtered = filterSelfFromList(cv, subject);
               if (filtered !== cv) console.log(`Bio: stripped self from children list "${cv}" -> "${filtered}" subject="${subject}"`);

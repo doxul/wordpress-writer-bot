@@ -1,6 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 
-const BUILD_TAG = 'v2026-06-03-fixed-pool-and-canonical-resolver';
+const BUILD_TAG = 'v2026-06-03-exempt-yearly-earnings-from-networth-rule';
 console.log(`generate-post BUILD=${BUILD_TAG} (module load)`);
 
 const corsHeaders = {

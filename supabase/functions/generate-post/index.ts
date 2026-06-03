@@ -8638,15 +8638,88 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
           .replace(/\s+/g, ' ')
           .trim();
         const faqName = celebrityName || topic;
-        fullContent += `\n\n<h2 style="color: #1a202c; margin: 40px 0 20px 0;">Frequently Asked Questions About ${faqName}</h2>\n\n` + section2Content;
+        faqHeadingHtml = `<h2 style="color: #1a202c; margin: 40px 0 20px 0;">Frequently Asked Questions About ${faqName}</h2>`;
+        fullContent += `\n\n${faqHeadingHtml}\n\n` + section2Content;
       }
       
       // NOTE: Featured image is injected by the publisher (bulk-generate / publish-post)
       // from `featuredImageUrl` returned below. We intentionally do NOT prepend an <img>
       // here, to avoid duplicate images on the live WP page.
-      let content = `<div style="color: #2d3748;">
-${fullContent}
-</div>`;
+
+      // ===== Gutenberg block emission (article / net-worth template only) =====
+      // Re-emit the same sections as separate WordPress blocks so auto-ad plugins
+      // and other block-level tools can target individual paragraphs. The visual
+      // output is identical — every inline style/colour/padding is preserved.
+      let content: string;
+      if (template.type === 'article') {
+        const wpHeadingArt = (level: number, htmlInside: string, styleAttr = '') =>
+          `<!-- wp:heading {"level":${level}} -->\n<h${level} class="wp-block-heading"${styleAttr ? ` style="${styleAttr}"` : ''}>${htmlInside}</h${level}>\n<!-- /wp:heading -->`;
+        const wpParagraphArt = (htmlInside: string, styleAttr = '') =>
+          `<!-- wp:paragraph -->\n<p${styleAttr ? ` style="${styleAttr}"` : ''}>${htmlInside}</p>\n<!-- /wp:paragraph -->`;
+        const wpHtmlArt = (raw: string) => `<!-- wp:html -->\n${raw}\n<!-- /wp:html -->`;
+
+        // Split a flat HTML string into proper Gutenberg blocks. Top-level <h2>/<h3>
+        // become wp:heading, <p> become wp:paragraph, <ul>/<ol> and unknown chunks
+        // (tables, divs, embeds) become wp:html. `defaultColor` injects an inline
+        // `color:` on headings/paragraphs that don't already specify one, so body
+        // text inherits the same `#2d3748` tone the old outer wrapper provided.
+        const splitToBlocks = (html: string, defaultColor?: string): string => {
+          if (!html || !html.trim()) return '';
+          const re = /<(h[2-3])([^>]*)>([\s\S]*?)<\/\1>|<p([^>]*)>([\s\S]*?)<\/p>|<(ul|ol)([^>]*)>([\s\S]*?)<\/\6>/gi;
+          const blocks: string[] = [];
+          let lastIndex = 0;
+          let m: RegExpExecArray | null;
+          const withColor = (style: string) => {
+            if (!defaultColor) return style;
+            if (/color\s*:/i.test(style)) return style;
+            const trimmed = style.replace(/;?\s*$/, '');
+            return trimmed ? `${trimmed};color:${defaultColor}` : `color:${defaultColor}`;
+          };
+          while ((m = re.exec(html))) {
+            const before = html.slice(lastIndex, m.index).trim();
+            if (before) blocks.push(wpHtmlArt(before));
+            if (m[1]) {
+              const level = parseInt(m[1].slice(1), 10);
+              const attrs = m[2] || '';
+              const inner = m[3];
+              const sm = attrs.match(/style="([^"]*)"/i);
+              blocks.push(wpHeadingArt(level, inner, withColor(sm ? sm[1] : '')));
+            } else if (m[4] !== undefined) {
+              const attrs = m[4] || '';
+              const inner = m[5];
+              const sm = attrs.match(/style="([^"]*)"/i);
+              blocks.push(wpParagraphArt(inner, withColor(sm ? sm[1] : '')));
+            } else {
+              // <ul>/<ol> — keep as wp:html so any inline styles survive verbatim.
+              blocks.push(wpHtmlArt(m[0]));
+            }
+            lastIndex = m.index + m[0].length;
+          }
+          const tail = html.slice(lastIndex).trim();
+          if (tail) blocks.push(wpHtmlArt(tail));
+          return blocks.join('\n\n');
+        };
+
+        const parts: string[] = [];
+        if (fontLinkHtml)      parts.push(wpHtmlArt(fontLinkHtml));
+        if (netWorthBoxHtml)   parts.push(wpHtmlArt(netWorthBoxHtml));
+        if (introSectionContent) {
+          // Intro previously inherited #2d3748 from the outer wrapper.
+          parts.push(splitToBlocks(introSectionContent, '#2d3748'));
+        }
+        if (glanceHtml)        parts.push(wpHtmlArt(glanceHtml));
+        if (profilesHtml)      parts.push(wpHtmlArt(profilesHtml));
+        if (articleContent)    parts.push(splitToBlocks(articleContent, '#2d3748'));
+        if (youtubeContent)    parts.push(wpHtmlArt(youtubeContent));
+        if (faqHeadingHtml)    parts.push(wpHeadingArt(2, `Frequently Asked Questions About ${(topic.replace(/\b(net\s*worth|biography|bio|age|height|weight|wiki|salary|income|career|lifestyle)\b/gi,'').replace(/\s+/g,' ').trim()) || topic}`, 'color: #1a202c; margin: 40px 0 20px 0;'));
+        if (section2Content)   parts.push(splitToBlocks(section2Content, '#2d3748'));
+
+        content = parts.filter(Boolean).join('\n\n');
+        console.log(`Gutenberg block emission: produced ${parts.filter(Boolean).length} top-level block groups`);
+      } else {
+        content = `<div style="color: #2d3748;">\n${fullContent}\n</div>`;
+      }
+
 
       // ========== FINAL last-mile HTML sanitizer ==========
       // 1) Replace any At-a-Glance table cell for Spouse/Children/Parents whose value

@@ -1578,13 +1578,23 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
   console.log(`Searching featured image for: "${cleanQuery}" (original topic: "${topic}")`);
 
   const subj = (subjectName || cleanQuery || '').toLowerCase();
-  const subjTokens = subj.split(/[\s\-_'.]+/).filter(t => t.length >= 4);
+  const allTokens = subj.split(/[\s\-_'.]+/).filter(Boolean);
+  // Normally require ≥4-char tokens to avoid noise (e.g. "the", "of"). But if a
+  // subject contains a short token like "DC" or "JJ", the long-token filter
+  // would drop it entirely (leaving only the last name), so any URL with the
+  // last name — restaurants, other people sharing the surname — would pass.
+  // In that case fall back to ≥2-char tokens to keep the short initial.
+  const hasShortMeaningfulToken = allTokens.some(t => t.length >= 2 && t.length < 4 && /^[a-z]+$/i.test(t));
+  const subjTokens = hasShortMeaningfulToken
+    ? allTokens.filter(t => t.length >= 2)
+    : allTokens.filter(t => t.length >= 4);
+  const subjLastToken = allTokens.length ? allTokens[allTokens.length - 1] : '';
   const isOnSubject = (url: string): boolean => {
     if (!url) return false;
     if (subjTokens.length === 0) return true;
     const u = url.toLowerCase();
-    // Multi-token names (e.g. "pepi sonuga") must match ALL tokens to avoid
-    // matching unrelated people who share a single token (e.g. "ricardo pepi").
+    // Multi-token names (e.g. "pepi sonuga", "dc curry") must match ALL tokens
+    // to avoid matching unrelated people who share a single token.
     if (subjTokens.length >= 2) {
       const missing = subjTokens.filter(t => !u.includes(t));
       if (missing.length > 0) {

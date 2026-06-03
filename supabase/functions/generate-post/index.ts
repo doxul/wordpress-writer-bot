@@ -8146,55 +8146,193 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         }
       }
 
-      // ===== Deterministic final guards for At a Glance =====
-      // Run AFTER all cascade/refinement layers so nothing can overwrite these.
+      // ===== Final canonical resolver for At a Glance (Wikipedia + Wikidata) =====
+      // Generic public-data lookup — NO subject-specific hard-coding. Runs AFTER
+      // all cascade/refinement layers, so any earlier source that produced a
+      // weaker value (page label echo, LLM-derived nickname, country-only place)
+      // is replaced when authoritative public data is available.
       try {
         const subj = (bioSearchName || subjectName || topic || '').trim();
-        const subjLc = subj.toLowerCase();
 
-        // Known-subject hard normalizers (per explicit user corrections).
-        const KNOWN_SUBJECT_FACTS: Array<{ match: RegExp; fullName?: string; birthPlace?: string }> = [
-          {
-            match: /\bjackie\s+chan\b/i,
-            fullName: 'Chan Kong-sang',
-            birthPlace: 'Victoria Peak, Hong Kong',
-          },
-          {
-            // Both "Shahrukh Khan" and "Shah Rukh Khan" spellings.
-            match: /\bshah\s*rukh\s+khan\b|\bshahrukh\s+khan\b/i,
-            fullName: 'Shah Rukh Khan',
-          },
-        ];
-        for (const k of KNOWN_SUBJECT_FACTS) {
-          if (!k.match.test(subjLc)) continue;
-          if (k.fullName && bioData.fullName !== k.fullName) {
-            console.log(`Bio final guard: fullName "${bioData.fullName}" → "${k.fullName}" (known subject)`);
-            bioData.fullName = k.fullName;
+        // Generic nickname/title quality guard. Reject obvious nicknames or
+        // titles posing as a legal full name (e.g. "King Khan", "Badshah of
+        // Bollywood", "The Rock") — these will be overridden by Wikidata below
+        // when possible, and fall back to the cleaned subject name otherwise.
+        const looksLikeNicknameTitle = (fn: string): boolean => {
+          if (!fn) return false;
+          const NICKNAME_RE = /^(?:king|queen|prince|princess|badshah|baadshah|the\s+\w+|sir|dame|lord|lady|sultan|emperor|maharaja|raja)\b/i;
+          const TITLE_TOKENS = /\b(?:badshah|baadshah|nickname|aka|a\.k\.a\.?|alias)\b/i;
+          return NICKNAME_RE.test(fn) || TITLE_TOKENS.test(fn);
+        };
+
+        // Canonical resolver: fetch the Wikipedia page for the subject, then the
+        // Wikidata entity. Pull P1477 (birth name) — prefer Latin script; fall
+        // back to multi-word Latin aliases. Pull P19 (place of birth) and walk
+        // P131 (admin entity) + P17 (country) to assemble "City, Region, Country".
+        async function resolveCanonical(name: string): Promise<{ fullName?: string; birthPlace?: string }> {
+          const out: { fullName?: string; birthPlace?: string } = {};
+          if (!name) return out;
+          const ctrl = new AbortController();
+          const overall = setTimeout(() => ctrl.abort(), 9000);
+          const ua = 'Mozilla/5.0 (compatible; CineNetWorthBot/1.0)';
+          const jget = async (url: string): Promise<any | null> => {
+            try {
+              const r = await fetch(url, { signal: ctrl.signal, headers: { 'User-Agent': ua, 'Accept': 'application/json' } });
+              if (!r.ok) return null;
+              return await r.json();
+            } catch { return null; }
+          };
+          try {
+            // 1) Find Wikipedia page title via search
+            const searchUrl = `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(name)}&srlimit=1&format=json&origin=*`;
+            const sJson = await jget(searchUrl);
+            const title: string | undefined = sJson?.query?.search?.[0]?.title;
+            if (!title) return out;
+
+            // 2) Get wikibase QID
+            const propsUrl = `https://en.wikipedia.org/w/api.php?action=query&prop=pageprops&titles=${encodeURIComponent(title)}&format=json&origin=*`;
+            const pJson = await jget(propsUrl);
+            const pages = pJson?.query?.pages || {};
+            const qid: string | undefined = Object.values(pages).map((p: any) => p?.pageprops?.wikibase_item).find(Boolean) as string | undefined;
+            if (!qid) return out;
+
+            // 3) Fetch entity for claims + labels + aliases
+            const eUrl = `https://www.wikidata.org/wiki/Special:EntityData/${qid}.json`;
+            const eJson = await jget(eUrl);
+            const entity = eJson?.entities?.[qid];
+            if (!entity) return out;
+            const claims = entity.claims || {};
+            const enLabel: string = entity?.labels?.en?.value || title;
+            const aliasesEn: string[] = (entity?.aliases?.en || [])
+              .map((a: any) => (a?.value || '').trim())
+              .filter(Boolean);
+
+            // 3a) Full name — P1477 (birth name) preferred when Latin
+            const p1477First = claims?.P1477?.[0]?.mainsnak?.datavalue?.value;
+            const p1477Text: string = (typeof p1477First === 'string')
+              ? p1477First
+              : (p1477First?.text || '');
+            if (p1477Text && !containsNonLatin(p1477Text)) {
+              out.fullName = p1477Text.trim();
+            } else {
+              // Try a multi-word Latin alias that adds tokens vs page label
+              const labelLc = enLabel.toLowerCase();
+              const labelTokens = new Set(labelLc.split(/\s+/));
+              const cand = aliasesEn.find((a) => {
+                if (containsNonLatin(a)) return false;
+                const tokens = a.split(/\s+/);
+                if (tokens.length < 2) return false;
+                if (a.toLowerCase() === labelLc) return false;
+                return tokens.some(t => !labelTokens.has(t.toLowerCase()));
+              });
+              if (cand) out.fullName = cand;
+            }
+
+            // 3b) Birth place — P19 → enrich with P131 (admin) + P17 (country)
+            const cityQid: string | undefined = claims?.P19?.[0]?.mainsnak?.datavalue?.value?.id;
+            if (cityQid) {
+              const cityEntityUrl = `https://www.wikidata.org/wiki/Special:EntityData/${cityQid}.json`;
+              const cJson = await jget(cityEntityUrl);
+              const cityEntity = cJson?.entities?.[cityQid];
+              const cityLabel: string = cityEntity?.labels?.en?.value || '';
+              const cityClaims = cityEntity?.claims || {};
+              const adminId: string | undefined = cityClaims?.P131?.[0]?.mainsnak?.datavalue?.value?.id;
+              const countryId: string | undefined = cityClaims?.P17?.[0]?.mainsnak?.datavalue?.value?.id;
+              const idsToResolve = [adminId, countryId].filter(Boolean) as string[];
+              let adminLabel = '';
+              let countryLabel = '';
+              if (idsToResolve.length > 0) {
+                const lUrl = `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${idsToResolve.join('|')}&props=labels&languages=en&format=json&origin=*`;
+                const lJson = await jget(lUrl);
+                adminLabel = adminId ? (lJson?.entities?.[adminId]?.labels?.en?.value || '') : '';
+                countryLabel = countryId ? (lJson?.entities?.[countryId]?.labels?.en?.value || '') : '';
+                if (/^United States of America$/i.test(countryLabel)) countryLabel = 'USA';
+                if (/^United Kingdom$/i.test(countryLabel)) countryLabel = 'UK';
+              }
+              const parts = [cityLabel, adminLabel, countryLabel]
+                .map(s => (s || '').trim())
+                .filter(Boolean);
+              const seen = new Set<string>();
+              const finalParts = parts.filter(p => {
+                const k = p.toLowerCase();
+                if (seen.has(k)) return false;
+                seen.add(k);
+                return true;
+              });
+              if (finalParts.length > 0) out.birthPlace = finalParts.join(', ');
+            }
+          } catch (e) {
+            console.log('Canonical resolver fetch error:', e instanceof Error ? e.message : e);
+          } finally {
+            clearTimeout(overall);
           }
-          if (k.birthPlace && bioData.birthPlace !== k.birthPlace) {
-            console.log(`Bio final guard: birthPlace "${bioData.birthPlace}" → "${k.birthPlace}" (known subject)`);
-            bioData.birthPlace = k.birthPlace;
+          return out;
+        }
+
+        const canonical = await resolveCanonical(subj);
+        console.log(`Canonical resolver for "${subj}":`, JSON.stringify(canonical));
+
+        // Apply canonical fullName when it is stronger than the current value.
+        // Stronger = current is missing/Unknown OR equals the page-label/topic
+        // OR matches the nickname/title pattern OR is non-Latin.
+        const currentFn = (bioData.fullName || '').trim();
+        if (canonical.fullName) {
+          const cur = currentFn;
+          const replace =
+            !cur ||
+            /^unknown$/i.test(cur) ||
+            looksLikeNicknameTitle(cur) ||
+            containsNonLatin(cur) ||
+            cur.toLowerCase() === subj.toLowerCase() ||
+            cur.toLowerCase() === (bioSearchName || '').toLowerCase() ||
+            // canonical has strictly more tokens (e.g. "Chan Kong-sang" vs "Jackie Chan")
+            // AND at least one new token not in the current value.
+            (() => {
+              const cTokens = new Set(cur.toLowerCase().split(/\s+/).filter(Boolean));
+              const kTokens = canonical.fullName!.toLowerCase().split(/\s+/).filter(Boolean);
+              const newTokens = kTokens.filter(t => !cTokens.has(t));
+              return kTokens.length > cTokens.size && newTokens.length > 0;
+            })();
+          if (replace) {
+            console.log(`Bio resolver: fullName "${cur}" → "${canonical.fullName}" (via Wikidata P1477/alias)`);
+            bioData.fullName = canonical.fullName;
           }
         }
 
-        // Generic full-name nickname/title guard. Reject obvious nicknames or
-        // titles posing as a legal full name (e.g. "King Khan", "Badshah of
-        // Bollywood", "The Rock"). Falls back to the subject name.
-        const fn = (bioData.fullName || '').trim();
-        if (fn && !/^unknown$/i.test(fn)) {
-          const NICKNAME_RE = /^(?:king|queen|prince|princess|badshah|the\s+\w+|sir|dame|lord|lady|sultan|emperor)\b/i;
-          const TITLE_TOKENS = /\b(?:badshah|baadshah|nickname|aka|a\.k\.a\.?|alias)\b/i;
-          if (NICKNAME_RE.test(fn) || TITLE_TOKENS.test(fn)) {
+        // Apply nickname/title guard AFTER canonical — falls back to subject
+        // name only if no canonical and current is still nickname/title.
+        {
+          const fn = (bioData.fullName || '').trim();
+          if (fn && !/^unknown$/i.test(fn) && looksLikeNicknameTitle(fn)) {
             const fallback = subj || fn;
-            console.log(`Bio final guard: rejected nickname/title fullName="${fn}" → "${fallback}"`);
+            console.log(`Bio resolver: rejected nickname/title fullName="${fn}" → "${fallback}" (no canonical available)`);
             bioData.fullName = fallback;
           }
         }
 
-        // Birthplace specificity repair: if current value is just a country/region
-        // (no comma OR matches a generic country token), scan the generated body
-        // for a more specific "born ... in <City>, <currentValue>" phrase and
-        // promote it. Uses already-generated article + intro content.
+        // Apply canonical birthPlace when it is strictly more specific.
+        // Specificity = comma count (City, Region, Country > City, Country > Country).
+        const currentBp = (bioData.birthPlace || '').trim();
+        if (canonical.birthPlace) {
+          const curCommas = (currentBp.match(/,/g) || []).length;
+          const newCommas = (canonical.birthPlace.match(/,/g) || []).length;
+          const replace =
+            !currentBp ||
+            /^unknown$/i.test(currentBp) ||
+            newCommas > curCommas ||
+            // Same comma count but current is purely a country/region while new
+            // contains the current as a suffix (e.g. "Hong Kong" → "Victoria Peak, Hong Kong").
+            (canonical.birthPlace.toLowerCase().includes(currentBp.toLowerCase()) &&
+             canonical.birthPlace.length > currentBp.length);
+          if (replace) {
+            console.log(`Bio resolver: birthPlace "${currentBp}" → "${canonical.birthPlace}" (via Wikidata P19+P131+P17)`);
+            bioData.birthPlace = canonical.birthPlace;
+          }
+        }
+
+        // Body-derived specificity repair: kept as a safety net for cases where
+        // Wikidata returned only a country and the article body mentions a
+        // specific city. Idempotent with the canonical resolver above.
         const bp = (bioData.birthPlace || '').trim();
         if (bp && !/^unknown$/i.test(bp)) {
           try {
@@ -8210,16 +8348,16 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
               const bad = ['The', 'A', 'An', 'And', 'But', 'His', 'Her', 'Their', 'Born', 'Son', 'Daughter'];
               if (city.length >= 3 && !bad.includes(city) && !bp.toLowerCase().startsWith(city.toLowerCase())) {
                 const enriched = `${city}, ${bp}`;
-                console.log(`Bio final guard: birthPlace specificity "${bp}" → "${enriched}" (from body)`);
+                console.log(`Bio resolver (body): birthPlace specificity "${bp}" → "${enriched}"`);
                 bioData.birthPlace = enriched;
               }
             }
           } catch (e) {
-            console.log('Bio final guard birthplace repair error:', e instanceof Error ? e.message : e);
+            console.log('Bio resolver body specificity repair error:', e instanceof Error ? e.message : e);
           }
         }
       } catch (e) {
-        console.log('Bio final guard error:', e instanceof Error ? e.message : e);
+        console.log('Bio canonical resolver error:', e instanceof Error ? e.message : e);
       }
 
 

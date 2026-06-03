@@ -52,9 +52,9 @@ function stripAsterisks(s: string | null | undefined): string {
 const MAX_EXECUTION_TIME = 120000;
 // Maximum topics to process per invocation
 const MAX_TOPICS_PER_RUN = 30;
-// Timeout for generate-post calls. Tightened to 120s — generate-post itself has a
-// 150s edge-runtime cap, so anything longer is wasted wall clock that stalls the batch.
-const GENERATE_POST_TIMEOUT = 120000;
+// Timeout for generate-post calls. Raised to 180s — net-worth research mode
+// (Searlo + bio cascade + multi-engine image search) commonly takes 2–3 min.
+const GENERATE_POST_TIMEOUT = 180000;
 // Maximum retries per topic for non-rate-limit errors (one immediate + retries)
 const MAX_RETRIES = 2;
 // Maximum retries per topic specifically for AI Gateway rate-limit errors

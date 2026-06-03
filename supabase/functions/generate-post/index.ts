@@ -1896,6 +1896,19 @@ function resetTokenUsage() { tokenUsage = { prompt_tokens: 0, completion_tokens:
 let searloApiCalls = 0;
 function resetSearloApiCalls() { searloApiCalls = 0; }
 function bumpSearloApiCall() { searloApiCalls++; }
+// Per-request cache of citation URLs collected from the bio cascade's Searlo calls.
+// Reused by gatherArticleResearch to skip a redundant Searlo query when we already
+// have enough non-social URLs to scrape. Reset alongside searloApiCalls.
+let cachedResearchCitations: string[] = [];
+function resetCachedResearchCitations() { cachedResearchCitations = []; }
+function pushCachedCitations(urls: string[] | undefined | null) {
+  if (!urls) return;
+  for (const u of urls) {
+    if (typeof u === 'string' && u && !cachedResearchCitations.includes(u)) {
+      cachedResearchCitations.push(u);
+    }
+  }
+}
 function recordUsage(data: any, provider: 'openai-like' | 'claude' | 'gemini') {
   try {
     if (provider === 'claude') {

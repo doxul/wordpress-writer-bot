@@ -720,6 +720,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       const promptTokens = Number(usage.prompt_tokens) || 0;
       const completionTokens = Number(usage.completion_tokens) || 0;
       const callCount = Number(usage.calls) || 0;
+      const searloCalls = Number(generateResult?.searloCalls) || 0;
 
       const insertPayload = {
         user_id: job.user_id,
@@ -735,7 +736,9 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         featured_image_url: generateResult.featuredImageUrl || null,
         prompt_tokens: promptTokens,
         completion_tokens: completionTokens,
+        searlo_calls: searloCalls,
       };
+      console.log(`Searlo credits for "${generateResult.title}": ${searloCalls}`);
 
       const fmtErr = (e: any) => {
         if (!e) return '';

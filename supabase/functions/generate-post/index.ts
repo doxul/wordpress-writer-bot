@@ -8620,10 +8620,11 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
             `<span style="color: #4a5568;">${s.label}</span>` +
           `</a>`
         )).join('');
-        fullContent += `<div style="border: 1px solid rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.25); border-radius: 12px; overflow: hidden; margin: 0 0 30px 0;">` +
+        profilesHtml = `<div style="border: 1px solid rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.25); border-radius: 12px; overflow: hidden; margin: 0 0 30px 0;">` +
           `<h2 style="background: ${articleThemeColor}; color: #fff; margin: 0; padding: 12px 16px;">Profiles</h2>` +
           `<div style="display: flex; flex-wrap: wrap; gap: 16px; padding: 18px 16px; justify-content: flex-start; align-items: flex-start;">${socialsHtml}</div>` +
-          `</div>\n\n`;
+          `</div>`;
+        fullContent += profilesHtml + `\n\n`;
       }
       
       fullContent += articleContent;

@@ -671,6 +671,18 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           lastError = attemptError instanceof Error ? attemptError : new Error('Unknown error');
           console.error(`Attempt ${attempt + 1} failed for topic "${topic.name}":`, lastError.message);
 
+          // Short-circuit OOM: retrying an out-of-memory crash with the same
+          // payload OOMs again every time. Mark the topic failed and move on.
+          const msg = lastError.message || '';
+          const isOOM = msg.includes('WORKER_RESOURCE_LIMIT')
+            || msg.includes('546')
+            || msg.includes('not having enough compute resources')
+            || msg.includes('Memory limit exceeded');
+          if (isOOM) {
+            console.log(`OOM detected for topic "${topic.name}" — not retrying, marking failed.`);
+            break;
+          }
+
           // Recompute cap with the new error, so a rate-limit failure can extend the budget.
           const newCap = isRateLimitError(lastError.message) ? RATE_LIMIT_MAX_RETRIES : (template.type === 'joke' ? 1 : MAX_RETRIES);
           if (attempt >= newCap) {

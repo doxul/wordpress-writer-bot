@@ -1123,10 +1123,11 @@ function stripTopicSuffixes(topic: string): string {
 }
 
 // Bing Image search via async endpoint — returns the first relevant image URL
-async function searchBingImage(query: string): Promise<string> {
+async function searchBingImage(query: string, opts?: { recent?: boolean }): Promise<string> {
   try {
-    const searchUrl = `https://www.bing.com/images/async?q=${encodeURIComponent(query)}&first=1&mmasync=1`;
-    console.log(`Searching Bing Images for: "${query}"`);
+    const qft = opts?.recent ? '&qft=+filterui:age-lt43200' : '';
+    const searchUrl = `https://www.bing.com/images/async?q=${encodeURIComponent(query)}&first=1&mmasync=1${qft}`;
+    console.log(`Searching Bing Images for: "${query}"${opts?.recent ? ' [recent]' : ''}`);
 
     const response = await fetch(searchUrl, {
       headers: {

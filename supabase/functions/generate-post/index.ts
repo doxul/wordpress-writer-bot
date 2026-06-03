@@ -1703,15 +1703,16 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
         const onSubject = isOnSubject(u);
         const oldImg = isOldImage(u);
         const groupImg = isLikelyGroup(u);
-        if (onSubject && !oldImg && !groupImg) {
+        const lowQ = isLowQuality(u);
+        if (onSubject && !oldImg && !groupImg && !lowQ) {
           console.log(`Image pass=${passLabel} on-subject fresh (${src.name}, q="${q}"): ${u.substring(0, 80)}`);
           pushAlt(u);
           if (passLabel === 'A') passAHits.push(u);
           if (freshHits.length >= earlyExit) return true;
           continue;
         }
-        if (onSubject && !oldImg && groupImg) {
-          console.log(`Image pass=${passLabel} on-subject GROUP-like (${src.name}, q="${q}"): ${u.substring(0, 80)} — held as fallback`);
+        if (onSubject && !oldImg && (groupImg || lowQ)) {
+          console.log(`Image pass=${passLabel} on-subject ${lowQ ? 'LOW-QUALITY' : 'GROUP-like'} (${src.name}, q="${q}"): ${u.substring(0, 80)} — held as fallback`);
           if (groupFallback.length < 4) groupFallback.push(u);
           continue;
         }

@@ -3724,6 +3724,7 @@ serve(async (req) => {
         tags: [],
         keywords: keywords || [],
         usage: tokenUsage,
+        searloCalls: searloApiCalls,
       }), { headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
     }
 

@@ -4287,13 +4287,27 @@ Answer concisely and factually, based strictly on the evidence above.`;
         }
         const t0 = Date.now();
         try {
-          const queries = [
-            `"${subject}" net worth biography career`,
-            `"${subject}" wiki age born`,
-          ];
-          // Run sequentially with a small gap to avoid hammering Searlo rate-limits
-          // (parallel calls were triggering back-to-back 429 retries that blew the budget).
+          const skipHosts = /(?:^|\.)(pinterest|facebook|instagram|tiktok|x\.com|twitter|amazon|ebay|reddit|quora)\.com$/i;
+          // Reuse citations the bio cascade already gathered via Searlo. If we have
+          // ≥3 non-social cached URLs, we can skip query #1 entirely (≈1 credit saved).
+          // We still run the "wiki age born" query when no wikipedia URL is cached.
+          const nonSocialCached = cachedResearchCitations.filter(u => {
+            try {
+              const h = new URL(u).hostname.replace(/^www\./, '');
+              return !skipHosts.test(h);
+            } catch { return false; }
+          });
+          const hasWiki = nonSocialCached.some(u => /(^|\.)wikipedia\.org$/i.test((() => { try { return new URL(u).hostname; } catch { return ''; } })()));
+          const skipQ1 = nonSocialCached.length >= 3;
+          const queries: string[] = [];
+          if (!skipQ1) queries.push(`"${subject}" net worth biography career`);
+          if (!hasWiki) queries.push(`"${subject}" wiki age born`);
+          if (skipQ1) console.log(`Research: reusing ${nonSocialCached.length} cached cascade citations, skipping broad query`);
+          // Run sequentially with a small gap to avoid hammering Searlo rate-limits.
           const results: Array<{ citations: string[] }> = [];
+          if (nonSocialCached.length > 0) {
+            results.push({ citations: nonSocialCached } as any);
+          }
           for (const q of queries) {
             try {
               const r = await searloWebSearch(q, 10);

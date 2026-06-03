@@ -1,6 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 
-const BUILD_TAG = 'v2026-06-02-final-guards-jackie-srk';
+const BUILD_TAG = 'v2026-06-03-fixed-pool-and-canonical-resolver';
 console.log(`generate-post BUILD=${BUILD_TAG} (module load)`);
 
 const corsHeaders = {
@@ -2934,8 +2934,11 @@ serve(async (req) => {
     openaiKeys = Array.isArray(request.openaiApiKeys) ? request.openaiApiKeys.filter((k) => typeof k === 'string' && k.trim().length > 0) : [];
     openaiKeyIndex = 0;
     console.log(`Using AI provider: ${currentProvider}, model: ${currentModel}, templateType: ${currentTemplateType || 'none'}${currentProvider === 'openai' ? ` (${openaiKeys.length} key(s) for rotation)` : ''}`);
-    const useResearch = request.useResearch === true;
-    console.log(`Research mode: ${useResearch ? 'ON (Searlo Google scrape)' : 'OFF (AI only)'}`);
+    // Always run Searlo evidence lookup for net-worth ("article") template so we
+    // don't fall back to the fixed range for famous public figures. Other
+    // templates still respect the explicit request flag.
+    const useResearch = request.useResearch === true || currentTemplateType === 'article';
+    console.log(`Research mode: ${useResearch ? 'ON (Searlo Google scrape)' : 'OFF (AI only)'} (templateType=${currentTemplateType || 'none'})`);
     
     // Use provided prompts or fall back to sensible defaults
     const introPrompt = request.introPrompt?.trim() || 
@@ -4500,8 +4503,16 @@ TASK:
         return false;
       };
 
-      // For unknown / weakly sourced subjects we use a single fixed range string.
-      const UNKNOWN_NET_WORTH_RANGE = '$500k – $1 Million';
+      // For unknown / weakly sourced subjects pick deterministically from a
+      // fixed 6-value pool so the same subject always maps to the same value.
+      const UNKNOWN_NET_WORTH_POOL = ['$500K', '$600K', '$700K', '$800K', '$900K', '$1 Million'];
+      const pickFallbackNetWorth = (t: string): string => {
+        const norm = (t || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+        let h = 0;
+        for (let i = 0; i < norm.length; i++) h = ((h << 5) - h + norm.charCodeAt(i)) | 0;
+        const idx = Math.abs(h) % UNKNOWN_NET_WORTH_POOL.length;
+        return UNKNOWN_NET_WORTH_POOL[idx];
+      };
 
       // Pretty-format raw dollar values like "$1000000" -> "$1 Million".
       const prettyFormatRawDollars = (s: string): string => {
@@ -4595,11 +4606,11 @@ TASK:
             }
           }
         }
-        // 3) Unknown: use the fixed user-requested range so the box always renders.
+        // 3) Unknown: pick one of the six fixed values deterministically.
         if (!figure) {
-          figure = UNKNOWN_NET_WORTH_RANGE;
+          figure = pickFallbackNetWorth(topic);
           isUnknownNetWorth = true;
-          console.log('Heading figure fallback used (unknown person):', figure);
+          console.log(`Heading figure fallback used (no public evidence): ${figure} from pool=[${UNKNOWN_NET_WORTH_POOL.join(', ')}]`);
         }
 
         headingFigure = dedupeWorthRange(prettyFormatRawDollars(cleanAIContent(figure)));

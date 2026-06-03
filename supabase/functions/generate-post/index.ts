@@ -2828,6 +2828,7 @@ async function fetchSearloJokes(topic: string): Promise<RawJoke[]> {
   const allUrls: string[] = [];
   for (const q of queries) {
     const url = `https://api.searlo.tech/api/v1/search/web?q=${encodeURIComponent(q)}&limit=10&gl=us&safe=off`;
+    bumpSearloApiCall();
     const j = await timedFetchJSON(url, 8000, headers, 'Searlo');
     if (!j) { await new Promise(r => setTimeout(r, 1200)); continue; }
     const items = pickSearloItemsModule(j);

@@ -9122,6 +9122,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
           tags: [],
           keywords: keywords || [],
           usage: tokenUsage,
+          searloCalls: searloApiCalls,
         }),
         { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );

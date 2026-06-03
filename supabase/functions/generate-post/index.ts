@@ -1510,7 +1510,7 @@ async function generateFeaturedImage(topic: string): Promise<string> {
 }
 
 // DuckDuckGo image search via HTML scraping — third fallback source
-async function searchDuckDuckGoImage(query: string): Promise<string> {
+async function searchDuckDuckGoImage(query: string, opts?: { recent?: boolean }): Promise<string> {
   try {
     // DDG uses a 2-step flow: hit the HTML page to get a vqd token, then call i.js
     const tokenUrl = `https://duckduckgo.com/?q=${encodeURIComponent(query)}&iar=images&iax=images&ia=images`;
@@ -1525,7 +1525,8 @@ async function searchDuckDuckGoImage(query: string): Promise<string> {
     const vqdM = tokHtml.match(/vqd=['"]?([\d-]+)['"]?/);
     if (!vqdM) return '';
     const vqd = vqdM[1];
-    const apiUrl = `https://duckduckgo.com/i.js?l=us-en&o=json&q=${encodeURIComponent(query)}&vqd=${vqd}&f=,,,,,&p=1`;
+    const dfParam = opts?.recent ? 'y' : '';
+    const apiUrl = `https://duckduckgo.com/i.js?l=us-en&o=json&q=${encodeURIComponent(query)}&vqd=${vqd}&f=,,,,,${dfParam ? ',df:' + dfParam : ''}&p=1`;
     const apiRes = await fetch(apiUrl, {
       headers: {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',

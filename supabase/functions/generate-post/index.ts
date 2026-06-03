@@ -4068,6 +4068,7 @@ Requirements:
           tags: [],
           keywords: keywords || [],
           usage: tokenUsage,
+          searloCalls: searloApiCalls,
         }),
         { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );

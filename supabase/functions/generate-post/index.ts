@@ -8638,6 +8638,69 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
           }
         }
 
+        // Apply canonical profession, spouse, children, parents when the current
+        // value is missing/Unknown or clearly weaker than the authoritative
+        // Wikidata claim. This is the safety net that fixes cases like
+        // "Profession: Author" for David Beckham — Wikidata occupation =
+        // "association football player" must win over a regex match in body text.
+        {
+          const isWeak = (v?: string): boolean => {
+            const s = (v || '').trim();
+            if (!s) return true;
+            if (/^unknown$/i.test(s)) return true;
+            if (/^not\s+publicly\s+disclosed$/i.test(s)) return true;
+            return false;
+          };
+
+          // Profession: replace when current is weak, OR when current is a single
+          // generic word (author, writer, model, producer, businessman) but
+          // Wikidata indicates a more domain-defining occupation. Otherwise keep
+          // the existing value.
+          if (canonical.profession) {
+            const curProf = (bioData.profession || '').trim();
+            const GENERIC_PROFS = /^(author|writer|model|producer|businessman|businessperson|entrepreneur|celebrity|personality|public figure|blogger|influencer|socialite)$/i;
+            const curIsGeneric = curProf && GENERIC_PROFS.test(curProf);
+            const canonicalDefining = /(footballer|basketball player|baseball player|tennis player|athlete|actor|actress|musician|singer|rapper|songwriter|director|politician|martial artist|comedian|chef|journalist|scientist|physicist|astronaut)/i.test(canonical.profession);
+            if (isWeak(curProf) || (curIsGeneric && canonicalDefining)) {
+              console.log(`Bio resolver: profession "${curProf || '(empty)'}" → "${canonical.profession}" (via Wikidata P106)`);
+              bioData.profession = canonical.profession;
+            }
+          }
+
+          // Spouse: replace when current is weak. Don't overwrite a richer
+          // existing value (e.g. one with marriage years already).
+          if (canonical.spouse) {
+            const curSpouse = (bioData.spouse || '').trim();
+            if (isWeak(curSpouse)) {
+              console.log(`Bio resolver: spouse "${curSpouse || '(empty)'}" → "${canonical.spouse}" (via Wikidata P26)`);
+              bioData.spouse = canonical.spouse;
+            }
+          }
+
+          // Children: replace when current is weak OR a bare integer with no
+          // names (Wikidata version includes names which is strictly better).
+          if (canonical.children) {
+            const curChildren = (bioData.children || '').trim();
+            const curIsBareInt = /^\d+$/.test(curChildren);
+            if (isWeak(curChildren) || curIsBareInt) {
+              console.log(`Bio resolver: children "${curChildren || '(empty)'}" → "${canonical.children}" (via Wikidata P40)`);
+              bioData.children = canonical.children;
+            }
+          }
+
+          // Parents: replace when current is weak. Wikidata P22/P25 is the
+          // authoritative source — if it's empty in Wikidata (no claim), we
+          // leave the current value alone (which may legitimately be Unknown).
+          if (canonical.parents) {
+            const curParents = (bioData.parents || '').trim();
+            if (isWeak(curParents)) {
+              console.log(`Bio resolver: parents "${curParents || '(empty)'}" → "${canonical.parents}" (via Wikidata P22/P25)`);
+              bioData.parents = canonical.parents;
+            }
+          }
+        }
+
+
         // Body-derived specificity repair: kept as a safety net for cases where
         // Wikidata returned only a country and the article body mentions a
         // specific city. Idempotent with the canonical resolver above.

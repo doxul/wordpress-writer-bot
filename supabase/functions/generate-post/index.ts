@@ -5998,6 +5998,21 @@ TASK:
       }
 
       let lastSearloAt = 0;
+      // Global Searlo in-flight throttle. Cap concurrent calls at 2 to stop the
+      // bio/socials/family/research subsystems from self-DDOSing into 429 storms,
+      // which both wastes wall time and bloats memory with buffered retries.
+      let searloInFlight = 0;
+      const searloWaiters: Array<() => void> = [];
+      async function acquireSearloSlot(): Promise<void> {
+        if (searloInFlight < 2) { searloInFlight++; return; }
+        await new Promise<void>(resolve => searloWaiters.push(resolve));
+        searloInFlight++;
+      }
+      function releaseSearloSlot(): void {
+        searloInFlight--;
+        const next = searloWaiters.shift();
+        if (next) next();
+      }
       async function fetchSearloWeb(query: string, opts: { timeoutMs?: number; retries?: number } = {}): Promise<any | null> {
         if (!useResearch) return null;
         if (!SEARLO_API_KEY) return null;
@@ -6005,6 +6020,8 @@ TASK:
           console.log('Searlo: cap reached, skipping query:', query);
           return null;
         }
+        await acquireSearloSlot();
+        try {
         // Inter-call gap: ensure ~600ms between any two Searlo requests to avoid 429.
         const sinceLast = Date.now() - lastSearloAt;
         if (lastSearloAt && sinceLast < 600) {

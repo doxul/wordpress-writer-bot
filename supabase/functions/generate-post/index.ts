@@ -4836,7 +4836,7 @@ TASK:
         if (strictSubjectGuard) filledIntro += strictSubjectGuard;
         if (strictFactsBlock) filledIntro += strictFactsBlock;
         if (headingFigure) {
-          filledIntro += `\n\nIMPORTANT: The net worth is exactly ${headingFigure}. Use this exact figure consistently. Do NOT mention any other net worth figure.`;
+          filledIntro += `\n\nIMPORTANT: The total net worth is exactly ${headingFigure}. Use this exact figure whenever you mention net worth. This rule does NOT apply to yearly earnings, annual salary, per-film / per-project / per-episode income, endorsement fees, or any other per-year figures — those may differ from the total net worth.`;
         }
         if (researchBlock) {
           filledIntro = researchBlock + filledIntro;

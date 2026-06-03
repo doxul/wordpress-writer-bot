@@ -1614,62 +1614,86 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
   };
 
   const subjectForQuery = (subjectName || cleanQuery || '').trim();
-  // Pass 1 (solo-preferred): portrait/headshot/solo queries surface single-subject framing.
-  const soloQueries = [
+
+  // Pass A — Recent (date-filtered, year-qualified). Tried FIRST so famous-person
+  // posts surface 2025/2026-era photos instead of decade-old editorial shots.
+  const passARecentQueries = [
+    `${subjectForQuery} ${currentYear}`,
+    `${subjectForQuery} ${currentYear - 1}`,
+    `${subjectForQuery} ${currentYear} portrait`,
+    `${subjectForQuery} ${currentYear - 1} portrait`,
+    `${subjectForQuery} recent photo`,
+    `${subjectForQuery} latest photo`,
+  ];
+  // Pass B — Solo/baseline (no date filter). Fills alternates if Pass A is thin.
+  const passBBaselineQueries = [
     `${subjectForQuery} portrait`,
     `${subjectForQuery} headshot`,
     `${subjectForQuery} solo photo`,
     `${subjectForQuery} face close up`,
+    cleanQuery,
+    `${cleanQuery} actor`,
+    `${cleanQuery} celebrity`,
+    `${cleanQuery} biography`,
   ];
-  // Pass 2 (recency-biased): prefer current/recent-year queries.
-  const recentQueries = [
-    `${cleanQuery} ${currentYear}`,
-    `${cleanQuery} ${currentYear - 1}`,
-    `${cleanQuery} recent`,
-  ];
-  const baseQueries = [cleanQuery, `${cleanQuery} actor`, `${cleanQuery} celebrity`, `${cleanQuery} biography`];
-  if (cleanQuery !== topic) baseQueries.push(topic);
-  const queries = [...soloQueries, ...recentQueries, ...baseQueries];
+  if (cleanQuery !== topic) passBBaselineQueries.push(topic);
 
   const groupFallback: string[] = [];
+  const passAHits: string[] = [];
 
-  for (const q of queries) {
-    for (const src of [
-      { name: 'google', fn: searchGoogleImage },
-      { name: 'bing',   fn: searchBingImage   },
-      { name: 'ddg',    fn: searchDuckDuckGoImage },
-    ]) {
-      const u = await src.fn(q);
-      if (!u) continue;
-      const onSubject = isOnSubject(u);
-      const oldImg = isOldImage(u);
-      const groupImg = isLikelyGroup(u);
-      if (onSubject && !oldImg && !groupImg) {
-        console.log(`Image solo on-subject fresh (${src.name}, q="${q}"): ${u.substring(0, 80)}`);
-        pushAlt(u);
-        if (freshHits.length >= 6) {
-          (searchFeaturedImage as any)._lastAlternates = freshHits.slice(1);
-          return freshHits[0];
+  const runPass = async (
+    passLabel: 'A' | 'B',
+    qList: string[],
+    recent: boolean,
+    earlyExit: number,
+  ): Promise<boolean> => {
+    for (const q of qList) {
+      for (const src of [
+        { name: 'google', fn: searchGoogleImage },
+        { name: 'bing',   fn: searchBingImage   },
+        { name: 'ddg',    fn: searchDuckDuckGoImage },
+      ]) {
+        const u = await src.fn(q, { recent });
+        if (!u) continue;
+        const onSubject = isOnSubject(u);
+        const oldImg = isOldImage(u);
+        const groupImg = isLikelyGroup(u);
+        if (onSubject && !oldImg && !groupImg) {
+          console.log(`Image pass=${passLabel} on-subject fresh (${src.name}, q="${q}"): ${u.substring(0, 80)}`);
+          pushAlt(u);
+          if (passLabel === 'A') passAHits.push(u);
+          if (freshHits.length >= earlyExit) return true;
+          continue;
         }
-        continue;
+        if (onSubject && !oldImg && groupImg) {
+          console.log(`Image pass=${passLabel} on-subject GROUP-like (${src.name}, q="${q}"): ${u.substring(0, 80)} — held as fallback`);
+          if (groupFallback.length < 4) groupFallback.push(u);
+          continue;
+        }
+        if (onSubject && oldImg) {
+          if (!oldFallback) oldFallback = u;
+          console.log(`Image pass=${passLabel} on-subject OLD (${src.name}, q="${q}"): ${u.substring(0, 80)} — last-resort`);
+          continue;
+        }
+        if (!softFallback) softFallback = u;
       }
-      if (onSubject && !oldImg && groupImg) {
-        console.log(`Image on-subject but GROUP-like (${src.name}, q="${q}"): ${u.substring(0, 80)} — held as fallback`);
-        if (groupFallback.length < 4) groupFallback.push(u);
-        continue;
-      }
-      if (onSubject && oldImg) {
-        if (!oldFallback) oldFallback = u;
-        console.log(`Image on-subject but OLD (${src.name}, q="${q}"): ${u.substring(0, 80)} — keeping as last-resort fallback`);
-        continue;
-      }
-      if (!softFallback) softFallback = u;
     }
+    return false;
+  };
+
+  // Pass A first — early-exit at 3 recent hits, then optionally top up with Pass B for alternates.
+  await runPass('A', passARecentQueries, true, 3);
+  if (freshHits.length < 6) {
+    await runPass('B', passBBaselineQueries, false, 6);
   }
 
   if (freshHits.length > 0) {
-    (searchFeaturedImage as any)._lastAlternates = freshHits.slice(1);
-    return freshHits[0];
+    // Prefer a Pass A hit at position 0 when available so the published image is recent.
+    const primary = passAHits[0] || freshHits[0];
+    const alternates = freshHits.filter(u => u !== primary);
+    (searchFeaturedImage as any)._lastAlternates = alternates;
+    console.log(`Image chosen: pass=${passAHits.includes(primary) ? 'A' : 'B'} url=${primary.substring(0, 80)}`);
+    return primary;
   }
   if (groupFallback.length > 0) {
     console.log(`No solo image found; using group-like on-subject fallback: ${groupFallback[0].substring(0, 80)}`);

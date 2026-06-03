@@ -7581,6 +7581,14 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       
       // Assemble full article
       let fullContent = '';
+      // Captured sections for Gutenberg block emission (article template only).
+      // Mirror-writes to these variables happen at the same point as `fullContent +=`,
+      // so non-article paths keep behaving identically.
+      let fontLinkHtml = '';
+      let netWorthBoxHtml = '';
+      let glanceHtml = '';
+      let profilesHtml = '';
+      let faqHeadingHtml = '';
       
       // Theme color & font — from request or defaults
       const articleThemeColor = (request as any).themeColor || '#008181';

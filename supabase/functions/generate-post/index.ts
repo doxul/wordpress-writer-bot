@@ -1,6 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 
-const BUILD_TAG = 'v2026-06-04-intro-margin-bottom-r1';
+const BUILD_TAG = 'v2026-06-04-image-subject-and-parents-guard-r1';
 
 // Shared regex: any heading matching these tokens is treated as a per-year /
 // per-project earnings section and is EXEMPT from the total-net-worth
@@ -1578,13 +1578,23 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
   console.log(`Searching featured image for: "${cleanQuery}" (original topic: "${topic}")`);
 
   const subj = (subjectName || cleanQuery || '').toLowerCase();
-  const subjTokens = subj.split(/[\s\-_'.]+/).filter(t => t.length >= 4);
+  const allTokens = subj.split(/[\s\-_'.]+/).filter(Boolean);
+  // Normally require ≥4-char tokens to avoid noise (e.g. "the", "of"). But if a
+  // subject contains a short token like "DC" or "JJ", the long-token filter
+  // would drop it entirely (leaving only the last name), so any URL with the
+  // last name — restaurants, other people sharing the surname — would pass.
+  // In that case fall back to ≥2-char tokens to keep the short initial.
+  const hasShortMeaningfulToken = allTokens.some(t => t.length >= 2 && t.length < 4 && /^[a-z]+$/i.test(t));
+  const subjTokens = hasShortMeaningfulToken
+    ? allTokens.filter(t => t.length >= 2)
+    : allTokens.filter(t => t.length >= 4);
+  const subjLastToken = allTokens.length ? allTokens[allTokens.length - 1] : '';
   const isOnSubject = (url: string): boolean => {
     if (!url) return false;
     if (subjTokens.length === 0) return true;
     const u = url.toLowerCase();
-    // Multi-token names (e.g. "pepi sonuga") must match ALL tokens to avoid
-    // matching unrelated people who share a single token (e.g. "ricardo pepi").
+    // Multi-token names (e.g. "pepi sonuga", "dc curry") must match ALL tokens
+    // to avoid matching unrelated people who share a single token.
     if (subjTokens.length >= 2) {
       const missing = subjTokens.filter(t => !u.includes(t));
       if (missing.length > 0) {
@@ -1722,7 +1732,9 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
           console.log(`Image pass=${passLabel} on-subject OLD (${srcName}, q="${q}"): ${u.substring(0, 80)} — last-resort`);
           continue;
         }
-        if (!softFallback) softFallback = u;
+        // Only accept a soft fallback if the URL at least contains the subject's
+        // last name — prevents wildly off-topic images when nothing on-subject is found.
+        if (!softFallback && subjLastToken && u.toLowerCase().includes(subjLastToken)) softFallback = u;
       }
       if (freshHits.length >= earlyExit) return true;
     }
@@ -6342,9 +6354,10 @@ TASK:
             console.log(`Bio: rejected spouse "${sv}" — snippet does not mention subject "${subject}"`);
           } else if (ARTIFACT_RE.test(sv)) {
             console.log(`Bio: rejected spouse "${sv}" — page-title artifact word`);
-          } else if (containsSubjectLast(sv)) {
-            console.log(`Bio: rejected spouse "${sv}" — contains subject's own last name`);
           } else if (sv && !commonNoun.test(sv) && hasCapName) {
+            // Note: do NOT reject just because spouse's last name == subject's
+            // last name — spouses commonly share a surname. `isSelfName` above
+            // already rejects the subject's own full name.
             out.spouse = sv;
           }
         }
@@ -6365,9 +6378,10 @@ TASK:
             console.log(`Bio: rejected children "${cv}" — snippet does not mention subject "${subject}"`);
           } else if (!pureInt && ARTIFACT_RE.test(cv)) {
             console.log(`Bio: rejected children "${cv}" — page-title artifact word`);
-          } else if (!pureInt && containsSubjectLast(cv)) {
-            console.log(`Bio: rejected children "${cv}" — contains subject's own last name`);
           } else {
+            // Note: children commonly share the subject's surname — don't reject
+            // the entire list for that reason. filterSelfFromList below handles
+            // the case where the subject's own name is mistakenly included.
             if (!pureInt) {
               const filtered = filterSelfFromList(cv, subject);
               if (filtered !== cv) console.log(`Bio: stripped self from children list "${cv}" -> "${filtered}" subject="${subject}"`);
@@ -6400,10 +6414,10 @@ TASK:
             console.log(`Bio: rejected parents "${pv}" — page-title artifact word`);
             pv = '';
           }
-          if (pv && containsSubjectLast(pv)) {
-            console.log(`Bio: rejected parents "${pv}" — contains subject's own last name`);
-            pv = '';
-          }
+          // Note: parents commonly share the subject's surname (e.g. "Lacy Kirk
+          // Curry, Dorothy Davis Curry" for Dell Curry). Rejecting on surname
+          // overlap discards valid data. filterSelfFromList below removes any
+          // segment that equals the subject's own full name.
           if (pv) {
           const filteredP = filterSelfFromList(pv, subject);
           if (filteredP !== pv) console.log(`Bio: stripped self from parents "${pv}" -> "${filteredP}" subject="${subject}"`);
@@ -7127,7 +7141,7 @@ Return JSON only.`;
       const [aiResults, youtubeContent, rawArticleImageUrl, bioCascadeResult] = await Promise.all([
         Promise.all(aiCalls),
         youtubePromise,
-        searchFeaturedImage(subjectName || topic, subjectName || topic),
+        searchFeaturedImage(bioSearchName || subjectName || topic, bioSearchName || subjectName || topic),
         bioCascadePromise,
       ]);
       const googleKpData = bioCascadeResult.data;

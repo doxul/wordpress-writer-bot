@@ -6354,9 +6354,10 @@ TASK:
             console.log(`Bio: rejected spouse "${sv}" — snippet does not mention subject "${subject}"`);
           } else if (ARTIFACT_RE.test(sv)) {
             console.log(`Bio: rejected spouse "${sv}" — page-title artifact word`);
-          } else if (containsSubjectLast(sv)) {
-            console.log(`Bio: rejected spouse "${sv}" — contains subject's own last name`);
           } else if (sv && !commonNoun.test(sv) && hasCapName) {
+            // Note: do NOT reject just because spouse's last name == subject's
+            // last name — spouses commonly share a surname. `isSelfName` above
+            // already rejects the subject's own full name.
             out.spouse = sv;
           }
         }

@@ -1,61 +1,63 @@
-## Goal
-Make featured-image search prefer recent (last ~1–2 years) photos for everyone, so famous-person posts like Tom Cruise / Jackie Chan don't end up with decades-old editorial shots.
+## Why the rule isn't holding
 
-## Root cause
-In `supabase/functions/generate-post/index.ts → searchFeaturedImage` (lines ~1555–1688):
+Your instruction is being applied in two places — but only one of them is section-aware, and the AI prompt itself isn't strong enough.
 
-1. **Query order is wrong.** Solo/portrait queries (`"<name> portrait"`, `"<name> headshot"`, etc.) run BEFORE the recent-year queries. The first 6 on-subject, non-group, non-"old" hits win — so a 2010 "Tom Cruise portrait" gets picked before the recency pass ever runs.
-2. **`isOldImage` only catches URLs that literally contain a 4-digit year token <2021 in the path.** Most CDN URLs (Wikimedia, Getty, Alamy, IMDb, etc.) don't encode the year, so old photos pass straight through as "fresh".
-3. **No date filter is sent to Google / Bing / DDG.** All three engines support a "past year" filter that would deprioritize old results at the source, but we're not using any of them. Google Images: `tbs=qdr:y`. Bing Images: `qft=+filterui:age-lt43200`. DDG: `df=y` on the i.js endpoint.
+### Issue 1 — The earlier post-processor is NOT section-aware
 
-So today the function returns the FIRST on-subject solo image regardless of age.
+`supabase/functions/generate-post/index.ts` lines 7456–7485, function `normalizeNetWorthMentions`, runs **before** the final HTML sanitizer. It splits the article by **lines** (not by `<h2>`/`<h3>` sections) and rewrites any `$X million` / range on any line that contains the words "net worth".
 
-## Implementation plan
+So if the AI writes inside the "Yearly Earnings & Salary in 2026" section something like:
 
-1. **Add a `recent` flag to each image-source function:**
-   - `searchGoogleImage(query, { recent?: boolean })` → appends `&tbs=qdr:y` (past year) when `recent`, falls back to `&tbs=qdr:y2` (past 2 years) on second pass.
-   - `searchBingImage(query, { recent?: boolean })` → appends `&qft=+filterui:age-lt43200` (past year) when `recent`.
-   - `searchDuckDuckGoImage(query, { recent?: boolean })` → adds `df=y` to the underlying DDG `i.js` request when `recent`.
-   - Default `recent=false` so existing call sites (if any) are unaffected.
+> "Tom earns roughly $50 million per year, contributing to his total net worth."
 
-2. **Reorder queries in `searchFeaturedImage` and split into two ranked passes:**
-   - **Pass A — Recent (date-filtered, year-qualified):** runs FIRST with `recent: true`.
-     ```
-     `${name} ${currentYear}`
-     `${name} ${currentYear - 1}`
-     `${name} ${currentYear} portrait`
-     `${name} ${currentYear - 1} portrait`
-     `${name} recent photo`
-     `${name} latest photo`
-     ```
-   - **Pass B — Solo/baseline (no date filter):** runs only if Pass A returned fewer than the required number of fresh hits.
-     ```
-     `${name} portrait`
-     `${name} headshot`
-     `${name} solo photo`
-     `${name} face close up`
-     cleanQuery, `${cleanQuery} actor`, `${cleanQuery} celebrity`, `${cleanQuery} biography`
-     ```
-   - Keep the existing group-shot demotion and `freshHits` collection logic.
+That single line contains "net worth", so the `$50 million` gets force-replaced with the heading figure (e.g. `$600 Million`). Result: the yearly figure on the page becomes the total net worth figure. This is exactly the symptom you're seeing on the Tom Cruise and Shah Rukh Khan posts.
 
-3. **Strengthen the "old image" detector** so we don't just rely on URL year tokens:
-   - Continue rejecting URLs whose path encodes a year < `currentYear - 5`.
-   - Additionally, when Pass A has produced at least one date-filtered hit, treat all Pass B hits as lower-priority — i.e. they only fill remaining alternate slots and never displace a Pass A hit at position 0.
-   - Keep "old fallback" / "soft fallback" / "group fallback" tiers for last-resort behavior so we never regress to no image at all when only old photos exist.
+The later sanitizer at line 8587 is section-aware and correctly skips earnings sections — but by then the damage is already done by the earlier pass.
 
-4. **Tighten the `freshHits` early-exit:**
-   - Lower the early-exit threshold from 6 to 3 hits within Pass A so we stop hammering DDG once we have enough recent options.
-   - Pass A hits are always preferred over Pass B hits when assembling the final `[primary, ...alternates]` list returned via `_lastAlternates`.
+### Issue 2 — The prompt is too soft
 
-5. **Logging for verification:**
-   - Log `Image pass=A recent on-subject fresh (...)` vs `Image pass=B baseline on-subject fresh (...)` so the next regenerated post makes the source obvious in edge logs.
-   - Log `Image chosen: pass=<A|B> url=<...>` at the end.
+Lines 4807 / 4866 / 4890 tell the AI:
 
-6. **Bump `BUILD_TAG`** and let the function redeploy.
+> "This rule does NOT apply to yearly earnings… those may differ from the total net worth."
 
-7. **Verification:** Republish Tom Cruise and Jackie Chan via the existing publish flow and confirm the featured image URL changes to a 2025/2026-era photo. No template, frontend, or DB changes.
+That tells the AI it *may* differ — but doesn't forbid it from quoting the total net worth in that section. So the AI sometimes still writes the total net worth figure in the earnings section, which then matches the rule and looks "correct" but defeats the purpose.
+
+## Fix plan
+
+1. **Make `normalizeNetWorthMentions` section-aware** (lines 7456–7485). Mirror the final-sanitizer logic:
+   - Split the HTML by `<h2>` / `<h3>` headings.
+   - For each chunk, detect the heading text and test it against the same `EARNINGS_HEADING_RE` already defined at line 8594 (`/yearly|annual|salary|earnings|per\s*(?:year|film|movie|episode|project|show|match|season|fight)|income/i`).
+   - If the chunk's heading is an earnings/salary section → leave the chunk untouched.
+   - Otherwise → run the existing range + single-figure replacement.
+   - Apply to `articleContent`, `introSectionContent`, and `section2Content`.
+   - Extract `EARNINGS_HEADING_RE` to a single module-level constant so both passes share one source of truth.
+   - Log: `Post-processing: normalized net worth figures to <figure>; skipped <N> earnings/salary section(s)`.
+
+2. **Strengthen the prompt instruction** (lines 4807, 4866, 4890). Replace the soft "may differ" wording with an explicit rule:
+
+   ```
+   IMPORTANT — Net worth figure rule:
+   • The total net worth is exactly ${headingFigure}. Use this exact figure
+     wherever you mention total / overall / cumulative net worth.
+   • In ANY section whose heading mentions "Yearly Earnings", "Annual Salary",
+     "Income in <year>", "Per Film / Per Project / Per Episode / Per Match",
+     "Endorsements", "Brand Deals", or any other per-year / per-project figure:
+        – Do NOT quote, restate, or reference the total net worth figure.
+        – Write ONLY about the realistic annual / per-project amount for that
+          specific income stream.
+        – Do not use the phrase "net worth" in these sections at all.
+   ```
+
+   Apply the same wording in all three prompt locations.
+
+3. **Bump `BUILD_TAG`** to `v2026-06-03-yearly-earnings-section-isolated` and let the function redeploy.
+
+4. **Verification.** Republish Tom Cruise and Shah Rukh Khan. In edge logs, confirm both:
+   - `Post-processing: normalized net worth figures to <figure>; skipped 1 earnings/salary section(s)`
+   - `Final HTML sanitizer: normalized net-worth figures to <figure>; skipped 1 earnings/salary section(s)`
+   Then visit both posts and confirm the "Yearly Earnings & Salary in 2026" body shows a realistic annual figure (e.g. `$50 million per year`), not the total net worth.
 
 ## Out of scope
-- Listicle / Recipe / Joke / Fashion News featured-image flows are not touched.
-- No change to the weserv.nl proxy, `hotlinked-featured` class, or HTML embedding.
-- No subject-specific overrides.
+
+- No changes to template structure, At a Glance, featured images, or any other section.
+- No changes to the heading figure extraction logic itself — the total-net-worth normalization rule still applies everywhere outside earnings/salary sections.

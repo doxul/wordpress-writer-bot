@@ -1,6 +1,24 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 
-const BUILD_TAG = 'v2026-06-03-recent-featured-images';
+const BUILD_TAG = 'v2026-06-03-yearly-earnings-section-isolated';
+
+// Shared regex: any heading matching these tokens is treated as a per-year /
+// per-project earnings section and is EXEMPT from the total-net-worth
+// normalization rule. Used by both the intermediate post-processor and the
+// final HTML sanitizer.
+const EARNINGS_HEADING_RE = /yearly|annual|salary|earnings|per\s*(?:year|film|movie|episode|project|show|match|season|fight)|income/i;
+
+// Hardened prompt instruction appended whenever a headingFigure is known.
+// Tells the AI to (a) use the exact figure for total net worth mentions, and
+// (b) NEVER reference total net worth inside earnings/salary/per-year sections.
+function buildNetWorthPromptRule(headingFigure: string): string {
+  return `\n\nIMPORTANT — Net worth figure rule:
+• The total net worth is exactly ${headingFigure}. Use this exact figure wherever you mention total / overall / cumulative net worth.
+• In ANY section whose heading mentions "Yearly Earnings", "Annual Salary", "Income in <year>", "Per Film / Per Project / Per Episode / Per Match", "Endorsements", "Brand Deals", or any other per-year / per-project figure:
+   – Do NOT quote, restate, or reference the total net worth figure (${headingFigure}).
+   – Write ONLY about the realistic annual / per-project dollar amount for that specific income stream.
+   – Do not use the phrase "net worth" anywhere inside these sections.`;
+}
 console.log(`generate-post BUILD=${BUILD_TAG} (module load)`);
 
 const corsHeaders = {
@@ -4804,7 +4822,7 @@ TASK:
 
       // If we have a heading figure, append consistency instruction
       if (headingFigure) {
-        filledArticlePrompt += `\n\nIMPORTANT: The total net worth is exactly ${headingFigure}. Use this exact figure whenever you mention net worth. This rule does NOT apply to yearly earnings, annual salary, per-film / per-project / per-episode income, endorsement fees, or any other per-year figures — those should reflect realistic annual amounts and may differ from the total net worth.`;
+        filledArticlePrompt += buildNetWorthPromptRule(headingFigure);
       }
 
       
@@ -4863,7 +4881,7 @@ TASK:
         if (strictSubjectGuard) filledIntro += strictSubjectGuard;
         if (strictFactsBlock) filledIntro += strictFactsBlock;
         if (headingFigure) {
-          filledIntro += `\n\nIMPORTANT: The total net worth is exactly ${headingFigure}. Use this exact figure whenever you mention net worth. This rule does NOT apply to yearly earnings, annual salary, per-film / per-project / per-episode income, endorsement fees, or any other per-year figures — those may differ from the total net worth.`;
+          filledIntro += buildNetWorthPromptRule(headingFigure);
         }
         if (researchBlock) {
           filledIntro = researchBlock + filledIntro;
@@ -4887,7 +4905,7 @@ TASK:
         if (strictSubjectGuard) filledSection2 += strictSubjectGuard;
         if (strictFactsBlock) filledSection2 += strictFactsBlock;
         if (headingFigure) {
-          filledSection2 += `\n\nIMPORTANT: The total net worth is exactly ${headingFigure}. Use this exact figure whenever you mention net worth. This rule does NOT apply to yearly earnings, annual salary, per-film / per-project / per-episode income, endorsement fees, or any other per-year figures — those may differ from the total net worth.`;
+          filledSection2 += buildNetWorthPromptRule(headingFigure);
         }
         if (researchBlock) {
           filledSection2 = researchBlock + filledSection2;
@@ -7455,17 +7473,10 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       
       // ========== POST-PROCESSING: Normalize stray net worth figures ==========
       if (headingFigure) {
-        // Extract the dollar figure pattern from headingFigure (e.g. "$1.2 Million" -> we use it as-is)
-        const normalizeNetWorthMentions = (html: string, correctFigure: string): string => {
-          // The chosen headingFigure may itself be a range like "$500k – $1 Million".
-          // If we just do a global $X-million replace, we'll turn the range into
-          // "$500k – $500k – $1 Million" (the single "$1 Million" inside the range
-          // gets re-expanded to the full range). To prevent that:
-          //   1) Replace longer ranges first.
-          //   2) Then replace single $X (million|billion|thousand|k|m|b) figures.
-          //   3) Collapse any duplicated range tokens left behind.
-          const rangePattern = /\$[\d,.]+\s*(?:million|billion|thousand|k|m|b)?\s*(?:–|—|-|to)\s*\$?[\d,.]+\s*(?:million|billion|thousand|k|m|b)/gi;
-          const singlePattern = /\$[\d,.]+\s*(?:million|billion|thousand)/gi;
+        const rangePattern = /\$[\d,.]+\s*(?:million|billion|thousand|k|m|b)?\s*(?:–|—|-|to)\s*\$?[\d,.]+\s*(?:million|billion|thousand|k|m|b)/gi;
+        const singlePattern = /\$[\d,.]+\s*(?:million|billion|thousand)/gi;
+
+        const normalizeLines = (html: string, correctFigure: string): string => {
           const lines = html.split('\n');
           return lines.map(line => {
             const lineLC = line.toLowerCase();
@@ -7478,12 +7489,41 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
             return line;
           }).join('\n');
         };
-        
-        articleContent = normalizeNetWorthMentions(articleContent, headingFigure);
-        introSectionContent = normalizeNetWorthMentions(introSectionContent, headingFigure);
-        section2Content = normalizeNetWorthMentions(section2Content, headingFigure);
-        console.log('Post-processing: normalized net worth figures to', headingFigure);
+
+        // Section-aware wrapper: split on h2/h3 headings; if a chunk's heading
+        // is an earnings/salary/per-year section, leave it untouched. Otherwise
+        // run the line-level normalizer on that chunk.
+        const normalizeNetWorthMentions = (html: string, correctFigure: string): { out: string; skipped: number } => {
+          if (!html) return { out: html, skipped: 0 };
+          const parts = html.split(/(<h[23][^>]*>[\s\S]*?<\/h[23]>)/i);
+          let rebuilt = '';
+          let currentHeadingExempt = false;
+          let skipped = 0;
+          for (const part of parts) {
+            const headingMatch = part.match(/^<h[23][^>]*>([\s\S]*?)<\/h[23]>$/i);
+            if (headingMatch) {
+              const headingText = headingMatch[1].replace(/<[^>]*>/g, '');
+              currentHeadingExempt = EARNINGS_HEADING_RE.test(headingText);
+              if (currentHeadingExempt) skipped++;
+              rebuilt += part;
+            } else if (currentHeadingExempt) {
+              rebuilt += part;
+            } else {
+              rebuilt += normalizeLines(part, correctFigure);
+            }
+          }
+          return { out: rebuilt, skipped };
+        };
+
+        const a = normalizeNetWorthMentions(articleContent, headingFigure);
+        const b = normalizeNetWorthMentions(introSectionContent, headingFigure);
+        const c = normalizeNetWorthMentions(section2Content, headingFigure);
+        articleContent = a.out;
+        introSectionContent = b.out;
+        section2Content = c.out;
+        console.log(`Post-processing: normalized net worth figures to ${headingFigure}; skipped ${a.skipped + b.skipped + c.skipped} earnings/salary section(s)`);
       }
+
       
       // Assemble full article
       let fullContent = '';
@@ -8591,7 +8631,7 @@ ${fullContent}
           // sections legitimately mention figures different from the total net worth.
           const figRe = /\$[\d,.]+\s*(?:million|billion|thousand)/gi;
           const rangeRe = /\$[\d,.]+\s*(?:million|billion|thousand|k|m|b)?\s*(?:–|—|-|to)\s*\$?[\d,.]+\s*(?:million|billion|thousand|k|m|b)/gi;
-          const EARNINGS_HEADING_RE = /yearly|annual|salary|earnings|per\s*(?:year|film|movie|episode|project|show|match|season|fight)|income/i;
+          // EARNINGS_HEADING_RE is defined at module top (shared with post-processor).
 
           // Split on h2/h3 headings, keeping the heading with its following block.
           const parts = content.split(/(<h[23][^>]*>[\s\S]*?<\/h[23]>)/i);

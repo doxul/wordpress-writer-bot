@@ -1,6 +1,24 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 
-const BUILD_TAG = 'v2026-06-03-recent-featured-images';
+const BUILD_TAG = 'v2026-06-03-yearly-earnings-section-isolated';
+
+// Shared regex: any heading matching these tokens is treated as a per-year /
+// per-project earnings section and is EXEMPT from the total-net-worth
+// normalization rule. Used by both the intermediate post-processor and the
+// final HTML sanitizer.
+const EARNINGS_HEADING_RE = /yearly|annual|salary|earnings|per\s*(?:year|film|movie|episode|project|show|match|season|fight)|income/i;
+
+// Hardened prompt instruction appended whenever a headingFigure is known.
+// Tells the AI to (a) use the exact figure for total net worth mentions, and
+// (b) NEVER reference total net worth inside earnings/salary/per-year sections.
+function buildNetWorthPromptRule(headingFigure: string): string {
+  return `\n\nIMPORTANT — Net worth figure rule:
+• The total net worth is exactly ${headingFigure}. Use this exact figure wherever you mention total / overall / cumulative net worth.
+• In ANY section whose heading mentions "Yearly Earnings", "Annual Salary", "Income in <year>", "Per Film / Per Project / Per Episode / Per Match", "Endorsements", "Brand Deals", or any other per-year / per-project figure:
+   – Do NOT quote, restate, or reference the total net worth figure (${headingFigure}).
+   – Write ONLY about the realistic annual / per-project dollar amount for that specific income stream.
+   – Do not use the phrase "net worth" anywhere inside these sections.`;
+}
 console.log(`generate-post BUILD=${BUILD_TAG} (module load)`);
 
 const corsHeaders = {

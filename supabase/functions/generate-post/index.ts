@@ -1,6 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 
-const BUILD_TAG = 'v2026-06-04-searlo-credit-tracking';
+const BUILD_TAG = 'v2026-06-04-searlo-credit-reduction';
 
 // Shared regex: any heading matching these tokens is treated as a per-year /
 // per-project earnings section and is EXEMPT from the total-net-worth
@@ -1896,6 +1896,19 @@ function resetTokenUsage() { tokenUsage = { prompt_tokens: 0, completion_tokens:
 let searloApiCalls = 0;
 function resetSearloApiCalls() { searloApiCalls = 0; }
 function bumpSearloApiCall() { searloApiCalls++; }
+// Per-request cache of citation URLs collected from the bio cascade's Searlo calls.
+// Reused by gatherArticleResearch to skip a redundant Searlo query when we already
+// have enough non-social URLs to scrape. Reset alongside searloApiCalls.
+let cachedResearchCitations: string[] = [];
+function resetCachedResearchCitations() { cachedResearchCitations = []; }
+function pushCachedCitations(urls: string[] | undefined | null) {
+  if (!urls) return;
+  for (const u of urls) {
+    if (typeof u === 'string' && u && !cachedResearchCitations.includes(u)) {
+      cachedResearchCitations.push(u);
+    }
+  }
+}
 function recordUsage(data: any, provider: 'openai-like' | 'claude' | 'gemini') {
   try {
     if (provider === 'claude') {
@@ -3036,6 +3049,7 @@ serve(async (req) => {
   try {
     resetTokenUsage();
     resetSearloApiCalls();
+    resetCachedResearchCitations();
     const request: GenerateRequest = await req.json();
     const { topic, keywords, itemCount, tone, includeImages, includeAffiliateLinks, templateType, contentPrompt, amazonAffiliateTag } = request;
     
@@ -4273,13 +4287,27 @@ Answer concisely and factually, based strictly on the evidence above.`;
         }
         const t0 = Date.now();
         try {
-          const queries = [
-            `"${subject}" net worth biography career`,
-            `"${subject}" wiki age born`,
-          ];
-          // Run sequentially with a small gap to avoid hammering Searlo rate-limits
-          // (parallel calls were triggering back-to-back 429 retries that blew the budget).
+          const skipHosts = /(?:^|\.)(pinterest|facebook|instagram|tiktok|x\.com|twitter|amazon|ebay|reddit|quora)\.com$/i;
+          // Reuse citations the bio cascade already gathered via Searlo. If we have
+          // ≥3 non-social cached URLs, we can skip query #1 entirely (≈1 credit saved).
+          // We still run the "wiki age born" query when no wikipedia URL is cached.
+          const nonSocialCached = cachedResearchCitations.filter(u => {
+            try {
+              const h = new URL(u).hostname.replace(/^www\./, '');
+              return !skipHosts.test(h);
+            } catch { return false; }
+          });
+          const hasWiki = nonSocialCached.some(u => /(^|\.)wikipedia\.org$/i.test((() => { try { return new URL(u).hostname; } catch { return ''; } })()));
+          const skipQ1 = nonSocialCached.length >= 3;
+          const queries: string[] = [];
+          if (!skipQ1) queries.push(`"${subject}" net worth biography career`);
+          if (!hasWiki) queries.push(`"${subject}" wiki age born`);
+          if (skipQ1) console.log(`Research: reusing ${nonSocialCached.length} cached cascade citations, skipping broad query`);
+          // Run sequentially with a small gap to avoid hammering Searlo rate-limits.
           const results: Array<{ citations: string[] }> = [];
+          if (nonSocialCached.length > 0) {
+            results.push({ citations: nonSocialCached } as any);
+          }
           for (const q of queries) {
             try {
               const r = await searloWebSearch(q, 10);
@@ -4293,7 +4321,6 @@ Answer concisely and factually, based strictly on the evidence above.`;
             await new Promise((r) => setTimeout(r, 400));
           }
           const seen = new Set<string>();
-          const skipHosts = /(?:^|\.)(pinterest|facebook|instagram|tiktok|x\.com|twitter|amazon|ebay|reddit|quora)\.com$/i;
           const urls: string[] = [];
           let filtered = 0;
           for (const r of results) {
@@ -4467,8 +4494,24 @@ Answer concisely and factually, based strictly on the evidence above.`;
           return { snippets: merged.slice(0, 20).join('\n\n'), citations: cites };
         }
 
-        // Round 1: focused queries
-        let { snippets, citations } = await runRound([queries[0], queries[1]]);
+        // Round 1: try the broad query first; only fire the trusted-host site: query
+        // if R1a didn't already surface a trusted-host figure. Saves ~0.5 Searlo call/post
+        // on popular subjects where celebritynetworth/forbes/wikipedia ranks naturally.
+        const TRUSTED_HOST_RE_FOR_SKIP = /(celebritynetworth|wikipedia|forbes|wealthypersons|idolnetworth|thethings)\.(?:com|org)/i;
+        let { snippets, citations } = await runRound([queries[0]]);
+        const hasTrustedAlready = TRUSTED_HOST_RE_FOR_SKIP.test(snippets) || citations.some(c => TRUSTED_HOST_RE_FOR_SKIP.test(c));
+        if (!hasTrustedAlready) {
+          const r2 = await runRound([queries[1]]);
+          // Merge results from queries[1] into the R1 set
+          if (r2.snippets) {
+            const blocksA = (snippets || '').split(/\n\n(?=\[\d+\])/).filter(Boolean);
+            const blocksB = r2.snippets.split(/\n\n(?=\[\d+\])/).filter(Boolean);
+            snippets = [...blocksA, ...blocksB].join('\n\n');
+            citations = [...citations, ...r2.citations];
+          }
+        } else {
+          console.log('Net worth lookup R1: trusted-host figure already in queries[0], skipping queries[1]');
+        }
         console.log(`Net worth lookup R1: on-subject snippets=${snippets ? snippets.split(/\n\n(?=\[\d+\])/).length : 0}, cites=${citations.length}`);
         if (!snippets) {
           // Round 2: broader fallback
@@ -6862,6 +6905,11 @@ TASK:
             if (sn) merge(sn, 'searlo-primary');
             const so = extractSearloSocials(j);
             if (so) merge(so, 'searlo-primary');
+            // Cache citation URLs so gatherArticleResearch can reuse them and skip its broad query.
+            try {
+              const items: any[] = (j as any)?.__items || [];
+              pushCachedCitations(items.map((r: any) => r?.url || r?.link).filter(Boolean));
+            } catch { /* ignore */ }
             console.log(`[${name}] searlo-primary (gap-fill): filled [${Object.keys(merged).join(', ')}]`);
           }
         }
@@ -6903,8 +6951,11 @@ TASK:
             }
           }
 
-          // Step 5b: Combined socials+bio probe — often returns Google's people-also-search card cluster
-          if (searloCallCount < SEARLO_MAX_CALLS) {
+          // Step 5b: Combined socials+bio probe — only when 5a didn't already
+          // yield enough socials. If we already have ≥3 social handles, this probe
+          // is almost always redundant (and costs a credit).
+          const socialsCountAfter5a = ['instagram','facebook','twitter','youtube','tiktok'].filter(k => merged[k]).length;
+          if (searloCallCount < SEARLO_MAX_CALLS && socialsCountAfter5a < 3) {
             const stillMissingAny = ['instagram','facebook','twitter','youtube','tiktok','birthDate','height','spouse']
               .some(k => !merged[k]);
             if (stillMissingAny) {
@@ -6917,18 +6968,20 @@ TASK:
                 if (sn) merge(sn, 'searlo-card');
               }
             }
+          } else if (socialsCountAfter5a >= 3) {
+            console.log(`[${name}] Step 5b skipped: already have ${socialsCountAfter5a} socials`);
           }
 
           // Step 5c: Targeted, per-field Searlo probes for any remaining bio gaps.
+          // Family keys (spouse/children/parents) are merged into ONE probe since they
+          // share evidence pages. Gender probe removed — gender is inferred from spouse/
+          // parents wording and KP pronouns in earlier sources.
           const probes: Array<{ keys: string[]; query: string }> = [
             { keys: ['fullName'],                              query: `${name} real name full name` },
             { keys: ['birthDate','birthPlace','nationality'],  query: `${name} date of birth and birthplace` },
             { keys: ['height'],                                query: `${name} height feet tall` },
             { keys: ['profession'],                            query: `${name} profession occupation career` },
-            { keys: ['spouse'],                                query: `${name} wife husband "married to"` },
-            { keys: ['children'],                              query: `${name} kids children daughter son names` },
-            { keys: ['parents'],                               query: `${name} "son of" OR "daughter of" OR "born to" parents mother father` },
-            { keys: ['gender'],                                query: `${name} biography` },
+            { keys: ['spouse','children','parents'],           query: `${name} wife husband children parents family` },
           ];
           for (const probe of probes) {
             if (searloCallCount >= SEARLO_MAX_CALLS) break;

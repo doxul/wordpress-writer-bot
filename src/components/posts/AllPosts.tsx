@@ -231,6 +231,10 @@ export function AllPosts() {
                             <span className="capitalize">{post.aiProvider}</span>
                             <span>•</span>
                             <span>{new Date(post.createdAt).toLocaleDateString()}</span>
+                            <span>•</span>
+                            <Badge variant="outline" title="Searlo /search/web credits used to generate this post">
+                              Searlo: {post.searloCalls ?? 0}
+                            </Badge>
                           </div>
                         </div>
                         <div className="flex gap-1">

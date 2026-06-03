@@ -1,0 +1,1 @@
+ALTER TABLE public.posts ADD COLUMN IF NOT EXISTS searlo_calls integer NOT NULL DEFAULT 0;

@@ -171,6 +171,7 @@ export function useCloudSync(user: User | null) {
             createdAt: new Date(p.created_at),
             wordpressPostId: p.wordpress_post_id ?? undefined,
             error: p.error ?? undefined,
+            searloCalls: (p as any).searlo_calls ?? 0,
           }));
           setPosts(mappedPosts);
         }

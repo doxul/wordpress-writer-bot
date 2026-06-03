@@ -1,6 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 
-const BUILD_TAG = 'v2026-06-04-image-softfallback-and-recency-r2';
+const BUILD_TAG = 'v2026-06-04-searlo-credit-tracking';
 
 // Shared regex: any heading matching these tokens is treated as a per-year /
 // per-project earnings section and is EXEMPT from the total-net-worth
@@ -1277,6 +1277,7 @@ async function searchSocialsViaSearlo(name: string): Promise<{
     const ctl = new AbortController();
     const t = setTimeout(() => ctl.abort(), timeoutMs);
     try {
+      bumpSearloApiCall();
       const resp = await fetch(url, {
         headers: { 'x-api-key': apiKey!, 'Accept': 'application/json' },
         signal: ctl.signal,
@@ -1890,6 +1891,11 @@ let currentTemplateType: string = '';
 // bulk-generator can persist exact spend per post and per job.
 let tokenUsage = { prompt_tokens: 0, completion_tokens: 0, calls: 0 };
 function resetTokenUsage() { tokenUsage = { prompt_tokens: 0, completion_tokens: 0, calls: 0 }; }
+// Per-request Searlo /search/web HTTP call counter (= 1 credit per call).
+// Counts every HTTP attempt — retries count too, since each is billed.
+let searloApiCalls = 0;
+function resetSearloApiCalls() { searloApiCalls = 0; }
+function bumpSearloApiCall() { searloApiCalls++; }
 function recordUsage(data: any, provider: 'openai-like' | 'claude' | 'gemini') {
   try {
     if (provider === 'claude') {
@@ -2822,6 +2828,7 @@ async function fetchSearloJokes(topic: string): Promise<RawJoke[]> {
   const allUrls: string[] = [];
   for (const q of queries) {
     const url = `https://api.searlo.tech/api/v1/search/web?q=${encodeURIComponent(q)}&limit=10&gl=us&safe=off`;
+    bumpSearloApiCall();
     const j = await timedFetchJSON(url, 8000, headers, 'Searlo');
     if (!j) { await new Promise(r => setTimeout(r, 1200)); continue; }
     const items = pickSearloItemsModule(j);
@@ -3028,6 +3035,7 @@ serve(async (req) => {
 
   try {
     resetTokenUsage();
+    resetSearloApiCalls();
     const request: GenerateRequest = await req.json();
     const { topic, keywords, itemCount, tone, includeImages, includeAffiliateLinks, templateType, contentPrompt, amazonAffiliateTag } = request;
     
@@ -3622,6 +3630,7 @@ serve(async (req) => {
           tags: [],
           keywords: keywords || [],
           usage: tokenUsage,
+          searloCalls: searloApiCalls,
         }),
         { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
@@ -3715,6 +3724,7 @@ serve(async (req) => {
         tags: [],
         keywords: keywords || [],
         usage: tokenUsage,
+        searloCalls: searloApiCalls,
       }), { headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
     }
 
@@ -4058,6 +4068,7 @@ Requirements:
           tags: [],
           keywords: keywords || [],
           usage: tokenUsage,
+          searloCalls: searloApiCalls,
         }),
         { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
@@ -4177,6 +4188,7 @@ Requirements:
         const timer = setTimeout(() => ctl.abort(), 8000);
         try {
           const url = `https://api.searlo.tech/api/v1/search/web?q=${encodeURIComponent(query)}&limit=${limit}&gl=us&safe=off`;
+          bumpSearloApiCall();
           const resp = await fetch(url, { signal: ctl.signal, headers: { 'x-api-key': apiKey, 'Accept': 'application/json' } });
           clearTimeout(timer);
           if (!resp.ok) {
@@ -6113,6 +6125,7 @@ TASK:
           const thisTimeout = timeoutMs + attempt * 2000;
           try {
             lastSearloAt = Date.now();
+            bumpSearloApiCall();
             const resp = await timedFetch(url, thisTimeout, {
               'x-api-key': SEARLO_API_KEY,
               'Accept': 'application/json',
@@ -9090,6 +9103,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       const excerpt = articleContent.substring(0, 160).replace(/\n/g, ' ').replace(/<[^>]*>/g, '').trim() + '...';
 
       console.log('Article generation complete!');
+      console.log(`Searlo credits used for "${topic}": ${searloApiCalls}`);
       console.log('Article image URL:', articleImageUrl || 'none found');
       
       const articleImageAlternates: string[] = Array.isArray((searchFeaturedImage as any)._lastAlternates)
@@ -9109,6 +9123,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
           tags: [],
           keywords: keywords || [],
           usage: tokenUsage,
+          searloCalls: searloApiCalls,
         }),
         { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
@@ -9447,6 +9462,7 @@ ${productBlocks.join('\n')}`;
         tags: [],
         keywords: keywords || [],
         usage: tokenUsage,
+        searloCalls: searloApiCalls,
       }),
       { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );

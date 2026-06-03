@@ -7473,17 +7473,10 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       
       // ========== POST-PROCESSING: Normalize stray net worth figures ==========
       if (headingFigure) {
-        // Extract the dollar figure pattern from headingFigure (e.g. "$1.2 Million" -> we use it as-is)
-        const normalizeNetWorthMentions = (html: string, correctFigure: string): string => {
-          // The chosen headingFigure may itself be a range like "$500k – $1 Million".
-          // If we just do a global $X-million replace, we'll turn the range into
-          // "$500k – $500k – $1 Million" (the single "$1 Million" inside the range
-          // gets re-expanded to the full range). To prevent that:
-          //   1) Replace longer ranges first.
-          //   2) Then replace single $X (million|billion|thousand|k|m|b) figures.
-          //   3) Collapse any duplicated range tokens left behind.
-          const rangePattern = /\$[\d,.]+\s*(?:million|billion|thousand|k|m|b)?\s*(?:–|—|-|to)\s*\$?[\d,.]+\s*(?:million|billion|thousand|k|m|b)/gi;
-          const singlePattern = /\$[\d,.]+\s*(?:million|billion|thousand)/gi;
+        const rangePattern = /\$[\d,.]+\s*(?:million|billion|thousand|k|m|b)?\s*(?:–|—|-|to)\s*\$?[\d,.]+\s*(?:million|billion|thousand|k|m|b)/gi;
+        const singlePattern = /\$[\d,.]+\s*(?:million|billion|thousand)/gi;
+
+        const normalizeLines = (html: string, correctFigure: string): string => {
           const lines = html.split('\n');
           return lines.map(line => {
             const lineLC = line.toLowerCase();
@@ -7496,12 +7489,41 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
             return line;
           }).join('\n');
         };
-        
-        articleContent = normalizeNetWorthMentions(articleContent, headingFigure);
-        introSectionContent = normalizeNetWorthMentions(introSectionContent, headingFigure);
-        section2Content = normalizeNetWorthMentions(section2Content, headingFigure);
-        console.log('Post-processing: normalized net worth figures to', headingFigure);
+
+        // Section-aware wrapper: split on h2/h3 headings; if a chunk's heading
+        // is an earnings/salary/per-year section, leave it untouched. Otherwise
+        // run the line-level normalizer on that chunk.
+        const normalizeNetWorthMentions = (html: string, correctFigure: string): { out: string; skipped: number } => {
+          if (!html) return { out: html, skipped: 0 };
+          const parts = html.split(/(<h[23][^>]*>[\s\S]*?<\/h[23]>)/i);
+          let rebuilt = '';
+          let currentHeadingExempt = false;
+          let skipped = 0;
+          for (const part of parts) {
+            const headingMatch = part.match(/^<h[23][^>]*>([\s\S]*?)<\/h[23]>$/i);
+            if (headingMatch) {
+              const headingText = headingMatch[1].replace(/<[^>]*>/g, '');
+              currentHeadingExempt = EARNINGS_HEADING_RE.test(headingText);
+              if (currentHeadingExempt) skipped++;
+              rebuilt += part;
+            } else if (currentHeadingExempt) {
+              rebuilt += part;
+            } else {
+              rebuilt += normalizeLines(part, correctFigure);
+            }
+          }
+          return { out: rebuilt, skipped };
+        };
+
+        const a = normalizeNetWorthMentions(articleContent, headingFigure);
+        const b = normalizeNetWorthMentions(introSectionContent, headingFigure);
+        const c = normalizeNetWorthMentions(section2Content, headingFigure);
+        articleContent = a.out;
+        introSectionContent = b.out;
+        section2Content = c.out;
+        console.log(`Post-processing: normalized net worth figures to ${headingFigure}; skipped ${a.skipped + b.skipped + c.skipped} earnings/salary section(s)`);
       }
+
       
       // Assemble full article
       let fullContent = '';

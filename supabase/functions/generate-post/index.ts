@@ -6122,6 +6122,7 @@ TASK:
           const thisTimeout = timeoutMs + attempt * 2000;
           try {
             lastSearloAt = Date.now();
+            bumpSearloApiCall();
             const resp = await timedFetch(url, thisTimeout, {
               'x-api-key': SEARLO_API_KEY,
               'Accept': 'application/json',

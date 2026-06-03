@@ -5586,19 +5586,36 @@ TASK:
                   .map((a: any) => (a?.value || '').trim())
                   .filter(Boolean);
                 const labelLc = String(labels).toLowerCase();
-                const labelTokens = new Set(labelLc.split(/\s+/));
-                const cand = aliasesEn.find((a) => {
+                const labelTokens = labelLc.split(/\s+/);
+                const labelTokenSet = new Set(labelTokens);
+                const labelLastToken = labelTokens[labelTokens.length - 1] || '';
+                const qualified = aliasesEn.filter((a) => {
                   if (containsNonLatin(a)) return false;
                   const tokens = a.split(/\s+/);
                   if (tokens.length < 2) return false;
                   if (a.toLowerCase() === labelLc) return false;
                   // Must contain at least one token outside the page label, so we
                   // promote "Chan Kong-sang" over re-capturing "Jackie Chan".
-                  return tokens.some(t => !labelTokens.has(t.toLowerCase()));
+                  return tokens.some(t => !labelTokenSet.has(t.toLowerCase()));
                 });
+                // Rank: prefer aliases that share the page-label surname (last token),
+                // then more tokens, then longer string. Surname match picks
+                // "Chan Kong-sang" over "Cheng Lung" for page label "Jackie Chan".
+                qualified.sort((a, b) => {
+                  const at = a.split(/\s+/).map(t => t.toLowerCase());
+                  const bt = b.split(/\s+/).map(t => t.toLowerCase());
+                  const aShares = labelLastToken && at.includes(labelLastToken) ? 1 : 0;
+                  const bShares = labelLastToken && bt.includes(labelLastToken) ? 1 : 0;
+                  if (aShares !== bShares) return bShares - aShares;
+                  if (at.length !== bt.length) return bt.length - at.length;
+                  return b.length - a.length;
+                });
+                const cand = qualified[0];
                 if (cand) {
                   out.fullName = cand;
-                  console.log(`Bio fullName: romanized from Wikidata alias="${cand}" (page label "${labels}")`);
+                  (out as any).__fullNameSource = 'wikidata-alias';
+                  const others = qualified.slice(1, 3).join('", "');
+                  console.log(`Bio fullName: alias picker chose "${cand}"${others ? ` over "${others}"` : ''} (surname-match ranked) for page label "${labels}"`);
                 }
               }
 

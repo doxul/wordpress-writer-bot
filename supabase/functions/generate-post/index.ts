@@ -7139,7 +7139,7 @@ Return JSON only.`;
       const [aiResults, youtubeContent, rawArticleImageUrl, bioCascadeResult] = await Promise.all([
         Promise.all(aiCalls),
         youtubePromise,
-        searchFeaturedImage(subjectName || topic, subjectName || topic),
+        searchFeaturedImage(bioSearchName || subjectName || topic, bioSearchName || subjectName || topic),
         bioCascadePromise,
       ]);
       const googleKpData = bioCascadeResult.data;

@@ -4481,8 +4481,24 @@ Answer concisely and factually, based strictly on the evidence above.`;
           return { snippets: merged.slice(0, 20).join('\n\n'), citations: cites };
         }
 
-        // Round 1: focused queries
-        let { snippets, citations } = await runRound([queries[0], queries[1]]);
+        // Round 1: try the broad query first; only fire the trusted-host site: query
+        // if R1a didn't already surface a trusted-host figure. Saves ~0.5 Searlo call/post
+        // on popular subjects where celebritynetworth/forbes/wikipedia ranks naturally.
+        const TRUSTED_HOST_RE_FOR_SKIP = /(celebritynetworth|wikipedia|forbes|wealthypersons|idolnetworth|thethings)\.(?:com|org)/i;
+        let { snippets, citations } = await runRound([queries[0]]);
+        const hasTrustedAlready = TRUSTED_HOST_RE_FOR_SKIP.test(snippets) || citations.some(c => TRUSTED_HOST_RE_FOR_SKIP.test(c));
+        if (!hasTrustedAlready) {
+          const r2 = await runRound([queries[1]]);
+          // Merge results from queries[1] into the R1 set
+          if (r2.snippets) {
+            const blocksA = (snippets || '').split(/\n\n(?=\[\d+\])/).filter(Boolean);
+            const blocksB = r2.snippets.split(/\n\n(?=\[\d+\])/).filter(Boolean);
+            snippets = [...blocksA, ...blocksB].join('\n\n');
+            citations = [...citations, ...r2.citations];
+          }
+        } else {
+          console.log('Net worth lookup R1: trusted-host figure already in queries[0], skipping queries[1]');
+        }
         console.log(`Net worth lookup R1: on-subject snippets=${snippets ? snippets.split(/\n\n(?=\[\d+\])/).length : 0}, cites=${citations.length}`);
         if (!snippets) {
           // Round 2: broader fallback

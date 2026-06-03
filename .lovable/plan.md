@@ -1,55 +1,33 @@
 ## Goal
-- Stop applying the `$500k – $1 Million` fallback to well-known people.
-- When fallback is genuinely needed, pick exactly one of six fixed values: `$500K`, `$600K`, `$700K`, `$800K`, `$900K`, `$1 Million`.
-- Fix At a Glance Full Name and Birth Place by doing a proper public-data lookup per subject — no hard-coded names like “Jackie Chan = Chan Kong-sang”.
+The "net worth must be the same throughout the article" rule should apply only to net-worth mentions — NOT to the "Yearly Earnings & Salary" section, which is about annual income (typically $10M, $50M, etc.) and is supposed to be a different figure from the total net worth.
 
-## Root cause
-1. The evidence-based net-worth path only runs when `useResearch=true`. When it is off (or returns thin evidence), the code falls back to the fixed unknown range for everyone, including Tom Cruise / Jackie Chan / Shah Rukh Khan.
-2. Full Name / Birth Place in the At a Glance table come from the bio cascade. For famous subjects the cascade currently lets weak signals (LLM-derived nicknames like “King Khan”, page label echoes like “Jackie Chan”, or generic country-only values like “Hong Kong”) win because:
-   - It treats any non-empty value as “done” instead of checking whether it is the canonical legal/birth name.
-   - It does not always re-query Wikipedia/Wikidata specifically for `birth name` (P1477) and `place of birth` (P19) when the current value looks like a stage name, nickname, or country-only.
+## Current behavior (root cause)
+In `supabase/functions/generate-post/index.ts` there are two enforcement layers, and one of them is too aggressive:
 
-No subject-specific hard-coding will be used.
+1. Prompt instructions (lines 4780, 4839, 4863): tell the model "use this exact figure consistently throughout the entire article. Do NOT mention any other net worth figure or range." The model interprets this broadly and overwrites yearly salary numbers too.
+2. Post-processing pass at line 7430 (`normalizeNetWorthMentions`): correctly scoped — only rewrites lines that contain "net worth".
+3. Final HTML sanitizer at line 8560: rewrites EVERY `$X Million/Billion/Thousand` figure and every `$X – $Y` range across the WHOLE article to `headingFigure`. This wipes out yearly earnings numbers anywhere in the body.
+
+So even when the AI writes "$80 million per year" in the Yearly Earnings & Salary section, layer 3 forcibly rewrites it to the total net worth.
 
 ## Implementation plan
 
-1. Net Worth fallback rules
-   - Remove the single `$500k – $1 Million` string. Replace with a pool: `["$500K","$600K","$700K","$800K","$900K","$1 Million"]`.
-   - Pick deterministically per subject (hash of normalized topic name → index) so the same person always gets the same fallback value.
-   - Append `(Estimated)` exactly once in the At a Glance row, as today.
-   - Strip any old `$500k – $1 Million` text patterns from generated copy and inject the chosen fixed value into the article/intro/section prompts (same mechanism already used for confirmed figures).
+1. Loosen the prompt instructions (lines 4780, 4839, 4863) so they explicitly exclude yearly earnings / salary / per-year / per-film / annual income figures. New wording (applied to all three prompt sites):
+   > "The total net worth is exactly {headingFigure}. Use this exact figure whenever you mention net worth. This rule does NOT apply to yearly earnings, annual salary, per-film / per-project income, endorsement fees, or any other per-year figures — those should reflect realistic annual amounts and may differ from the total net worth."
 
-2. Always run the evidence lookup for net-worth articles
-   - For Net Worth template generation, force the Searlo + trusted-source extractor to run regardless of the `useResearch` flag from the UI/job.
-   - Keep Searlo as the only web-search provider (project memory).
-   - Only use the six-value fallback when the extractor returns no on-subject figure from trusted sources after retries (i.e. the person is genuinely not well-known or no public net worth exists).
+2. Replace the blanket final sanitizer (lines 8560–8572) with a section-aware version:
+   - Walk the article by sections (split on `<h2>` / `<h3>` headings).
+   - Skip any section whose heading text matches `/yearly|annual|salary|earnings|per\s*(year|film|movie|episode|project|show|match|season)|income/i`.
+   - For non-exempt sections, keep the existing behavior (force `$X` figures and ranges to `headingFigure`, then `dedupeWorthRange`).
+   - Inside exempt sections, leave dollar figures untouched.
 
-3. Public-data lookup for Full Name (no hard-coding)
-   - During the bio cascade, after the existing Wikipedia + Wikidata pull, add a “canonical name resolver” step:
-     - Prefer Wikidata property `P1477` (birth name).
-     - If `P1477` is non-Latin, romanize via Wikidata aliases / Wikipedia summary first line `"<Romanized Name> ... born ..."`.
-     - If `P1477` is missing, parse the Wikipedia infobox `Born` row for the birth/legal name.
-     - Cross-check against Bing/DDG/Yahoo + Searlo snippets for `"<topic> birth name"` / `"<topic> real name"` / `"<topic> full name"` and accept a value only when at least two independent sources agree.
-   - Quality guard (generic, not per-person):
-     - Reject values that are only a title/nickname pattern (single-word honorifics, `King X`, `The X`, `Sir`, `Dame`, `Sultan`, etc.) when a stronger source produced a multi-word legal name.
-     - Reject values equal to the page title / topic when a `P1477` / infobox birth name exists.
-     - Keep the existing non-Latin guard and topic-derived last-resort fallback.
+3. Keep layer 2 (`normalizeNetWorthMentions`, line 7430) as-is — it already only touches lines mentioning "net worth", which is correct.
 
-4. Public-data lookup for Birth Place (no hard-coding)
-   - Use Wikidata `P19` (place of birth) and follow `P131` (located in administrative entity) one level up to build `City, Region/State, Country` automatically.
-   - If `P19` is missing or returns only a country, parse the Wikipedia infobox `Born` row for the explicit city, then enrich with country via the existing CITY_HIERARCHY/COUNTRY_TABLE.
-   - As a tiebreaker, scan the already-generated article body for `born ... in <City>, <Country>` and promote a more specific value when the current one is country-only (this generic repair already exists; keep it but drive it from the new resolver).
+4. Add a focused log line: `Final HTML sanitizer: skipped <N> earnings/salary section(s)` so we can verify on the next regenerated post.
 
-5. Apply guards at the very end of bio assembly
-   - Run the canonical-name and birth-place resolvers as the final step before building the At a Glance rows so nothing downstream can overwrite them.
-   - Add focused log lines (`Bio resolver: fullName "<old>" → "<new>" via <source>`) for traceability.
+5. Bump `BUILD_TAG` on `generate-post` and redeploy. Affected posts (Tom Cruise, Jackie Chan, Shah Rukh Khan, Mamoudou Athie, etc.) must be republished to take effect.
 
-6. Deploy and verify
-   - Bump `BUILD_TAG` on `generate-post` and redeploy.
-   - Regenerate (republish) the affected URLs (Tom Cruise, Jackie Chan, Shah Rukh Khan, Mamoudou Athie) and inspect the live At a Glance table + net worth box before declaring fixed.
-
-## Notes
-- No template layout changes.
-- No database migration.
-- No subject-specific names in code.
-- Existing WordPress posts must be republished after the fix to replace the saved HTML.
+## Out of scope
+- No template, frontend, or DB changes.
+- No changes to the At a Glance row or net-worth heading box.
+- No subject-specific rules.

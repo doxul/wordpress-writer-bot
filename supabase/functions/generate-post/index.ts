@@ -1,6 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 
-const BUILD_TAG = 'v2026-06-03-fixed-pool-and-canonical-resolver';
+const BUILD_TAG = 'v2026-06-03-exempt-yearly-earnings-from-networth-rule';
 console.log(`generate-post BUILD=${BUILD_TAG} (module load)`);
 
 const corsHeaders = {
@@ -4777,7 +4777,7 @@ TASK:
 
       // If we have a heading figure, append consistency instruction
       if (headingFigure) {
-        filledArticlePrompt += `\n\nIMPORTANT: The net worth is exactly ${headingFigure}. Use this exact figure consistently throughout the entire article. Do NOT mention any other net worth figure or range.`;
+        filledArticlePrompt += `\n\nIMPORTANT: The total net worth is exactly ${headingFigure}. Use this exact figure whenever you mention net worth. This rule does NOT apply to yearly earnings, annual salary, per-film / per-project / per-episode income, endorsement fees, or any other per-year figures — those should reflect realistic annual amounts and may differ from the total net worth.`;
       }
 
       
@@ -4836,7 +4836,7 @@ TASK:
         if (strictSubjectGuard) filledIntro += strictSubjectGuard;
         if (strictFactsBlock) filledIntro += strictFactsBlock;
         if (headingFigure) {
-          filledIntro += `\n\nIMPORTANT: The net worth is exactly ${headingFigure}. Use this exact figure consistently. Do NOT mention any other net worth figure.`;
+          filledIntro += `\n\nIMPORTANT: The total net worth is exactly ${headingFigure}. Use this exact figure whenever you mention net worth. This rule does NOT apply to yearly earnings, annual salary, per-film / per-project / per-episode income, endorsement fees, or any other per-year figures — those may differ from the total net worth.`;
         }
         if (researchBlock) {
           filledIntro = researchBlock + filledIntro;
@@ -4860,7 +4860,7 @@ TASK:
         if (strictSubjectGuard) filledSection2 += strictSubjectGuard;
         if (strictFactsBlock) filledSection2 += strictFactsBlock;
         if (headingFigure) {
-          filledSection2 += `\n\nIMPORTANT: The net worth is exactly ${headingFigure}. Use this exact figure consistently in all answers. Do NOT mention any other net worth figure or range.`;
+          filledSection2 += `\n\nIMPORTANT: The total net worth is exactly ${headingFigure}. Use this exact figure whenever you mention net worth. This rule does NOT apply to yearly earnings, annual salary, per-film / per-project / per-episode income, endorsement fees, or any other per-year figures — those may differ from the total net worth.`;
         }
         if (researchBlock) {
           filledSection2 = researchBlock + filledSection2;
@@ -8559,16 +8559,36 @@ ${fullContent}
 
         if (headingFigure) {
           // Force every $X (Million|Billion|Thousand) figure and every "$X – $Y unit"
-          // range across the WHOLE article to match the chosen headingFigure so no
-          // outlier figure (e.g. "$10 Million") can survive anywhere in the body.
-          // IMPORTANT: range pattern accepts k/m/b suffixes too so "$500k – $1 Million"
-          // is recognized as one range and not re-expanded by the single pass.
+          // range to match the chosen headingFigure — but ONLY in sections that are
+          // NOT about yearly earnings / annual salary / per-film income. Those
+          // sections legitimately mention figures different from the total net worth.
           const figRe = /\$[\d,.]+\s*(?:million|billion|thousand)/gi;
           const rangeRe = /\$[\d,.]+\s*(?:million|billion|thousand|k|m|b)?\s*(?:–|—|-|to)\s*\$?[\d,.]+\s*(?:million|billion|thousand|k|m|b)/gi;
-          content = content.replace(rangeRe, headingFigure).replace(figRe, headingFigure);
-          // Collapse any duplicated tokens like "$500k – $500k – $1 Million".
-          content = content.split('\n').map(dedupeWorthRange).join('\n');
-          console.log('Final HTML sanitizer: normalized ALL net-worth figures to', headingFigure);
+          const EARNINGS_HEADING_RE = /yearly|annual|salary|earnings|per\s*(?:year|film|movie|episode|project|show|match|season|fight)|income/i;
+
+          // Split on h2/h3 headings, keeping the heading with its following block.
+          const parts = content.split(/(<h[23][^>]*>[\s\S]*?<\/h[23]>)/i);
+          let skipped = 0;
+          let rebuilt = '';
+          let currentHeadingExempt = false;
+          for (const part of parts) {
+            const headingMatch = part.match(/^<h[23][^>]*>([\s\S]*?)<\/h[23]>$/i);
+            if (headingMatch) {
+              const headingText = headingMatch[1].replace(/<[^>]*>/g, '');
+              currentHeadingExempt = EARNINGS_HEADING_RE.test(headingText);
+              if (currentHeadingExempt) skipped++;
+              rebuilt += part;
+            } else if (currentHeadingExempt) {
+              // Leave earnings/salary section body untouched.
+              rebuilt += part;
+            } else {
+              let chunk = part.replace(rangeRe, headingFigure).replace(figRe, headingFigure);
+              chunk = chunk.split('\n').map(dedupeWorthRange).join('\n');
+              rebuilt += chunk;
+            }
+          }
+          content = rebuilt;
+          console.log(`Final HTML sanitizer: normalized net-worth figures to ${headingFigure}; skipped ${skipped} earnings/salary section(s)`);
         }
       } catch (e) {
         console.log('Final HTML sanitizer error:', e instanceof Error ? e.message : e);

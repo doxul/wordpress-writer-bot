@@ -5933,10 +5933,22 @@ TASK:
                 const place = (a?.[1] || b?.[1] || '').trim();
                 if (place && place.length >= 3) out.birthPlace = place;
               }
-              if (!out.fullName) {
+              {
                 // Romanized name often leads the Born cell (e.g. "Chan Kong-sang 7 April 1954 ...")
-                const fn = value.match(/^([A-Z][A-Za-z\u2019\u2018\-]+(?:\s+[A-Z][A-Za-z\u2019\u2018\-]+){1,4})\s+(?:\d{1,2}\s+[A-Z][a-z]+\s+\d{4}|[A-Z][a-z]+\s+\d{1,2},?\s+\d{4})/);
-                if (fn && !/[^\u0000-\u024F\u1E00-\u1EFF\s.,\u2019\u2018\-()]/.test(fn[1])) out.fullName = fn[1].trim();
+                // Override Wikidata-alias-sourced fullName since the infobox Born line
+                // is the canonical romanized birth name on Wikipedia.
+                const aliasSourced = (out as any).__fullNameSource === 'wikidata-alias';
+                if (!out.fullName || aliasSourced) {
+                  const fn = value.match(/^([A-Z][A-Za-z\u2019\u2018\-]+(?:\s+[A-Z][A-Za-z\u2019\u2018\-]+){1,4})\s+(?:\d{1,2}\s+[A-Z][a-z]+\s+\d{4}|[A-Z][a-z]+\s+\d{1,2},?\s+\d{4})/);
+                  if (fn && !/[^\u0000-\u024F\u1E00-\u1EFF\s.,\u2019\u2018\-()]/.test(fn[1])) {
+                    const newName = fn[1].trim();
+                    if (aliasSourced && out.fullName && newName.toLowerCase() !== out.fullName.toLowerCase()) {
+                      console.log(`Bio fullName: Wikipedia infobox "${newName}" overrides Wikidata-alias "${out.fullName}"`);
+                    }
+                    out.fullName = newName;
+                    (out as any).__fullNameSource = 'wikipedia-infobox';
+                  }
+                }
               }
             } else {
               if (unmatched.length < 8) unmatched.push(label);

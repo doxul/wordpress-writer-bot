@@ -1,6 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 
-const BUILD_TAG = 'v2026-06-03-yearly-earnings-section-isolated';
+const BUILD_TAG = 'v2026-06-03-image-quality-and-name-fix';
 
 // Shared regex: any heading matching these tokens is treated as a per-year /
 // per-project earnings section and is EXEMPT from the total-net-worth
@@ -1583,7 +1583,32 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
     if (!url) return false;
     if (subjTokens.length === 0) return true;
     const u = url.toLowerCase();
+    // Multi-token names (e.g. "pepi sonuga") must match ALL tokens to avoid
+    // matching unrelated people who share a single token (e.g. "ricardo pepi").
+    if (subjTokens.length >= 2) {
+      const missing = subjTokens.filter(t => !u.includes(t));
+      if (missing.length > 0) {
+        console.log(`Image rejected: multi-token subject, missing token "${missing[0]}" in url=${url.substring(0, 80)}`);
+        return false;
+      }
+      return true;
+    }
     return subjTokens.some(t => u.includes(t));
+  };
+
+  // Low-quality / non-portrait URL hints: movie stills, article hero crops,
+  // news thumbnails, posters, wallpapers, memes. These usually contain the
+  // subject but are not press portraits — demote to last-resort fallback.
+  const LOW_QUALITY_HINTS = [
+    'sinopsis', 'synopsis', 'review', 'recap', 'trailer',
+    'behind-the-scenes', 'bts-', 'still-', '-still-', 'screencap',
+    'screenshot', 'scene-', 'clip-', 'poster', 'wallpaper', 'meme',
+    'news/', '/news-', 'article-', 'thumb', 'thumbnail',
+  ];
+  const isLowQuality = (url: string): boolean => {
+    if (!url) return false;
+    const u = url.toLowerCase();
+    return LOW_QUALITY_HINTS.some(h => u.includes(h));
   };
 
   // Reject URLs whose filename contains an obviously old year token (older than
@@ -1640,6 +1665,8 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
     `${subjectForQuery} ${currentYear - 1}`,
     `${subjectForQuery} ${currentYear} portrait`,
     `${subjectForQuery} ${currentYear - 1} portrait`,
+    `${subjectForQuery} press photo ${currentYear}`,
+    `${subjectForQuery} interview ${currentYear}`,
     `${subjectForQuery} recent photo`,
     `${subjectForQuery} latest photo`,
   ];
@@ -1676,15 +1703,16 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
         const onSubject = isOnSubject(u);
         const oldImg = isOldImage(u);
         const groupImg = isLikelyGroup(u);
-        if (onSubject && !oldImg && !groupImg) {
+        const lowQ = isLowQuality(u);
+        if (onSubject && !oldImg && !groupImg && !lowQ) {
           console.log(`Image pass=${passLabel} on-subject fresh (${src.name}, q="${q}"): ${u.substring(0, 80)}`);
           pushAlt(u);
           if (passLabel === 'A') passAHits.push(u);
           if (freshHits.length >= earlyExit) return true;
           continue;
         }
-        if (onSubject && !oldImg && groupImg) {
-          console.log(`Image pass=${passLabel} on-subject GROUP-like (${src.name}, q="${q}"): ${u.substring(0, 80)} — held as fallback`);
+        if (onSubject && !oldImg && (groupImg || lowQ)) {
+          console.log(`Image pass=${passLabel} on-subject ${lowQ ? 'LOW-QUALITY' : 'GROUP-like'} (${src.name}, q="${q}"): ${u.substring(0, 80)} — held as fallback`);
           if (groupFallback.length < 4) groupFallback.push(u);
           continue;
         }
@@ -5558,19 +5586,36 @@ TASK:
                   .map((a: any) => (a?.value || '').trim())
                   .filter(Boolean);
                 const labelLc = String(labels).toLowerCase();
-                const labelTokens = new Set(labelLc.split(/\s+/));
-                const cand = aliasesEn.find((a) => {
+                const labelTokens = labelLc.split(/\s+/);
+                const labelTokenSet = new Set(labelTokens);
+                const labelLastToken = labelTokens[labelTokens.length - 1] || '';
+                const qualified = aliasesEn.filter((a) => {
                   if (containsNonLatin(a)) return false;
                   const tokens = a.split(/\s+/);
                   if (tokens.length < 2) return false;
                   if (a.toLowerCase() === labelLc) return false;
                   // Must contain at least one token outside the page label, so we
                   // promote "Chan Kong-sang" over re-capturing "Jackie Chan".
-                  return tokens.some(t => !labelTokens.has(t.toLowerCase()));
+                  return tokens.some(t => !labelTokenSet.has(t.toLowerCase()));
                 });
+                // Rank: prefer aliases that share the page-label surname (last token),
+                // then more tokens, then longer string. Surname match picks
+                // "Chan Kong-sang" over "Cheng Lung" for page label "Jackie Chan".
+                qualified.sort((a, b) => {
+                  const at = a.split(/\s+/).map(t => t.toLowerCase());
+                  const bt = b.split(/\s+/).map(t => t.toLowerCase());
+                  const aShares = labelLastToken && at.includes(labelLastToken) ? 1 : 0;
+                  const bShares = labelLastToken && bt.includes(labelLastToken) ? 1 : 0;
+                  if (aShares !== bShares) return bShares - aShares;
+                  if (at.length !== bt.length) return bt.length - at.length;
+                  return b.length - a.length;
+                });
+                const cand = qualified[0];
                 if (cand) {
                   out.fullName = cand;
-                  console.log(`Bio fullName: romanized from Wikidata alias="${cand}" (page label "${labels}")`);
+                  (out as any).__fullNameSource = 'wikidata-alias';
+                  const others = qualified.slice(1, 3).join('", "');
+                  console.log(`Bio fullName: alias picker chose "${cand}"${others ? ` over "${others}"` : ''} (surname-match ranked) for page label "${labels}"`);
                 }
               }
 
@@ -5888,10 +5933,22 @@ TASK:
                 const place = (a?.[1] || b?.[1] || '').trim();
                 if (place && place.length >= 3) out.birthPlace = place;
               }
-              if (!out.fullName) {
+              {
                 // Romanized name often leads the Born cell (e.g. "Chan Kong-sang 7 April 1954 ...")
-                const fn = value.match(/^([A-Z][A-Za-z\u2019\u2018\-]+(?:\s+[A-Z][A-Za-z\u2019\u2018\-]+){1,4})\s+(?:\d{1,2}\s+[A-Z][a-z]+\s+\d{4}|[A-Z][a-z]+\s+\d{1,2},?\s+\d{4})/);
-                if (fn && !/[^\u0000-\u024F\u1E00-\u1EFF\s.,\u2019\u2018\-()]/.test(fn[1])) out.fullName = fn[1].trim();
+                // Override Wikidata-alias-sourced fullName since the infobox Born line
+                // is the canonical romanized birth name on Wikipedia.
+                const aliasSourced = (out as any).__fullNameSource === 'wikidata-alias';
+                if (!out.fullName || aliasSourced) {
+                  const fn = value.match(/^([A-Z][A-Za-z\u2019\u2018\-]+(?:\s+[A-Z][A-Za-z\u2019\u2018\-]+){1,4})\s+(?:\d{1,2}\s+[A-Z][a-z]+\s+\d{4}|[A-Z][a-z]+\s+\d{1,2},?\s+\d{4})/);
+                  if (fn && !/[^\u0000-\u024F\u1E00-\u1EFF\s.,\u2019\u2018\-()]/.test(fn[1])) {
+                    const newName = fn[1].trim();
+                    if (aliasSourced && out.fullName && newName.toLowerCase() !== out.fullName.toLowerCase()) {
+                      console.log(`Bio fullName: Wikipedia infobox "${newName}" overrides Wikidata-alias "${out.fullName}"`);
+                    }
+                    out.fullName = newName;
+                    (out as any).__fullNameSource = 'wikipedia-infobox';
+                  }
+                }
               }
             } else {
               if (unmatched.length < 8) unmatched.push(label);

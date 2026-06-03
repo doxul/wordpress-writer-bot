@@ -1046,35 +1046,49 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
                 // allows direct fetch with a browser-like UA + referer matching
                 // the WP site (closest proxy for what the user's browser sees).
                 const verifyImage = async (imgUrl: string): Promise<{ ok: boolean; reason: string }> => {
-                  try {
-                    const ctl = new AbortController();
-                    const t = setTimeout(() => ctl.abort(), 6000);
-                    const r = await fetch(imgUrl, {
-                      method: 'GET',
-                      signal: ctl.signal,
-                      headers: {
-                        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36',
-                        'Accept': 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
-                        'Referer': wpUrl,
-                        'Sec-Fetch-Dest': 'image',
-                        'Sec-Fetch-Mode': 'no-cors',
-                        'Sec-Fetch-Site': 'cross-site',
-                      },
-                      redirect: 'follow',
-                    });
-                    clearTimeout(t);
-                    if (!r.ok) return { ok: false, reason: `http ${r.status}` };
-                    const ct = (r.headers.get('content-type') || '').toLowerCase();
-                    if (!ct.startsWith('image/')) return { ok: false, reason: `content-type ${ct || 'unknown'}` };
-                    const cl = parseInt(r.headers.get('content-length') || '0', 10);
-                    if (cl && cl < 1024) return { ok: false, reason: `too small ${cl}b` };
-                    // Read a small slice to ensure body is real
-                    const buf = await r.arrayBuffer();
-                    if (!buf || buf.byteLength < 1024) return { ok: false, reason: `body too small ${buf?.byteLength || 0}b` };
-                    return { ok: true, reason: `ok ${buf.byteLength}b` };
-                  } catch (e) {
-                    return { ok: false, reason: (e as Error)?.message || 'fetch error' };
-                  }
+                  // Verify the weserv-proxied URL (what visitors actually load) AND
+                  // the source URL. weserv sometimes 404s a host that returns 200
+                  // direct (e.g. filmfare.wwmindia.com) — we must check the proxy
+                  // because that's the URL embedded in the published <img src>.
+                  const stripped = imgUrl.replace(/^https?:\/\//i, '');
+                  const proxiedUrl = `https://images.weserv.nl/?url=${encodeURIComponent(stripped)}&w=1200&output=jpg&q=85`;
+                  const fetchOne = async (url: string, label: string): Promise<{ ok: boolean; reason: string }> => {
+                    try {
+                      const ctl = new AbortController();
+                      const t = setTimeout(() => ctl.abort(), 6000);
+                      const r = await fetch(url, {
+                        method: 'GET',
+                        signal: ctl.signal,
+                        headers: {
+                          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36',
+                          'Accept': 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
+                          'Referer': wpUrl,
+                          'Sec-Fetch-Dest': 'image',
+                          'Sec-Fetch-Mode': 'no-cors',
+                          'Sec-Fetch-Site': 'cross-site',
+                        },
+                        redirect: 'follow',
+                      });
+                      clearTimeout(t);
+                      if (!r.ok) return { ok: false, reason: `${label} http ${r.status}` };
+                      const ct = (r.headers.get('content-type') || '').toLowerCase();
+                      if (!ct.startsWith('image/')) return { ok: false, reason: `${label} content-type ${ct || 'unknown'}` };
+                      const cl = parseInt(r.headers.get('content-length') || '0', 10);
+                      if (cl && cl < 1024) return { ok: false, reason: `${label} too small ${cl}b` };
+                      const buf = await r.arrayBuffer();
+                      if (!buf || buf.byteLength < 1024) return { ok: false, reason: `${label} body too small ${buf?.byteLength || 0}b` };
+                      return { ok: true, reason: `${label} ok ${buf.byteLength}b` };
+                    } catch (e) {
+                      return { ok: false, reason: `${label} ${(e as Error)?.message || 'fetch error'}` };
+                    }
+                  };
+                  // weserv first — that's what visitors load. If it fails, candidate is unusable.
+                  const proxyRes = await fetchOne(proxiedUrl, 'weserv');
+                  if (!proxyRes.ok) return proxyRes;
+                  // Source must also work (sanity check).
+                  const srcRes = await fetchOne(imgUrl, 'source');
+                  if (!srcRes.ok) return srcRes;
+                  return { ok: true, reason: `weserv+source ok` };
                 };
 
                 // Patch the WordPress post content with a different image URL.

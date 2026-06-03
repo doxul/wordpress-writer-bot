@@ -1,34 +1,74 @@
-## Why the live post is one HTML block
+## What is actually happening
 
-`https://www.cinenetworth.com/coral-mujaes-net-worth/` was generated on 2026-06-03 09:28 UTC. Its stored `content` starts with `<div style="color: #2d3748;">…</div>` — the legacy single-wrapper output emitted by the `else` branch at `supabase/functions/generate-post/index.ts:8750`. The Gutenberg-block emitter (line 8684, `if (currentTemplateType === 'article')`) is in source but was not yet live when Coral ran:
+The Beckham post was generated from the topic `david beckhams net worth` — note the plural `beckhams`.
 
-- The most recent `bulk-generate` boot log (18:25 UTC, hours after Coral) still reports `BUILD=v2026-06-02-weserv-proxy-solo-image`, which is the BUILD tag from **before** both the block-emission change and the memory/OOM fixes.
-- `generate-post` has no recent logs at all, so its live BUILD can't be confirmed.
-- The template itself is correctly typed `article` in the DB, and `bulk-generate` forwards `templateType: template.type`, so when the new build does become live, the `if` branch will match and blocks will be emitted.
+The post is already emitted as Gutenberg blocks, so this is no longer the old “one HTML block” deployment issue. The failure is now in the At-a-Glance bio pipeline:
 
-The code itself is correct — this is purely a "the new version hasn't taken effect on the deployed function" problem, plus the fact that the broken post is historical output that won't auto-rewrite.
+- The displayed values in the stored post are:
+  - Profession: `Author`
+  - Children: `Not publicly disclosed`
+  - Parents: `Not publicly disclosed`
+- The code has multiple bio fix layers, but they are still brittle because they depend on the cleaned subject string being correct.
+- One lookup path sends the raw cleaned name (`David Beckhams`) directly to Wikidata. Wikidata returns no entity for `david beckhams`, while Wikipedia search does correct it to `David Beckham`.
+- The final canonical resolver currently only corrects `fullName` and `birthPlace`. It does not re-apply authoritative Wikidata values for `profession`, `children`, or `parents`, so bad earlier values can survive.
+- The generic profession regex can also pick the first broad occupation word it sees, including `author`, even when authoritative occupation data would say footballer / association football player.
+- Unknown family values are intentionally converted at render time to `Not publicly disclosed`, which hides the fact that extraction failed instead of proving those facts are genuinely private.
 
 ## Plan
 
-### 1. Confirm the new build is actually deployed
-- Force a tiny no-op invocation of `generate-post` (e.g. via `supabase--curl_edge_functions` with a minimal payload) and read the boot log line `generate-post BUILD=…`. If it shows `v2026-06-03-oom-guard-and-mem-trim`, the block emitter is live. If it still shows an older tag, the deploy hasn't picked up — bump `BUILD_TAG` once more (e.g. `v2026-06-03-oom-guard-and-mem-trim-r2`) to force the platform to roll a fresh version, then re-check the log.
-- Do the same check for `bulk-generate` (its current log line `BUILD=v2026-06-02-weserv-proxy-solo-image` is the smoking gun that the deploy hasn't refreshed).
+### 1. Normalize the subject before every public-data lookup
+- Add a generic subject resolver that searches Wikipedia first and returns the canonical page title / Wikidata QID.
+- Use that resolved subject for:
+  - fast facts
+  - bio cascade
+  - final canonical resolver
+  - Searlo bio queries
+- This fixes typo/plural cases like `David Beckhams`, `Stephen Hawkins`, `Kyliei Jenner`, etc. without hardcoding individual names.
 
-### 2. Re-generate Coral Mujaes specifically to prove blocks now appear
-- Once the new BUILD is confirmed live, trigger a single-topic bulk run (or direct `generate-post` call) for `coral mujaes net worth` using the same Net worth article template (`8ed7e2ac-a903-4693-be7c-9243c9a20fd9`).
-- Inspect the resulting `posts.content` in the DB — it should start with `<!-- wp:html -->` / `<!-- wp:paragraph -->` markers, not a single `<div style="color:#2d3748;">` wrapper.
-- Re-publish the post (`publish-post`) to push the new block-structured content to WordPress, overwriting the existing post body. The existing WP post ID is reused so the URL stays the same.
+### 2. Expand the final canonical resolver
+- Extend the current final Wikipedia/Wikidata resolver so it also pulls:
+  - `profession` from Wikidata occupation claims
+  - `children` from Wikidata children claims
+  - `parents` from Wikidata father/mother claims
+  - `spouse` from spouse claims with marriage years where available
+- Apply these values after the AI/search extraction layers, so authoritative structured data wins over weak regex/LLM values.
 
-### 3. Optional cleanup for older article posts
-- Any prior net-worth posts published before the new build took effect have the same single-`<div>` body in the DB. If you want them in proper blocks too, the right move is a small batch script (or a "republish" pass) that re-generates the article content for posts whose `template_id = 8ed7e2ac…` and whose stored `content` does not start with `<!-- wp:`. Only do this if you actually want to refresh those — it costs another generation round per post. No template, prompt, layout, or design changes; only the wrapping changes.
+### 3. Make profession selection safer
+- Add a quality/ranking layer for occupations:
+  - prefer direct Wikidata occupations over regex matches
+  - prefer domain-defining professions like footballer/athlete/actor/musician/businessperson over incidental labels like author/writer/producer when multiple occupations exist
+  - never let a low-confidence regex profession overwrite a structured one
+- For Beckham, this should render as `Footballer` or `Former Footballer` rather than `Author`.
+
+### 4. Stop treating missing public family facts as “fixed”
+- Keep `Not publicly disclosed` only as the final display fallback.
+- Before that fallback, add one last structured lookup pass for famous/public figures if children or parents are still unknown.
+- Add logs that distinguish:
+  - truly absent from sources
+  - lookup failed / timed out
+  - rejected by sanitizer
+  - corrected by canonical resolver
+
+### 5. Add a regression test harness for known public figures
+- Add a small edge-function test/script covering known cases:
+  - David Beckham → footballer, Brooklyn/Romeo/Cruz/Harper, David Edward Alan Beckham/Sandra Georgina West
+  - Tom Cruise → actor, known children/parents
+  - Jackie Chan → actor/martial artist, known family fields
+- This prevents the same issue from being “fixed” in one layer and reintroduced by another sanitizer/fallback later.
+
+### 6. Version bump and deploy verification
+- Bump the build tag so the deployed function definitely refreshes.
+- Deploy `generate-post` and `bulk-generate`.
+- Confirm function boot logs show the new build tag.
+- Regenerate the Beckham post and inspect the stored `posts.content` before publishing.
 
 ## Out of scope
-- No prompt, layout, design, font, color, or section-order changes.
-- No changes to the bio cascade, image hot-link / weserv pipeline, Searlo throttle, or OOM guard from the previous turn.
-- No retroactive rewrite of posts that aren't `article`-template.
 
-## Verification
-- `generate-post` boot log shows `BUILD=v2026-06-03-oom-guard-and-mem-trim` (or the `-r2` bump).
-- `bulk-generate` boot log shows the same.
-- New Coral run produces `posts.content` beginning with `<!-- wp:html -->` and containing multiple `<!-- wp:paragraph -->` / `<!-- wp:heading -->` markers between intro, at-a-glance, profiles, body, and FAQ sections.
-- Live WP post after re-publish renders identical visuals but in the Gutenberg editor shows individual paragraph/heading blocks instead of one Classic/HTML block.
+- No template layout changes.
+- No prompt/style changes to the locked article template.
+- No changes to featured image search.
+- No re-adding Perplexity or changing the Searlo cascade order.
+
+## Expected result
+
+A regenerated Beckham post should keep Gutenberg blocks and show accurate At-a-Glance values from authoritative structured sources, instead of letting a typo/plural topic or weak regex fallback produce `Author` / `Not publicly disclosed`.

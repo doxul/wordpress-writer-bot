@@ -1583,7 +1583,32 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
     if (!url) return false;
     if (subjTokens.length === 0) return true;
     const u = url.toLowerCase();
+    // Multi-token names (e.g. "pepi sonuga") must match ALL tokens to avoid
+    // matching unrelated people who share a single token (e.g. "ricardo pepi").
+    if (subjTokens.length >= 2) {
+      const missing = subjTokens.filter(t => !u.includes(t));
+      if (missing.length > 0) {
+        console.log(`Image rejected: multi-token subject, missing token "${missing[0]}" in url=${url.substring(0, 80)}`);
+        return false;
+      }
+      return true;
+    }
     return subjTokens.some(t => u.includes(t));
+  };
+
+  // Low-quality / non-portrait URL hints: movie stills, article hero crops,
+  // news thumbnails, posters, wallpapers, memes. These usually contain the
+  // subject but are not press portraits — demote to last-resort fallback.
+  const LOW_QUALITY_HINTS = [
+    'sinopsis', 'synopsis', 'review', 'recap', 'trailer',
+    'behind-the-scenes', 'bts-', 'still-', '-still-', 'screencap',
+    'screenshot', 'scene-', 'clip-', 'poster', 'wallpaper', 'meme',
+    'news/', '/news-', 'article-', 'thumb', 'thumbnail',
+  ];
+  const isLowQuality = (url: string): boolean => {
+    if (!url) return false;
+    const u = url.toLowerCase();
+    return LOW_QUALITY_HINTS.some(h => u.includes(h));
   };
 
   // Reject URLs whose filename contains an obviously old year token (older than

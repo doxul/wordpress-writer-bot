@@ -8903,7 +8903,9 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         // (tables, divs, embeds) become wp:html. `defaultColor` injects an inline
         // `color:` on headings/paragraphs that don't already specify one, so body
         // text inherits the same `#2d3748` tone the old outer wrapper provided.
-        const splitToBlocks = (html: string, defaultColor?: string): string => {
+        // `paragraphExtraStyle` is appended to every emitted <p> (e.g. margin rules),
+        // without duplicating rules already present in the source style attribute.
+        const splitToBlocks = (html: string, defaultColor?: string, paragraphExtraStyle?: string): string => {
           if (!html || !html.trim()) return '';
           const re = /<(h[2-3])([^>]*)>([\s\S]*?)<\/\1>|<p([^>]*)>([\s\S]*?)<\/p>|<(ul|ol)([^>]*)>([\s\S]*?)<\/\6>/gi;
           const blocks: string[] = [];
@@ -8914,6 +8916,18 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
             if (/color\s*:/i.test(style)) return style;
             const trimmed = style.replace(/;?\s*$/, '');
             return trimmed ? `${trimmed};color:${defaultColor}` : `color:${defaultColor}`;
+          };
+          const withExtras = (style: string) => {
+            if (!paragraphExtraStyle) return style;
+            let out = style.replace(/;?\s*$/, '');
+            for (const rule of paragraphExtraStyle.split(';').map(r => r.trim()).filter(Boolean)) {
+              const prop = rule.split(':')[0]?.trim();
+              if (!prop) continue;
+              const propRe = new RegExp(`(^|;)\\s*${prop.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*:`, 'i');
+              if (propRe.test(out)) continue;
+              out = out ? `${out};${rule}` : rule;
+            }
+            return out;
           };
           while ((m = re.exec(html))) {
             const before = html.slice(lastIndex, m.index).trim();
@@ -8928,7 +8942,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
               const attrs = m[4] || '';
               const inner = m[5];
               const sm = attrs.match(/style="([^"]*)"/i);
-              blocks.push(wpParagraphArt(inner, withColor(sm ? sm[1] : '')));
+              blocks.push(wpParagraphArt(inner, withExtras(withColor(sm ? sm[1] : ''))));
             } else {
               // <ul>/<ol> — keep as wp:html so any inline styles survive verbatim.
               blocks.push(wpHtmlArt(m[0]));
@@ -8945,7 +8959,9 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         if (netWorthBoxHtml)   parts.push(wpHtmlArt(netWorthBoxHtml));
         if (introSectionContent) {
           // Intro previously inherited #2d3748 from the outer wrapper.
-          parts.push(splitToBlocks(introSectionContent, '#2d3748'));
+          // Add 10px bottom margin so the WP auto-generated TOC (or whatever
+          // block follows) sits visibly separated from the intro.
+          parts.push(splitToBlocks(introSectionContent, '#2d3748', 'margin-bottom:10px'));
         }
         if (glanceHtml)        parts.push(wpHtmlArt(glanceHtml));
         if (profilesHtml)      parts.push(wpHtmlArt(profilesHtml));

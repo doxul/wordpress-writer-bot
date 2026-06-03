@@ -4286,7 +4286,11 @@ Answer concisely and factually, based strictly on the evidence above.`;
                 console.log(`Research: HTTP ${resp.status} ${u} (${Date.now() - ts}ms)`);
                 return null;
               }
-              const html = await resp.text();
+              const rawHtml = await resp.text();
+              // Cap raw HTML at 60KB BEFORE regex processing — keeps peak memory low
+              // and avoids OOM on huge Wikipedia pages (some are 200KB+). The
+              // extractor only needs the lead/infobox; everything else is wasted bytes.
+              const html = rawHtml.length > 60_000 ? rawHtml.slice(0, 60_000) : rawHtml;
               const text = html
                 .replace(/<script[\s\S]*?<\/script>/gi, ' ')
                 .replace(/<style[\s\S]*?<\/style>/gi, ' ')
@@ -4302,7 +4306,7 @@ Answer concisely and factually, based strictly on the evidence above.`;
                 .replace(/&#\d+;/g, ' ')
                 .replace(/\s+/g, ' ')
                 .trim();
-              console.log(`Research: scraped ${text.length}ch ${u} (${Date.now() - ts}ms)`);
+              console.log(`Research: scraped ${text.length}ch (raw=${rawHtml.length}ch) ${u} (${Date.now() - ts}ms)`);
               if (text.length < 100) return null;
               return { url: u, text: text.slice(0, PAGE_CAP) };
             } catch (e) {

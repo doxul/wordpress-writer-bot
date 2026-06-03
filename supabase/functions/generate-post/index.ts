@@ -8631,7 +8631,7 @@ ${fullContent}
           // sections legitimately mention figures different from the total net worth.
           const figRe = /\$[\d,.]+\s*(?:million|billion|thousand)/gi;
           const rangeRe = /\$[\d,.]+\s*(?:million|billion|thousand|k|m|b)?\s*(?:–|—|-|to)\s*\$?[\d,.]+\s*(?:million|billion|thousand|k|m|b)/gi;
-          const EARNINGS_HEADING_RE = /yearly|annual|salary|earnings|per\s*(?:year|film|movie|episode|project|show|match|season|fight)|income/i;
+          // EARNINGS_HEADING_RE is defined at module top (shared with post-processor).
 
           // Split on h2/h3 headings, keeping the heading with its following block.
           const parts = content.split(/(<h[23][^>]*>[\s\S]*?<\/h[23]>)/i);

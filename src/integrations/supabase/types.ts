@@ -311,6 +311,7 @@ export type Database = {
           prompt_tokens: number | null
           published_at: string | null
           scheduled_time: string | null
+          searlo_calls: number
           site_id: string | null
           status: string
           template_id: string | null
@@ -334,6 +335,7 @@ export type Database = {
           prompt_tokens?: number | null
           published_at?: string | null
           scheduled_time?: string | null
+          searlo_calls?: number
           site_id?: string | null
           status?: string
           template_id?: string | null
@@ -357,6 +359,7 @@ export type Database = {
           prompt_tokens?: number | null
           published_at?: string | null
           scheduled_time?: string | null
+          searlo_calls?: number
           site_id?: string | null
           status?: string
           template_id?: string | null

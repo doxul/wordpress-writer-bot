@@ -1277,6 +1277,7 @@ async function searchSocialsViaSearlo(name: string): Promise<{
     const ctl = new AbortController();
     const t = setTimeout(() => ctl.abort(), timeoutMs);
     try {
+      bumpSearloApiCall();
       const resp = await fetch(url, {
         headers: { 'x-api-key': apiKey!, 'Accept': 'application/json' },
         signal: ctl.signal,

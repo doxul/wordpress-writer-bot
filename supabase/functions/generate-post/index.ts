@@ -6905,6 +6905,11 @@ TASK:
             if (sn) merge(sn, 'searlo-primary');
             const so = extractSearloSocials(j);
             if (so) merge(so, 'searlo-primary');
+            // Cache citation URLs so gatherArticleResearch can reuse them and skip its broad query.
+            try {
+              const items: any[] = (j as any)?.__items || [];
+              pushCachedCitations(items.map((r: any) => r?.url || r?.link).filter(Boolean));
+            } catch { /* ignore */ }
             console.log(`[${name}] searlo-primary (gap-fill): filled [${Object.keys(merged).join(', ')}]`);
           }
         }

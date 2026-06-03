@@ -1,6 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 
-const BUILD_TAG = 'v2026-06-04-image-subject-and-parents-guard-r1';
+const BUILD_TAG = 'v2026-06-04-image-softfallback-and-recency-r2';
 
 // Shared regex: any heading matching these tokens is treated as a per-year /
 // per-project earnings section and is EXEMPT from the total-net-worth
@@ -1732,9 +1732,17 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
           console.log(`Image pass=${passLabel} on-subject OLD (${srcName}, q="${q}"): ${u.substring(0, 80)} — last-resort`);
           continue;
         }
-        // Only accept a soft fallback if the URL at least contains the subject's
-        // last name — prevents wildly off-topic images when nothing on-subject is found.
-        if (!softFallback && subjLastToken && u.toLowerCase().includes(subjLastToken)) softFallback = u;
+        // Only accept a soft fallback when the URL satisfies the SAME token rule
+        // as isOnSubject. For multi-token subjects (e.g. "dc curry"), all tokens
+        // must appear in the URL — last-name-only matched unrelated celebrities
+        // sharing the surname (Steph Curry photo on a Don/DC Curry post).
+        if (!softFallback) {
+          const u2 = u.toLowerCase();
+          const ok = subjTokens.length >= 2
+            ? subjTokens.every(t => u2.includes(t))
+            : (subjLastToken ? u2.includes(subjLastToken) : false);
+          if (ok) softFallback = u;
+        }
       }
       if (freshHits.length >= earlyExit) return true;
     }
@@ -1747,12 +1755,20 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
     await runPass('B', passBBaselineQueries, false, 4);
   }
 
-  if (freshHits.length > 0) {
-    // Prefer a Pass A hit at position 0 when available so the published image is recent.
-    const primary = passAHits[0] || freshHits[0];
-    const alternates = freshHits.filter(u => u !== primary);
+  // Prefer URLs whose path contains the current or prior two years (e.g. /2026/,
+  // /2025/, /2024/) — moves recent press photos ahead of decade-old uploads when
+  // the engines return both (fixes stale Walter Wang style hits).
+  const RECENT_YEAR_RE = new RegExp(`/(?:${currentYear}|${currentYear - 1}|${currentYear - 2})/`);
+  const recencyScore = (u: string) => (RECENT_YEAR_RE.test(u) ? 0 : 1);
+  const sortedFresh = [...freshHits].sort((a, b) => recencyScore(a) - recencyScore(b));
+  const sortedPassA = [...passAHits].sort((a, b) => recencyScore(a) - recencyScore(b));
+
+  if (sortedFresh.length > 0) {
+    const primary = sortedPassA[0] || sortedFresh[0];
+    const alternates = sortedFresh.filter(u => u !== primary);
     (searchFeaturedImage as any)._lastAlternates = alternates;
-    console.log(`Image chosen: pass=${passAHits.includes(primary) ? 'A' : 'B'} url=${primary.substring(0, 80)}`);
+    const recentTag = RECENT_YEAR_RE.test(primary) ? ' (recent-year)' : '';
+    console.log(`Image chosen: pass=${passAHits.includes(primary) ? 'A' : 'B'}${recentTag} url=${primary.substring(0, 80)}`);
     return primary;
   }
   if (groupFallback.length > 0) {
@@ -1770,6 +1786,7 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
     (searchFeaturedImage as any)._lastAlternates = [];
     return '';
   }
+  console.log(`Image: no on-subject result for "${subjectForQuery}" — publishing without featured image`);
   (searchFeaturedImage as any)._lastAlternates = [];
   return '';
 }

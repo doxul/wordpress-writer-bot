@@ -1732,7 +1732,9 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
           console.log(`Image pass=${passLabel} on-subject OLD (${srcName}, q="${q}"): ${u.substring(0, 80)} — last-resort`);
           continue;
         }
-        if (!softFallback) softFallback = u;
+        // Only accept a soft fallback if the URL at least contains the subject's
+        // last name — prevents wildly off-topic images when nothing on-subject is found.
+        if (!softFallback && subjLastToken && u.toLowerCase().includes(subjLastToken)) softFallback = u;
       }
       if (freshHits.length >= earlyExit) return true;
     }

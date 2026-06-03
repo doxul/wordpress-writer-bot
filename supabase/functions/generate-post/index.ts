@@ -4777,7 +4777,7 @@ TASK:
 
       // If we have a heading figure, append consistency instruction
       if (headingFigure) {
-        filledArticlePrompt += `\n\nIMPORTANT: The net worth is exactly ${headingFigure}. Use this exact figure consistently throughout the entire article. Do NOT mention any other net worth figure or range.`;
+        filledArticlePrompt += `\n\nIMPORTANT: The total net worth is exactly ${headingFigure}. Use this exact figure whenever you mention net worth. This rule does NOT apply to yearly earnings, annual salary, per-film / per-project / per-episode income, endorsement fees, or any other per-year figures — those should reflect realistic annual amounts and may differ from the total net worth.`;
       }
 
       

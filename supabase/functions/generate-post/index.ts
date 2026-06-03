@@ -4905,7 +4905,7 @@ TASK:
         if (strictSubjectGuard) filledSection2 += strictSubjectGuard;
         if (strictFactsBlock) filledSection2 += strictFactsBlock;
         if (headingFigure) {
-          filledSection2 += `\n\nIMPORTANT: The total net worth is exactly ${headingFigure}. Use this exact figure whenever you mention net worth. This rule does NOT apply to yearly earnings, annual salary, per-film / per-project / per-episode income, endorsement fees, or any other per-year figures — those may differ from the total net worth.`;
+          filledSection2 += buildNetWorthPromptRule(headingFigure);
         }
         if (researchBlock) {
           filledSection2 = researchBlock + filledSection2;

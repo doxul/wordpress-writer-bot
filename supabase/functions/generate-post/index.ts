@@ -6083,6 +6083,9 @@ TASK:
         }
         console.log(`Searlo: all ${retries + 1} attempts failed for query="${query}"`, lastErr instanceof Error ? lastErr.message : '');
         return null;
+        } finally {
+          releaseSearloSlot();
+        }
       }
 
       // Walk an arbitrary object to find the first nested object whose keys look like a knowledge block

@@ -8651,7 +8651,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       // and other block-level tools can target individual paragraphs. The visual
       // output is identical — every inline style/colour/padding is preserved.
       let content: string;
-      if (template.type === 'article') {
+      if (currentTemplateType === 'article') {
         const wpHeadingArt = (level: number, htmlInside: string, styleAttr = '') =>
           `<!-- wp:heading {"level":${level}} -->\n<h${level} class="wp-block-heading"${styleAttr ? ` style="${styleAttr}"` : ''}>${htmlInside}</h${level}>\n<!-- /wp:heading -->`;
         const wpParagraphArt = (htmlInside: string, styleAttr = '') =>

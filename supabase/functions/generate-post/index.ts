@@ -1,6 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 
-const BUILD_TAG = 'v2026-06-03-article-gutenberg-blocks';
+const BUILD_TAG = 'v2026-06-03-oom-guard-and-mem-trim';
 
 // Shared regex: any heading matching these tokens is treated as a per-year /
 // per-project earnings section and is EXEMPT from the total-net-worth
@@ -1684,14 +1684,20 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
     earlyExit: number,
   ): Promise<boolean> => {
     for (const q of qList) {
-      // Fan out the 3 engines in parallel per query — first fresh on-subject hit
-      // wins, the rest become alternates. Cuts query latency from ~3× to ~1×.
-      const results = await Promise.all([
+      // Fan out 2 engines in parallel per query (Google + Bing — the dominant
+      // successful engines). DDG is only tried when both miss — this halves the
+      // peak HTML buffered per query and is the main fix for OOM crashes.
+      let results: (string | null)[] = await Promise.all([
         searchGoogleImage(q, { recent }).catch(() => null),
         searchBingImage(q, { recent }).catch(() => null),
-        searchDuckDuckGoImage(q, { recent }).catch(() => null),
       ]);
-      const labels = ['google', 'bing', 'ddg'] as const;
+      let labels: ('google' | 'bing' | 'ddg')[] = ['google', 'bing'];
+      // Fallback to DDG only when the cheap parallel pair returned nothing usable.
+      if (!results.some(Boolean)) {
+        const ddg = await searchDuckDuckGoImage(q, { recent }).catch(() => null);
+        results = [...results, ddg];
+        labels = [...labels, 'ddg'];
+      }
       for (let i = 0; i < results.length; i++) {
         const u = results[i];
         if (!u) continue;
@@ -4286,7 +4292,11 @@ Answer concisely and factually, based strictly on the evidence above.`;
                 console.log(`Research: HTTP ${resp.status} ${u} (${Date.now() - ts}ms)`);
                 return null;
               }
-              const html = await resp.text();
+              const rawHtml = await resp.text();
+              // Cap raw HTML at 60KB BEFORE regex processing — keeps peak memory low
+              // and avoids OOM on huge Wikipedia pages (some are 200KB+). The
+              // extractor only needs the lead/infobox; everything else is wasted bytes.
+              const html = rawHtml.length > 60_000 ? rawHtml.slice(0, 60_000) : rawHtml;
               const text = html
                 .replace(/<script[\s\S]*?<\/script>/gi, ' ')
                 .replace(/<style[\s\S]*?<\/style>/gi, ' ')
@@ -4302,7 +4312,7 @@ Answer concisely and factually, based strictly on the evidence above.`;
                 .replace(/&#\d+;/g, ' ')
                 .replace(/\s+/g, ' ')
                 .trim();
-              console.log(`Research: scraped ${text.length}ch ${u} (${Date.now() - ts}ms)`);
+              console.log(`Research: scraped ${text.length}ch (raw=${rawHtml.length}ch) ${u} (${Date.now() - ts}ms)`);
               if (text.length < 100) return null;
               return { url: u, text: text.slice(0, PAGE_CAP) };
             } catch (e) {
@@ -5988,6 +5998,21 @@ TASK:
       }
 
       let lastSearloAt = 0;
+      // Global Searlo in-flight throttle. Cap concurrent calls at 2 to stop the
+      // bio/socials/family/research subsystems from self-DDOSing into 429 storms,
+      // which both wastes wall time and bloats memory with buffered retries.
+      let searloInFlight = 0;
+      const searloWaiters: Array<() => void> = [];
+      async function acquireSearloSlot(): Promise<void> {
+        if (searloInFlight < 2) { searloInFlight++; return; }
+        await new Promise<void>(resolve => searloWaiters.push(resolve));
+        searloInFlight++;
+      }
+      function releaseSearloSlot(): void {
+        searloInFlight--;
+        const next = searloWaiters.shift();
+        if (next) next();
+      }
       async function fetchSearloWeb(query: string, opts: { timeoutMs?: number; retries?: number } = {}): Promise<any | null> {
         if (!useResearch) return null;
         if (!SEARLO_API_KEY) return null;
@@ -5995,6 +6020,8 @@ TASK:
           console.log('Searlo: cap reached, skipping query:', query);
           return null;
         }
+        await acquireSearloSlot();
+        try {
         // Inter-call gap: ensure ~600ms between any two Searlo requests to avoid 429.
         const sinceLast = Date.now() - lastSearloAt;
         if (lastSearloAt && sinceLast < 600) {
@@ -6056,6 +6083,9 @@ TASK:
         }
         console.log(`Searlo: all ${retries + 1} attempts failed for query="${query}"`, lastErr instanceof Error ? lastErr.message : '');
         return null;
+        } finally {
+          releaseSearloSlot();
+        }
       }
 
       // Walk an arbitrary object to find the first nested object whose keys look like a knowledge block

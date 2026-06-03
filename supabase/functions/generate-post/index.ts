@@ -6001,19 +6001,20 @@ TASK:
           await new Promise(r => setTimeout(r, 600 - sinceLast));
         }
         searloCallCount++;
-        const timeoutMs = opts.timeoutMs ?? 8000;
-        // Force at least 2 attempts so a single 429 always gets one retry.
-        const retries = Math.max(opts.retries ?? 0, 2);
+        const timeoutMs = opts.timeoutMs ?? 6000;
+        // Honor caller-provided retries (default 0). Bio cascade callers pass 0 or 1;
+        // the prior forced floor of 2 silently tripled per-call wall time.
+        const retries = Math.max(opts.retries ?? 0, 0);
         const url = `https://api.searlo.tech/api/v1/search/web?q=${encodeURIComponent(query)}&limit=10&gl=us&safe=off`;
         let attempt = 0;
         let lastErr: unknown = null;
         while (attempt <= retries) {
           // Backoff between attempts. Longer for 429-prone retries.
           if (attempt > 0) {
-            const delay = 2500 * attempt; // 2.5s, 5s, 7.5s
+            const delay = 2500 * attempt; // 2.5s, 5s
             await new Promise(r => setTimeout(r, delay));
           }
-          const thisTimeout = timeoutMs + attempt * 4000;
+          const thisTimeout = timeoutMs + attempt * 2000;
           try {
             lastSearloAt = Date.now();
             const resp = await timedFetch(url, thisTimeout, {

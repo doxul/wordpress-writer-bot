@@ -1890,6 +1890,11 @@ let currentTemplateType: string = '';
 // bulk-generator can persist exact spend per post and per job.
 let tokenUsage = { prompt_tokens: 0, completion_tokens: 0, calls: 0 };
 function resetTokenUsage() { tokenUsage = { prompt_tokens: 0, completion_tokens: 0, calls: 0 }; }
+// Per-request Searlo /search/web HTTP call counter (= 1 credit per call).
+// Counts every HTTP attempt — retries count too, since each is billed.
+let searloApiCalls = 0;
+function resetSearloApiCalls() { searloApiCalls = 0; }
+function bumpSearloApiCall() { searloApiCalls++; }
 function recordUsage(data: any, provider: 'openai-like' | 'claude' | 'gemini') {
   try {
     if (provider === 'claude') {

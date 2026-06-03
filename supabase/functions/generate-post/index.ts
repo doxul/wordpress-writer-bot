@@ -9103,6 +9103,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       const excerpt = articleContent.substring(0, 160).replace(/\n/g, ' ').replace(/<[^>]*>/g, '').trim() + '...';
 
       console.log('Article generation complete!');
+      console.log(`Searlo credits used for "${topic}": ${searloApiCalls}`);
       console.log('Article image URL:', articleImageUrl || 'none found');
       
       const articleImageAlternates: string[] = Array.isArray((searchFeaturedImage as any)._lastAlternates)

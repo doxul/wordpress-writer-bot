@@ -1178,10 +1178,11 @@ async function searchBingImage(query: string, opts?: { recent?: boolean }): Prom
 }
 
 // Google Image search via HTML scraping — fallback source
-async function searchGoogleImage(query: string): Promise<string> {
+async function searchGoogleImage(query: string, opts?: { recent?: boolean }): Promise<string> {
   try {
-    const searchUrl = `https://www.google.com/search?q=${encodeURIComponent(query)}&tbm=isch`;
-    console.log(`Searching Google Images (scrape) for: "${query}"`);
+    const tbs = opts?.recent ? '&tbs=qdr:y' : '';
+    const searchUrl = `https://www.google.com/search?q=${encodeURIComponent(query)}&tbm=isch${tbs}`;
+    console.log(`Searching Google Images (scrape) for: "${query}"${opts?.recent ? ' [recent]' : ''}`);
 
     const response = await fetch(searchUrl, {
       headers: {

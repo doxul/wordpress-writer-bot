@@ -4185,6 +4185,7 @@ Requirements:
         const timer = setTimeout(() => ctl.abort(), 8000);
         try {
           const url = `https://api.searlo.tech/api/v1/search/web?q=${encodeURIComponent(query)}&limit=${limit}&gl=us&safe=off`;
+          bumpSearloApiCall();
           const resp = await fetch(url, { signal: ctl.signal, headers: { 'x-api-key': apiKey, 'Accept': 'application/json' } });
           clearTimeout(timer);
           if (!resp.ok) {

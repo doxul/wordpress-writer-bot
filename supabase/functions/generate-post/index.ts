@@ -1665,6 +1665,8 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
     `${subjectForQuery} ${currentYear - 1}`,
     `${subjectForQuery} ${currentYear} portrait`,
     `${subjectForQuery} ${currentYear - 1} portrait`,
+    `${subjectForQuery} press photo ${currentYear}`,
+    `${subjectForQuery} interview ${currentYear}`,
     `${subjectForQuery} recent photo`,
     `${subjectForQuery} latest photo`,
   ];

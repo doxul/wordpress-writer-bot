@@ -3033,6 +3033,7 @@ serve(async (req) => {
 
   try {
     resetTokenUsage();
+    resetSearloApiCalls();
     const request: GenerateRequest = await req.json();
     const { topic, keywords, itemCount, tone, includeImages, includeAffiliateLinks, templateType, contentPrompt, amazonAffiliateTag } = request;
     

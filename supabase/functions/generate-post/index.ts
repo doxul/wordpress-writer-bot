@@ -1,6 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 
-const BUILD_TAG = 'v2026-06-03-oom-guard-and-mem-trim-r2';
+const BUILD_TAG = 'v2026-06-04-bio-canonical-resolver-r1';
 
 // Shared regex: any heading matching these tokens is treated as a per-year /
 // per-project earnings section and is EXEMPT from the total-net-worth
@@ -4959,7 +4959,7 @@ TASK:
         .replace(/\b(net\s*worth|biography|bio|age|height|weight|wiki|salary|income|career|lifestyle)\b/gi, '')
         .replace(/\s+/g, ' ')
         .trim() || topic;
-      const bioSearchName = bioSearchNameRaw
+      const bioSearchNameTitleCased = bioSearchNameRaw
         .split(' ')
         .map(w => w.length === 0
           ? w
@@ -4967,6 +4967,46 @@ TASK:
             ? w
             : w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
         .join(' ');
+
+      // ============ SUBJECT NAME CANONICALIZATION ============
+      // Wikipedia's search API fuzzy-matches typos and plurals (e.g.
+      // "David Beckhams" → "David Beckham", "Stephen Hawkins" → "Stephen Hawking").
+      // Wikidata's wbsearchentities does NOT fuzzy-match the same way, so without
+      // this normalization the entire structured-data pipeline (Wikidata occupation,
+      // children, spouse claims) silently returns nothing and the post falls back
+      // to weak regex/LLM extraction that produces values like Profession=Author.
+      // Capped at 4s, fully optional — if it fails we just use the title-cased name.
+      let bioSearchName = bioSearchNameTitleCased;
+      try {
+        const ctrl = new AbortController();
+        const to = setTimeout(() => ctrl.abort(), 4000);
+        const wsUrl = `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(bioSearchNameTitleCased)}&srlimit=1&format=json&origin=*`;
+        const r = await fetch(wsUrl, { signal: ctrl.signal, headers: { 'User-Agent': 'Mozilla/5.0 (compatible; CineNetWorthBot/1.0)', 'Accept': 'application/json' } });
+        clearTimeout(to);
+        if (r.ok) {
+          const j = await r.json();
+          const title: string | undefined = j?.query?.search?.[0]?.title;
+          if (title && typeof title === 'string') {
+            const cand = title.trim();
+            // Only accept if it looks like a person name (has at least one space,
+            // no parentheticals/disambiguation, no obvious non-person tokens) and
+            // shares at least one token with the original to guard against the
+            // first result being unrelated (e.g. typo "Foo Bar" → page "Bar (film)").
+            const lowerCand = cand.toLowerCase();
+            const lowerOrig = bioSearchNameTitleCased.toLowerCase();
+            const origTokens = new Set(lowerOrig.split(/\s+/).filter(Boolean));
+            const candTokens = lowerCand.split(/\s+/);
+            const sharesToken = candTokens.some(t => origTokens.has(t));
+            const looksPersonish = / /.test(cand) && !/[()]/.test(cand);
+            if (looksPersonish && sharesToken && cand !== bioSearchNameTitleCased) {
+              console.log(`Bio search: normalized subject "${bioSearchNameTitleCased}" → "${cand}" (via Wikipedia title search)`);
+              bioSearchName = cand;
+            }
+          }
+        }
+      } catch (e) {
+        console.log('Bio search: subject normalization failed (non-fatal):', e instanceof Error ? e.message : e);
+      }
       console.log('Bio search: cleaned name =', bioSearchName, '(raw was:', bioSearchNameRaw + ')');
 
       // Helper: run a Searlo web-search query and return { content, citations }.
@@ -8330,11 +8370,11 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         // Wikidata entity. Pull P1477 (birth name) — prefer Latin script; fall
         // back to multi-word Latin aliases. Pull P19 (place of birth) and walk
         // P131 (admin entity) + P17 (country) to assemble "City, Region, Country".
-        async function resolveCanonical(name: string): Promise<{ fullName?: string; birthPlace?: string }> {
-          const out: { fullName?: string; birthPlace?: string } = {};
+        async function resolveCanonical(name: string): Promise<{ fullName?: string; birthPlace?: string; profession?: string; spouse?: string; children?: string; parents?: string }> {
+          const out: { fullName?: string; birthPlace?: string; profession?: string; spouse?: string; children?: string; parents?: string } = {};
           if (!name) return out;
           const ctrl = new AbortController();
-          const overall = setTimeout(() => ctrl.abort(), 9000);
+          const overall = setTimeout(() => ctrl.abort(), 10000);
           const ua = 'Mozilla/5.0 (compatible; CineNetWorthBot/1.0)';
           const jget = async (url: string): Promise<any | null> => {
             try {
@@ -8391,6 +8431,113 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
 
             // 3b) Birth place — P19 → enrich with P131 (admin) + P17 (country)
             const cityQid: string | undefined = claims?.P19?.[0]?.mainsnak?.datavalue?.value?.id;
+            // Collect QIDs for occupation, spouse, children, parents — resolve labels in one batch.
+            const claimIds = (p: string, max = 8): string[] => {
+              const arr = claims?.[p];
+              if (!Array.isArray(arr)) return [];
+              const ids: string[] = [];
+              for (const c of arr) {
+                const id = c?.mainsnak?.datavalue?.value?.id;
+                if (id && !ids.includes(id)) ids.push(id);
+                if (ids.length >= max) break;
+              }
+              return ids;
+            };
+            const occIds = claimIds('P106', 6);
+            const spouseClaimsArr = (claims?.P26 || []).slice(0, 5);
+            const spouseEntries: Array<{ id: string; start?: string; end?: string }> = [];
+            for (const c of spouseClaimsArr) {
+              const id = c?.mainsnak?.datavalue?.value?.id;
+              if (!id) continue;
+              const startTime: string | undefined = c?.qualifiers?.P580?.[0]?.datavalue?.value?.time;
+              const endTime:   string | undefined = c?.qualifiers?.P582?.[0]?.datavalue?.value?.time;
+              spouseEntries.push({
+                id,
+                start: startTime?.match(/^[+\-]?(\d{4})/)?.[1],
+                end:   endTime?.match(/^[+\-]?(\d{4})/)?.[1],
+              });
+            }
+            const childIds = claimIds('P40', 8);
+            const parentIds = [...claimIds('P22', 2), ...claimIds('P25', 2)];
+
+            // Resolve all auxiliary labels in one batched call (plus the birth-city enrichment below).
+            const allAuxIds = Array.from(new Set([
+              ...occIds,
+              ...spouseEntries.map(s => s.id),
+              ...childIds,
+              ...parentIds,
+            ].filter(Boolean) as string[]));
+            const auxLabels: Record<string, string> = {};
+            if (allAuxIds.length > 0) {
+              // wbgetentities accepts up to 50 ids per call; we are well under that.
+              const lUrl = `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${allAuxIds.join('|')}&props=labels&languages=en&format=json&origin=*`;
+              const lJson = await jget(lUrl);
+              const ents = lJson?.entities || {};
+              for (const id of allAuxIds) {
+                const v = ents?.[id]?.labels?.en?.value;
+                if (v && typeof v === 'string') auxLabels[id] = v;
+              }
+            }
+            const labelOf = (id?: string): string | null => (id ? (auxLabels[id] || null) : null);
+
+            // 3c) Profession — keep Wikidata claim order (Wikidata generally
+            // lists the primary/defining occupation first; for footballers /
+            // actors / musicians this is the role they're known for). Normalize
+            // verbose labels ("association football player" → "footballer") so
+            // the At-a-Glance row reads naturally.
+            if (occIds.length > 0) {
+              const profMap: Record<string, string> = {
+                'association football player': 'footballer',
+                'association football manager': 'football manager',
+                'basketball player': 'basketball player',
+                'american football player': 'american football player',
+                'baseball player': 'baseball player',
+                'tennis player': 'tennis player',
+                'film actor': 'actor',
+                'television actor': 'actor',
+                'stage actor': 'actor',
+                'voice actor': 'voice actor',
+                'film director': 'director',
+                'singer-songwriter': 'singer-songwriter',
+                'businessperson': 'businessperson',
+              };
+              const profLabels = occIds.map(labelOf).filter(Boolean) as string[];
+              const normalized = profLabels
+                .map(p => profMap[p.toLowerCase()] || p.toLowerCase())
+                // Dedupe while preserving order
+                .filter((p, i, a) => a.indexOf(p) === i)
+                .slice(0, 3);
+              if (normalized.length > 0) out.profession = normalized.join(', ');
+            }
+
+            // 3d) Spouse — render "Name (m. YYYY–YYYY)" / "Name (m. YYYY–present)" / "Name".
+            if (spouseEntries.length > 0) {
+              const parts: string[] = [];
+              for (const s of spouseEntries) {
+                const nm = labelOf(s.id);
+                if (!nm) continue;
+                if (s.start && s.end)      parts.push(`${nm} (m. ${s.start}–${s.end})`);
+                else if (s.start)          parts.push(`${nm} (m. ${s.start}–present)`);
+                else                       parts.push(nm);
+              }
+              if (parts.length > 0) out.spouse = parts.join(', ');
+            }
+
+            // 3e) Children — list names when ≤ 3, otherwise "<count> (incl. A, B)".
+            if (childIds.length > 0) {
+              const names = (childIds.map(labelOf).filter(Boolean) as string[]);
+              if (names.length > 0) {
+                out.children = names.length <= 3 ? names.join(', ') : `${names.length} (incl. ${names.slice(0, 2).join(', ')})`;
+              }
+            }
+
+            // 3f) Parents — father, mother (omit blanks).
+            if (parentIds.length > 0) {
+              const names = (parentIds.map(labelOf).filter(Boolean) as string[]);
+              if (names.length > 0) out.parents = names.join(', ');
+            }
+
+            // 3g) Birth place — P19 → enrich with P131 (admin) + P17 (country)
             if (cityQid) {
               const cityEntityUrl = `https://www.wikidata.org/wiki/Special:EntityData/${cityQid}.json`;
               const cJson = await jget(cityEntityUrl);
@@ -8490,6 +8637,69 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
             bioData.birthPlace = canonical.birthPlace;
           }
         }
+
+        // Apply canonical profession, spouse, children, parents when the current
+        // value is missing/Unknown or clearly weaker than the authoritative
+        // Wikidata claim. This is the safety net that fixes cases like
+        // "Profession: Author" for David Beckham — Wikidata occupation =
+        // "association football player" must win over a regex match in body text.
+        {
+          const isWeak = (v?: string): boolean => {
+            const s = (v || '').trim();
+            if (!s) return true;
+            if (/^unknown$/i.test(s)) return true;
+            if (/^not\s+publicly\s+disclosed$/i.test(s)) return true;
+            return false;
+          };
+
+          // Profession: replace when current is weak, OR when current is a single
+          // generic word (author, writer, model, producer, businessman) but
+          // Wikidata indicates a more domain-defining occupation. Otherwise keep
+          // the existing value.
+          if (canonical.profession) {
+            const curProf = (bioData.profession || '').trim();
+            const GENERIC_PROFS = /^(author|writer|model|producer|businessman|businessperson|entrepreneur|celebrity|personality|public figure|blogger|influencer|socialite)$/i;
+            const curIsGeneric = curProf && GENERIC_PROFS.test(curProf);
+            const canonicalDefining = /(footballer|basketball player|baseball player|tennis player|athlete|actor|actress|musician|singer|rapper|songwriter|director|politician|martial artist|comedian|chef|journalist|scientist|physicist|astronaut)/i.test(canonical.profession);
+            if (isWeak(curProf) || (curIsGeneric && canonicalDefining)) {
+              console.log(`Bio resolver: profession "${curProf || '(empty)'}" → "${canonical.profession}" (via Wikidata P106)`);
+              bioData.profession = canonical.profession;
+            }
+          }
+
+          // Spouse: replace when current is weak. Don't overwrite a richer
+          // existing value (e.g. one with marriage years already).
+          if (canonical.spouse) {
+            const curSpouse = (bioData.spouse || '').trim();
+            if (isWeak(curSpouse)) {
+              console.log(`Bio resolver: spouse "${curSpouse || '(empty)'}" → "${canonical.spouse}" (via Wikidata P26)`);
+              bioData.spouse = canonical.spouse;
+            }
+          }
+
+          // Children: replace when current is weak OR a bare integer with no
+          // names (Wikidata version includes names which is strictly better).
+          if (canonical.children) {
+            const curChildren = (bioData.children || '').trim();
+            const curIsBareInt = /^\d+$/.test(curChildren);
+            if (isWeak(curChildren) || curIsBareInt) {
+              console.log(`Bio resolver: children "${curChildren || '(empty)'}" → "${canonical.children}" (via Wikidata P40)`);
+              bioData.children = canonical.children;
+            }
+          }
+
+          // Parents: replace when current is weak. Wikidata P22/P25 is the
+          // authoritative source — if it's empty in Wikidata (no claim), we
+          // leave the current value alone (which may legitimately be Unknown).
+          if (canonical.parents) {
+            const curParents = (bioData.parents || '').trim();
+            if (isWeak(curParents)) {
+              console.log(`Bio resolver: parents "${curParents || '(empty)'}" → "${canonical.parents}" (via Wikidata P22/P25)`);
+              bioData.parents = canonical.parents;
+            }
+          }
+        }
+
 
         // Body-derived specificity repair: kept as a safety net for cases where
         // Wikidata returned only a country and the article body mentions a

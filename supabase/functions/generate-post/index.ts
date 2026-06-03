@@ -6414,10 +6414,10 @@ TASK:
             console.log(`Bio: rejected parents "${pv}" — page-title artifact word`);
             pv = '';
           }
-          if (pv && containsSubjectLast(pv)) {
-            console.log(`Bio: rejected parents "${pv}" — contains subject's own last name`);
-            pv = '';
-          }
+          // Note: parents commonly share the subject's surname (e.g. "Lacy Kirk
+          // Curry, Dorothy Davis Curry" for Dell Curry). Rejecting on surname
+          // overlap discards valid data. filterSelfFromList below removes any
+          // segment that equals the subject's own full name.
           if (pv) {
           const filteredP = filterSelfFromList(pv, subject);
           if (filteredP !== pv) console.log(`Bio: stripped self from parents "${pv}" -> "${filteredP}" subject="${subject}"`);

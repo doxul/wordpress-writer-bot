@@ -1,6 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 
-const BUILD_TAG = 'v2026-06-03-image-quality-and-name-fix';
+const BUILD_TAG = 'v2026-06-03-faster-bulk-generation';
 
 // Shared regex: any heading matching these tokens is treated as a per-year /
 // per-project earnings section and is EXEMPT from the total-net-worth
@@ -1660,28 +1660,19 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
 
   // Pass A — Recent (date-filtered, year-qualified). Tried FIRST so famous-person
   // posts surface 2025/2026-era photos instead of decade-old editorial shots.
+  // Trimmed to 4 queries to keep per-topic wall time under the bulk-generate budget.
   const passARecentQueries = [
     `${subjectForQuery} ${currentYear}`,
     `${subjectForQuery} ${currentYear - 1}`,
     `${subjectForQuery} ${currentYear} portrait`,
     `${subjectForQuery} ${currentYear - 1} portrait`,
-    `${subjectForQuery} press photo ${currentYear}`,
-    `${subjectForQuery} interview ${currentYear}`,
-    `${subjectForQuery} recent photo`,
-    `${subjectForQuery} latest photo`,
   ];
-  // Pass B — Solo/baseline (no date filter). Fills alternates if Pass A is thin.
+  // Pass B — Solo/baseline (no date filter). Trimmed to 2 queries; runs only when
+  // Pass A returns fewer than 2 fresh on-subject hits.
   const passBBaselineQueries = [
     `${subjectForQuery} portrait`,
-    `${subjectForQuery} headshot`,
-    `${subjectForQuery} solo photo`,
-    `${subjectForQuery} face close up`,
-    cleanQuery,
-    `${cleanQuery} actor`,
-    `${cleanQuery} celebrity`,
     `${cleanQuery} biography`,
   ];
-  if (cleanQuery !== topic) passBBaselineQueries.push(topic);
 
   const groupFallback: string[] = [];
   const passAHits: string[] = [];
@@ -1693,44 +1684,49 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
     earlyExit: number,
   ): Promise<boolean> => {
     for (const q of qList) {
-      for (const src of [
-        { name: 'google', fn: searchGoogleImage },
-        { name: 'bing',   fn: searchBingImage   },
-        { name: 'ddg',    fn: searchDuckDuckGoImage },
-      ]) {
-        const u = await src.fn(q, { recent });
+      // Fan out the 3 engines in parallel per query — first fresh on-subject hit
+      // wins, the rest become alternates. Cuts query latency from ~3× to ~1×.
+      const results = await Promise.all([
+        searchGoogleImage(q, { recent }).catch(() => null),
+        searchBingImage(q, { recent }).catch(() => null),
+        searchDuckDuckGoImage(q, { recent }).catch(() => null),
+      ]);
+      const labels = ['google', 'bing', 'ddg'] as const;
+      for (let i = 0; i < results.length; i++) {
+        const u = results[i];
         if (!u) continue;
+        const srcName = labels[i];
         const onSubject = isOnSubject(u);
         const oldImg = isOldImage(u);
         const groupImg = isLikelyGroup(u);
         const lowQ = isLowQuality(u);
         if (onSubject && !oldImg && !groupImg && !lowQ) {
-          console.log(`Image pass=${passLabel} on-subject fresh (${src.name}, q="${q}"): ${u.substring(0, 80)}`);
+          console.log(`Image pass=${passLabel} on-subject fresh (${srcName}, q="${q}"): ${u.substring(0, 80)}`);
           pushAlt(u);
           if (passLabel === 'A') passAHits.push(u);
-          if (freshHits.length >= earlyExit) return true;
           continue;
         }
         if (onSubject && !oldImg && (groupImg || lowQ)) {
-          console.log(`Image pass=${passLabel} on-subject ${lowQ ? 'LOW-QUALITY' : 'GROUP-like'} (${src.name}, q="${q}"): ${u.substring(0, 80)} — held as fallback`);
+          console.log(`Image pass=${passLabel} on-subject ${lowQ ? 'LOW-QUALITY' : 'GROUP-like'} (${srcName}, q="${q}"): ${u.substring(0, 80)} — held as fallback`);
           if (groupFallback.length < 4) groupFallback.push(u);
           continue;
         }
         if (onSubject && oldImg) {
           if (!oldFallback) oldFallback = u;
-          console.log(`Image pass=${passLabel} on-subject OLD (${src.name}, q="${q}"): ${u.substring(0, 80)} — last-resort`);
+          console.log(`Image pass=${passLabel} on-subject OLD (${srcName}, q="${q}"): ${u.substring(0, 80)} — last-resort`);
           continue;
         }
         if (!softFallback) softFallback = u;
       }
+      if (freshHits.length >= earlyExit) return true;
     }
     return false;
   };
 
-  // Pass A first — early-exit at 3 recent hits, then optionally top up with Pass B for alternates.
-  await runPass('A', passARecentQueries, true, 3);
-  if (freshHits.length < 6) {
-    await runPass('B', passBBaselineQueries, false, 6);
+  // Pass A first — early-exit at 2 recent hits, then top up with Pass B only when needed.
+  await runPass('A', passARecentQueries, true, 2);
+  if (freshHits.length < 2) {
+    await runPass('B', passBBaselineQueries, false, 4);
   }
 
   if (freshHits.length > 0) {
@@ -6005,19 +6001,20 @@ TASK:
           await new Promise(r => setTimeout(r, 600 - sinceLast));
         }
         searloCallCount++;
-        const timeoutMs = opts.timeoutMs ?? 8000;
-        // Force at least 2 attempts so a single 429 always gets one retry.
-        const retries = Math.max(opts.retries ?? 0, 2);
+        const timeoutMs = opts.timeoutMs ?? 6000;
+        // Honor caller-provided retries (default 0). Bio cascade callers pass 0 or 1;
+        // the prior forced floor of 2 silently tripled per-call wall time.
+        const retries = Math.max(opts.retries ?? 0, 0);
         const url = `https://api.searlo.tech/api/v1/search/web?q=${encodeURIComponent(query)}&limit=10&gl=us&safe=off`;
         let attempt = 0;
         let lastErr: unknown = null;
         while (attempt <= retries) {
           // Backoff between attempts. Longer for 429-prone retries.
           if (attempt > 0) {
-            const delay = 2500 * attempt; // 2.5s, 5s, 7.5s
+            const delay = 2500 * attempt; // 2.5s, 5s
             await new Promise(r => setTimeout(r, delay));
           }
-          const thisTimeout = timeoutMs + attempt * 4000;
+          const thisTimeout = timeoutMs + attempt * 2000;
           try {
             lastSearloAt = Date.now();
             const resp = await timedFetch(url, thisTimeout, {

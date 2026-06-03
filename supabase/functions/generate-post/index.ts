@@ -1684,14 +1684,20 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
     earlyExit: number,
   ): Promise<boolean> => {
     for (const q of qList) {
-      // Fan out the 3 engines in parallel per query — first fresh on-subject hit
-      // wins, the rest become alternates. Cuts query latency from ~3× to ~1×.
-      const results = await Promise.all([
+      // Fan out 2 engines in parallel per query (Google + Bing — the dominant
+      // successful engines). DDG is only tried when both miss — this halves the
+      // peak HTML buffered per query and is the main fix for OOM crashes.
+      let results: (string | null)[] = await Promise.all([
         searchGoogleImage(q, { recent }).catch(() => null),
         searchBingImage(q, { recent }).catch(() => null),
-        searchDuckDuckGoImage(q, { recent }).catch(() => null),
       ]);
-      const labels = ['google', 'bing', 'ddg'] as const;
+      let labels: ('google' | 'bing' | 'ddg')[] = ['google', 'bing'];
+      // Fallback to DDG only when the cheap parallel pair returned nothing usable.
+      if (!results.some(Boolean)) {
+        const ddg = await searchDuckDuckGoImage(q, { recent }).catch(() => null);
+        results = [...results, ddg];
+        labels = [...labels, 'ddg'];
+      }
       for (let i = 0; i < results.length; i++) {
         const u = results[i];
         if (!u) continue;

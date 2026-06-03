@@ -8370,11 +8370,11 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         // Wikidata entity. Pull P1477 (birth name) — prefer Latin script; fall
         // back to multi-word Latin aliases. Pull P19 (place of birth) and walk
         // P131 (admin entity) + P17 (country) to assemble "City, Region, Country".
-        async function resolveCanonical(name: string): Promise<{ fullName?: string; birthPlace?: string }> {
-          const out: { fullName?: string; birthPlace?: string } = {};
+        async function resolveCanonical(name: string): Promise<{ fullName?: string; birthPlace?: string; profession?: string; spouse?: string; children?: string; parents?: string }> {
+          const out: { fullName?: string; birthPlace?: string; profession?: string; spouse?: string; children?: string; parents?: string } = {};
           if (!name) return out;
           const ctrl = new AbortController();
-          const overall = setTimeout(() => ctrl.abort(), 9000);
+          const overall = setTimeout(() => ctrl.abort(), 10000);
           const ua = 'Mozilla/5.0 (compatible; CineNetWorthBot/1.0)';
           const jget = async (url: string): Promise<any | null> => {
             try {
@@ -8431,6 +8431,113 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
 
             // 3b) Birth place — P19 → enrich with P131 (admin) + P17 (country)
             const cityQid: string | undefined = claims?.P19?.[0]?.mainsnak?.datavalue?.value?.id;
+            // Collect QIDs for occupation, spouse, children, parents — resolve labels in one batch.
+            const claimIds = (p: string, max = 8): string[] => {
+              const arr = claims?.[p];
+              if (!Array.isArray(arr)) return [];
+              const ids: string[] = [];
+              for (const c of arr) {
+                const id = c?.mainsnak?.datavalue?.value?.id;
+                if (id && !ids.includes(id)) ids.push(id);
+                if (ids.length >= max) break;
+              }
+              return ids;
+            };
+            const occIds = claimIds('P106', 6);
+            const spouseClaimsArr = (claims?.P26 || []).slice(0, 5);
+            const spouseEntries: Array<{ id: string; start?: string; end?: string }> = [];
+            for (const c of spouseClaimsArr) {
+              const id = c?.mainsnak?.datavalue?.value?.id;
+              if (!id) continue;
+              const startTime: string | undefined = c?.qualifiers?.P580?.[0]?.datavalue?.value?.time;
+              const endTime:   string | undefined = c?.qualifiers?.P582?.[0]?.datavalue?.value?.time;
+              spouseEntries.push({
+                id,
+                start: startTime?.match(/^[+\-]?(\d{4})/)?.[1],
+                end:   endTime?.match(/^[+\-]?(\d{4})/)?.[1],
+              });
+            }
+            const childIds = claimIds('P40', 8);
+            const parentIds = [...claimIds('P22', 2), ...claimIds('P25', 2)];
+
+            // Resolve all auxiliary labels in one batched call (plus the birth-city enrichment below).
+            const allAuxIds = Array.from(new Set([
+              ...occIds,
+              ...spouseEntries.map(s => s.id),
+              ...childIds,
+              ...parentIds,
+            ].filter(Boolean) as string[]));
+            const auxLabels: Record<string, string> = {};
+            if (allAuxIds.length > 0) {
+              // wbgetentities accepts up to 50 ids per call; we are well under that.
+              const lUrl = `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${allAuxIds.join('|')}&props=labels&languages=en&format=json&origin=*`;
+              const lJson = await jget(lUrl);
+              const ents = lJson?.entities || {};
+              for (const id of allAuxIds) {
+                const v = ents?.[id]?.labels?.en?.value;
+                if (v && typeof v === 'string') auxLabels[id] = v;
+              }
+            }
+            const labelOf = (id?: string): string | null => (id ? (auxLabels[id] || null) : null);
+
+            // 3c) Profession — keep Wikidata claim order (Wikidata generally
+            // lists the primary/defining occupation first; for footballers /
+            // actors / musicians this is the role they're known for). Normalize
+            // verbose labels ("association football player" → "footballer") so
+            // the At-a-Glance row reads naturally.
+            if (occIds.length > 0) {
+              const profMap: Record<string, string> = {
+                'association football player': 'footballer',
+                'association football manager': 'football manager',
+                'basketball player': 'basketball player',
+                'american football player': 'american football player',
+                'baseball player': 'baseball player',
+                'tennis player': 'tennis player',
+                'film actor': 'actor',
+                'television actor': 'actor',
+                'stage actor': 'actor',
+                'voice actor': 'voice actor',
+                'film director': 'director',
+                'singer-songwriter': 'singer-songwriter',
+                'businessperson': 'businessperson',
+              };
+              const profLabels = occIds.map(labelOf).filter(Boolean) as string[];
+              const normalized = profLabels
+                .map(p => profMap[p.toLowerCase()] || p.toLowerCase())
+                // Dedupe while preserving order
+                .filter((p, i, a) => a.indexOf(p) === i)
+                .slice(0, 3);
+              if (normalized.length > 0) out.profession = normalized.join(', ');
+            }
+
+            // 3d) Spouse — render "Name (m. YYYY–YYYY)" / "Name (m. YYYY–present)" / "Name".
+            if (spouseEntries.length > 0) {
+              const parts: string[] = [];
+              for (const s of spouseEntries) {
+                const nm = labelOf(s.id);
+                if (!nm) continue;
+                if (s.start && s.end)      parts.push(`${nm} (m. ${s.start}–${s.end})`);
+                else if (s.start)          parts.push(`${nm} (m. ${s.start}–present)`);
+                else                       parts.push(nm);
+              }
+              if (parts.length > 0) out.spouse = parts.join(', ');
+            }
+
+            // 3e) Children — list names when ≤ 3, otherwise "<count> (incl. A, B)".
+            if (childIds.length > 0) {
+              const names = (childIds.map(labelOf).filter(Boolean) as string[]);
+              if (names.length > 0) {
+                out.children = names.length <= 3 ? names.join(', ') : `${names.length} (incl. ${names.slice(0, 2).join(', ')})`;
+              }
+            }
+
+            // 3f) Parents — father, mother (omit blanks).
+            if (parentIds.length > 0) {
+              const names = (parentIds.map(labelOf).filter(Boolean) as string[]);
+              if (names.length > 0) out.parents = names.join(', ');
+            }
+
+            // 3g) Birth place — P19 → enrich with P131 (admin) + P17 (country)
             if (cityQid) {
               const cityEntityUrl = `https://www.wikidata.org/wiki/Special:EntityData/${cityQid}.json`;
               const cJson = await jget(cityEntityUrl);

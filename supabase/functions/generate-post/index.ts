@@ -4959,7 +4959,7 @@ TASK:
         .replace(/\b(net\s*worth|biography|bio|age|height|weight|wiki|salary|income|career|lifestyle)\b/gi, '')
         .replace(/\s+/g, ' ')
         .trim() || topic;
-      const bioSearchName = bioSearchNameRaw
+      const bioSearchNameTitleCased = bioSearchNameRaw
         .split(' ')
         .map(w => w.length === 0
           ? w
@@ -4967,6 +4967,46 @@ TASK:
             ? w
             : w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
         .join(' ');
+
+      // ============ SUBJECT NAME CANONICALIZATION ============
+      // Wikipedia's search API fuzzy-matches typos and plurals (e.g.
+      // "David Beckhams" → "David Beckham", "Stephen Hawkins" → "Stephen Hawking").
+      // Wikidata's wbsearchentities does NOT fuzzy-match the same way, so without
+      // this normalization the entire structured-data pipeline (Wikidata occupation,
+      // children, spouse claims) silently returns nothing and the post falls back
+      // to weak regex/LLM extraction that produces values like Profession=Author.
+      // Capped at 4s, fully optional — if it fails we just use the title-cased name.
+      let bioSearchName = bioSearchNameTitleCased;
+      try {
+        const ctrl = new AbortController();
+        const to = setTimeout(() => ctrl.abort(), 4000);
+        const wsUrl = `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(bioSearchNameTitleCased)}&srlimit=1&format=json&origin=*`;
+        const r = await fetch(wsUrl, { signal: ctrl.signal, headers: { 'User-Agent': 'Mozilla/5.0 (compatible; CineNetWorthBot/1.0)', 'Accept': 'application/json' } });
+        clearTimeout(to);
+        if (r.ok) {
+          const j = await r.json();
+          const title: string | undefined = j?.query?.search?.[0]?.title;
+          if (title && typeof title === 'string') {
+            const cand = title.trim();
+            // Only accept if it looks like a person name (has at least one space,
+            // no parentheticals/disambiguation, no obvious non-person tokens) and
+            // shares at least one token with the original to guard against the
+            // first result being unrelated (e.g. typo "Foo Bar" → page "Bar (film)").
+            const lowerCand = cand.toLowerCase();
+            const lowerOrig = bioSearchNameTitleCased.toLowerCase();
+            const origTokens = new Set(lowerOrig.split(/\s+/).filter(Boolean));
+            const candTokens = lowerCand.split(/\s+/);
+            const sharesToken = candTokens.some(t => origTokens.has(t));
+            const looksPersonish = / /.test(cand) && !/[()]/.test(cand);
+            if (looksPersonish && sharesToken && cand !== bioSearchNameTitleCased) {
+              console.log(`Bio search: normalized subject "${bioSearchNameTitleCased}" → "${cand}" (via Wikipedia title search)`);
+              bioSearchName = cand;
+            }
+          }
+        }
+      } catch (e) {
+        console.log('Bio search: subject normalization failed (non-fatal):', e instanceof Error ? e.message : e);
+      }
       console.log('Bio search: cleaned name =', bioSearchName, '(raw was:', bioSearchNameRaw + ')');
 
       // Helper: run a Searlo web-search query and return { content, citations }.

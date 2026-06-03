@@ -1660,28 +1660,19 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
 
   // Pass A — Recent (date-filtered, year-qualified). Tried FIRST so famous-person
   // posts surface 2025/2026-era photos instead of decade-old editorial shots.
+  // Trimmed to 4 queries to keep per-topic wall time under the bulk-generate budget.
   const passARecentQueries = [
     `${subjectForQuery} ${currentYear}`,
     `${subjectForQuery} ${currentYear - 1}`,
     `${subjectForQuery} ${currentYear} portrait`,
     `${subjectForQuery} ${currentYear - 1} portrait`,
-    `${subjectForQuery} press photo ${currentYear}`,
-    `${subjectForQuery} interview ${currentYear}`,
-    `${subjectForQuery} recent photo`,
-    `${subjectForQuery} latest photo`,
   ];
-  // Pass B — Solo/baseline (no date filter). Fills alternates if Pass A is thin.
+  // Pass B — Solo/baseline (no date filter). Trimmed to 2 queries; runs only when
+  // Pass A returns fewer than 2 fresh on-subject hits.
   const passBBaselineQueries = [
     `${subjectForQuery} portrait`,
-    `${subjectForQuery} headshot`,
-    `${subjectForQuery} solo photo`,
-    `${subjectForQuery} face close up`,
-    cleanQuery,
-    `${cleanQuery} actor`,
-    `${cleanQuery} celebrity`,
     `${cleanQuery} biography`,
   ];
-  if (cleanQuery !== topic) passBBaselineQueries.push(topic);
 
   const groupFallback: string[] = [];
   const passAHits: string[] = [];
@@ -1693,44 +1684,49 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
     earlyExit: number,
   ): Promise<boolean> => {
     for (const q of qList) {
-      for (const src of [
-        { name: 'google', fn: searchGoogleImage },
-        { name: 'bing',   fn: searchBingImage   },
-        { name: 'ddg',    fn: searchDuckDuckGoImage },
-      ]) {
-        const u = await src.fn(q, { recent });
+      // Fan out the 3 engines in parallel per query — first fresh on-subject hit
+      // wins, the rest become alternates. Cuts query latency from ~3× to ~1×.
+      const results = await Promise.all([
+        searchGoogleImage(q, { recent }).catch(() => null),
+        searchBingImage(q, { recent }).catch(() => null),
+        searchDuckDuckGoImage(q, { recent }).catch(() => null),
+      ]);
+      const labels = ['google', 'bing', 'ddg'] as const;
+      for (let i = 0; i < results.length; i++) {
+        const u = results[i];
         if (!u) continue;
+        const srcName = labels[i];
         const onSubject = isOnSubject(u);
         const oldImg = isOldImage(u);
         const groupImg = isLikelyGroup(u);
         const lowQ = isLowQuality(u);
         if (onSubject && !oldImg && !groupImg && !lowQ) {
-          console.log(`Image pass=${passLabel} on-subject fresh (${src.name}, q="${q}"): ${u.substring(0, 80)}`);
+          console.log(`Image pass=${passLabel} on-subject fresh (${srcName}, q="${q}"): ${u.substring(0, 80)}`);
           pushAlt(u);
           if (passLabel === 'A') passAHits.push(u);
-          if (freshHits.length >= earlyExit) return true;
           continue;
         }
         if (onSubject && !oldImg && (groupImg || lowQ)) {
-          console.log(`Image pass=${passLabel} on-subject ${lowQ ? 'LOW-QUALITY' : 'GROUP-like'} (${src.name}, q="${q}"): ${u.substring(0, 80)} — held as fallback`);
+          console.log(`Image pass=${passLabel} on-subject ${lowQ ? 'LOW-QUALITY' : 'GROUP-like'} (${srcName}, q="${q}"): ${u.substring(0, 80)} — held as fallback`);
           if (groupFallback.length < 4) groupFallback.push(u);
           continue;
         }
         if (onSubject && oldImg) {
           if (!oldFallback) oldFallback = u;
-          console.log(`Image pass=${passLabel} on-subject OLD (${src.name}, q="${q}"): ${u.substring(0, 80)} — last-resort`);
+          console.log(`Image pass=${passLabel} on-subject OLD (${srcName}, q="${q}"): ${u.substring(0, 80)} — last-resort`);
           continue;
         }
         if (!softFallback) softFallback = u;
       }
+      if (freshHits.length >= earlyExit) return true;
     }
     return false;
   };
 
-  // Pass A first — early-exit at 3 recent hits, then optionally top up with Pass B for alternates.
-  await runPass('A', passARecentQueries, true, 3);
-  if (freshHits.length < 6) {
-    await runPass('B', passBBaselineQueries, false, 6);
+  // Pass A first — early-exit at 2 recent hits, then top up with Pass B only when needed.
+  await runPass('A', passARecentQueries, true, 2);
+  if (freshHits.length < 2) {
+    await runPass('B', passBBaselineQueries, false, 4);
   }
 
   if (freshHits.length > 0) {

@@ -4321,7 +4321,6 @@ Answer concisely and factually, based strictly on the evidence above.`;
             await new Promise((r) => setTimeout(r, 400));
           }
           const seen = new Set<string>();
-          const skipHosts = /(?:^|\.)(pinterest|facebook|instagram|tiktok|x\.com|twitter|amazon|ebay|reddit|quora)\.com$/i;
           const urls: string[] = [];
           let filtered = 0;
           for (const r of results) {

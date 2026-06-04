@@ -5575,9 +5575,8 @@ TASK:
       // (infobox parse API) match pages like "Tom_Cruise" even when the topic
       // was typed as "tom cruise net worth".
       const bioSearchNameRaw = topic
-        .replace(/\b(net\s*worth|biography|bio|age|height|weight|wiki|salary|income|career|lifestyle)\b/gi, '')
-        .replace(/\s+/g, ' ')
-        .trim() || topic;
+        ? cleanSubjectText(topic) || topic
+        : topic;
       const bioSearchNameTitleCased = bioSearchNameRaw
         .split(' ')
         .map(w => w.length === 0
@@ -8583,6 +8582,12 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         if (childrenRaw && !/^unknown$/i.test(childrenRaw)) familyAliases.children.push(childrenRaw);
       } catch (e) {
         console.log('Bio alias resolution error:', e instanceof Error ? e.message : e);
+      }
+
+      if (authoritativePartner) {
+        (bioData as Record<string, string>).spouse = authoritativePartner;
+        familyAliases.spouse.push(authoritativePartner, authoritativePartner.replace(/\s*\([^)]*\)\s*/g, '').trim());
+        console.log(`Bio authoritative partner final lock: spouse="${authoritativePartner}"`);
       }
 
       // ========== FINAL pre-glance family sanitizer ==========

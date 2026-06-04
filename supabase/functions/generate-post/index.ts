@@ -6563,22 +6563,36 @@ TASK:
                       else if (refs.spouse.length) console.log(`Bio: rejected wikidata spouse (self-only) subject="${name}"`);
                     }
                     // Fallback to unmarried partner (P451) if no spouse was set.
-                    if (!out.spouse && refs.partner.length) {
-                      const pNames = refs.partner
-                        .map(labelOf)
-                        .filter((n): n is string => !!n && !isSelfName(n, name));
-                      if (pNames.length) {
-                        out.spouse = `${pNames.join(', ')} (Long Term Relation, Never Married)`;
-                        console.log(`Bio: used wikidata P451 partner subject="${name}" -> "${out.spouse}"`);
+                    if (!out.spouse && partnerships.length) {
+                      const entries = partnerships
+                        .map(p => ({ name: labelOf(p.id) || '', start: p.start, end: p.end }))
+                        .filter(e => e.name && !isSelfName(e.name, name));
+                      if (entries.length) {
+                        const formatted = formatPartnersDisplay(entries);
+                        if (formatted) {
+                          out.spouse = formatted;
+                          console.log(`Bio: used wikidata P451 partner subject="${name}" -> "${out.spouse}"`);
+                        }
                       }
                     }
-                    if (refs.parents.length) {
-                      const v = filterSelfFromList(join(refs.parents), name);
-                      if (v) out.parents = v;
-                      else console.log(`Bio: wikidata parents resolved to empty label set subject="${name}" ids=${refs.parents.join(',')}`);
-                    } else {
-                      console.log(`Bio: wikidata returned no P22/P25 claims for subject="${name}"`);
+                    // Parents: resolve P22 (father) + P25 (mother) separately so
+                    // each gets a labeled "(Father)" / "(Mother)" tag in the output.
+                    {
+                      const fatherName = refs.father.length ? (labelOf(refs.father[0]) || '') : '';
+                      const motherName = refs.mother.length ? (labelOf(refs.mother[0]) || '') : '';
+                      const f = fatherName && !isSelfName(fatherName, name) ? fatherName : '';
+                      const m = motherName && !isSelfName(motherName, name) ? motherName : '';
+                      const formatted = formatParentsDisplay({ father: f, mother: m });
+                      if (formatted) {
+                        out.parents = formatted;
+                        console.log(`Bio: wikidata parents P22/P25 subject="${name}" father="${f}" mother="${m}"`);
+                      } else if (refs.father.length || refs.mother.length) {
+                        console.log(`Bio: wikidata parents resolved to empty labels subject="${name}" father=${refs.father[0] || '-'} mother=${refs.mother[0] || '-'}`);
+                      } else {
+                        console.log(`Bio: wikidata returned no P22/P25 claims for subject="${name}"`);
+                      }
                     }
+
                     if (refs.children.length) {
                       // Resolve gender per child via P21 (Q6581097 = male / Son, Q6581072 = female / Daughter).
                       const genderByQid: Record<string, ChildGender> = {};

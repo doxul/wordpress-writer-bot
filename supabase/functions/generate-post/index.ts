@@ -85,6 +85,79 @@ function coerceChildrenStringToDisplay(raw: string): string {
   return formatChildrenDisplay(names.map(n => ({ name: n, gender: 'Child' as ChildGender })));
 }
 
+// ============================================================================
+// Parents-field formatter (general — applies to every subject).
+// Renders "Father Name (Father) & Mother Name (Mother)" or single labels.
+// ============================================================================
+function formatParentsDisplay(p: { father?: string; mother?: string }): string {
+  const f = (p.father || '').trim().replace(/\s+/g, ' ');
+  const m = (p.mother || '').trim().replace(/\s+/g, ' ');
+  if (f && m) return `${f} (Father) & ${m} (Mother)`;
+  if (f) return `${f} (Father)`;
+  if (m) return `${m} (Mother)`;
+  return '';
+}
+
+// Detect canonical form "X (Father)" / "Y (Mother)" / both.
+function isFormattedParentsString(s: string): boolean {
+  if (!s) return false;
+  return /\((?:Father|Mother|Parent)\)/.test(s);
+}
+
+// Upgrade a legacy comma-joined parents string ("William Mebarak, Nidia Ripoll")
+// into the canonical labeled form. When only one name is present and gender is
+// unknown, render "Name (Parent)".
+function coerceParentsStringToDisplay(raw: string): string {
+  const v = (raw || '').trim();
+  if (!v || /^unknown$/i.test(v)) return '';
+  if (isFormattedParentsString(v)) return v;
+  const tokens = v.split(/\s*,\s*|\s+and\s+|\s*&\s*/i).map(s => s.trim()).filter(Boolean);
+  const looksName = (s: string) => /^[A-Z][A-Za-z'’\-]+(?:\s+[A-Z][A-Za-z'’\-\.]+)+$/.test(s);
+  const names = tokens.filter(looksName);
+  if (names.length === 0) return '';
+  if (names.length === 1) return `${names[0]} (Parent)`;
+  // Assume convention "father, mother" (matches our internal joining order).
+  return formatParentsDisplay({ father: names[0], mother: names[1] });
+}
+
+// ============================================================================
+// Partners-field formatter (general — for subjects with no formal marriages).
+// Renders "Name1 (YYYY–YYYY), Name2 (YYYY–Present) & Name3 (Never Married)"
+// with a trailing " (Never Married)" tag on the whole list.
+// ============================================================================
+function formatPartnersDisplay(
+  partners: Array<{ name: string; start?: string; end?: string }>
+): string {
+  const cleaned = partners
+    .filter(p => p && p.name && p.name.trim().length > 0)
+    .map(p => ({
+      name: p.name.trim().replace(/\s+/g, ' '),
+      start: (p.start || '').trim(),
+      end: (p.end || '').trim(),
+    }));
+  const seen = new Set<string>();
+  const uniq = cleaned.filter(p => {
+    const k = p.name.toLowerCase();
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+  if (uniq.length === 0) return '';
+  const labeled = uniq.map(p => {
+    if (p.start && p.end) return `${p.name} (${p.start}–${p.end})`;
+    if (p.start) return `${p.name} (${p.start}–Present)`;
+    if (p.end) return `${p.name} (–${p.end})`;
+    return p.name;
+  });
+  let joined: string;
+  if (labeled.length === 1) joined = labeled[0];
+  else if (labeled.length === 2) joined = `${labeled[0]} & ${labeled[1]}`;
+  else joined = `${labeled.slice(0, -1).join(', ')} & ${labeled[labeled.length - 1]}`;
+  return `${joined} (Never Married)`;
+}
+
+
+
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',

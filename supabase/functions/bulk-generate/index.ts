@@ -1065,8 +1065,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
                   // the source URL. weserv sometimes 404s a host that returns 200
                   // direct (e.g. filmfare.wwmindia.com) — we must check the proxy
                   // because that's the URL embedded in the published <img src>.
-                  const stripped = imgUrl.replace(/^https?:\/\//i, '');
-                  const proxiedUrl = `https://images.weserv.nl/?url=${encodeURIComponent(stripped)}&w=1200&output=jpg&q=85`;
+                  const proxiedUrl = toProxiedImageUrl(imgUrl);
                   const fetchOne = async (url: string, label: string): Promise<{ ok: boolean; reason: string }> => {
                     try {
                       const ctl = new AbortController();

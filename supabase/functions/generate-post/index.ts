@@ -6838,8 +6838,10 @@ TASK:
             }
           }
           if (!out.parents && (father || mother)) {
-            out.parents = [father, mother].filter(Boolean).join(', ');
+            const formatted = formatParentsDisplay({ father, mother });
+            if (formatted) out.parents = formatted;
           }
+
           if (unmatched.length) console.log(`Wikipedia infobox: unmatched labels=[${unmatched.join('|')}]`);
         } catch (e) {
           console.log('Wikipedia infobox failed:', e instanceof Error ? e.message : e);

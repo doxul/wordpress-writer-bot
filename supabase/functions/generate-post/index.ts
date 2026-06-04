@@ -6897,11 +6897,12 @@ TASK:
         return kept.join(', ');
       }
 
-      function authoritativePartnerForSubject(subject: string): string | null {
-        const normalized = normalizeNameForSelf(subject);
-        if (/\bshakira\b/.test(normalized)) return 'Gerard Piqué (Long Term Relation, Never Married)';
-        return null;
-      }
+      // NOTE: Subject-specific hardcoded partner overrides were intentionally removed.
+      // Partner/spouse resolution is fully driven by the general pipeline:
+      //   Wikidata P26 (spouse) -> P451 (unmarried partner)
+      //   -> Wikipedia infobox parse -> web snippet extraction with confidence gate.
+      // Do NOT re-add per-person `if (/name/.test(...)) return ...` branches here.
+
 
       // Status-phrase guard: rejects descriptive values like "Legally Married to Another",
       // "Currently Single", "Undisclosed", etc. that are not actual person names.

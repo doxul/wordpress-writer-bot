@@ -1716,6 +1716,16 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         
         topicsProcessedThisRun++;
 
+        // Real-time counts update after each topic finishes
+        await persistCounts();
+        const doneCp = completedPosts.filter((p: any) => !p.skipped).length;
+        const doneSk = completedPosts.filter((p: any) => p.skipped).length;
+        const doneFa = failedPosts.length;
+        const justFinished = saveResult.topic.name;
+        const verb = saveResult.failedPost ? 'Failed' : (saveResult.completedPost?.skipped ? 'Skipped' : 'Finished');
+        await setActivity(`${verb}: ${justFinished} • ${doneCp} done · ${doneSk} skipped · ${doneFa} failed`);
+
+
         if (consecutiveFailures >= 5) {
           // If all recent failures are rate-limit and we haven't used the cooldown reset yet,
           // wait it out and resume instead of pausing the job.

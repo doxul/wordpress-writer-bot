@@ -1819,12 +1819,20 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
     'poster', 'cover', 'thumbnail', 'thumb', 'timeline', 'biography', 'net-worth', 'networth',
     'wiki', 'easybib', 'alamy', 'vector', 'illustration', 'rivalry', 'meme', 'quote', 'quotes',
     // AI-generated imagery — never use synthetic portraits
-    'ai-generated', 'aigenerated', 'ai-image', 'ai-art', 'midjourney', 'stable-diffusion',
-    'stablediffusion', 'dall-e', 'dalle', 'generated-image', 'synthetic', '3d-render', '3drender',
-    'render-3d', 'cgi', 'deepfake',
+    'ai-generated', 'aigenerated', 'ai-image', 'ai-art', 'ai_generated', 'ai_image',
+    'midjourney', 'stable-diffusion', 'stablediffusion', 'dall-e', 'dalle',
+    'generated-image', 'synthetic', '3d-render', '3drender', 'render-3d', 'cgi', 'deepfake',
+    'ai-portrait', 'ai_portrait',
     // Back / rear / silhouette shots — we want faces, not backs of heads
     'from-behind', 'from_behind', 'back-view', 'rear-view', 'rearview', 'backview',
-    'back-of-head', 'silhouette', 'shadow-figure',
+    'back-of-head', 'silhouette', 'shadow-figure', 'back-shot', 'rear-shot',
+    // Stock-photo hosts that ship with embedded watermarks unless paid
+    'shutterstock.com', '.alamy.com', 'alamy.com/stock', 'dreamstime.com', 'depositphotos.com',
+    '123rf.com', 'istockphoto.com', 'gettyimages.com/detail', 'stockphoto', 'stock-photo',
+    // Too-close face crops — user wants head + shoulders or wider
+    'closeup', 'close-up', 'close_up', 'face-only', 'face_only', 'faceonly',
+    'face-crop', 'face_crop', 'facecrop', 'mugshot', 'passport-photo', 'passport_photo',
+    'extreme-closeup', 'tight-crop', 'face-portrait',
   ];
   const hasBadVisualHints = (candidate: ImageCandidate | string): boolean => {
     const meta = typeof candidate === 'string' ? candidateMeta.get(candidate) : candidate;

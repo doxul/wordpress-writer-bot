@@ -7368,10 +7368,10 @@ TASK:
             if (sv && isSelfName(sv, name)) {
               console.log(`Bio: rejected self-as-spouse value="${sv}" subject="${name}" (step5)`);
               merged.spouse = ''; cleared.push('spouse');
-            } else if (sv && (looksLikeStatusPhrase(sv) || !looksLikePersonName(sv))) {
+            } else if (sv && (looksLikeStatusPhraseOuter(sv) || !looksLikePersonName(sv))) {
               console.log(`Bio: rejected non-name spouse value="${sv}" subject="${name}" (step5)`);
               merged.spouse = ''; cleared.push('spouse');
-            } else if (sv && (/^(husband|wife|spouse|partner|boyfriend|girlfriend|ex|fiance|fiancee)$/i.test(sv) || !/[A-Z][a-z]+/.test(sv) || /\bunknown\b/i.test(sv))) {
+            } else if (sv && (/^(husband|wife|spouse|partner|boyfriend|girlfriend|ex|fiance|fiancee)$/i.test(sv) || !/[\p{L}]/u.test(sv) || /\bunknown\b/i.test(sv))) {
               merged.spouse = ''; cleared.push('spouse');
             }
             let cv = (merged.children || '').trim();

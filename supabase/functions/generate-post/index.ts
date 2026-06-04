@@ -1,6 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 
-const BUILD_TAG = 'v2026-06-04-children-format-gender-v1';
+const BUILD_TAG = 'v2026-06-04-parents-partners-format-v1';
 
 // Shared regex: any heading matching these tokens is treated as a per-year /
 // per-project earnings section and is EXEMPT from the total-net-worth
@@ -84,6 +84,79 @@ function coerceChildrenStringToDisplay(raw: string): string {
   if (names.length === 0) return '';
   return formatChildrenDisplay(names.map(n => ({ name: n, gender: 'Child' as ChildGender })));
 }
+
+// ============================================================================
+// Parents-field formatter (general — applies to every subject).
+// Renders "Father Name (Father) & Mother Name (Mother)" or single labels.
+// ============================================================================
+function formatParentsDisplay(p: { father?: string; mother?: string }): string {
+  const f = (p.father || '').trim().replace(/\s+/g, ' ');
+  const m = (p.mother || '').trim().replace(/\s+/g, ' ');
+  if (f && m) return `${f} (Father) & ${m} (Mother)`;
+  if (f) return `${f} (Father)`;
+  if (m) return `${m} (Mother)`;
+  return '';
+}
+
+// Detect canonical form "X (Father)" / "Y (Mother)" / both.
+function isFormattedParentsString(s: string): boolean {
+  if (!s) return false;
+  return /\((?:Father|Mother|Parent)\)/.test(s);
+}
+
+// Upgrade a legacy comma-joined parents string ("William Mebarak, Nidia Ripoll")
+// into the canonical labeled form. When only one name is present and gender is
+// unknown, render "Name (Parent)".
+function coerceParentsStringToDisplay(raw: string): string {
+  const v = (raw || '').trim();
+  if (!v || /^unknown$/i.test(v)) return '';
+  if (isFormattedParentsString(v)) return v;
+  const tokens = v.split(/\s*,\s*|\s+and\s+|\s*&\s*/i).map(s => s.trim()).filter(Boolean);
+  const looksName = (s: string) => /^[A-Z][A-Za-z'’\-]+(?:\s+[A-Z][A-Za-z'’\-\.]+)+$/.test(s);
+  const names = tokens.filter(looksName);
+  if (names.length === 0) return '';
+  if (names.length === 1) return `${names[0]} (Parent)`;
+  // Assume convention "father, mother" (matches our internal joining order).
+  return formatParentsDisplay({ father: names[0], mother: names[1] });
+}
+
+// ============================================================================
+// Partners-field formatter (general — for subjects with no formal marriages).
+// Renders "Name1 (YYYY–YYYY), Name2 (YYYY–Present) & Name3 (Never Married)"
+// with a trailing " (Never Married)" tag on the whole list.
+// ============================================================================
+function formatPartnersDisplay(
+  partners: Array<{ name: string; start?: string; end?: string }>
+): string {
+  const cleaned = partners
+    .filter(p => p && p.name && p.name.trim().length > 0)
+    .map(p => ({
+      name: p.name.trim().replace(/\s+/g, ' '),
+      start: (p.start || '').trim(),
+      end: (p.end || '').trim(),
+    }));
+  const seen = new Set<string>();
+  const uniq = cleaned.filter(p => {
+    const k = p.name.toLowerCase();
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+  if (uniq.length === 0) return '';
+  const labeled = uniq.map(p => {
+    if (p.start && p.end) return `${p.name} (${p.start}–${p.end})`;
+    if (p.start) return `${p.name} (${p.start}–Present)`;
+    if (p.end) return `${p.name} (–${p.end})`;
+    return p.name;
+  });
+  let joined: string;
+  if (labeled.length === 1) joined = labeled[0];
+  else if (labeled.length === 2) joined = `${labeled[0]} & ${labeled[1]}`;
+  else joined = `${labeled.slice(0, -1).join(', ')} & ${labeled[labeled.length - 1]}`;
+  return `${joined} (Never Married)`;
+}
+
+
 
 
 const corsHeaders = {
@@ -6378,10 +6451,25 @@ TASK:
               // P451 unmarried partner — used as a fallback when there is no
               // P26 spouse, so long-term partners (e.g. Shakira → Gerard Piqué,
               // Rihanna → A$AP Rocky) render instead of "Not publicly disclosed".
-              const partnerClaims = (claims['P451'] || []).slice(0, 3);
-              const partnerIds: string[] = partnerClaims
-                .map((c: any) => c?.mainsnak?.datavalue?.value?.id)
-                .filter(Boolean);
+              // Capture P580 (start) and P582 (end) qualifiers so each partner
+              // can render with its own date range like marriages do.
+              const partnerClaims = (claims['P451'] || []).slice(0, 6);
+              const partnerships: Array<{ id: string; start?: string; end?: string }> = [];
+              for (const c of partnerClaims) {
+                const id = c?.mainsnak?.datavalue?.value?.id;
+                if (!id) continue;
+                const startTime: string | undefined = c?.qualifiers?.P580?.[0]?.datavalue?.value?.time;
+                const endTime:   string | undefined = c?.qualifiers?.P582?.[0]?.datavalue?.value?.time;
+                partnerships.push({
+                  id,
+                  start: startTime?.match(/^[+\-]?(\d{4})/)?.[1],
+                  end:   endTime?.match(/^[+\-]?(\d{4})/)?.[1],
+                });
+              }
+              const partnerIds: string[] = partnerships.map(p => p.id);
+
+              const fatherId = getMain('P22')?.id || null;
+              const motherId = getMain('P25')?.id || null;
 
               // Resolve referenced Q-ids (place of birth, citizenship, spouse, parents, children, occupation, gender) in one batch
               const refs: Record<string, string[]> = {
@@ -6389,11 +6477,13 @@ TASK:
                 nationality: getAll('P27').map((v: any) => v?.id).filter(Boolean),
                 spouse: marriages.map(m => m.id),
                 partner: partnerIds,
-                parents: [getMain('P22')?.id, getMain('P25')?.id].filter(Boolean) as string[],
+                father: fatherId ? [fatherId] : [],
+                mother: motherId ? [motherId] : [],
                 children: getAll('P40').map((v: any) => v?.id).filter(Boolean).slice(0, 6),
                 profession: getAll('P106').map((v: any) => v?.id).filter(Boolean).slice(0, 3),
                 gender: (!out.gender && genderId) ? [genderId] : [],
               };
+
               const allIds = Array.from(new Set(Object.values(refs).flat()));
               if (allIds.length > 0) {
                 try {
@@ -6473,22 +6563,36 @@ TASK:
                       else if (refs.spouse.length) console.log(`Bio: rejected wikidata spouse (self-only) subject="${name}"`);
                     }
                     // Fallback to unmarried partner (P451) if no spouse was set.
-                    if (!out.spouse && refs.partner.length) {
-                      const pNames = refs.partner
-                        .map(labelOf)
-                        .filter((n): n is string => !!n && !isSelfName(n, name));
-                      if (pNames.length) {
-                        out.spouse = `${pNames.join(', ')} (Long Term Relation, Never Married)`;
-                        console.log(`Bio: used wikidata P451 partner subject="${name}" -> "${out.spouse}"`);
+                    if (!out.spouse && partnerships.length) {
+                      const entries = partnerships
+                        .map(p => ({ name: labelOf(p.id) || '', start: p.start, end: p.end }))
+                        .filter(e => e.name && !isSelfName(e.name, name));
+                      if (entries.length) {
+                        const formatted = formatPartnersDisplay(entries);
+                        if (formatted) {
+                          out.spouse = formatted;
+                          console.log(`Bio: used wikidata P451 partner subject="${name}" -> "${out.spouse}"`);
+                        }
                       }
                     }
-                    if (refs.parents.length) {
-                      const v = filterSelfFromList(join(refs.parents), name);
-                      if (v) out.parents = v;
-                      else console.log(`Bio: wikidata parents resolved to empty label set subject="${name}" ids=${refs.parents.join(',')}`);
-                    } else {
-                      console.log(`Bio: wikidata returned no P22/P25 claims for subject="${name}"`);
+                    // Parents: resolve P22 (father) + P25 (mother) separately so
+                    // each gets a labeled "(Father)" / "(Mother)" tag in the output.
+                    {
+                      const fatherName = refs.father.length ? (labelOf(refs.father[0]) || '') : '';
+                      const motherName = refs.mother.length ? (labelOf(refs.mother[0]) || '') : '';
+                      const f = fatherName && !isSelfName(fatherName, name) ? fatherName : '';
+                      const m = motherName && !isSelfName(motherName, name) ? motherName : '';
+                      const formatted = formatParentsDisplay({ father: f, mother: m });
+                      if (formatted) {
+                        out.parents = formatted;
+                        console.log(`Bio: wikidata parents P22/P25 subject="${name}" father="${f}" mother="${m}"`);
+                      } else if (refs.father.length || refs.mother.length) {
+                        console.log(`Bio: wikidata parents resolved to empty labels subject="${name}" father=${refs.father[0] || '-'} mother=${refs.mother[0] || '-'}`);
+                      } else {
+                        console.log(`Bio: wikidata returned no P22/P25 claims for subject="${name}"`);
+                      }
                     }
+
                     if (refs.children.length) {
                       // Resolve gender per child via P21 (Q6581097 = male / Son, Q6581072 = female / Daughter).
                       const genderByQid: Record<string, ChildGender> = {};
@@ -6734,8 +6838,10 @@ TASK:
             }
           }
           if (!out.parents && (father || mother)) {
-            out.parents = [father, mother].filter(Boolean).join(', ');
+            const formatted = formatParentsDisplay({ father, mother });
+            if (formatted) out.parents = formatted;
           }
+
           if (unmatched.length) console.log(`Wikipedia infobox: unmatched labels=[${unmatched.join('|')}]`);
         } catch (e) {
           console.log('Wikipedia infobox failed:', e instanceof Error ? e.message : e);
@@ -9571,11 +9677,22 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       const formatSpouseDisplay = (v: string): string => {
         if (!v || /^unknown$/i.test(v)) return 'Unknown';
         if (/\(m\.\s*\d{4}/i.test(v)) return v;            // already formatted with marriage years
-        // Preserve the "(Long-Term Relationship, Never Married)" partner label as-is.
-        const partnerMatch = v.match(/^(.*?)\s*\((Long-Term Relationship[^)]*)\)\s*$/i);
-        if (partnerMatch) return `${titleCaseGlance(partnerMatch[1])} (${partnerMatch[2]})`;
+        // New canonical "(Never Married)" suffix — preserve untouched (already formatted).
+        if (/\(Never Married\)\s*$/i.test(v)) return v;
+        // Legacy "(Long-Term Relationship, Never Married)" form — upgrade to the
+        // new per-name format with a single trailing "(Never Married)" tag.
+        const legacyMatch = v.match(/^(.*?)\s*\((?:Long[- ]?Term Relation(?:ship)?[^)]*)\)\s*$/i);
+        if (legacyMatch) {
+          const names = legacyMatch[1]
+            .split(/\s*,\s*|\s+and\s+|\s*&\s*/i)
+            .map(s => s.trim())
+            .filter(Boolean);
+          const formatted = formatPartnersDisplay(names.map(n => ({ name: n })));
+          if (formatted) return formatted;
+        }
         return titleCaseGlance(v);
       };
+
 
       // Full Name: only fall back to the cleaned topic name if Wikipedia/Wikidata
       // (P1477 birth name) AND Searlo all failed. Also enforce Latin script —
@@ -9607,7 +9724,14 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
           const coerced = coerceChildrenStringToDisplay(raw);
           return coerced || 'Unknown';
         })() },
-        { label: 'Parents',       value: titleCaseGlance(bioData.parents || 'Unknown') },
+        { label: 'Parents',       value: (() => {
+          const raw = (bioData.parents || '').trim();
+          if (!raw || /^unknown$/i.test(raw)) return 'Unknown';
+          if (isFormattedParentsString(raw)) return raw;
+          const coerced = coerceParentsStringToDisplay(raw);
+          return coerced || 'Unknown';
+        })() },
+
         { label: 'Gender',        value: titleCaseGlance(bioData.gender || 'Unknown') },
       ];
 

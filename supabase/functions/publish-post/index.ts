@@ -37,7 +37,7 @@ function toProxiedImageUrl(src: string): string {
 function buildFeaturedImageBlock(src: string, alt: string): string {
   const altSafe = (alt || '').replace(/"/g, '&quot;');
   const proxied = toProxiedImageUrl(src);
-  return `<img src="${proxied}" alt="${altSafe}" class="hotlinked-featured skip-lazy no-lazyload" style="width:100%;aspect-ratio:16/9;object-fit:cover;height:auto;display:block;margin-bottom:1rem;" />`;
+  return `<img src="${proxied}" alt="${altSafe}" class="hotlinked-featured skip-lazy no-lazyload" style="width:100%;max-width:100%;height:auto;display:block;margin-bottom:1rem;" />`;
 }
 
 // Idempotent stripper: removes any prior featured-image block (img, div, or

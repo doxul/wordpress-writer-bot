@@ -9677,11 +9677,22 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       const formatSpouseDisplay = (v: string): string => {
         if (!v || /^unknown$/i.test(v)) return 'Unknown';
         if (/\(m\.\s*\d{4}/i.test(v)) return v;            // already formatted with marriage years
-        // Preserve the "(Long-Term Relationship, Never Married)" partner label as-is.
-        const partnerMatch = v.match(/^(.*?)\s*\((Long-Term Relationship[^)]*)\)\s*$/i);
-        if (partnerMatch) return `${titleCaseGlance(partnerMatch[1])} (${partnerMatch[2]})`;
+        // New canonical "(Never Married)" suffix — preserve untouched (already formatted).
+        if (/\(Never Married\)\s*$/i.test(v)) return v;
+        // Legacy "(Long-Term Relationship, Never Married)" form — upgrade to the
+        // new per-name format with a single trailing "(Never Married)" tag.
+        const legacyMatch = v.match(/^(.*?)\s*\((?:Long[- ]?Term Relation(?:ship)?[^)]*)\)\s*$/i);
+        if (legacyMatch) {
+          const names = legacyMatch[1]
+            .split(/\s*,\s*|\s+and\s+|\s*&\s*/i)
+            .map(s => s.trim())
+            .filter(Boolean);
+          const formatted = formatPartnersDisplay(names.map(n => ({ name: n })));
+          if (formatted) return formatted;
+        }
         return titleCaseGlance(v);
       };
+
 
       // Full Name: only fall back to the cleaned topic name if Wikipedia/Wikidata
       // (P1477 birth name) AND Searlo all failed. Also enforce Latin script —

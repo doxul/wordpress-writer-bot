@@ -2013,7 +2013,7 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
   ];
   const hasBadVisualHints = (candidate: ImageCandidate | string): boolean => {
     const meta = typeof candidate === 'string' ? candidateMeta.get(candidate) : candidate;
-    const blob = [typeof candidate === 'string' ? candidate : candidate.url, meta?.title || '', meta?.pageUrl || '', meta?.query || '']
+    const blob = [typeof candidate === 'string' ? candidate : candidate.url, meta?.title || '', meta?.pageUrl || '']
       .join(' ')
       .toLowerCase();
     return BAD_VISUAL_HINTS.some(h => blob.includes(h));
@@ -2027,7 +2027,7 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
   ];
   const hasHardRejectHints = (candidate: ImageCandidate | string): boolean => {
     const meta = typeof candidate === 'string' ? candidateMeta.get(candidate) : candidate;
-    const blob = [typeof candidate === 'string' ? candidate : candidate.url, meta?.title || '', meta?.pageUrl || '', meta?.query || '']
+    const blob = [typeof candidate === 'string' ? candidate : candidate.url, meta?.title || '', meta?.pageUrl || '']
       .join(' ')
       .toLowerCase();
     return HARD_REJECT_HINTS.some(h => blob.includes(h));

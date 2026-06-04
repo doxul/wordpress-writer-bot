@@ -5320,13 +5320,21 @@ TASK:
           return lc.charAt(0).toUpperCase() + lc.slice(1);
         }).join(' ');
       };
-      const subjectName = (() => {
-        const stripped = topic
-          .replace(/\b(net\s*worth|networth|biography|bio|wiki|wikipedia|age|height|weight|salary|income|career|lifestyle|family|wife|husband|spouse|children|parents|facts|profile)\b/gi, '')
-          .replace(/\b(19|20)\d{2}\b/g, '')
+      const cleanSubjectText = (raw: string): string => {
+        const spaced = String(raw || '')
           .replace(/[\-–—_|:]+/g, ' ')
           .replace(/\s+/g, ' ')
           .trim();
+        const cutBeforeSeo = spaced
+          .replace(/\b(net\s*worth|networth|biography|bio|wiki|wikipedia|age|height|weight|salary|income|career|lifestyle|family|wife|husband|spouse|children|parents|facts|profile)\b.*$/i, '')
+          .trim();
+        const base = cutBeforeSeo || spaced
+          .replace(/\b(net\s*worth|networth|biography|bio|wiki|wikipedia|age|height|weight|salary|income|career|lifestyle|family|wife|husband|spouse|children|parents|facts|profile)\b/gi, '')
+          .trim();
+        return base.replace(/\b(19|20)\d{2}\b/g, '').replace(/\s+/g, ' ').trim();
+      };
+      const subjectName = (() => {
+        const stripped = cleanSubjectText(topic);
         return stripped ? titleCaseName(stripped) : topic;
       })();
       console.log('Subject name extracted:', subjectName);

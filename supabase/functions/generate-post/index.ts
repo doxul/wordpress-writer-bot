@@ -2020,6 +2020,36 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
     return BAD_VISUAL_HINTS.some(h => blob.includes(h));
   };
 
+  const HARD_REJECT_HINTS = [
+    'movie-still', 'film-still', 'tv-still', 'stills', 'screencap', 'screenshot', 'scene', 'trailer', 'clip',
+    'character', 'poster', 'wallpaper', 'promo-poster', 'dvd', 'bluray', 'netflix', 'imdb-video',
+    'lowres', 'low-res', 'small-', '150x', '300x', '400x', 'thumbnail', 'thumb', 'avatar', 'icon',
+    'sprite', 'placeholder', 'logo', 'watermark', 'caption', 'infographic', 'graphic', 'collage',
+  ];
+  const hasHardRejectHints = (candidate: ImageCandidate | string): boolean => {
+    const meta = typeof candidate === 'string' ? candidateMeta.get(candidate) : candidate;
+    const blob = [typeof candidate === 'string' ? candidate : candidate.url, meta?.title || '', meta?.pageUrl || '', meta?.query || '']
+      .join(' ')
+      .toLowerCase();
+    return HARD_REJECT_HINTS.some(h => blob.includes(h));
+  };
+
+  const passesHardImageProbe = async (candidate: ImageCandidate): Promise<{ ok: boolean; reason: string }> => {
+    if (hasHardRejectHints(candidate)) return { ok: false, reason: 'hard-reject URL/title hint' };
+    const probe = await probeImage(candidate);
+    if (!probe) return { ok: false, reason: 'dimensions unavailable' };
+    const ratio = probe.width / probe.height;
+    if (probe.width < 900) return { ok: false, reason: `width too small ${probe.width}px` };
+    if (probe.height < 450) return { ok: false, reason: `height too small ${probe.height}px` };
+    if (ratio < 1.15) return { ok: false, reason: `not landscape ${probe.width}x${probe.height}` };
+    if (ratio > 2.35) return { ok: false, reason: `too wide/cropped ${probe.width}x${probe.height}` };
+    if (probe.bytes > 0 && probe.bytes < 25000) return { ok: false, reason: `file too small ${probe.bytes}b` };
+    candidate.width = probe.width;
+    candidate.height = probe.height;
+    candidateMeta.set(candidate.url, candidate);
+    return { ok: true, reason: `${probe.width}x${probe.height} via ${probe.source}` };
+  };
+
   const imageQualityScore = (url: string): number => {
     const meta = candidateMeta.get(url);
     const dims = meta || extractImageDimsFromUrl(url);

@@ -1818,6 +1818,13 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
     'logo', 'watermark', 'watermarked', 'caption', 'headline', 'infographic', 'graphic',
     'poster', 'cover', 'thumbnail', 'thumb', 'timeline', 'biography', 'net-worth', 'networth',
     'wiki', 'easybib', 'alamy', 'vector', 'illustration', 'rivalry', 'meme', 'quote', 'quotes',
+    // AI-generated imagery — never use synthetic portraits
+    'ai-generated', 'aigenerated', 'ai-image', 'ai-art', 'midjourney', 'stable-diffusion',
+    'stablediffusion', 'dall-e', 'dalle', 'generated-image', 'synthetic', '3d-render', '3drender',
+    'render-3d', 'cgi', 'deepfake',
+    // Back / rear / silhouette shots — we want faces, not backs of heads
+    'from-behind', 'from_behind', 'back-view', 'rear-view', 'rearview', 'backview',
+    'back-of-head', 'silhouette', 'shadow-figure',
   ];
   const hasBadVisualHints = (candidate: ImageCandidate | string): boolean => {
     const meta = typeof candidate === 'string' ? candidateMeta.get(candidate) : candidate;

@@ -25,7 +25,9 @@ function toProxiedImageUrl(src: string): string {
   if (!src) return src;
   // Strip protocol for weserv (it expects host/path with no scheme).
   const stripped = src.replace(/^https?:\/\//i, '');
-  return `https://images.weserv.nl/?url=${encodeURIComponent(stripped)}&w=1600&h=900&fit=cover&output=jpg&q=88`;
+  // Width-only resize preserves the original aspect ratio so portraits aren't
+  // cropped to 16:9. The frontend <img> displays at the natural ratio.
+  return `https://images.weserv.nl/?url=${encodeURIComponent(stripped)}&w=1600&output=jpg&q=88`;
 }
 
 // Featured-image block: render as a real <img> so the browser always shows it,
@@ -35,7 +37,7 @@ function toProxiedImageUrl(src: string): string {
 function buildFeaturedImageBlock(src: string, alt: string): string {
   const altSafe = (alt || '').replace(/"/g, '&quot;');
   const proxied = toProxiedImageUrl(src);
-  return `<img src="${proxied}" alt="${altSafe}" class="hotlinked-featured skip-lazy no-lazyload" style="width:100%;aspect-ratio:16/9;object-fit:cover;height:auto;display:block;margin-bottom:1rem;" />`;
+  return `<img src="${proxied}" alt="${altSafe}" class="hotlinked-featured skip-lazy no-lazyload" style="width:100%;max-width:100%;height:auto;display:block;margin-bottom:1rem;" />`;
 }
 
 // Idempotent stripper: removes any prior featured-image block (img, div, or

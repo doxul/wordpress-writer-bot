@@ -6894,11 +6894,28 @@ TASK:
             if (cv && (pureInt || intWithNames || nameList || intIncluding)) out.children = cv;
           }
         }
-        // Parents
+        // Parents — broadened to catch more public-bio phrasings:
+        //   "Parents: X and Y"
+        //   "his/her parents are X and Y"
+        //   "son/daughter of X and Y"
+        //   "born to X and Y"
+        //   "father is X, mother is Y"  (composed below)
+        //   "His father, X, ..." / "Her mother, Y, ..."
         const parents =
           text.match(/\bParents?\s*[:\-]\s*([A-Z][A-Za-z'’\-.\s,&]+?)(?=\s{2,}|\.|$)/) ||
-          text.match(/\bparents?\s+(?:are|were|include)\s+([^.;\n]{4,120})/i) ||
-          text.match(/\b(?:son|daughter)\s+of\s+([A-Z][A-Za-z'’\-.]+(?:\s+[A-Z][A-Za-z'’\-.]+)?(?:\s+and\s+[A-Z][A-Za-z'’\-.]+(?:\s+[A-Z][A-Za-z'’\-.]+)?)?)/i);
+          text.match(/\b(?:his|her|their)?\s*parents?\s+(?:are|were|include|named)\s+([^.;\n]{4,120})/i) ||
+          text.match(/\b(?:son|daughter|child)\s+of\s+([A-Z][A-Za-z'’\-.]+(?:\s+[A-Z][A-Za-z'’\-.]+)?(?:\s+and\s+[A-Z][A-Za-z'’\-.]+(?:\s+[A-Z][A-Za-z'’\-.]+)?)?)/i) ||
+          text.match(/\bborn\s+to\s+([A-Z][A-Za-z'’\-.]+(?:\s+[A-Z][A-Za-z'’\-.]+)?\s+and\s+[A-Z][A-Za-z'’\-.]+(?:\s+[A-Z][A-Za-z'’\-.]+)?)/i) ||
+          text.match(/\b(?:his|her)\s+father,?\s+([A-Z][A-Za-z'’\-.]+(?:\s+[A-Z][A-Za-z'’\-.]+){0,2}),?\s+and\s+(?:his|her)?\s*mother,?\s+([A-Z][A-Za-z'’\-.]+(?:\s+[A-Z][A-Za-z'’\-.]+){0,2})/i) ||
+          text.match(/\bfather(?:'s name)?\s+(?:is|was)\s+([A-Z][A-Za-z'’\-.]+(?:\s+[A-Z][A-Za-z'’\-.]+){0,2})[^.\n]{0,80}?\bmother(?:'s name)?\s+(?:is|was)\s+([A-Z][A-Za-z'’\-.]+(?:\s+[A-Z][A-Za-z'’\-.]+){0,2})/i);
+        // If we caught the dual-capture "father ... mother" pattern, combine.
+        if (parents && parents[2] && !/^[A-Z][A-Za-z'’\-.]+(?:\s+|,|and)/i.test(parents[1] + ' ' + parents[2])) {
+          // no-op; combination handled below via parents[1] only
+        }
+        if (parents && parents[2] && !(parents[0] || '').toLowerCase().includes('parents')) {
+          // father+mother dual capture — concatenate
+          (parents as any)[1] = `${parents[1].trim()}, ${parents[2].trim()}`;
+        }
         if (parents) {
           let pv = parents[1].trim().replace(/\s+/g, ' ');
           // Reject if surrounding context (±50 chars) suggests spouse/marriage rather than parentage.

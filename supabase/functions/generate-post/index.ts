@@ -1764,7 +1764,7 @@ async function searchDuckDuckGoImageCandidates(query: string, opts?: { recent?: 
 // Returns { ok, reason } so the caller can fall back to alternates.
 async function validateImageWithVision(imageUrl: string, subjectName: string): Promise<{ ok: boolean; reason: string }> {
   const apiKey = Deno.env.get('LOVABLE_API_KEY');
-  if (!apiKey) return { ok: true, reason: 'vision-skipped: no LOVABLE_API_KEY' };
+  if (!apiKey) return { ok: false, reason: 'vision-unavailable: no LOVABLE_API_KEY' };
   if (!imageUrl) return { ok: false, reason: 'no-url' };
   try {
     // Route through weserv proxy so the model fetches an accessible image
@@ -1777,7 +1777,12 @@ async function validateImageWithVision(imageUrl: string, subjectName: string): P
     const resp = await fetch('https://ai.gateway.lovable.dev/v1/chat/completions', {
       method: 'POST',
       signal: ctl.signal,
-      headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Lovable-API-Key': apiKey,
+        'X-Lovable-AIG-SDK': 'edge-function-fetch',
+        'Content-Type': 'application/json',
+      },
       body: JSON.stringify({
         model: 'google/gemini-3-flash-preview',
         messages: [
@@ -1790,7 +1795,7 @@ async function validateImageWithVision(imageUrl: string, subjectName: string): P
             content: [
               {
                 type: 'text',
-                text: `Subject: "${subjectName}".\n\nDoes this image satisfy ALL of:\n1. Horizontal/landscape orientation (wider than tall).\n2. Shows a real person — not AI-generated, not a 3D render, not a cartoon.\n3. Person is facing the camera (front or 3/4 view). REJECT if shot from behind, back of head, or only side profile.\n4. Framing is head-and-shoulders or wider — NOT a tight face-only crop, mugshot, or extreme close-up.\n5. No logos, no large text overlays, no watermarks, no captions, no song lyrics, no movie posters, no album covers, no collages.\n6. Plausibly the actual subject "${subjectName}" (or at least clearly a single celebrity-style portrait, not an unrelated scene/object).\n\nReply with JSON: {"ok": true} if ALL pass. Otherwise {"ok": false, "reason": "<short reason>"}.`,
+                text: `Subject: "${subjectName}".\n\nDoes this image satisfy ALL of:\n1. Horizontal/landscape orientation (wider than tall) and not blurry, pixelated, compressed, or low-resolution.\n2. Shows a real person — not AI-generated, not a 3D render, not a cartoon.\n3. Person is facing the camera (front or 3/4 view). REJECT if shot from behind, back of head, or only side profile.\n4. Framing is head-and-shoulders or wider — NOT a tight face-only crop, mugshot, or extreme close-up.\n5. No logos, no large text overlays, no watermarks, no captions, no song lyrics, no movie posters, no album covers, no collages.\n6. Must be a public appearance, event, interview, press, candid, or single portrait photo. REJECT movie/TV/film stills, scenes from films, screenshots, character shots, promotional posters, or images where the person appears as a fictional role.\n7. Plausibly the actual subject "${subjectName}" (or at least clearly a single celebrity-style portrait, not an unrelated scene/object).\n\nReply with JSON: {"ok": true} if ALL pass. Otherwise {"ok": false, "reason": "<short reason>"}.`,
               },
               { type: 'image_url', image_url: { url: proxiedUrl } },
             ],
@@ -1803,8 +1808,7 @@ async function validateImageWithVision(imageUrl: string, subjectName: string): P
     if (!resp.ok) {
       const txt = await resp.text().catch(() => '');
       console.log(`Vision validate http ${resp.status}: ${txt.slice(0, 120)}`);
-      // On gateway failure, do not block publishing — accept the candidate.
-      return { ok: true, reason: `vision-skipped: http ${resp.status}` };
+      return { ok: false, reason: `vision-unavailable: http ${resp.status}` };
     }
     const j = await resp.json();
     const raw = j?.choices?.[0]?.message?.content || '{}';
@@ -1815,8 +1819,7 @@ async function validateImageWithVision(imageUrl: string, subjectName: string): P
     return { ok, reason };
   } catch (e) {
     console.log('Vision validate error:', e instanceof Error ? e.message : e);
-    // Network/timeout: do not block publishing.
-    return { ok: true, reason: 'vision-skipped: error' };
+    return { ok: false, reason: 'vision-unavailable: error' };
   }
 }
 

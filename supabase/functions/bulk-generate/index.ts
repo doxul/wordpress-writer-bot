@@ -10,7 +10,7 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
 
-const BULK_BUILD_TAG = 'v2026-06-04-searlo-credit-tracking';
+const BULK_BUILD_TAG = 'v2026-06-04-featured-image-quality-v2';
 console.log(`bulk-generate BUILD=${BULK_BUILD_TAG} (module load)`);
 
 // Wrap the source URL through images.weserv.nl so hotlink-protected hosts
@@ -19,7 +19,7 @@ console.log(`bulk-generate BUILD=${BULK_BUILD_TAG} (module load)`);
 function toProxiedImageUrl(src: string): string {
   if (!src) return src;
   const stripped = src.replace(/^https?:\/\//i, '');
-  return `https://images.weserv.nl/?url=${encodeURIComponent(stripped)}&w=1200&output=jpg&q=85`;
+  return `https://images.weserv.nl/?url=${encodeURIComponent(stripped)}&w=1600&h=900&fit=cover&output=jpg&q=88`;
 }
 
 // Featured-image block: real <img> (always renders) routed through the weserv
@@ -28,7 +28,7 @@ function toProxiedImageUrl(src: string): string {
 function buildFeaturedImageBlock(src: string, alt: string): string {
   const altSafe = (alt || '').replace(/"/g, '&quot;');
   const proxied = toProxiedImageUrl(src);
-  return `<img src="${proxied}" alt="${altSafe}" class="hotlinked-featured skip-lazy no-lazyload" style="width:100%;height:auto;display:block;margin-bottom:1rem;" />`;
+  return `<img src="${proxied}" alt="${altSafe}" class="hotlinked-featured skip-lazy no-lazyload" style="width:100%;aspect-ratio:16/9;object-fit:cover;height:auto;display:block;margin-bottom:1rem;" />`;
 }
 
 // Idempotent stripper: removes any prior featured-image block (img with our

@@ -141,6 +141,7 @@ interface GenerateRequest {
   customTopImageUrl?: string; // Custom top image for infolist template
   jokePrompt?: string; // For joke type - looped joke generation prompt
   useResearch?: boolean; // When true, run Searlo Google-scrape research + bio cascade for lesser-known subjects. Default false.
+  jobId?: string; // Optional bulk_generation_jobs.id — when present, real-time progress lines are written back to current_activity.
 }
 
 function normalizeProductTitle(title: string): string {

@@ -1,6 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 
-const BUILD_TAG = 'v2026-06-04-spouse-general-pipeline-no-hardcodes-v1';
+const BUILD_TAG = 'v2026-06-04-children-format-gender-v1';
 
 // Shared regex: any heading matching these tokens is treated as a per-year /
 // per-project earnings section and is EXEMPT from the total-net-worth
@@ -20,6 +20,71 @@ function buildNetWorthPromptRule(headingFigure: string): string {
    – Do not use the phrase "net worth" anywhere inside these sections.`;
 }
 console.log(`generate-post BUILD=${BUILD_TAG} (module load)`);
+
+// ============================================================================
+// Children-field formatter (general — applies to every subject).
+// Renders "N - Name1 (Son) & Name2 (Daughter) & Name3 (Child)" with proper
+// English serial joining. Returns "" when no entries (caller decides what to
+// show — typically "Not publicly disclosed" via the glance fallback).
+// ============================================================================
+type ChildGender = 'Son' | 'Daughter' | 'Child';
+function formatChildrenDisplay(entries: Array<{ name: string; gender: ChildGender }>): string {
+  const cleaned = entries
+    .filter(e => e && e.name && e.name.trim().length > 0)
+    .map(e => ({ name: e.name.trim().replace(/\s+/g, ' '), gender: (e.gender || 'Child') as ChildGender }));
+  // De-dupe by name (case-insensitive), preserving order
+  const seen = new Set<string>();
+  const uniq = cleaned.filter(e => {
+    const k = e.name.toLowerCase();
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+  if (uniq.length === 0) return '';
+  const labeled = uniq.map(e => `${e.name} (${e.gender})`);
+  let joined: string;
+  if (labeled.length === 1) joined = labeled[0];
+  else if (labeled.length === 2) joined = `${labeled[0]} & ${labeled[1]}`;
+  else joined = `${labeled.slice(0, -1).join(', ')} & ${labeled[labeled.length - 1]}`;
+  return `${uniq.length} - ${joined}`;
+}
+
+// Detect whether a string is already in the canonical "N - Name (Gender)" form.
+function isFormattedChildrenString(s: string): boolean {
+  if (!s) return false;
+  return /^\d+\s+-\s+.+\((?:Son|Daughter|Child)\)/.test(s.trim());
+}
+
+// Best-effort upgrade of a raw children string (e.g. "Jaycee Chan, Etta Ng")
+// into the canonical format with gender = Child for each entry. Used as the
+// last-mile renderer when an upstream resolver gave us a list of names but
+// no structured gender data.
+function coerceChildrenStringToDisplay(raw: string): string {
+  const v = (raw || '').trim();
+  if (!v) return '';
+  if (isFormattedChildrenString(v)) return v;
+  if (/^unknown$/i.test(v)) return '';
+  // "3 (incl. A, B)" legacy form → keep count, drop names we cannot label safely.
+  const legacyM = v.match(/^(\d+)\s*\(\s*incl\.?\s*([^)]+)\)\s*$/i);
+  if (legacyM) {
+    const count = parseInt(legacyM[1], 10);
+    const names = legacyM[2].split(/\s*,\s*|\s+and\s+/i).map(s => s.trim()).filter(Boolean);
+    const entries = names.slice(0, count).map(n => ({ name: n, gender: 'Child' as ChildGender }));
+    const formatted = formatChildrenDisplay(entries);
+    if (formatted && entries.length === count) return formatted;
+    if (formatted) return formatted;
+  }
+  // Pure integer "2" → no names to render; let caller fall back.
+  if (/^\d+$/.test(v)) return '';
+  // Comma / "and" separated name list
+  const tokens = v.split(/\s*,\s*|\s+and\s+|\s*&\s*/i).map(s => s.trim()).filter(Boolean);
+  // Filter out obvious non-names (single word, lowercase, status phrases)
+  const looksName = (s: string) => /^[A-Z][A-Za-z'’\-]+(?:\s+[A-Z][A-Za-z'’\-\.]+)+$/.test(s);
+  const names = tokens.filter(looksName);
+  if (names.length === 0) return '';
+  return formatChildrenDisplay(names.map(n => ({ name: n, gender: 'Child' as ChildGender })));
+}
+
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -2305,14 +2370,18 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
     console.log(`Relaxed fallback REJECT (${v.reason}): ${candidate.url.substring(0, 80)}`);
   }
   if (oldFallback) {
-    console.log(`Only OLD on-subject images found — skipping featured image entirely (URL was: ${oldFallback.substring(0, 80)})`);
+    // Prefer an older on-subject image over publishing with no image at all.
+    // The hot-link pipeline still routes the URL through images.weserv.nl, so
+    // it will render even if the source host blocks direct hot-linking.
+    console.log(`Image fallback tier reached: chose=oldFallback url=${oldFallback.substring(0, 80)}`);
     (searchFeaturedImage as any)._lastAlternates = [];
-    return '';
+    return oldFallback;
   }
-  console.log(`Image: no on-subject result for "${subjectForQuery}" — publishing without featured image`);
+  console.log(`Image fallback tier reached: chose=none subject="${subjectForQuery}" — publishing without featured image`);
   (searchFeaturedImage as any)._lastAlternates = [];
   return '';
 }
+
 
 // YouTube search via HTML scraping — returns an iframe embed for the top relevant result
 async function searchYouTube(query: string): Promise<string> {
@@ -6421,17 +6490,38 @@ TASK:
                       console.log(`Bio: wikidata returned no P22/P25 claims for subject="${name}"`);
                     }
                     if (refs.children.length) {
-                      const rawLabels = refs.children.map(labelOf);
-                      const names = (rawLabels.filter(Boolean) as string[])
-                        .filter(n => !isSelfName(n, name));
-                      if (names.length) {
-                        out.children = names.length <= 3 ? names.join(', ') : `${names.length} (incl. ${names.slice(0, 2).join(', ')})`;
+                      // Resolve gender per child via P21 (Q6581097 = male / Son, Q6581072 = female / Daughter).
+                      const genderByQid: Record<string, ChildGender> = {};
+                      try {
+                        const gUrl = `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${refs.children.join('|')}&props=claims&format=json&origin=*`;
+                        const gResp = await timedFetch(gUrl, 6000, { 'Accept': 'application/json' });
+                        if (gResp && gResp.ok) {
+                          const gData = await gResp.json();
+                          for (const cid of refs.children) {
+                            const gid = gData?.entities?.[cid]?.claims?.P21?.[0]?.mainsnak?.datavalue?.value?.id;
+                            if (gid === 'Q6581097') genderByQid[cid] = 'Son';
+                            else if (gid === 'Q6581072') genderByQid[cid] = 'Daughter';
+                            else genderByQid[cid] = 'Child';
+                          }
+                        }
+                      } catch (e) {
+                        console.log(`Bio: wikidata child-gender batch threw: ${e instanceof Error ? e.message : String(e)}`);
+                      }
+                      const entries = refs.children
+                        .map(cid => ({ id: cid, name: labelOf(cid) || '', gender: (genderByQid[cid] || 'Child') as ChildGender }))
+                        .filter(e => e.name && !isSelfName(e.name, name))
+                        .map(({ name: n, gender }) => ({ name: n, gender }));
+                      const formatted = formatChildrenDisplay(entries);
+                      if (formatted) {
+                        out.children = formatted;
+                        console.log(`Bio: wikidata P40 children resolved subject="${name}" -> "${formatted}"`);
                       } else {
-                        console.log(`Bio: wikidata children labels empty subject="${name}" ids=${refs.children.join(',')} rawLabels=[${rawLabels.join('|')}]`);
+                        console.log(`Bio: wikidata children labels empty subject="${name}" ids=${refs.children.join(',')}`);
                       }
                     } else {
                       console.log(`Bio: wikidata returned no P40 claims for subject="${name}"`);
                     }
+
                     if (refs.profession.length) { const v = join(refs.profession); if (v) out.profession = v; }
                     if (refs.gender.length && !out.gender) {
                       const g = (join(refs.gender) || '').toLowerCase();
@@ -9225,13 +9315,26 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
               if (parts.length > 0) out.spouse = parts.join(', ');
             }
 
-            // 3e) Children — list names when ≤ 3, otherwise "<count> (incl. A, B)".
+            // 3e) Children — render "N - Name1 (Son) & Name2 (Daughter) & ..." using P21 per child.
             if (childIds.length > 0) {
-              const names = (childIds.map(labelOf).filter(Boolean) as string[]);
-              if (names.length > 0) {
-                out.children = names.length <= 3 ? names.join(', ') : `${names.length} (incl. ${names.slice(0, 2).join(', ')})`;
-              }
+              const genderByQid: Record<string, ChildGender> = {};
+              try {
+                const gUrl = `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${childIds.join('|')}&props=claims&format=json&origin=*`;
+                const gJson = await jget(gUrl);
+                for (const cid of childIds) {
+                  const gid = gJson?.entities?.[cid]?.claims?.P21?.[0]?.mainsnak?.datavalue?.value?.id;
+                  if (gid === 'Q6581097') genderByQid[cid] = 'Son';
+                  else if (gid === 'Q6581072') genderByQid[cid] = 'Daughter';
+                  else genderByQid[cid] = 'Child';
+                }
+              } catch (_) { /* ignore — default to Child */ }
+              const entries = childIds
+                .map(cid => ({ name: labelOf(cid) || '', gender: (genderByQid[cid] || 'Child') as ChildGender }))
+                .filter(e => e.name);
+              const formatted = formatChildrenDisplay(entries);
+              if (formatted) out.children = formatted;
             }
+
 
             // 3f) Parents — father, mother (omit blanks).
             if (parentIds.length > 0) {
@@ -9497,7 +9600,13 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         { label: 'Height',        value: bioData.height || 'Unknown' },
         { label: 'Profession',    value: titleCaseGlance(bioData.profession || 'Unknown') },
         { label: 'Spouse',        value: formatSpouseDisplay(bioData.spouse || 'Unknown') },
-        { label: 'Children',      value: titleCaseGlance(bioData.children || 'Unknown') },
+        { label: 'Children',      value: (() => {
+          const raw = (bioData.children || '').trim();
+          if (!raw || /^unknown$/i.test(raw)) return 'Unknown';
+          if (isFormattedChildrenString(raw)) return raw;
+          const coerced = coerceChildrenStringToDisplay(raw);
+          return coerced || 'Unknown';
+        })() },
         { label: 'Parents',       value: titleCaseGlance(bioData.parents || 'Unknown') },
         { label: 'Gender',        value: titleCaseGlance(bioData.gender || 'Unknown') },
       ];

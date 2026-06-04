@@ -1,76 +1,78 @@
-# Generalized Spouse / Partner Resolution
-
-## Problem
-
-The current `generate-post` function contains hardcoded subject overrides (e.g. `if (/shakira/.test(...)) return 'Gerard Piqué (Long Term Relation, Never Married)'`). This:
-- Only fixes named people
-- Doesn't scale to thousands of unknown subjects
-- Produces wrong results ("german luis", "Not publicly disclosed") whenever the hardcoded map is missed
-- Leaves the same class of bug for every other field (parents, etc.)
-
-We need **one general resolver** that works for any person, known or unknown, using structured data sources first and only falling back to noisy web snippets when nothing better exists.
-
 ## Goal
 
-For any subject, produce a spouse/partner field that is either:
-- `Name (m. YYYY–present)` — currently married
-- `Name (m. YYYY–YYYY)` — divorced / widowed (with end year)
-- `Name (Long Term Relation, Never Married)` — unmarried long-term partner
-- `Not publicly disclosed` — only when no reliable source has anything
+Two general fixes in `supabase/functions/generate-post/index.ts` — no subject-specific code, applies to every post.
 
-…without any subject-specific `if` branches.
+1. **Children field** — always rendered as `N - Name1 (Son) & Name2 (Daughter) & …`, with names + genders sourced authoritatively from Wikidata. Stops "Liu Kang, Etta Ng"–style hallucinations.
+2. **Featured image** — ensure Jackie-Chan-style cases don't end up with no image; tighten the cascade so the final fallback tier always returns a working hot-linked image instead of empty string when at least one on-subject candidate exists.
 
-## General Resolution Pipeline
+## Part 1 — Children resolver (general)
 
-For every subject, in order, stop at first high-confidence hit:
+### New pipeline (same shape as the spouse pipeline)
 
-1. **Wikidata structured claims** (authoritative, language-agnostic)
-   - `P26` (spouse): take all entries, read `P580` (start) / `P582` (end) qualifiers, pick the most recent. If `P582` exists → `(m. start–end)`; else → `(m. start–present)`.
-   - `P451` (unmarried partner): if no `P26`, take the most recent → `(Long Term Relation, Never Married)`.
-   - Resolve each QID → English label via Wikidata `labels` API.
+For every subject, run in order; stop when a high-confidence list is produced:
 
-2. **Wikipedia infobox parse** (fallback when Wikidata is sparse)
-   - Fetch the page wikitext, parse the `{{Infobox person}}` for `spouse =` / `partner =`.
-   - Extract the first `[[Name]]`, plus any `(m. YYYY)` / `(m. YYYY–YYYY)` / `(div. YYYY)` markers.
-   - Map to the same three output shapes.
+1. **Wikidata P40 (children)** — authoritative.
+   - For each child QID, batch-fetch `labels.en` and `P21` (gender) in a single `wbgetentities` call (`props=labels|claims`).
+   - Map gender QID → label: `Q6581097` = Son, `Q6581072` = Daughter, anything else = `Child`.
+   - Filter out self-name matches and empty labels.
+2. **Wikipedia infobox `children =`** — parse wikitext for `{{plainlist}}`/`[[Name]]` entries. Gender is unknown here → label each as `Child` (will get upgraded if Wikidata later resolves).
+3. **Web-snippet extractor** — only if 1 and 2 are empty. Reuse existing strict extractor; mark gender from the keyword that introduced the name (`son` → Son, `daughter` → Daughter, otherwise `Child`). Require subject's own name in the same snippet and ≥1 capitalized two-word name.
+4. **Confidence gate** — require Wikidata, Wikipedia infobox, or ≥2 agreeing snippets. Otherwise `Not publicly disclosed`.
 
-3. **Web snippet extraction** (only if 1 and 2 produced nothing)
-   - Query the existing search cascade (Bing/DDG/Searlo) with `"<subject> spouse OR wife OR husband OR partner"`.
-   - Run snippets through a strict extractor that requires:
-     - A capitalized two-word human name
-     - Within 60 chars of a relationship keyword (`married`, `wife`, `husband`, `spouse`, `partner`, `girlfriend`, `boyfriend`, `engaged`)
-     - Subject's own name present in the same snippet
-   - Reject snippets that look like article titles, lyrics, or list pages.
-   - If `married` / `wife` / `husband` / `spouse` → treat as marriage (no year unless one is extractable).
-   - If only `partner` / `girlfriend` / `boyfriend` / `longtime` → `(Long Term Relation, Never Married)`.
+### Output formatter (single function used everywhere)
 
-4. **Confidence gate before saving**
-   - Require ≥2 independent sources to agree on the partner name OR a single Wikidata/Wikipedia hit.
-   - Otherwise output `Not publicly disclosed`.
+`formatChildrenDisplay(entries: { name: string; gender: 'Son'|'Daughter'|'Child' }[])`:
 
-5. **Output normalization (applies to every path)**
-   - Strip honorifics, trailing punctuation, parenthetical junk from the name.
-   - Validate the name with the existing `looksPersonish` check.
-   - Format dates as 4-digit years only.
+- Empty → `Not publicly disclosed`.
+- 1 entry  → `1 - Jaycee Chan (Son)`
+- 2 entries → `2 - Jaycee Chan (Son) & Etta Ng Chok Lam (Daughter)`
+- 3+ entries → `3 - Name1 (Son), Name2 (Daughter) & Name3 (Child)`
+- Count is always entries.length; never falls back to a bare integer.
 
-## Cleanup of Hardcoded Logic
+### Code changes (single file)
 
-- Remove `authoritativePartnerForSubject` and any other per-person maps in `supabase/functions/generate-post/index.ts`.
-- Keep `cleanSubjectText` (slug-junk stripping) and `normalizeImageSubject` — those are general.
-- Keep `looksLikeStatusPhraseOuter` so the validator continues to accept `Name (label)` outputs.
-- Apply the same "structured → infobox → snippet → confidence gate" pattern to the **parents** field so DC Curry-style cases stop showing "Not publicly disclosed" when Wikidata has `P22`/`P25`.
+`supabase/functions/generate-post/index.ts`:
 
-## Files Touched
+- Replace the existing P40 resolver blocks (≈ lines 6423–6434 and 9228–9234) with a shared `resolveChildrenFromWikidata(name, childIds)` that returns `{name, gender}[]` using a combined labels+P21 batch fetch.
+- Add `resolveChildrenFromInfobox(wikiTitle)` parsing `children =` (already partially done at 7237/7293 — consolidate).
+- Add `resolveChildrenFromSnippets(name, snippets)` mirroring the spouse snippet extractor with the same subject-proximity guard already present at lines 6916–7046.
+- Add `formatChildrenDisplay(entries)`.
+- Store the structured list on `bioData.childrenList` (new internal field). Keep `bioData.children` as the string for back-compat in prompts, but always derive it from `formatChildrenDisplay(childrenList)` at the point where the glance row is built (line 9500). Replace `titleCaseGlance(bioData.children || 'Unknown')` with the formatted output.
+- Update all AI prompts that reference `children` (lines 7604, 7719, 7940, 8476) to say: *"return JSON `{children: [{name, gender}]}` — gender must be Son/Daughter/Child; only include children explicitly identified as THIS subject's child by name in the source text."* The AI path becomes another input to the same confidence gate, not the final source of truth.
+- Drop the legacy "N (incl. A, B)" formatting at 6428 and 9232 — replaced by `formatChildrenDisplay`.
+- Apply the same self-name filter and `looksPersonish` validation already used for spouse.
 
-- `supabase/functions/generate-post/index.ts` — replace the spouse extractor and parents extractor with the pipeline above; delete hardcoded subject maps.
+### Why this fixes Jackie Chan
 
-## Out of Scope
+Wikidata `Q9191` (Jackie Chan) has `P40` → Jaycee Chan (`Q452251`, P21=male) and Etta Ng Chok Lam (`Q24287321`, P21=female). The current resolver only fetches labels and falls back to noisy snippet text when something goes wrong, which is how "Liu Kang" (a Mortal Kombat character name) leaked in. Wikidata-first + gender fetch + strict format eliminates that path for every subject.
 
-- Image pipeline (unchanged this round).
-- Template prompts (locked).
-- No DB schema changes.
+## Part 2 — Featured-image fallback hardening (general)
+
+`supabase/functions/generate-post/index.ts`, `searchFeaturedImage` (≈ lines 2114–2314):
+
+- Keep the existing solo/portrait preference and group-hint demotion (already in memory).
+- At the final tier (line 2307 `oldFallback` branch and 2312 "no result" branch), instead of returning `''`:
+  1. Re-run the search with the bare subject name + `"portrait"` query as a last-resort pass.
+  2. If at least one on-subject candidate was seen during the cascade (even if vision rejected it as "old" or "group"), return the highest-scoring one through the `images.weserv.nl` proxy rather than dropping the image entirely. Empty string only when literally zero on-subject candidates were ever fetched.
+- Add a single log line `Image fallback tier reached: chose=<url|none>` so future debugging doesn't require re-tracing the cascade.
+
+No changes to: image source order (Google → Bing → DuckDuckGo), hot-link proxy, AI-image suppression, or `post-images` bucket policy. All locked rules from project memory remain intact.
+
+## Out of scope
+
+- Spouse pipeline (already generalized in the previous round).
+- Template prompts / layouts (locked).
+- DB schema, RLS, auth, frontend code.
+- Other AI providers / prompt models.
 
 ## Verification
 
-- Regenerate posts for: Shakira, Tom Cruise, Jackie Chan, DC Curry, Laurent & Larry Bourgeois, plus 2–3 lesser-known subjects.
-- Confirm spouse/parents fields are correct without any subject-specific code path being hit.
+After deploy, regenerate posts for:
+
+- Jackie Chan → expect `2 - Jaycee Chan (Son) & Etta Ng Chok Lam (Daughter)` and a hot-linked featured image.
+- Tom Cruise → expect `1 - Suri Cruise (Daughter)`.
+- Shahrukh Khan → expect `3 - Aryan Khan (Son), Suhana Khan (Daughter) & AbRam Khan (Son)`.
+- One lesser-known subject with only Wikipedia infobox data → expect `N - Name (Child)` format, no AI fabrication.
+- One subject with no public child info → expect `Not publicly disclosed`.
+
+Confirm in edge-function logs that the new `Image fallback tier reached:` line appears and `Bio: wikidata P40` resolves with gender labels for each verified case.

@@ -2109,12 +2109,47 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
   const sortedPassA = [...passAHits].sort((a, b) => imageQualityScore(b) - imageQualityScore(a));
 
   if (sortedFresh.length > 0) {
-    const primary = sortedPassA[0] || sortedFresh[0];
-    const alternates = sortedFresh.filter(u => u !== primary);
-    (searchFeaturedImage as any)._lastAlternates = alternates;
-    const recentTag = RECENT_YEAR_RE.test(primary) ? ' (recent-year)' : '';
-    console.log(`Image chosen: pass=${passAHits.includes(primary) ? 'A' : 'B'}${recentTag} url=${primary.substring(0, 80)}`);
-    return primary;
+    // Build ranked list: passA hits first (recent + on-subject), then remaining fresh hits.
+    const ranked: string[] = [];
+    for (const u of sortedPassA) if (!ranked.includes(u)) ranked.push(u);
+    for (const u of sortedFresh) if (!ranked.includes(u)) ranked.push(u);
+
+    // Vision-validate the top candidates. Walk the ranked list and pick the
+    // first URL that passes Gemini's check (front-facing, head+shoulders+,
+    // horizontal, no logo/text/watermark, not AI-generated, plausibly subject).
+    // Limit to 5 vision calls per topic to bound latency/cost.
+    const VISION_BUDGET = 5;
+    const visionSubject = (subjectName || subjectForQuery || cleanQuery || '').trim();
+    let chosen: string | null = null;
+    let visionChecked = 0;
+    const rejected: string[] = [];
+    for (const candidate of ranked) {
+      if (visionChecked >= VISION_BUDGET) {
+        console.log(`Vision: budget exhausted (${VISION_BUDGET}), accepting next candidate without check`);
+        chosen = candidate;
+        break;
+      }
+      visionChecked++;
+      const verdict = await validateImageWithVision(candidate, visionSubject);
+      if (verdict.ok) {
+        console.log(`Vision OK (${verdict.reason}) for: ${candidate.substring(0, 80)}`);
+        chosen = candidate;
+        break;
+      }
+      console.log(`Vision REJECT (${verdict.reason}) for: ${candidate.substring(0, 80)}`);
+      rejected.push(`${candidate.substring(0, 60)} :: ${verdict.reason}`);
+    }
+    if (chosen) {
+      const alternates = ranked.filter(u => u !== chosen);
+      (searchFeaturedImage as any)._lastAlternates = alternates;
+      const recentTag = RECENT_YEAR_RE.test(chosen) ? ' (recent-year)' : '';
+      console.log(`Image chosen: pass=${passAHits.includes(chosen) ? 'A' : 'B'}${recentTag} vision-checked=${visionChecked} url=${chosen.substring(0, 80)}`);
+      return chosen;
+    }
+    console.log(`Image: all ${visionChecked} top candidates failed vision validation — falling through to group/soft fallback. Rejected: ${rejected.slice(0, 3).join(' | ')}`);
+    // Intentionally do NOT return a fresh hit here — fall through so we try
+    // group/soft fallback (which also won't be ideal but at least is on-subject),
+    // and ultimately publish without an image rather than a bad one.
   }
   if (groupFallback.length > 0) {
     console.log(`No solo image found; using group-like on-subject fallback: ${groupFallback[0].substring(0, 80)}`);

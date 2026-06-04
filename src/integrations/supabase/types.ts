@@ -71,6 +71,7 @@ export type Database = {
           completed_posts: Json
           completion_tokens: number
           created_at: string
+          current_activity: string | null
           current_index: number
           error: string | null
           failed_posts: Json
@@ -98,6 +99,7 @@ export type Database = {
           completed_posts?: Json
           completion_tokens?: number
           created_at?: string
+          current_activity?: string | null
           current_index?: number
           error?: string | null
           failed_posts?: Json
@@ -125,6 +127,7 @@ export type Database = {
           completed_posts?: Json
           completion_tokens?: number
           created_at?: string
+          current_activity?: string | null
           current_index?: number
           error?: string | null
           failed_posts?: Json

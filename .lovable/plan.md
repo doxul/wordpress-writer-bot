@@ -1,78 +1,95 @@
 ## Goal
 
-Two general fixes in `supabase/functions/generate-post/index.ts` — no subject-specific code, applies to every post.
+Two general fixes in `supabase/functions/generate-post/index.ts` (no subject-specific code, applies to every post):
 
-1. **Children field** — always rendered as `N - Name1 (Son) & Name2 (Daughter) & …`, with names + genders sourced authoritatively from Wikidata. Stops "Liu Kang, Etta Ng"–style hallucinations.
-2. **Featured image** — ensure Jackie-Chan-style cases don't end up with no image; tighten the cascade so the final fallback tier always returns a working hot-linked image instead of empty string when at least one on-subject candidate exists.
+1. **Parents** — always render both Father and Mother when publicly available, with labeled format `Father Name (Father) & Mother Name (Mother)`.
+2. **Spouse / Husband / Wife row** — when the subject has no formal marriages, render long-term partners / exes in a clean labeled list with date ranges and an explicit "Never Married" tag; when they do have marriages, also use the labeled date format consistently.
 
-## Part 1 — Children resolver (general)
+Locked rules (templates, image pipeline, AI providers, hot-link proxy, Searlo-only web search) remain untouched.
 
-### New pipeline (same shape as the spouse pipeline)
+## Part 1 — Parents resolver (general)
 
-For every subject, run in order; stop when a high-confidence list is produced:
+### New pipeline (mirror of spouse/children)
 
-1. **Wikidata P40 (children)** — authoritative.
-   - For each child QID, batch-fetch `labels.en` and `P21` (gender) in a single `wbgetentities` call (`props=labels|claims`).
-   - Map gender QID → label: `Q6581097` = Son, `Q6581072` = Daughter, anything else = `Child`.
-   - Filter out self-name matches and empty labels.
-2. **Wikipedia infobox `children =`** — parse wikitext for `{{plainlist}}`/`[[Name]]` entries. Gender is unknown here → label each as `Child` (will get upgraded if Wikidata later resolves).
-3. **Web-snippet extractor** — only if 1 and 2 are empty. Reuse existing strict extractor; mark gender from the keyword that introduced the name (`son` → Son, `daughter` → Daughter, otherwise `Child`). Require subject's own name in the same snippet and ≥1 capitalized two-word name.
-4. **Confidence gate** — require Wikidata, Wikipedia infobox, or ≥2 agreeing snippets. Otherwise `Not publicly disclosed`.
+For every subject, run in order; stop when both/either parent is found with high confidence:
 
-### Output formatter (single function used everywhere)
+1. **Wikidata P22 (father) + P25 (mother)** — authoritative.
+   - Already fetched at line ~6392 but flattened into a single string with `join()`. Replace with separate `fatherId` / `motherId` resolution.
+   - Batch-fetch labels in the existing `wbgetentities` call.
+2. **Wikipedia infobox `father =` / `mother =`** — already partially parsed at lines 6698–6701. Promote these into the parent resolver and prefer them over snippet text.
+3. **Web-snippet extractor** — the existing father/mother regex at lines 7146–7160 produces a `"father, mother"` string. Split it into structured `{father, mother}` before formatting. Keep the subject-proximity guard and `looksPersonish` validation already there.
+4. **Confidence gate** — accept Wikidata or Wikipedia infobox directly; require ≥2 agreeing snippets for the snippet path. Otherwise `Not publicly disclosed`.
 
-`formatChildrenDisplay(entries: { name: string; gender: 'Son'|'Daughter'|'Child' }[])`:
+### Output formatter
 
-- Empty → `Not publicly disclosed`.
-- 1 entry  → `1 - Jaycee Chan (Son)`
-- 2 entries → `2 - Jaycee Chan (Son) & Etta Ng Chok Lam (Daughter)`
-- 3+ entries → `3 - Name1 (Son), Name2 (Daughter) & Name3 (Child)`
-- Count is always entries.length; never falls back to a bare integer.
+`formatParentsDisplay({ father?: string; mother?: string }): string`
 
-### Code changes (single file)
+- Both → `William Mebarak Chadid (Father) & Nidia Ripoll Torrado (Mother)`
+- Father only → `William Mebarak Chadid (Father)`
+- Mother only → `Nidia Ripoll Torrado (Mother)`
+- Neither → `Not publicly disclosed`
+
+Also add `coerceParentsStringToDisplay(raw)` to upgrade legacy comma-joined strings (e.g. `"William Mebarak Chadid, Nidia Ripoll Torrado"`) at render time so historical data and AI-extractor output never bypass the format. When only one name is present in a raw string and gender can't be inferred, render as `Name (Parent)`.
+
+### Why this fixes Shakira
+
+For `Q22686` (Shakira) Wikidata has both P22 (Q12516860, William Mebarak Chadid) and P25 (Nidia Ripoll Torrado). The current code calls `join(refs.parents)` which can drop the second label silently when one Q-id has no English label cached, and then collapses the structured pair into a comma string before render. Storing father/mother separately and pulling labels per-id eliminates the silent drop and guarantees the labeled output for every subject.
+
+### Code changes
 
 `supabase/functions/generate-post/index.ts`:
 
-- Replace the existing P40 resolver blocks (≈ lines 6423–6434 and 9228–9234) with a shared `resolveChildrenFromWikidata(name, childIds)` that returns `{name, gender}[]` using a combined labels+P21 batch fetch.
-- Add `resolveChildrenFromInfobox(wikiTitle)` parsing `children =` (already partially done at 7237/7293 — consolidate).
-- Add `resolveChildrenFromSnippets(name, snippets)` mirroring the spouse snippet extractor with the same subject-proximity guard already present at lines 6916–7046.
-- Add `formatChildrenDisplay(entries)`.
-- Store the structured list on `bioData.childrenList` (new internal field). Keep `bioData.children` as the string for back-compat in prompts, but always derive it from `formatChildrenDisplay(childrenList)` at the point where the glance row is built (line 9500). Replace `titleCaseGlance(bioData.children || 'Unknown')` with the formatted output.
-- Update all AI prompts that reference `children` (lines 7604, 7719, 7940, 8476) to say: *"return JSON `{children: [{name, gender}]}` — gender must be Son/Daughter/Child; only include children explicitly identified as THIS subject's child by name in the source text."* The AI path becomes another input to the same confidence gate, not the final source of truth.
-- Drop the legacy "N (incl. A, B)" formatting at 6428 and 9232 — replaced by `formatChildrenDisplay`.
-- Apply the same self-name filter and `looksPersonish` validation already used for spouse.
+- Replace the `refs.parents` flat array (line 6392) with `refs.father = [P22Id]`, `refs.mother = [P25Id]`. Add to the same batch label fetch.
+- Replace the block at lines 6485–6491 with: resolve father/mother labels separately → `formatParentsDisplay({father, mother})` → store as `out.parents`.
+- Update Wikipedia infobox path (lines 6698–6701) to populate `out.parentsList = {father, mother}` instead of just `out.parents`; format via `formatParentsDisplay`.
+- Update snippet path (lines 7146–7197) to set `out.parentsList` when the dual-capture `father ... mother` regex matches.
+- At glance render (line 9602 area), replace `titleCaseGlance(bioData.parents || 'Unknown')` with `coerceParentsStringToDisplay(bioData.parents)` so any path produces the labeled format.
 
-### Why this fixes Jackie Chan
+## Part 2 — Spouse / partner formatter (general)
 
-Wikidata `Q9191` (Jackie Chan) has `P40` → Jaycee Chan (`Q452251`, P21=male) and Etta Ng Chok Lam (`Q24287321`, P21=female). The current resolver only fetches labels and falls back to noisy snippet text when something goes wrong, which is how "Liu Kang" (a Mortal Kombat character name) leaked in. Wikidata-first + gender fetch + strict format eliminates that path for every subject.
+### Problem
 
-## Part 2 — Featured-image fallback hardening (general)
+For subjects with no formal marriages (Shakira has no P26), the code currently produces:
+`Lucien Laviscount, Gerard Piqué, Antonio de la Rúa, Osvaldo Ríos (Long Term Relation, Never Married)` — one parenthetical at the end, no per-name date ranges, easy to misread as a single relationship.
 
-`supabase/functions/generate-post/index.ts`, `searchFeaturedImage` (≈ lines 2114–2314):
+### New formatter
 
-- Keep the existing solo/portrait preference and group-hint demotion (already in memory).
-- At the final tier (line 2307 `oldFallback` branch and 2312 "no result" branch), instead of returning `''`:
-  1. Re-run the search with the bare subject name + `"portrait"` query as a last-resort pass.
-  2. If at least one on-subject candidate was seen during the cascade (even if vision rejected it as "old" or "group"), return the highest-scoring one through the `images.weserv.nl` proxy rather than dropping the image entirely. Empty string only when literally zero on-subject candidates were ever fetched.
-- Add a single log line `Image fallback tier reached: chose=<url|none>` so future debugging doesn't require re-tracing the cascade.
+`formatPartnersDisplay(partners: { name: string; start?: string; end?: string }[]): string`
 
-No changes to: image source order (Google → Bing → DuckDuckGo), hot-link proxy, AI-image suppression, or `post-images` bucket policy. All locked rules from project memory remain intact.
+For each partner, render `Name (YYYY–YYYY)` / `Name (YYYY–Present)` / `Name` based on P580/P582 qualifiers (already fetched). Join with commas and `" & "` for the last item, then append `" (Never Married)"`.
+
+Examples:
+- 4 partners → `Lucien Laviscount (2024–Present), Gerard Piqué (2011–2022), Antonio de la Rúa (2000–2010) & Osvaldo Ríos (1990s) (Never Married)`
+- 1 partner only → `A$AP Rocky (2020–Present) (Never Married)`
+- Subject only dating, no public dates → `Name (Never Married)`
+
+For subjects WITH marriages (P26), continue using the existing `Name (m. YYYY–YYYY)` format but route through a unified `formatSpouseDisplay(marriages, partners)` so marriages and partners can both appear when relevant. When only marriages exist, render `Tom Holland (m. 2024–Present)` etc., already correct today.
+
+### Code changes
+
+- Extend the P451 fetch at lines 6381–6384 to also pull `P580` (start) and `P582` (end) qualifiers, mirroring the marriage shape at lines 6364–6376.
+- Replace the inline string at line 6481 with `formatPartnersDisplay(...)`.
+- Update `formatSpouseDisplay` at lines 9571–9576 to:
+  - Detect the legacy `"(Long Term Relation, Never Married)"` suffix and re-parse the names into structured partners so historical posts render correctly.
+  - Detect the new `(Never Married)` suffix and preserve it untouched.
+- Update the AI extractor prompt instructions at line ~8029 to specify that when a subject has only dating relationships, the model must return `partners: [{name, start, end}]` instead of stuffing the spouse field with comma-separated names. Spouse remains marriages only.
+- Add a regenerate path that, when both spouse and partners are absent, renders `Not publicly disclosed`.
 
 ## Out of scope
 
-- Spouse pipeline (already generalized in the previous round).
-- Template prompts / layouts (locked).
-- DB schema, RLS, auth, frontend code.
-- Other AI providers / prompt models.
+- Children pipeline (already generalized).
+- Featured image cascade.
+- Template layouts / prompts / locked rules.
+- DB schema, RLS, frontend code.
 
 ## Verification
 
 After deploy, regenerate posts for:
 
-- Jackie Chan → expect `2 - Jaycee Chan (Son) & Etta Ng Chok Lam (Daughter)` and a hot-linked featured image.
-- Tom Cruise → expect `1 - Suri Cruise (Daughter)`.
-- Shahrukh Khan → expect `3 - Aryan Khan (Son), Suhana Khan (Daughter) & AbRam Khan (Son)`.
-- One lesser-known subject with only Wikipedia infobox data → expect `N - Name (Child)` format, no AI fabrication.
-- One subject with no public child info → expect `Not publicly disclosed`.
+- Shakira → expect parents `William Mebarak Chadid (Father) & Nidia Ripoll Torrado (Mother)`; spouse row: `Lucien Laviscount (2024–Present), Gerard Piqué (2011–2022), Antonio de la Rúa (2000–2010) & Osvaldo Ríos (1990s) (Never Married)`.
+- Rihanna → expect spouse row `A$AP Rocky (2020–Present) (Never Married)`.
+- Tom Cruise → expect parents both rendered with (Father)/(Mother); spouse list with `(m. YYYY–YYYY)` unchanged.
+- A subject where only one parent is publicly known → expect `Name (Father)` or `Name (Mother)` only.
+- A subject with no parent or partner info → expect `Not publicly disclosed`.
 
-Confirm in edge-function logs that the new `Image fallback tier reached:` line appears and `Bio: wikidata P40` resolves with gender labels for each verified case.
+Confirm in edge function logs that `Bio: wikidata P22/P25` resolves both labels separately and that the new `formatPartnersDisplay` path is hit when P26 is empty.

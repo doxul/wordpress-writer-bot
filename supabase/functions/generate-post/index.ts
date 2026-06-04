@@ -9724,7 +9724,14 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
           const coerced = coerceChildrenStringToDisplay(raw);
           return coerced || 'Unknown';
         })() },
-        { label: 'Parents',       value: titleCaseGlance(bioData.parents || 'Unknown') },
+        { label: 'Parents',       value: (() => {
+          const raw = (bioData.parents || '').trim();
+          if (!raw || /^unknown$/i.test(raw)) return 'Unknown';
+          if (isFormattedParentsString(raw)) return raw;
+          const coerced = coerceParentsStringToDisplay(raw);
+          return coerced || 'Unknown';
+        })() },
+
         { label: 'Gender',        value: titleCaseGlance(bioData.gender || 'Unknown') },
       ];
 

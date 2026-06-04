@@ -272,8 +272,36 @@ async function processJob(jobId: string, supabaseUrl: string, serviceRoleKey: st
   const completedPosts: any[] = job.completed_posts || [];
   const failedPosts: any[] = job.failed_posts || [];
   let currentIndex = job.current_index || 0;
-  
+
   console.log(`Job ${jobId}: Starting from index ${currentIndex}, total topics: ${topics.length}`);
+
+  // Live activity ticker — surfaced to UI via `current_activity` column.
+  const setActivity = async (text: string) => {
+    try {
+      await supabase
+        .from('bulk_generation_jobs')
+        .update({ current_activity: text, updated_at: new Date().toISOString() })
+        .eq('id', jobId);
+    } catch (e) {
+      console.warn('setActivity failed:', e);
+    }
+  };
+
+  // Incremental snapshot save of completed/failed arrays (for real-time counts).
+  const persistCounts = async () => {
+    try {
+      await supabase
+        .from('bulk_generation_jobs')
+        .update({
+          completed_posts: completedPosts,
+          failed_posts: failedPosts,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', jobId);
+    } catch (e) {
+      console.warn('persistCounts failed:', e);
+    }
+  };
 
   // Helper: remove a topic row from the Topics tab once its post is confirmed
   // published on WordPress (or skipped because it already exists on WordPress).

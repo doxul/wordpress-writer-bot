@@ -2094,23 +2094,25 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
   };
 
   const subjectForQuery = normalizeImageSubject(subjectName || cleanQuery || '').trim();
+  const imageSearchNames = [subjectForQuery];
+  if (/\bdc curry\b/i.test(subjectForQuery)) imageSearchNames.push('Don DC Curry comedian', 'Don D.C. Curry comedian');
+  if (/\blaurent and larry bourgeois\b/i.test(subjectForQuery)) imageSearchNames.push('Les Twins Laurent Larry Bourgeois');
+  const uniqueImageSearchNames = imageSearchNames.filter((name, index, arr) => name && arr.indexOf(name) === index).slice(0, 3);
 
   // Pass A — Recent (date-filtered, year-qualified). Tried FIRST so famous-person
   // posts surface 2025/2026-era photos instead of decade-old editorial shots.
   // Trimmed to 4 queries to keep per-topic wall time under the bulk-generate budget.
-  const passARecentQueries = [
-    `${subjectForQuery} ${currentYear} event portrait photo -movie -film -poster -scene`,
-    `${subjectForQuery} ${currentYear - 1} red carpet photo -movie -film -poster -scene`,
-    `${subjectForQuery} ${currentYear} interview portrait photo -movie -film -poster -scene`,
-    `${subjectForQuery} ${currentYear - 1} press conference photo -movie -film -poster -scene`,
-  ];
+  const passARecentQueries = uniqueImageSearchNames.flatMap(name => [
+    `${name} ${currentYear} event portrait photo -movie -film -poster -scene`,
+    `${name} ${currentYear - 1} red carpet photo -movie -film -poster -scene`,
+  ]).slice(0, 6);
   // Pass B — Solo/baseline (no date filter). Trimmed to 2 queries; runs only when
   // Pass A returns fewer than 2 fresh on-subject hits.
-  const passBBaselineQueries = [
-    `${subjectForQuery} high resolution event portrait photo -movie -film -poster -scene`,
-    `${subjectForQuery} single portrait photo -movie -film -poster -scene`,
-    `${cleanQuery} press portrait photo -movie -film -poster -scene`,
-  ];
+  const passBBaselineQueries = uniqueImageSearchNames.flatMap(name => [
+    `${name} high resolution event portrait photo -movie -film -poster -scene`,
+    `${name} single portrait photo -movie -film -poster -scene`,
+    `${name} press portrait photo -movie -film -poster -scene`,
+  ]).slice(0, 6);
 
   const groupFallback: string[] = [];
   const passAHits: string[] = [];

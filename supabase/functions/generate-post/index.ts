@@ -21,6 +21,71 @@ function buildNetWorthPromptRule(headingFigure: string): string {
 }
 console.log(`generate-post BUILD=${BUILD_TAG} (module load)`);
 
+// ============================================================================
+// Children-field formatter (general — applies to every subject).
+// Renders "N - Name1 (Son) & Name2 (Daughter) & Name3 (Child)" with proper
+// English serial joining. Returns "" when no entries (caller decides what to
+// show — typically "Not publicly disclosed" via the glance fallback).
+// ============================================================================
+type ChildGender = 'Son' | 'Daughter' | 'Child';
+function formatChildrenDisplay(entries: Array<{ name: string; gender: ChildGender }>): string {
+  const cleaned = entries
+    .filter(e => e && e.name && e.name.trim().length > 0)
+    .map(e => ({ name: e.name.trim().replace(/\s+/g, ' '), gender: (e.gender || 'Child') as ChildGender }));
+  // De-dupe by name (case-insensitive), preserving order
+  const seen = new Set<string>();
+  const uniq = cleaned.filter(e => {
+    const k = e.name.toLowerCase();
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+  if (uniq.length === 0) return '';
+  const labeled = uniq.map(e => `${e.name} (${e.gender})`);
+  let joined: string;
+  if (labeled.length === 1) joined = labeled[0];
+  else if (labeled.length === 2) joined = `${labeled[0]} & ${labeled[1]}`;
+  else joined = `${labeled.slice(0, -1).join(', ')} & ${labeled[labeled.length - 1]}`;
+  return `${uniq.length} - ${joined}`;
+}
+
+// Detect whether a string is already in the canonical "N - Name (Gender)" form.
+function isFormattedChildrenString(s: string): boolean {
+  if (!s) return false;
+  return /^\d+\s+-\s+.+\((?:Son|Daughter|Child)\)/.test(s.trim());
+}
+
+// Best-effort upgrade of a raw children string (e.g. "Jaycee Chan, Etta Ng")
+// into the canonical format with gender = Child for each entry. Used as the
+// last-mile renderer when an upstream resolver gave us a list of names but
+// no structured gender data.
+function coerceChildrenStringToDisplay(raw: string): string {
+  const v = (raw || '').trim();
+  if (!v) return '';
+  if (isFormattedChildrenString(v)) return v;
+  if (/^unknown$/i.test(v)) return '';
+  // "3 (incl. A, B)" legacy form → keep count, drop names we cannot label safely.
+  const legacyM = v.match(/^(\d+)\s*\(\s*incl\.?\s*([^)]+)\)\s*$/i);
+  if (legacyM) {
+    const count = parseInt(legacyM[1], 10);
+    const names = legacyM[2].split(/\s*,\s*|\s+and\s+/i).map(s => s.trim()).filter(Boolean);
+    const entries = names.slice(0, count).map(n => ({ name: n, gender: 'Child' as ChildGender }));
+    const formatted = formatChildrenDisplay(entries);
+    if (formatted && entries.length === count) return formatted;
+    if (formatted) return formatted;
+  }
+  // Pure integer "2" → no names to render; let caller fall back.
+  if (/^\d+$/.test(v)) return '';
+  // Comma / "and" separated name list
+  const tokens = v.split(/\s*,\s*|\s+and\s+|\s*&\s*/i).map(s => s.trim()).filter(Boolean);
+  // Filter out obvious non-names (single word, lowercase, status phrases)
+  const looksName = (s: string) => /^[A-Z][A-Za-z'’\-]+(?:\s+[A-Z][A-Za-z'’\-\.]+)+$/.test(s);
+  const names = tokens.filter(looksName);
+  if (names.length === 0) return '';
+  return formatChildrenDisplay(names.map(n => ({ name: n, gender: 'Child' as ChildGender })));
+}
+
+
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',

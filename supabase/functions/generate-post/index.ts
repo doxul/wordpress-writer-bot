@@ -1,6 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 
-const BUILD_TAG = 'v2026-06-04-vision-validate-partner-preserve';
+const BUILD_TAG = 'v2026-06-04-strict-featured-image-quality-v3';
 
 // Shared regex: any heading matching these tokens is treated as a per-year /
 // per-project earnings section and is EXEMPT from the total-net-worth
@@ -1699,20 +1699,18 @@ async function searchGoogleImageCandidates(query: string, opts?: { recent?: bool
     const html = await response.text();
     const candidates: ImageCandidate[] = [];
     const seen = new Set<string>();
-    const add = (raw: string) => {
+    const add = (raw: string, width?: number, height?: number) => {
       const url = decodeLooseUrl(raw);
       if (!url || seen.has(url) || url.includes('encrypted-tbn') || !/\.(jpg|jpeg|png|webp)(?:[?#].*)?$/i.test(url)) return;
       seen.add(url);
-      candidates.push({ url, source: 'google', query, ...extractImageDimsFromUrl(url) });
+      const urlDims = extractImageDimsFromUrl(url);
+      candidates.push({ url, source: 'google', query, width: width || urlDims.width, height: height || urlDims.height });
     };
-    const regexes = [
-      /\["(https?:\/\/[^"\s]+?\.(?:jpg|jpeg|png|webp)(?:[^"\s]*)?)",\d+,\d+\]/gi,
-      /"ou":"(https?:\/\/[^"\s]+?\.(?:jpg|jpeg|png|webp)(?:[^"\s]*)?)"/gi,
-    ];
-    for (const re of regexes) {
-      let m: RegExpExecArray | null;
-      while ((m = re.exec(html)) !== null && candidates.length < 18) add(m[1]);
-    }
+    const tupleRe = /\["(https?:\/\/[^"\s]+?\.(?:jpg|jpeg|png|webp)(?:[^"\s]*)?)",(\d{2,5}),(\d{2,5})\]/gi;
+    let m: RegExpExecArray | null;
+    while ((m = tupleRe.exec(html)) !== null && candidates.length < 18) add(m[1], parseInt(m[2], 10), parseInt(m[3], 10));
+    const ouRe = /"ou":"(https?:\/\/[^"\s]+?\.(?:jpg|jpeg|png|webp)(?:[^"\s]*)?)"/gi;
+    while ((m = ouRe.exec(html)) !== null && candidates.length < 18) add(m[1]);
     return candidates;
   } catch (error) {
     console.error('Error searching Google image candidates:', error);
@@ -1755,6 +1753,56 @@ async function searchDuckDuckGoImageCandidates(query: string, opts?: { recent?: 
   }
 }
 
+type ImageProbe = { width: number; height: number; bytes: number; source: 'metadata' | 'source' | 'proxy' };
+
+function readImageDimensions(bytes: Uint8Array): { width?: number; height?: number } {
+  if (bytes.length >= 24 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) {
+    return { width: (bytes[16] << 24) | (bytes[17] << 16) | (bytes[18] << 8) | bytes[19], height: (bytes[20] << 24) | (bytes[21] << 16) | (bytes[22] << 8) | bytes[23] };
+  }
+  if (bytes.length >= 12 && bytes[0] === 0xff && bytes[1] === 0xd8) {
+    let i = 2;
+    while (i + 9 < bytes.length) {
+      if (bytes[i] !== 0xff) { i++; continue; }
+      const marker = bytes[i + 1];
+      const len = (bytes[i + 2] << 8) | bytes[i + 3];
+      if (len < 2) break;
+      if ((marker >= 0xc0 && marker <= 0xc3) || (marker >= 0xc5 && marker <= 0xc7) || (marker >= 0xc9 && marker <= 0xcb) || (marker >= 0xcd && marker <= 0xcf)) {
+        return { height: (bytes[i + 5] << 8) | bytes[i + 6], width: (bytes[i + 7] << 8) | bytes[i + 8] };
+      }
+      i += 2 + len;
+    }
+  }
+  if (bytes.length >= 30 && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 && bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50) {
+    const chunk = String.fromCharCode(bytes[12], bytes[13], bytes[14], bytes[15]);
+    if (chunk === 'VP8X' && bytes.length >= 30) return { width: 1 + bytes[24] + (bytes[25] << 8) + (bytes[26] << 16), height: 1 + bytes[27] + (bytes[28] << 8) + (bytes[29] << 16) };
+    if (chunk === 'VP8 ' && bytes.length >= 30) return { width: bytes[26] | ((bytes[27] & 0x3f) << 8), height: bytes[28] | ((bytes[29] & 0x3f) << 8) };
+  }
+  return {};
+}
+
+async function probeImage(candidate: ImageCandidate): Promise<ImageProbe | null> {
+  const metaWidth = candidate.width || 0;
+  const metaHeight = candidate.height || 0;
+  if (metaWidth && metaHeight) return { width: metaWidth, height: metaHeight, bytes: 0, source: 'metadata' };
+  const urls = [candidate.url, `https://images.weserv.nl/?url=${encodeURIComponent(candidate.url.replace(/^https?:\/\//i, ''))}&w=1200&output=jpg&q=86`];
+  for (let i = 0; i < urls.length; i++) {
+    try {
+      const ctl = new AbortController();
+      const timer = setTimeout(() => ctl.abort(), 7000);
+      const response = await fetch(urls[i], {
+        signal: ctl.signal,
+        headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36', 'Accept': 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8' },
+      });
+      clearTimeout(timer);
+      if (!response.ok || !(response.headers.get('content-type') || '').toLowerCase().startsWith('image/')) continue;
+      const buf = new Uint8Array(await response.arrayBuffer());
+      const dims = readImageDimensions(buf);
+      if (dims.width && dims.height) return { width: dims.width, height: dims.height, bytes: buf.byteLength, source: i === 0 ? 'source' : 'proxy' };
+    } catch { /* try next source */ }
+  }
+  return null;
+}
+
 // AI vision validator for featured-image candidates. Uses Lovable AI Gateway
 // (Gemini Flash, supports vision) to inspect the actual pixels and reject:
 //   - back-view / from-behind shots
@@ -1766,7 +1814,7 @@ async function searchDuckDuckGoImageCandidates(query: string, opts?: { recent?: 
 // Returns { ok, reason } so the caller can fall back to alternates.
 async function validateImageWithVision(imageUrl: string, subjectName: string): Promise<{ ok: boolean; reason: string }> {
   const apiKey = Deno.env.get('LOVABLE_API_KEY');
-  if (!apiKey) return { ok: true, reason: 'vision-skipped: no LOVABLE_API_KEY' };
+  if (!apiKey) return { ok: false, reason: 'vision-unavailable: no LOVABLE_API_KEY' };
   if (!imageUrl) return { ok: false, reason: 'no-url' };
   try {
     // Route through weserv proxy so the model fetches an accessible image
@@ -1779,7 +1827,11 @@ async function validateImageWithVision(imageUrl: string, subjectName: string): P
     const resp = await fetch('https://ai.gateway.lovable.dev/v1/chat/completions', {
       method: 'POST',
       signal: ctl.signal,
-      headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+      headers: {
+        'Lovable-API-Key': apiKey,
+        'X-Lovable-AIG-SDK': 'edge-function-fetch',
+        'Content-Type': 'application/json',
+      },
       body: JSON.stringify({
         model: 'google/gemini-3-flash-preview',
         messages: [
@@ -1792,7 +1844,7 @@ async function validateImageWithVision(imageUrl: string, subjectName: string): P
             content: [
               {
                 type: 'text',
-                text: `Subject: "${subjectName}".\n\nDoes this image satisfy ALL of:\n1. Horizontal/landscape orientation (wider than tall).\n2. Shows a real person — not AI-generated, not a 3D render, not a cartoon.\n3. Person is facing the camera (front or 3/4 view). REJECT if shot from behind, back of head, or only side profile.\n4. Framing is head-and-shoulders or wider — NOT a tight face-only crop, mugshot, or extreme close-up.\n5. No logos, no large text overlays, no watermarks, no captions, no song lyrics, no movie posters, no album covers, no collages.\n6. Plausibly the actual subject "${subjectName}" (or at least clearly a single celebrity-style portrait, not an unrelated scene/object).\n\nReply with JSON: {"ok": true} if ALL pass. Otherwise {"ok": false, "reason": "<short reason>"}.`,
+                text: `Subject: "${subjectName}".\n\nDoes this image satisfy ALL of:\n1. Horizontal/landscape orientation (wider than tall) and not blurry, pixelated, compressed, or low-resolution.\n2. Shows a real person — not AI-generated, not a 3D render, not a cartoon.\n3. Person is facing the camera (front or 3/4 view). REJECT if shot from behind, back of head, or only side profile.\n4. Framing is head-and-shoulders or wider — NOT a tight face-only crop, mugshot, or extreme close-up.\n5. No logos, no large text overlays, no watermarks, no captions, no song lyrics, no movie posters, no album covers, no collages.\n6. Must be a public appearance, event, interview, press, candid, or single portrait photo. REJECT movie/TV/film stills, scenes from films, screenshots, character shots, promotional posters, or images where the person appears as a fictional role.\n7. Plausibly the actual subject "${subjectName}" (or at least clearly a single celebrity-style portrait, not an unrelated scene/object).\n\nReply with JSON: {"ok": true} if ALL pass. Otherwise {"ok": false, "reason": "<short reason>"}.`,
               },
               { type: 'image_url', image_url: { url: proxiedUrl } },
             ],
@@ -1805,8 +1857,7 @@ async function validateImageWithVision(imageUrl: string, subjectName: string): P
     if (!resp.ok) {
       const txt = await resp.text().catch(() => '');
       console.log(`Vision validate http ${resp.status}: ${txt.slice(0, 120)}`);
-      // On gateway failure, do not block publishing — accept the candidate.
-      return { ok: true, reason: `vision-skipped: http ${resp.status}` };
+      return { ok: false, reason: `vision-unavailable: http ${resp.status}` };
     }
     const j = await resp.json();
     const raw = j?.choices?.[0]?.message?.content || '{}';
@@ -1817,8 +1868,7 @@ async function validateImageWithVision(imageUrl: string, subjectName: string): P
     return { ok, reason };
   } catch (e) {
     console.log('Vision validate error:', e instanceof Error ? e.message : e);
-    // Network/timeout: do not block publishing.
-    return { ok: true, reason: 'vision-skipped: error' };
+    return { ok: false, reason: 'vision-unavailable: error' };
   }
 }
 
@@ -1886,7 +1936,7 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
     'sinopsis', 'synopsis', 'review', 'recap', 'trailer',
     'behind-the-scenes', 'bts-', 'still-', '-still-', 'screencap',
     'screenshot', 'scene-', 'clip-', 'poster', 'wallpaper', 'meme',
-    'news/', '/news-', 'article-', 'thumb', 'thumbnail',
+    'thumb', 'thumbnail', 'lowres', 'low-res',
   ];
   const isLowQuality = (url: string): boolean => {
     if (!url) return false;
@@ -1931,10 +1981,9 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
   // (filename usually encodes the subject). Reject obvious group/event/duo shots.
   const GROUP_HINTS = [
     'with-', '-with-', '_with_', '-and-', '_and_',
-    'cast', 'premiere', 'red-carpet', 'redcarpet', 'red_carpet',
+    'cast',
     'group', 'duo', 'couple', 'family', 'together', 'wife', 'husband',
-    'ceremony', 'gala', 'panel', 'attends', 'attend-', 'hosts', 'pose', 'poses',
-    'posing', 'guests',
+    'panel', 'hosts', 'guests',
   ];
   const isLikelyGroup = (url: string): boolean => {
     if (!url) return false;
@@ -1964,10 +2013,40 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
   ];
   const hasBadVisualHints = (candidate: ImageCandidate | string): boolean => {
     const meta = typeof candidate === 'string' ? candidateMeta.get(candidate) : candidate;
-    const blob = [typeof candidate === 'string' ? candidate : candidate.url, meta?.title || '', meta?.pageUrl || '', meta?.query || '']
+    const blob = [typeof candidate === 'string' ? candidate : candidate.url, meta?.title || '', meta?.pageUrl || '']
       .join(' ')
       .toLowerCase();
     return BAD_VISUAL_HINTS.some(h => blob.includes(h));
+  };
+
+  const HARD_REJECT_HINTS = [
+    'movie-still', 'film-still', 'tv-still', 'stills', 'screencap', 'screenshot', 'scene', 'trailer', 'clip',
+    'character', 'poster', 'wallpaper', 'promo-poster', 'dvd', 'bluray', 'netflix', 'imdb-video',
+    'lowres', 'low-res', 'small-', '150x', '300x', '400x', 'thumbnail', 'thumb', 'avatar', 'icon',
+    'sprite', 'placeholder', 'logo', 'watermark', 'caption', 'infographic', 'graphic', 'collage',
+  ];
+  const hasHardRejectHints = (candidate: ImageCandidate | string): boolean => {
+    const meta = typeof candidate === 'string' ? candidateMeta.get(candidate) : candidate;
+    const blob = [typeof candidate === 'string' ? candidate : candidate.url, meta?.title || '', meta?.pageUrl || '']
+      .join(' ')
+      .toLowerCase();
+    return HARD_REJECT_HINTS.some(h => blob.includes(h));
+  };
+
+  const passesHardImageProbe = async (candidate: ImageCandidate): Promise<{ ok: boolean; reason: string }> => {
+    if (hasHardRejectHints(candidate)) return { ok: false, reason: 'hard-reject URL/title hint' };
+    const probe = await probeImage(candidate);
+    if (!probe) return { ok: false, reason: 'dimensions unavailable' };
+    const ratio = probe.width / probe.height;
+    if (probe.width < 900) return { ok: false, reason: `width too small ${probe.width}px` };
+    if (probe.height < 450) return { ok: false, reason: `height too small ${probe.height}px` };
+    if (ratio < 1.15) return { ok: false, reason: `not landscape ${probe.width}x${probe.height}` };
+    if (ratio > 2.35) return { ok: false, reason: `too wide/cropped ${probe.width}x${probe.height}` };
+    if (probe.bytes > 0 && probe.bytes < 25000) return { ok: false, reason: `file too small ${probe.bytes}b` };
+    candidate.width = probe.width;
+    candidate.height = probe.height;
+    candidateMeta.set(candidate.url, candidate);
+    return { ok: true, reason: `${probe.width}x${probe.height} via ${probe.source}` };
   };
 
   const imageQualityScore = (url: string): number => {
@@ -2006,17 +2085,17 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
   // posts surface 2025/2026-era photos instead of decade-old editorial shots.
   // Trimmed to 4 queries to keep per-topic wall time under the bulk-generate budget.
   const passARecentQueries = [
-    `${subjectForQuery} ${currentYear} full body photo`,
-    `${subjectForQuery} ${currentYear - 1} event photo`,
-    `${subjectForQuery} ${currentYear} HD image`,
-    `${subjectForQuery} ${currentYear - 1} interview photo`,
+    `${subjectForQuery} ${currentYear} event portrait photo -movie -film -poster -scene`,
+    `${subjectForQuery} ${currentYear - 1} red carpet photo -movie -film -poster -scene`,
+    `${subjectForQuery} ${currentYear} interview portrait photo -movie -film -poster -scene`,
+    `${subjectForQuery} ${currentYear - 1} press conference photo -movie -film -poster -scene`,
   ];
   // Pass B — Solo/baseline (no date filter). Trimmed to 2 queries; runs only when
   // Pass A returns fewer than 2 fresh on-subject hits.
   const passBBaselineQueries = [
-    `${subjectForQuery} full body high resolution photo`,
-    `${subjectForQuery} standing photo`,
-    `${cleanQuery} official photo`,
+    `${subjectForQuery} high resolution event portrait photo -movie -film -poster -scene`,
+    `${subjectForQuery} single portrait photo -movie -film -poster -scene`,
+    `${cleanQuery} press portrait photo -movie -film -poster -scene`,
   ];
 
   const groupFallback: string[] = [];
@@ -2058,7 +2137,12 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
         const h = candidate.height || 0;
         const isVertical = w > 0 && h > 0 && (w / h) < 0.9;
         if (onSubject && !oldImg && !groupImg && !lowQ && !badVisual && !isVertical) {
-          console.log(`Image pass=${passLabel} on-subject fresh (${srcName}, q="${q}"): ${u.substring(0, 80)}`);
+          const hard = await passesHardImageProbe(candidate);
+          if (!hard.ok) {
+            console.log(`Image pass=${passLabel} on-subject HARD-REJECT (${hard.reason}) (${srcName}, q="${q}"): ${u.substring(0, 80)}`);
+            continue;
+          }
+          console.log(`Image pass=${passLabel} on-subject fresh ${hard.reason} (${srcName}, q="${q}"): ${u.substring(0, 80)}`);
           pushAlt(candidate);
           if (passLabel === 'A') passAHits.push(u);
           continue;
@@ -2125,8 +2209,7 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
     const rejected: string[] = [];
     for (const candidate of ranked) {
       if (visionChecked >= VISION_BUDGET) {
-        console.log(`Vision: budget exhausted (${VISION_BUDGET}), accepting next candidate without check`);
-        chosen = candidate;
+        console.log(`Vision: budget exhausted (${VISION_BUDGET}), refusing unchecked remaining candidates`);
         break;
       }
       visionChecked++;

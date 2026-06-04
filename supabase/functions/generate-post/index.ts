@@ -1924,7 +1924,12 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
         const groupImg = isLikelyGroup(u);
         const lowQ = isLowQuality(u);
         const badVisual = hasBadVisualHints(candidate);
-        if (onSubject && !oldImg && !groupImg && !lowQ && !badVisual) {
+        // Vertical/portrait guard — known dims with ratio < 0.9 are demoted to
+        // fallback so a horizontal hit (even from a later query) wins.
+        const w = candidate.width || 0;
+        const h = candidate.height || 0;
+        const isVertical = w > 0 && h > 0 && (w / h) < 0.9;
+        if (onSubject && !oldImg && !groupImg && !lowQ && !badVisual && !isVertical) {
           console.log(`Image pass=${passLabel} on-subject fresh (${srcName}, q="${q}"): ${u.substring(0, 80)}`);
           pushAlt(candidate);
           if (passLabel === 'A') passAHits.push(u);
@@ -1934,8 +1939,9 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
           console.log(`Image pass=${passLabel} on-subject TEXT/LOGO-like (${srcName}, q="${q}"): ${u.substring(0, 80)} — rejected`);
           continue;
         }
-        if (onSubject && !oldImg && (groupImg || lowQ)) {
-          console.log(`Image pass=${passLabel} on-subject ${lowQ ? 'LOW-QUALITY' : 'GROUP-like'} (${srcName}, q="${q}"): ${u.substring(0, 80)} — held as fallback`);
+        if (onSubject && !oldImg && (groupImg || lowQ || isVertical)) {
+          const reason = lowQ ? 'LOW-QUALITY' : (isVertical ? 'VERTICAL' : 'GROUP-like');
+          console.log(`Image pass=${passLabel} on-subject ${reason} (${srcName}, q="${q}"): ${u.substring(0, 80)} — held as fallback`);
           if (groupFallback.length < 4) groupFallback.push(u);
           continue;
         }

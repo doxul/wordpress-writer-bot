@@ -26,6 +26,64 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
 
+// ============================================================================
+// Live progress reporter — when invoked from bulk-generate, every meaningful
+// step (AI call, Searlo call, image search, etc.) pushes a line into the
+// bulk_generation_jobs.current_activity column so the UI can show real-time,
+// multi-line progress for the topic currently being generated.
+// ============================================================================
+let currentJobId: string | null = null;
+let currentTopic: string | null = null;
+let activityBuffer: string[] = [];
+const ACTIVITY_MAX_LINES = 6;
+let lastPingAt = 0;
+let pendingPing: number | null = null;
+function resetProgress(jobId: string | null, topic: string | null) {
+  currentJobId = jobId || null;
+  currentTopic = topic || null;
+  activityBuffer = [];
+  lastPingAt = 0;
+  if (pendingPing) { clearTimeout(pendingPing); pendingPing = null; }
+}
+function flushProgress() {
+  if (!currentJobId) return;
+  const supabaseUrl = Deno.env.get('SUPABASE_URL');
+  const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+  if (!supabaseUrl || !serviceKey) return;
+  const body = JSON.stringify({
+    current_activity: activityBuffer.join('\n'),
+    updated_at: new Date().toISOString(),
+  });
+  fetch(`${supabaseUrl}/rest/v1/bulk_generation_jobs?id=eq.${currentJobId}`, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      apikey: serviceKey,
+      Authorization: `Bearer ${serviceKey}`,
+      Prefer: 'return=minimal',
+    },
+    body,
+  }).catch(() => { /* fire-and-forget */ });
+  lastPingAt = Date.now();
+}
+function progress(line: string) {
+  try {
+    const prefix = currentTopic ? `[${currentTopic}] ` : '';
+    const stamp = new Date().toISOString().slice(11, 19);
+    const entry = `${stamp} • ${prefix}${line}`;
+    activityBuffer.push(entry);
+    if (activityBuffer.length > ACTIVITY_MAX_LINES) activityBuffer.shift();
+    console.log(`PROGRESS ${entry}`);
+    if (!currentJobId) return;
+    const now = Date.now();
+    if (now - lastPingAt > 600) {
+      flushProgress();
+    } else if (!pendingPing) {
+      pendingPing = setTimeout(() => { pendingPing = null; flushProgress(); }, 700) as unknown as number;
+    }
+  } catch { /* never let progress break generation */ }
+}
+
 // Order-preserving concurrency limiter — runs at most `limit` tasks in flight,
 // returns results in input order. Used to throttle Mistral product calls and
 // avoid the 429 stampede that drops products.

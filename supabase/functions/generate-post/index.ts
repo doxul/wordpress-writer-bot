@@ -1645,6 +1645,7 @@ function decodeLooseUrl(value: string): string {
 }
 
 async function searchBingImageCandidates(query: string, opts?: { recent?: boolean }): Promise<ImageCandidate[]> {
+  progress(`Searching Bing images: "${query.slice(0, 60)}"`);
   try {
     const qft = opts?.recent ? '&qft=+filterui:age-lt43200' : '';
     const searchUrl = `https://www.bing.com/images/async?q=${encodeURIComponent(query)}&first=1&mmasync=1${qft}`;

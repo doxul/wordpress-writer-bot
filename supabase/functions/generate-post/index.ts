@@ -2209,8 +2209,7 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
     const rejected: string[] = [];
     for (const candidate of ranked) {
       if (visionChecked >= VISION_BUDGET) {
-        console.log(`Vision: budget exhausted (${VISION_BUDGET}), accepting next candidate without check`);
-        chosen = candidate;
+        console.log(`Vision: budget exhausted (${VISION_BUDGET}), refusing unchecked remaining candidates`);
         break;
       }
       visionChecked++;

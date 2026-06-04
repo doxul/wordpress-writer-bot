@@ -545,7 +545,14 @@ export function BulkGenerator() {
                     className="h-2" 
                   />
                 </div>
+                {job.current_activity && job.status === 'running' && (
+                  <div className="flex items-center gap-2 text-xs text-foreground bg-primary/5 border border-primary/20 rounded-md px-3 py-2">
+                    <Loader2 className="w-3 h-3 text-primary animate-spin shrink-0" />
+                    <span className="truncate">{job.current_activity}</span>
+                  </div>
+                )}
                 <div className="flex gap-4 text-xs text-muted-foreground">
+
                   {(() => {
                     const completedPosts = job.completed_posts || [];
                     const skippedCount = completedPosts.filter((p: any) => p.skipped).length;

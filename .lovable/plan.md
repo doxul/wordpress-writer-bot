@@ -1,97 +1,204 @@
+## Correction
 
-# Reduce Searlo credits/post without touching quality
+You’re right: these are newly generated posts after the earlier fixes. The database shows the bad examples were generated/published today, so the real issue is not “old posts.” The real issue is that the previous fixes were too weak: they mostly checked URL/title words and stored dimensions when available, but they did not reliably inspect the actual image or preserve some valid family facts through later validation.
 
-Goal: cut the **15.27 avg credits/post** measured in the last bulk run by ~30–40% with **zero changes to prompts, templates, output structure, bio cascade ORDER, or featured-image logic**. Every change is gated so behavior on hard-to-find subjects is unchanged — savings only kick in when earlier (free or cheap) calls already returned what we need.
+## Why the fixes did not hold
 
-## Where the 15 credits go today (per post)
+### 1. Image rules are checking hints, not the actual picture
+The current code rejects images when the URL/title/page metadata contains words like:
+- `logo`
+- `watermark`
+- `from-behind`
+- `closeup`
+- `poster`
+- `thumbnail`
+- `ai-generated`
 
-Counting only `/search/web` calls in `generate-post`:
+But if the image visually has text, a logo, a watermark, a back view, or a face-only crop and the URL does not say that, the image can still pass.
 
-| Source | Typical calls |
-|---|---|
-| `gatherArticleResearch` (always 2 queries) | 2 |
-| `extractNetWorthFromTopic` R1 (2 parallel) + optional R2 | 2–3 |
-| Bio cascade Step 5 primary (`fetchSearloWeb(name)`) | 1 |
-| Bio cascade Step 5a (socials site: query) | 1 |
-| Bio cascade Step 5b (combined socials query) | 1 |
-| Bio cascade Step 5c (per-field probes: fullName, birthDate, height, profession, spouse, children, parents, gender) | up to 8, usually 3–5 |
-| IMDb / FamousBirthdays / height fallbacks | 0–3 |
+That explains cases like:
+- DC Curry back-view image still passing.
+- Annie Monroe face-only/tight crop still passing.
+- Shakira image with logo/text still passing.
+- Jackie Chan irrelevant image still passing if the URL/page metadata looked subject-related enough.
 
-Cap is `SEARLO_MAX_CALLS = 10` in bio cascade, plus everything outside the cascade — explains 15 avg.
+### 2. Google image results often lack dimensions/metadata in our scraper
+The Bing and DuckDuckGo paths can return better metadata. The Google scraper often returns just the raw image URL. If width/height are not embedded in the URL, then vertical/portrait/low-resolution checks can be skipped or weakened.
 
-## Four safe reductions
+So “prefer horizontal” was implemented, but not guaranteed for every candidate.
 
-### 1. Smarter per-field bio probes (biggest win)
+### 3. The selector over-scores “recent/event/full-body” queries
+The current query set tries recent/full-body/event searches first. That can accidentally surface:
+- news graphics,
+- article thumbnails,
+- music/event promo images,
+- logos/text images,
+- irrelevant entertainment images.
 
-In `runBioCascade` step 5c, today's loop fires one Searlo call **per missing key** out of 8 keys. Two cheap consolidations:
+Then the scoring system can choose those over a simpler first Google/Bing result that looks better to a human.
 
-- **Merge `spouse` + `children` + `parents` into one family probe** (`"${name}" wife husband children parents family`). They share evidence pages anyway — celebrity bios always list family together.
-- **Drop the `gender` "biography" probe.** Gender is already inferable from (a) the Searlo primary call's KP, (b) the spouse/parents wording (`son of`, `wife of`), and (c) pronouns in earlier free-source bios. If still unknown after all free sources + family probe, default stays empty (current behavior with cap-hit).
+### 4. Publish verification only checks whether the image loads
+Bulk publishing verifies that the image URL renders through the proxy, but it does not check whether the image is:
+- correct person,
+- front-facing,
+- horizontal,
+- head-and-shoulders or wider,
+- free of logo/text/watermark,
+- not AI/synthetic.
 
-Expected: **−2 to −3 calls/post.**
+So a bad image can pass because it technically loads.
 
-### 2. Gate Step 5b behind Step 5a's result
+### 5. Shakira spouse/partner can be found, then erased later
+The earlier Wikidata P451 fix can produce:
 
-Step 5a already targets socials with `site:` filters; Step 5b re-queries the same socials with a different shape. Run 5b **only if Step 5a returned fewer than 3 social handles** (or wasn't run). When 5a already found e.g. instagram+tiktok+youtube, 5b adds nothing.
+`Gerard Piqué (Long-Term Relationship, Never Married)`
 
-Expected: **−0.5 to −1 call/post.**
+But a later validation step rejects spouse values that are not “proper person names only.” That means the useful parenthetical and accented name can make the value fail validation, get cleared, and then display as:
 
-### 3. Sequential `extractNetWorthFromTopic` Round 1
+`Not publicly disclosed`
 
-Today R1 fires `queries[0]` (`"X" net worth 2025`) **and** `queries[1]` (`"X" net worth site:celebritynetworth.com ...`) in parallel. The trusted-host bias logic at line 4535 mostly relies on `queries[1]` results — but `queries[0]` results often *also* surface celebritynetworth/forbes/wikipedia hits.
+So the fix existed, but a later scrub/refinement step can undo it.
 
-Change: run `queries[0]` first; if the extracted snippets already contain ≥1 trusted-host figure (regex check on raw snippet text — no extra Searlo call), skip `queries[1]`. Otherwise fall through to `queries[1]` exactly as today.
+### 6. DC Curry parents can be missed due name variants and strict extraction
+DC Curry is also known as Don “D.C.” Curry / Don Curry. The current bio extraction is strict about subject proximity and regex formats. If the public source uses a name variant or phrases parents differently, the parents field can remain unknown even if a normal Google search shows the answer.
 
-Expected: **−0.5 call/post avg** (skip rate ≈ 50% for popular subjects).
+## Comprehensive fix plan
 
-### 4. Reuse bio-cascade snippets in `gatherArticleResearch`
+### 1. Make image selection strict and visual, not just URL-based
+Update `searchFeaturedImage` so every candidate goes through a real validation pipeline before it can be selected.
 
-Bio cascade already issues `fetchSearloWeb(name)` (Step 5 primary) and collects raw snippets via `collectSnippets`. `gatherArticleResearch` then fires **two more** Searlo queries (`"X" net worth biography career` and `"X" wiki age born`) that overlap ~80% with the bio cascade's pages.
+For each Google/Bing/DuckDuckGo candidate:
+- Fetch the actual proxied image.
+- Confirm it is a real image response.
+- Read actual width/height when possible.
+- Reject if too small.
+- Reject if portrait/vertical.
+- Reject if extreme banner/wide crop.
+- Reject if known stock/watermark/logo/thumbnail source.
+- Reject if the URL/page/title contains spammy bio/net-worth/wiki/poster/logo terms.
 
-Change: lift `searloRawSnippets` and the citation URLs out of `runBioCascade` into a request-scoped cache. In `gatherArticleResearch`, **before** running its 2 queries, check the cache:
-- If cache has ≥3 distinct non-social citation URLs → skip query #1 (`net worth biography career`), use cached URLs for scraping.
-- Always still run query #2 (`wiki age born`) if cache has no wikipedia.org URL.
+Important change: if no clean horizontal image is found, publish without a top image instead of using a bad fallback.
 
-This preserves the article research grounding (same URLs get scraped) but removes 1–2 redundant Searlo calls.
+### 2. Prefer the first clean Google/Bing result
+Change the selection strategy from “score everything heavily” to:
 
-Expected: **−1 to −2 calls/post.**
+1. Search Google for the clean person name.
+2. Take the first result that passes strict validation.
+3. If none pass, search Bing.
+4. If none pass, try safer modifiers:
+   - `person name photo`
+   - `person name event photo`
+   - `person name interview photo`
+   - `person name red carpet photo`
+5. Only then try DuckDuckGo.
 
-## Out of scope (explicitly NOT changing)
+This matches what you see manually: the first relevant Google/Bing result is usually better than over-engineered recent/full-body scoring.
 
-- Prompts, templates, output structure, featured-image search, hot-link logic.
-- Bio cascade ORDER (Wikipedia → Wikidata → IMDb → FamousBirthdays → Bing+DDG+Yahoo → Searlo) — Searlo stays last.
-- `SEARLO_MAX_CALLS` cap value, throttle, retry logic.
-- `searchSocialsViaSearlo` (separate fact-check path).
-- `fetchSearloJokes` (Joke template, runs only for that template).
-- Net-worth Round 2 fallback (untouched — still fires when R1 yields nothing).
-- AI-extraction pass at end of cascade (line 6949) — keeps current behavior.
-- Database schema, frontend, `bulk-generate`, `BUILD_TAG` semantics.
+### 3. Add AI vision validation for borderline images
+For image problems that cannot be detected from URL/dimensions, add a vision check using the existing Lovable AI capability.
 
-## Files touched
+Ask the model to classify the candidate as:
+- likely correct person / not likely correct person,
+- front-facing or not,
+- has head-and-shoulders/body or face-only,
+- contains text/logo/watermark,
+- AI-generated/synthetic-looking,
+- acceptable horizontal top image or not.
 
-Only `supabase/functions/generate-post/index.ts`:
+Reject the image unless it passes all required checks.
 
-1. `runBioCascade` Step 5c (~line 6922-6942): replace family-key per-field probes with one merged probe, remove gender probe.
-2. `runBioCascade` Step 5b (~line 6906-6920): add `extractedSocialsCount < 3` gate.
-3. `extractNetWorthFromTopic` (~line 4444-4471): split R1 into sequential `queries[0]` → optional `queries[1]`.
-4. Add a request-scoped `cachedSearloCitations: string[]` populated in cascade Step 5 primary; consumed in `gatherArticleResearch` (~line 4264-4294) to skip query #1 when full.
-5. Bump `BUILD_TAG` to `v2026-06-04-searlo-credit-reduction`.
+This directly targets the repeated failures:
+- back-view DC Curry,
+- face-only Annie Monroe,
+- Shakira logo/text image,
+- irrelevant Jackie Chan image,
+- AI-generated-looking images.
 
-## Verification
+### 4. Keep hard image requirements simple
+Final image rules:
+- Must be horizontal/landscape.
+- Must show the actual subject or strongly match the subject metadata.
+- Must show face plus shoulders/body, not only a tight face crop.
+- Must not be from behind.
+- Must not contain logos, large text, watermarks, collages, posters, memes, thumbnails, or AI-generated art.
+- Must be decent resolution.
+- If no candidate passes, no featured image is better than a bad image.
 
-1. Deploy → run a 10-post bulk on a fresh topic list.
-2. Check edge logs `Searlo credits used for "<topic>": N` — target avg **≤ 10** (was 15.27).
-3. Spot-check 5 generated posts: same `at_a_glance` field completeness, same net-worth figure quality, same socials count, same article body length & evidence density.
-4. Compare `searlo_calls` column in the new posts vs the last bulk run — should drop ~30–40% with no field-level regressions.
+### 5. Preserve long-term partner spouse values
+Update spouse validation so these are accepted:
+- `Gerard Piqué (Long-Term Relationship, Never Married)`
+- `A$AP Rocky (Long-Term Relationship, Never Married)`
+- accented names like `Piqué`
+- stage names with `$`, periods, apostrophes, hyphens, and initials
 
-## Expected impact
+Also update the later scrub/refinement pass so it cannot erase a valid partner label.
 
-| Change | Saved calls |
-|---|---|
-| Merge family probes + drop gender probe | 2–3 |
-| Gate Step 5b on socials count | 0.5–1 |
-| Sequential net-worth R1 | 0.5 |
-| Cached snippets for article research | 1–2 |
-| **Total avg/post** | **−4 to −6 (≈30–40%)** |
+### 6. Improve parent extraction for public figures
+Add targeted parent recovery only when parents are missing:
+- Search `"Name" parents father mother`
+- Search `"Full Name" parents father mother`
+- Search `"Name" family biography parents`
+- Include name aliases like `Don Curry`, `D.C. Curry`, and `DC Curry` when known from full name/content.
 
-If you approve, I'll implement exactly the 4 changes above and nothing else.
+Broaden accepted evidence patterns:
+- `father is ...`
+- `mother is ...`
+- `born to ... and ...`
+- `son of ... and ...`
+- `daughter of ... and ...`
+- `parents are ...`
+- `parents named ...`
+
+Keep the strict rule that parents must be explicit person names, not guesses.
+
+### 7. Add image/fact diagnostics to logs
+For each generated post, log:
+- image queries used,
+- first 10 candidates from Google/Bing,
+- rejection reason per candidate,
+- chosen candidate and why,
+- whether vision validation passed/failed,
+- spouse/parents source and whether any later scrub changed them.
+
+This prevents “it should be fixed” guesses. We’ll be able to see exactly where a bad candidate slipped through.
+
+### 8. Repair the known bad newly generated posts
+After the logic is fixed, add/use a repair path that can re-run the new image/fact logic for already-published rows and update WordPress.
+
+Known examples to repair:
+- Shakira: spouse/partner and top image.
+- DC Curry: parents and top image.
+- Annie Monroe: top image framing.
+- Jackie Chan: top image relevance.
+- Laurent and Larry Bourgeois: watermark if still present.
+
+### 9. Add regression checks for these exact failures
+Add focused tests or fixtures so these do not regress again:
+- Shakira partner must not become `Not publicly disclosed`.
+- Partner labels with `Never Married` must survive all validation passes.
+- DC Curry parent extraction must handle `DC`, `D.C.`, and `Don` variants.
+- Image selector must reject vertical images.
+- Image selector must reject URL/title/page hints for logo/watermark/text/poster/thumbnail.
+- Vision validator must reject back-view, face-only, text/logo/watermark, and irrelevant-person candidates.
+
+## Files to change after approval
+
+- `supabase/functions/generate-post/index.ts`
+  - image selection, candidate validation, image diagnostics
+  - spouse/partner validation
+  - parent extraction and name alias handling
+
+- `supabase/functions/bulk-generate/index.ts`
+  - use stricter image acceptance during auto-publish
+  - do not treat “image loads” as “image is good”
+
+- `supabase/functions/publish-post/index.ts`
+  - keep top-image replacement consistent when repairing or republishing
+
+- New repair function if needed:
+  - `supabase/functions/repair-featured-images/index.ts`
+  - reselect image and update already-published WordPress content
+
+## Expected outcome
+
+Future generated posts should stop using bad top images even when the badness is only visible in the pixels, and spouse/parents fields should keep publicly available facts when evidence exists.

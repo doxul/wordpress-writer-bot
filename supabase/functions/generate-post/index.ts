@@ -3332,6 +3332,8 @@ serve(async (req) => {
     resetCachedResearchCitations();
     const request: GenerateRequest = await req.json();
     const { topic, keywords, itemCount, tone, includeImages, includeAffiliateLinks, templateType, contentPrompt, amazonAffiliateTag } = request;
+    resetProgress(request.jobId || null, topic || null);
+    progress(`Starting generation (template: ${templateType || 'listicle'}, provider: ${request.aiProvider || 'mistral'})`);
     
     // Set the AI provider/model for this request
     currentProvider = request.aiProvider || "mistral";

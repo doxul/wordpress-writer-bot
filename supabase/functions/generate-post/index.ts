@@ -9311,13 +9311,26 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
               if (parts.length > 0) out.spouse = parts.join(', ');
             }
 
-            // 3e) Children — list names when ≤ 3, otherwise "<count> (incl. A, B)".
+            // 3e) Children — render "N - Name1 (Son) & Name2 (Daughter) & ..." using P21 per child.
             if (childIds.length > 0) {
-              const names = (childIds.map(labelOf).filter(Boolean) as string[]);
-              if (names.length > 0) {
-                out.children = names.length <= 3 ? names.join(', ') : `${names.length} (incl. ${names.slice(0, 2).join(', ')})`;
-              }
+              const genderByQid: Record<string, ChildGender> = {};
+              try {
+                const gUrl = `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${childIds.join('|')}&props=claims&format=json&origin=*`;
+                const gJson = await jget(gUrl);
+                for (const cid of childIds) {
+                  const gid = gJson?.entities?.[cid]?.claims?.P21?.[0]?.mainsnak?.datavalue?.value?.id;
+                  if (gid === 'Q6581097') genderByQid[cid] = 'Son';
+                  else if (gid === 'Q6581072') genderByQid[cid] = 'Daughter';
+                  else genderByQid[cid] = 'Child';
+                }
+              } catch (_) { /* ignore — default to Child */ }
+              const entries = childIds
+                .map(cid => ({ name: labelOf(cid) || '', gender: (genderByQid[cid] || 'Child') as ChildGender }))
+                .filter(e => e.name);
+              const formatted = formatChildrenDisplay(entries);
+              if (formatted) out.children = formatted;
             }
+
 
             // 3f) Parents — father, mother (omit blanks).
             if (parentIds.length > 0) {

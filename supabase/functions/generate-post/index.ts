@@ -1936,7 +1936,7 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
     'sinopsis', 'synopsis', 'review', 'recap', 'trailer',
     'behind-the-scenes', 'bts-', 'still-', '-still-', 'screencap',
     'screenshot', 'scene-', 'clip-', 'poster', 'wallpaper', 'meme',
-    'news/', '/news-', 'article-', 'thumb', 'thumbnail',
+    'thumb', 'thumbnail', 'lowres', 'low-res',
   ];
   const isLowQuality = (url: string): boolean => {
     if (!url) return false;
@@ -1981,10 +1981,9 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
   // (filename usually encodes the subject). Reject obvious group/event/duo shots.
   const GROUP_HINTS = [
     'with-', '-with-', '_with_', '-and-', '_and_',
-    'cast', 'premiere', 'red-carpet', 'redcarpet', 'red_carpet',
+    'cast',
     'group', 'duo', 'couple', 'family', 'together', 'wife', 'husband',
-    'ceremony', 'gala', 'panel', 'attends', 'attend-', 'hosts', 'pose', 'poses',
-    'posing', 'guests',
+    'panel', 'hosts', 'guests',
   ];
   const isLikelyGroup = (url: string): boolean => {
     if (!url) return false;

@@ -45,16 +45,17 @@ function resetProgress(jobId: string | null, topic: string | null) {
   lastPingAt = 0;
   if (pendingPing) { clearTimeout(pendingPing); pendingPing = null; }
 }
-function flushProgress() {
-  if (!currentJobId) return;
+function flushProgress(): Promise<void> {
+  if (!currentJobId) return Promise.resolve();
   const supabaseUrl = Deno.env.get('SUPABASE_URL');
   const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
-  if (!supabaseUrl || !serviceKey) return;
+  if (!supabaseUrl || !serviceKey) return Promise.resolve();
   const body = JSON.stringify({
     current_activity: activityBuffer.join('\n'),
     updated_at: new Date().toISOString(),
   });
-  fetch(`${supabaseUrl}/rest/v1/bulk_generation_jobs?id=eq.${currentJobId}`, {
+  lastPingAt = Date.now();
+  return fetch(`${supabaseUrl}/rest/v1/bulk_generation_jobs?id=eq.${currentJobId}`, {
     method: 'PATCH',
     headers: {
       'Content-Type': 'application/json',
@@ -63,8 +64,7 @@ function flushProgress() {
       Prefer: 'return=minimal',
     },
     body,
-  }).catch(() => { /* fire-and-forget */ });
-  lastPingAt = Date.now();
+  }).then(() => undefined).catch(() => undefined);
 }
 function progress(line: string) {
   try {

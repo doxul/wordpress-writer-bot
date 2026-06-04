@@ -5982,11 +5982,20 @@ TASK:
                 });
               }
 
+              // P451 unmarried partner — used as a fallback when there is no
+              // P26 spouse, so long-term partners (e.g. Shakira → Gerard Piqué,
+              // Rihanna → A$AP Rocky) render instead of "Not publicly disclosed".
+              const partnerClaims = (claims['P451'] || []).slice(0, 3);
+              const partnerIds: string[] = partnerClaims
+                .map((c: any) => c?.mainsnak?.datavalue?.value?.id)
+                .filter(Boolean);
+
               // Resolve referenced Q-ids (place of birth, citizenship, spouse, parents, children, occupation, gender) in one batch
               const refs: Record<string, string[]> = {
                 birthPlace: [getMain('P19')?.id].filter(Boolean) as string[],
                 nationality: getAll('P27').map((v: any) => v?.id).filter(Boolean),
                 spouse: marriages.map(m => m.id),
+                partner: partnerIds,
                 parents: [getMain('P22')?.id, getMain('P25')?.id].filter(Boolean) as string[],
                 children: getAll('P40').map((v: any) => v?.id).filter(Boolean).slice(0, 6),
                 profession: getAll('P106').map((v: any) => v?.id).filter(Boolean).slice(0, 3),
@@ -6069,6 +6078,16 @@ TASK:
                       const formatted = parts.join(', ');
                       if (formatted) out.spouse = formatted;
                       else if (refs.spouse.length) console.log(`Bio: rejected wikidata spouse (self-only) subject="${name}"`);
+                    }
+                    // Fallback to unmarried partner (P451) if no spouse was set.
+                    if (!out.spouse && refs.partner.length) {
+                      const pNames = refs.partner
+                        .map(labelOf)
+                        .filter((n): n is string => !!n && !isSelfName(n, name));
+                      if (pNames.length) {
+                        out.spouse = `${pNames.join(', ')} (Long-Term Relationship, Never Married)`;
+                        console.log(`Bio: used wikidata P451 partner subject="${name}" -> "${out.spouse}"`);
+                      }
                     }
                     if (refs.parents.length) {
                       const v = filterSelfFromList(join(refs.parents), name);
@@ -9079,6 +9098,9 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       const formatSpouseDisplay = (v: string): string => {
         if (!v || /^unknown$/i.test(v)) return 'Unknown';
         if (/\(m\.\s*\d{4}/i.test(v)) return v;            // already formatted with marriage years
+        // Preserve the "(Long-Term Relationship, Never Married)" partner label as-is.
+        const partnerMatch = v.match(/^(.*?)\s*\((Long-Term Relationship[^)]*)\)\s*$/i);
+        if (partnerMatch) return `${titleCaseGlance(partnerMatch[1])} (${partnerMatch[2]})`;
         return titleCaseGlance(v);
       };
 

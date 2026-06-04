@@ -1878,16 +1878,16 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
   // posts surface 2025/2026-era photos instead of decade-old editorial shots.
   // Trimmed to 4 queries to keep per-topic wall time under the bulk-generate budget.
   const passARecentQueries = [
-    `${subjectForQuery} ${currentYear} photo`,
-    `${subjectForQuery} ${currentYear - 1} photo`,
+    `${subjectForQuery} ${currentYear} full body photo`,
+    `${subjectForQuery} ${currentYear - 1} event photo`,
     `${subjectForQuery} ${currentYear} HD image`,
     `${subjectForQuery} ${currentYear - 1} interview photo`,
   ];
   // Pass B — Solo/baseline (no date filter). Trimmed to 2 queries; runs only when
   // Pass A returns fewer than 2 fresh on-subject hits.
   const passBBaselineQueries = [
-    `${subjectForQuery} high resolution photo`,
-    `${subjectForQuery} landscape photo`,
+    `${subjectForQuery} full body high resolution photo`,
+    `${subjectForQuery} standing photo`,
     `${cleanQuery} official photo`,
   ];
 

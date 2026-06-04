@@ -78,6 +78,7 @@ interface BulkJob {
   updated_at: string;
   schedule_interval_hours?: number;
   schedule_first_immediate?: boolean;
+  current_activity?: string | null;
 }
 
 const STUCK_THRESHOLD_MS = 15 * 60 * 1000; // 15 minutes

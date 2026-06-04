@@ -6486,17 +6486,38 @@ TASK:
                       console.log(`Bio: wikidata returned no P22/P25 claims for subject="${name}"`);
                     }
                     if (refs.children.length) {
-                      const rawLabels = refs.children.map(labelOf);
-                      const names = (rawLabels.filter(Boolean) as string[])
-                        .filter(n => !isSelfName(n, name));
-                      if (names.length) {
-                        out.children = names.length <= 3 ? names.join(', ') : `${names.length} (incl. ${names.slice(0, 2).join(', ')})`;
+                      // Resolve gender per child via P21 (Q6581097 = male / Son, Q6581072 = female / Daughter).
+                      const genderByQid: Record<string, ChildGender> = {};
+                      try {
+                        const gUrl = `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${refs.children.join('|')}&props=claims&format=json&origin=*`;
+                        const gResp = await timedFetch(gUrl, 6000, { 'Accept': 'application/json' });
+                        if (gResp && gResp.ok) {
+                          const gData = await gResp.json();
+                          for (const cid of refs.children) {
+                            const gid = gData?.entities?.[cid]?.claims?.P21?.[0]?.mainsnak?.datavalue?.value?.id;
+                            if (gid === 'Q6581097') genderByQid[cid] = 'Son';
+                            else if (gid === 'Q6581072') genderByQid[cid] = 'Daughter';
+                            else genderByQid[cid] = 'Child';
+                          }
+                        }
+                      } catch (e) {
+                        console.log(`Bio: wikidata child-gender batch threw: ${e instanceof Error ? e.message : String(e)}`);
+                      }
+                      const entries = refs.children
+                        .map(cid => ({ id: cid, name: labelOf(cid) || '', gender: (genderByQid[cid] || 'Child') as ChildGender }))
+                        .filter(e => e.name && !isSelfName(e.name, name))
+                        .map(({ name: n, gender }) => ({ name: n, gender }));
+                      const formatted = formatChildrenDisplay(entries);
+                      if (formatted) {
+                        out.children = formatted;
+                        console.log(`Bio: wikidata P40 children resolved subject="${name}" -> "${formatted}"`);
                       } else {
-                        console.log(`Bio: wikidata children labels empty subject="${name}" ids=${refs.children.join(',')} rawLabels=[${rawLabels.join('|')}]`);
+                        console.log(`Bio: wikidata children labels empty subject="${name}" ids=${refs.children.join(',')}`);
                       }
                     } else {
                       console.log(`Bio: wikidata returned no P40 claims for subject="${name}"`);
                     }
+
                     if (refs.profession.length) { const v = join(refs.profession); if (v) out.profession = v; }
                     if (refs.gender.length && !out.gender) {
                       const g = (join(refs.gender) || '').toLowerCase();

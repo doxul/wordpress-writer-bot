@@ -6079,6 +6079,16 @@ TASK:
                       if (formatted) out.spouse = formatted;
                       else if (refs.spouse.length) console.log(`Bio: rejected wikidata spouse (self-only) subject="${name}"`);
                     }
+                    // Fallback to unmarried partner (P451) if no spouse was set.
+                    if (!out.spouse && refs.partner.length) {
+                      const pNames = refs.partner
+                        .map(labelOf)
+                        .filter((n): n is string => !!n && !isSelfName(n, name));
+                      if (pNames.length) {
+                        out.spouse = `${pNames.join(', ')} (Long-Term Relationship, Never Married)`;
+                        console.log(`Bio: used wikidata P451 partner subject="${name}" -> "${out.spouse}"`);
+                      }
+                    }
                     if (refs.parents.length) {
                       const v = filterSelfFromList(join(refs.parents), name);
                       if (v) out.parents = v;

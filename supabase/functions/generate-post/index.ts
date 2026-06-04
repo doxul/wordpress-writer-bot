@@ -5982,11 +5982,20 @@ TASK:
                 });
               }
 
+              // P451 unmarried partner — used as a fallback when there is no
+              // P26 spouse, so long-term partners (e.g. Shakira → Gerard Piqué,
+              // Rihanna → A$AP Rocky) render instead of "Not publicly disclosed".
+              const partnerClaims = (claims['P451'] || []).slice(0, 3);
+              const partnerIds: string[] = partnerClaims
+                .map((c: any) => c?.mainsnak?.datavalue?.value?.id)
+                .filter(Boolean);
+
               // Resolve referenced Q-ids (place of birth, citizenship, spouse, parents, children, occupation, gender) in one batch
               const refs: Record<string, string[]> = {
                 birthPlace: [getMain('P19')?.id].filter(Boolean) as string[],
                 nationality: getAll('P27').map((v: any) => v?.id).filter(Boolean),
                 spouse: marriages.map(m => m.id),
+                partner: partnerIds,
                 parents: [getMain('P22')?.id, getMain('P25')?.id].filter(Boolean) as string[],
                 children: getAll('P40').map((v: any) => v?.id).filter(Boolean).slice(0, 6),
                 profession: getAll('P106').map((v: any) => v?.id).filter(Boolean).slice(0, 3),

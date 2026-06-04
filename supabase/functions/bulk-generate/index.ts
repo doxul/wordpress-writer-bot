@@ -19,7 +19,7 @@ console.log(`bulk-generate BUILD=${BULK_BUILD_TAG} (module load)`);
 function toProxiedImageUrl(src: string): string {
   if (!src) return src;
   const stripped = src.replace(/^https?:\/\//i, '');
-  return `https://images.weserv.nl/?url=${encodeURIComponent(stripped)}&w=1600&h=900&fit=cover&output=jpg&q=88`;
+  return `https://images.weserv.nl/?url=${encodeURIComponent(stripped)}&w=1600&output=jpg&q=88`;
 }
 
 // Featured-image block: real <img> (always renders) routed through the weserv

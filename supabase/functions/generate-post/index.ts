@@ -6668,16 +6668,33 @@ TASK:
         return null;
       }
 
-      // Validates a value is one or more proper-noun person names (allows "(m. YYYY)" annotations).
+      // Validates a value is one or more proper-noun person names.
+      // Allows parenthetical annotations like "(m. YYYY-YYYY)" and
+      // "(Long-Term Relationship, Never Married)" — these are stripped before
+      // the name shape check so accented/Unicode names (Piqué) and stage names
+      // with $/./- (A$AP Rocky, A.J. McLean) still pass.
       function looksLikePersonName(value: string): boolean {
         if (!value) return false;
-        const stripped = value.replace(/\s*\([^)]*\)\s*/g, ' ').trim();
+        const stripped = value.replace(/\s*\([^)]*\)\s*/g, ' ').replace(/\s+/g, ' ').trim();
         if (!stripped) return false;
+        // STATUS_PHRASE_RE is tested only on the OUTSIDE-of-parentheses portion,
+        // so labels like "(Long-Term Relationship, Never Married)" don't trip it.
         if (STATUS_PHRASE_RE.test(stripped)) return false;
         const entries = stripped.split(/\s*(?:,|\band\b|\/|;)\s*/i).map(s => s.trim()).filter(Boolean);
         if (entries.length === 0) return false;
-        const nameRe = /^[A-Z][A-Za-z'’\-.]+(?:\s+[A-Z][A-Za-z'’\-.]+){1,4}$/;
+        // Unicode-aware: \p{L} matches letters in any script (é, ñ, ü, etc.).
+        // Allow $ and digits to support stage names like A$AP Rocky, will.i.am, 50 Cent.
+        const nameRe = /^[\p{L}$][\p{L}\p{M}'’\-.$0-9]+(?:\s+[\p{L}$0-9][\p{L}\p{M}'’\-.$0-9]*){0,4}$/u;
         return entries.every(e => nameRe.test(e));
+      }
+      // Variant that also strips parentheticals before status-phrase check.
+      // Used to validate values that may legitimately carry a "(Long-Term
+      // Relationship, Never Married)" or "(m. YYYY)" tail.
+      function looksLikeStatusPhraseOuter(value: string): boolean {
+        if (!value) return false;
+        const outer = value.replace(/\s*\([^)]*\)\s*/g, ' ').trim();
+        if (!outer) return false;
+        return STATUS_PHRASE_RE.test(outer);
       }
 
       function extractSearloSnippets(json: any, subject: string = ''): Record<string, string> | null {

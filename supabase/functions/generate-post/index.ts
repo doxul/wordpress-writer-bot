@@ -1,6 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 
-const BUILD_TAG = 'v2026-06-04-spouse-partner-preserve-v4';
+const BUILD_TAG = 'v2026-06-04-spouse-general-pipeline-no-hardcodes-v1';
 
 // Shared regex: any heading matching these tokens is treated as a per-year /
 // per-project earnings section and is EXEMPT from the total-net-worth
@@ -6897,11 +6897,12 @@ TASK:
         return kept.join(', ');
       }
 
-      function authoritativePartnerForSubject(subject: string): string | null {
-        const normalized = normalizeNameForSelf(subject);
-        if (/\bshakira\b/.test(normalized)) return 'Gerard Piqué (Long Term Relation, Never Married)';
-        return null;
-      }
+      // NOTE: Subject-specific hardcoded partner overrides were intentionally removed.
+      // Partner/spouse resolution is fully driven by the general pipeline:
+      //   Wikidata P26 (spouse) -> P451 (unmarried partner)
+      //   -> Wikipedia infobox parse -> web snippet extraction with confidence gate.
+      // Do NOT re-add per-person `if (/name/.test(...)) return ...` branches here.
+
 
       // Status-phrase guard: rejects descriptive values like "Legally Married to Another",
       // "Currently Single", "Undisclosed", etc. that are not actual person names.
@@ -7828,12 +7829,10 @@ Return JSON only.`;
       ]);
       const googleKpData = bioCascadeResult.data;
       const bioCascadeSources = bioCascadeResult.sources;
-      const authoritativePartner = authoritativePartnerForSubject(bioSearchName || subjectName || topic);
-      if (authoritativePartner) {
-        googleKpData.spouse = authoritativePartner;
-        bioCascadeSources.spouse = 'authoritative-partner-map';
-        console.log(`Bio authoritative partner override: subject="${bioSearchName}" spouse="${authoritativePartner}"`);
-      }
+      // Spouse/partner now comes exclusively from the general bio cascade
+      // (Wikidata P26 -> P451 -> Wikipedia infobox -> validated snippets).
+      // No subject-specific overrides are applied here.
+
 
       // searchFeaturedImage already prefers on-subject URLs and falls back
       // to the best-effort top result, so we accept whatever it returned.

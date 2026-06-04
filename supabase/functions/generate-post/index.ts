@@ -1,6 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 
-const BUILD_TAG = 'v2026-06-04-vision-validate-partner-preserve';
+const BUILD_TAG = 'v2026-06-04-strict-featured-image-quality-v3';
 
 // Shared regex: any heading matching these tokens is treated as a per-year /
 // per-project earnings section and is EXEMPT from the total-net-worth
@@ -1699,20 +1699,18 @@ async function searchGoogleImageCandidates(query: string, opts?: { recent?: bool
     const html = await response.text();
     const candidates: ImageCandidate[] = [];
     const seen = new Set<string>();
-    const add = (raw: string) => {
+    const add = (raw: string, width?: number, height?: number) => {
       const url = decodeLooseUrl(raw);
       if (!url || seen.has(url) || url.includes('encrypted-tbn') || !/\.(jpg|jpeg|png|webp)(?:[?#].*)?$/i.test(url)) return;
       seen.add(url);
-      candidates.push({ url, source: 'google', query, ...extractImageDimsFromUrl(url) });
+      const urlDims = extractImageDimsFromUrl(url);
+      candidates.push({ url, source: 'google', query, width: width || urlDims.width, height: height || urlDims.height });
     };
-    const regexes = [
-      /\["(https?:\/\/[^"\s]+?\.(?:jpg|jpeg|png|webp)(?:[^"\s]*)?)",\d+,\d+\]/gi,
-      /"ou":"(https?:\/\/[^"\s]+?\.(?:jpg|jpeg|png|webp)(?:[^"\s]*)?)"/gi,
-    ];
-    for (const re of regexes) {
-      let m: RegExpExecArray | null;
-      while ((m = re.exec(html)) !== null && candidates.length < 18) add(m[1]);
-    }
+    const tupleRe = /\["(https?:\/\/[^"\s]+?\.(?:jpg|jpeg|png|webp)(?:[^"\s]*)?)",(\d{2,5}),(\d{2,5})\]/gi;
+    let m: RegExpExecArray | null;
+    while ((m = tupleRe.exec(html)) !== null && candidates.length < 18) add(m[1], parseInt(m[2], 10), parseInt(m[3], 10));
+    const ouRe = /"ou":"(https?:\/\/[^"\s]+?\.(?:jpg|jpeg|png|webp)(?:[^"\s]*)?)"/gi;
+    while ((m = ouRe.exec(html)) !== null && candidates.length < 18) add(m[1]);
     return candidates;
   } catch (error) {
     console.error('Error searching Google image candidates:', error);

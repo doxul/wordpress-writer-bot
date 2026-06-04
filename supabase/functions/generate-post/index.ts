@@ -2137,7 +2137,12 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
         const h = candidate.height || 0;
         const isVertical = w > 0 && h > 0 && (w / h) < 0.9;
         if (onSubject && !oldImg && !groupImg && !lowQ && !badVisual && !isVertical) {
-          console.log(`Image pass=${passLabel} on-subject fresh (${srcName}, q="${q}"): ${u.substring(0, 80)}`);
+          const hard = await passesHardImageProbe(candidate);
+          if (!hard.ok) {
+            console.log(`Image pass=${passLabel} on-subject HARD-REJECT (${hard.reason}) (${srcName}, q="${q}"): ${u.substring(0, 80)}`);
+            continue;
+          }
+          console.log(`Image pass=${passLabel} on-subject fresh ${hard.reason} (${srcName}, q="${q}"): ${u.substring(0, 80)}`);
           pushAlt(candidate);
           if (passLabel === 'A') passAHits.push(u);
           continue;

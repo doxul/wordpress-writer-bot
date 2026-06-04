@@ -2093,7 +2093,7 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
     return score;
   };
 
-  const subjectForQuery = (subjectName || cleanQuery || '').trim();
+  const subjectForQuery = normalizeImageSubject(subjectName || cleanQuery || '').trim();
 
   // Pass A — Recent (date-filtered, year-qualified). Tried FIRST so famous-person
   // posts surface 2025/2026-era photos instead of decade-old editorial shots.

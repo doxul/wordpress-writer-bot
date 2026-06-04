@@ -2370,14 +2370,18 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
     console.log(`Relaxed fallback REJECT (${v.reason}): ${candidate.url.substring(0, 80)}`);
   }
   if (oldFallback) {
-    console.log(`Only OLD on-subject images found — skipping featured image entirely (URL was: ${oldFallback.substring(0, 80)})`);
+    // Prefer an older on-subject image over publishing with no image at all.
+    // The hot-link pipeline still routes the URL through images.weserv.nl, so
+    // it will render even if the source host blocks direct hot-linking.
+    console.log(`Image fallback tier reached: chose=oldFallback url=${oldFallback.substring(0, 80)}`);
     (searchFeaturedImage as any)._lastAlternates = [];
-    return '';
+    return oldFallback;
   }
-  console.log(`Image: no on-subject result for "${subjectForQuery}" — publishing without featured image`);
+  console.log(`Image fallback tier reached: chose=none subject="${subjectForQuery}" — publishing without featured image`);
   (searchFeaturedImage as any)._lastAlternates = [];
   return '';
 }
+
 
 // YouTube search via HTML scraping — returns an iframe embed for the top relevant result
 async function searchYouTube(query: string): Promise<string> {

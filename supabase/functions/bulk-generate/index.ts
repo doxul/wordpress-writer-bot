@@ -1481,6 +1481,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
 
     if (shouldCheckDuplicates) {
       console.log(`\n=== Duplicate scan: topics ${scanIndex + 1}-${scanEnd}/${topics.length} (${scanBatch.length} checks) ===`);
+      await setActivity(`Checking for duplicates: topics ${scanIndex + 1}–${scanEnd} of ${topics.length}`);
 
       // PHASE A: Local wp_slug_cache lookup — instant, no WP REST traffic.
       const topicSlugs = scanBatch.map((t) => dupHelpers.slugify(t.name));

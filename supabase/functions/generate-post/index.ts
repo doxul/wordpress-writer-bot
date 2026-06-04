@@ -1835,16 +1835,17 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
   // posts surface 2025/2026-era photos instead of decade-old editorial shots.
   // Trimmed to 4 queries to keep per-topic wall time under the bulk-generate budget.
   const passARecentQueries = [
-    `${subjectForQuery} ${currentYear}`,
-    `${subjectForQuery} ${currentYear - 1}`,
-    `${subjectForQuery} ${currentYear} portrait`,
-    `${subjectForQuery} ${currentYear - 1} portrait`,
+    `${subjectForQuery} ${currentYear} photo`,
+    `${subjectForQuery} ${currentYear - 1} photo`,
+    `${subjectForQuery} ${currentYear} HD image`,
+    `${subjectForQuery} ${currentYear - 1} interview photo`,
   ];
   // Pass B — Solo/baseline (no date filter). Trimmed to 2 queries; runs only when
   // Pass A returns fewer than 2 fresh on-subject hits.
   const passBBaselineQueries = [
-    `${subjectForQuery} portrait`,
-    `${cleanQuery} biography`,
+    `${subjectForQuery} high resolution photo`,
+    `${subjectForQuery} landscape photo`,
+    `${cleanQuery} official photo`,
   ];
 
   const groupFallback: string[] = [];
@@ -1860,33 +1861,34 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
       // Fan out 2 engines in parallel per query (Google + Bing — the dominant
       // successful engines). DDG is only tried when both miss — this halves the
       // peak HTML buffered per query and is the main fix for OOM crashes.
-      let results: (string | null)[] = await Promise.all([
-        searchGoogleImage(q, { recent }).catch(() => null),
-        searchBingImage(q, { recent }).catch(() => null),
-      ]);
-      let labels: ('google' | 'bing' | 'ddg')[] = ['google', 'bing'];
+      let results: ImageCandidate[] = (await Promise.all([
+        searchGoogleImageCandidates(q, { recent }).catch(() => [] as ImageCandidate[]),
+        searchBingImageCandidates(q, { recent }).catch(() => [] as ImageCandidate[]),
+      ])).flat();
       // Fallback to DDG only when the cheap parallel pair returned nothing usable.
-      if (!results.some(Boolean)) {
-        const ddg = await searchDuckDuckGoImage(q, { recent }).catch(() => null);
-        results = [...results, ddg];
-        labels = [...labels, 'ddg'];
+      if (!results.some(c => !!c.url)) {
+        const ddg = await searchDuckDuckGoImageCandidates(q, { recent }).catch(() => [] as ImageCandidate[]);
+        results = [...results, ...ddg];
       }
       for (let i = 0; i < results.length; i++) {
-        const u = results[i];
+        const candidate = results[i];
+        const u = candidate?.url;
         if (!u) continue;
-        const srcName = labels[i];
+        candidateMeta.set(u, candidate);
+        const srcName = candidate.source;
         const onSubject = isOnSubject(u);
         const oldImg = isOldImage(u);
         const groupImg = isLikelyGroup(u);
         const lowQ = isLowQuality(u);
-        if (onSubject && !oldImg && !groupImg && !lowQ) {
+        const badVisual = hasBadVisualHints(candidate);
+        if (onSubject && !oldImg && !groupImg && !lowQ && !badVisual) {
           console.log(`Image pass=${passLabel} on-subject fresh (${srcName}, q="${q}"): ${u.substring(0, 80)}`);
-          pushAlt(u);
+          pushAlt(candidate);
           if (passLabel === 'A') passAHits.push(u);
           continue;
         }
-        if (onSubject && !oldImg && (groupImg || lowQ)) {
-          console.log(`Image pass=${passLabel} on-subject ${lowQ ? 'LOW-QUALITY' : 'GROUP-like'} (${srcName}, q="${q}"): ${u.substring(0, 80)} — held as fallback`);
+        if (onSubject && !oldImg && (groupImg || lowQ || badVisual)) {
+          console.log(`Image pass=${passLabel} on-subject ${badVisual ? 'TEXT/LOGO-like' : lowQ ? 'LOW-QUALITY' : 'GROUP-like'} (${srcName}, q="${q}"): ${u.substring(0, 80)} — held as fallback`);
           if (groupFallback.length < 4) groupFallback.push(u);
           continue;
         }

@@ -1685,6 +1685,7 @@ async function searchBingImageCandidates(query: string, opts?: { recent?: boolea
 }
 
 async function searchGoogleImageCandidates(query: string, opts?: { recent?: boolean }): Promise<ImageCandidate[]> {
+  progress(`Searching Google images: "${query.slice(0, 60)}"`);
   try {
     const tbs = opts?.recent ? '&tbs=qdr:y' : '';
     const searchUrl = `https://www.google.com/search?q=${encodeURIComponent(query)}&tbm=isch${tbs}`;

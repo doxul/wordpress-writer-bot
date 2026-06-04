@@ -26,6 +26,64 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
 
+// ============================================================================
+// Live progress reporter — when invoked from bulk-generate, every meaningful
+// step (AI call, Searlo call, image search, etc.) pushes a line into the
+// bulk_generation_jobs.current_activity column so the UI can show real-time,
+// multi-line progress for the topic currently being generated.
+// ============================================================================
+let currentJobId: string | null = null;
+let currentTopic: string | null = null;
+let activityBuffer: string[] = [];
+const ACTIVITY_MAX_LINES = 6;
+let lastPingAt = 0;
+let pendingPing: number | null = null;
+function resetProgress(jobId: string | null, topic: string | null) {
+  currentJobId = jobId || null;
+  currentTopic = topic || null;
+  activityBuffer = [];
+  lastPingAt = 0;
+  if (pendingPing) { clearTimeout(pendingPing); pendingPing = null; }
+}
+function flushProgress(): Promise<void> {
+  if (!currentJobId) return Promise.resolve();
+  const supabaseUrl = Deno.env.get('SUPABASE_URL');
+  const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+  if (!supabaseUrl || !serviceKey) return Promise.resolve();
+  const body = JSON.stringify({
+    current_activity: activityBuffer.join('\n'),
+    updated_at: new Date().toISOString(),
+  });
+  lastPingAt = Date.now();
+  return fetch(`${supabaseUrl}/rest/v1/bulk_generation_jobs?id=eq.${currentJobId}`, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      apikey: serviceKey,
+      Authorization: `Bearer ${serviceKey}`,
+      Prefer: 'return=minimal',
+    },
+    body,
+  }).then(() => undefined).catch(() => undefined);
+}
+function progress(line: string) {
+  try {
+    const prefix = currentTopic ? `[${currentTopic}] ` : '';
+    const stamp = new Date().toISOString().slice(11, 19);
+    const entry = `${stamp} • ${prefix}${line}`;
+    activityBuffer.push(entry);
+    if (activityBuffer.length > ACTIVITY_MAX_LINES) activityBuffer.shift();
+    console.log(`PROGRESS ${entry}`);
+    if (!currentJobId) return;
+    const now = Date.now();
+    if (now - lastPingAt > 600) {
+      flushProgress();
+    } else if (!pendingPing) {
+      pendingPing = setTimeout(() => { pendingPing = null; flushProgress(); }, 700) as unknown as number;
+    }
+  } catch { /* never let progress break generation */ }
+}
+
 // Order-preserving concurrency limiter — runs at most `limit` tasks in flight,
 // returns results in input order. Used to throttle Mistral product calls and
 // avoid the 429 stampede that drops products.
@@ -83,6 +141,7 @@ interface GenerateRequest {
   customTopImageUrl?: string; // Custom top image for infolist template
   jokePrompt?: string; // For joke type - looped joke generation prompt
   useResearch?: boolean; // When true, run Searlo Google-scrape research + bio cascade for lesser-known subjects. Default false.
+  jobId?: string; // Optional bulk_generation_jobs.id — when present, real-time progress lines are written back to current_activity.
 }
 
 function normalizeProductTitle(title: string): string {
@@ -1586,6 +1645,7 @@ function decodeLooseUrl(value: string): string {
 }
 
 async function searchBingImageCandidates(query: string, opts?: { recent?: boolean }): Promise<ImageCandidate[]> {
+  progress(`Searching Bing images: "${query.slice(0, 60)}"`);
   try {
     const qft = opts?.recent ? '&qft=+filterui:age-lt43200' : '';
     const searchUrl = `https://www.bing.com/images/async?q=${encodeURIComponent(query)}&first=1&mmasync=1${qft}`;
@@ -1625,6 +1685,7 @@ async function searchBingImageCandidates(query: string, opts?: { recent?: boolea
 }
 
 async function searchGoogleImageCandidates(query: string, opts?: { recent?: boolean }): Promise<ImageCandidate[]> {
+  progress(`Searching Google images: "${query.slice(0, 60)}"`);
   try {
     const tbs = opts?.recent ? '&tbs=qdr:y' : '';
     const searchUrl = `https://www.google.com/search?q=${encodeURIComponent(query)}&tbm=isch${tbs}`;
@@ -2111,7 +2172,7 @@ function resetTokenUsage() { tokenUsage = { prompt_tokens: 0, completion_tokens:
 // Counts every HTTP attempt — retries count too, since each is billed.
 let searloApiCalls = 0;
 function resetSearloApiCalls() { searloApiCalls = 0; }
-function bumpSearloApiCall() { searloApiCalls++; }
+function bumpSearloApiCall() { searloApiCalls++; progress(`Calling Searlo API (call #${searloApiCalls})`); }
 // Per-request cache of citation URLs collected from the bio cascade's Searlo calls.
 // Reused by gatherArticleResearch to skip a redundant Searlo query when we already
 // have enough non-social URLs to scrape. Reset alongside searloApiCalls.
@@ -2472,6 +2533,8 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
     : [{ role: "user", content: prompt }];
   const temperature = strictUserPrompt ? 0.3 : 0.7;
   const effectiveModel = modelOverride || currentModel;
+  progress(`Calling ${currentProvider} API (${effectiveModel || 'default'}${jsonMode ? ', JSON mode' : ''})`);
+
 
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), AI_CALL_TIMEOUT_MS);
@@ -2638,6 +2701,7 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
 // Sends a full message history so each provider sees prior rounds.
 async function generateWithAIMessages(messages: Array<{ role: string; content: string }>): Promise<string> {
   const temperature = 0.9;
+  progress(`Calling ${currentProvider} API (${currentModel || 'default'}, multi-turn)`);
   // Per-call hard timeout so a hung upstream cannot stall the joke loop past the 150s idle limit.
   const AI_CALL_TIMEOUT_MS = 45000;
   const ctrl = new AbortController();
@@ -3268,6 +3332,8 @@ serve(async (req) => {
     resetCachedResearchCitations();
     const request: GenerateRequest = await req.json();
     const { topic, keywords, itemCount, tone, includeImages, includeAffiliateLinks, templateType, contentPrompt, amazonAffiliateTag } = request;
+    resetProgress(request.jobId || null, topic || null);
+    progress(`Starting generation (template: ${templateType || 'listicle'}, provider: ${request.aiProvider || 'mistral'})`);
     
     // Set the AI provider/model for this request
     currentProvider = request.aiProvider || "mistral";

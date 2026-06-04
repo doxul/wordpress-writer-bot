@@ -546,9 +546,9 @@ export function BulkGenerator() {
                   />
                 </div>
                 {job.current_activity && job.status === 'running' && (
-                  <div className="flex items-center gap-2 text-xs text-foreground bg-primary/5 border border-primary/20 rounded-md px-3 py-2">
-                    <Loader2 className="w-3 h-3 text-primary animate-spin shrink-0" />
-                    <span className="truncate">{job.current_activity}</span>
+                  <div className="flex items-start gap-2 text-xs text-foreground bg-primary/5 border border-primary/20 rounded-md px-3 py-2">
+                    <Loader2 className="w-3 h-3 mt-0.5 text-primary animate-spin shrink-0" />
+                    <pre className="whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed flex-1 m-0">{job.current_activity}</pre>
                   </div>
                 )}
                 <div className="flex gap-4 text-xs text-muted-foreground">

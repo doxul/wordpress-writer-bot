@@ -7399,8 +7399,8 @@ TASK:
               pv = filteredP;
               merged.parents = pv;
             }
-            if (pv && (proseWordsScrub.test(pv) || /\bunknown\b/i.test(pv) || !/^[A-Z]/.test(pv) || looksLikeStatusPhrase(pv) || !looksLikePersonName(pv))) {
-              if (pv && (looksLikeStatusPhrase(pv) || !looksLikePersonName(pv))) console.log(`Bio: rejected non-name parents value="${pv}" subject="${name}" (step5)`);
+            if (pv && (proseWordsScrub.test(pv) || /\bunknown\b/i.test(pv) || !/^[\p{L}]/u.test(pv) || looksLikeStatusPhraseOuter(pv) || !looksLikePersonName(pv))) {
+              if (pv && (looksLikeStatusPhraseOuter(pv) || !looksLikePersonName(pv))) console.log(`Bio: rejected non-name parents value="${pv}" subject="${name}" (step5)`);
               merged.parents = ''; cleared.push('parents');
             } else if (!pv && merged.parents === '') {
               cleared.push('parents');

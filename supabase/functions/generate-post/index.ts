@@ -1572,6 +1572,128 @@ async function searchDuckDuckGoImage(query: string, opts?: { recent?: boolean })
   }
 }
 
+type ImageSource = 'google' | 'bing' | 'ddg';
+type ImageCandidate = { url: string; source: ImageSource; query: string; title?: string; pageUrl?: string; width?: number; height?: number };
+
+function extractImageDimsFromUrl(url: string): { width?: number; height?: number } {
+  const m = url.match(/(?:^|[^0-9])([3-9]\d{2,4})\s*[xX]\s*([3-9]\d{2,4})(?:[^0-9]|$)/);
+  if (!m) return {};
+  return { width: parseInt(m[1], 10), height: parseInt(m[2], 10) };
+}
+
+function decodeLooseUrl(value: string): string {
+  return value.replace(/\\u002f/gi, '/').replace(/\\\//g, '/').replace(/&amp;/g, '&');
+}
+
+async function searchBingImageCandidates(query: string, opts?: { recent?: boolean }): Promise<ImageCandidate[]> {
+  try {
+    const qft = opts?.recent ? '&qft=+filterui:age-lt43200' : '';
+    const searchUrl = `https://www.bing.com/images/async?q=${encodeURIComponent(query)}&first=1&mmasync=1${qft}`;
+    const response = await fetch(searchUrl, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+        'Accept-Language': 'en-US,en;q=0.9',
+      },
+    });
+    if (!response.ok) return [];
+    const html = await response.text();
+    const candidates: ImageCandidate[] = [];
+    const seen = new Set<string>();
+    const mAttrMatches = html.match(/m="({[^"}]*murl[^"}]*})"/gi) || [];
+    for (const match of mAttrMatches.slice(0, 18)) {
+      try {
+        const data = JSON.parse(match.slice(3, -1).replace(/&quot;/g, '"').replace(/&amp;/g, '&'));
+        const url = decodeLooseUrl(data?.murl || '');
+        if (!url || seen.has(url) || !/\.(jpg|jpeg|png|webp)(?:[?#].*)?$/i.test(url)) continue;
+        seen.add(url);
+        candidates.push({ url, source: 'bing', query, title: data?.t || data?.desc || '', pageUrl: data?.purl || '', ...extractImageDimsFromUrl(url) });
+      } catch { /* ignore malformed Bing metadata */ }
+    }
+    const murlRe = /"murl"\s*:\s*"(https?:\/\/[^"\s]+?\.(?:jpg|jpeg|png|webp)(?:[^"\s]*)?)"/gi;
+    let m: RegExpExecArray | null;
+    while ((m = murlRe.exec(html)) !== null && candidates.length < 18) {
+      const url = decodeLooseUrl(m[1]);
+      if (seen.has(url)) continue;
+      seen.add(url);
+      candidates.push({ url, source: 'bing', query, ...extractImageDimsFromUrl(url) });
+    }
+    return candidates;
+  } catch (error) {
+    console.error('Error searching Bing image candidates:', error);
+    return [];
+  }
+}
+
+async function searchGoogleImageCandidates(query: string, opts?: { recent?: boolean }): Promise<ImageCandidate[]> {
+  try {
+    const tbs = opts?.recent ? '&tbs=qdr:y' : '';
+    const searchUrl = `https://www.google.com/search?q=${encodeURIComponent(query)}&tbm=isch${tbs}`;
+    const response = await fetch(searchUrl, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+        'Accept-Language': 'en-US,en;q=0.9',
+      },
+    });
+    if (!response.ok) return [];
+    const html = await response.text();
+    const candidates: ImageCandidate[] = [];
+    const seen = new Set<string>();
+    const add = (raw: string) => {
+      const url = decodeLooseUrl(raw);
+      if (!url || seen.has(url) || url.includes('encrypted-tbn') || !/\.(jpg|jpeg|png|webp)(?:[?#].*)?$/i.test(url)) return;
+      seen.add(url);
+      candidates.push({ url, source: 'google', query, ...extractImageDimsFromUrl(url) });
+    };
+    const regexes = [
+      /\["(https?:\/\/[^"\s]+?\.(?:jpg|jpeg|png|webp)(?:[^"\s]*)?)",\d+,\d+\]/gi,
+      /"ou":"(https?:\/\/[^"\s]+?\.(?:jpg|jpeg|png|webp)(?:[^"\s]*)?)"/gi,
+    ];
+    for (const re of regexes) {
+      let m: RegExpExecArray | null;
+      while ((m = re.exec(html)) !== null && candidates.length < 18) add(m[1]);
+    }
+    return candidates;
+  } catch (error) {
+    console.error('Error searching Google image candidates:', error);
+    return [];
+  }
+}
+
+async function searchDuckDuckGoImageCandidates(query: string, opts?: { recent?: boolean }): Promise<ImageCandidate[]> {
+  try {
+    const tokenUrl = `https://duckduckgo.com/?q=${encodeURIComponent(query)}&iar=images&iax=images&ia=images`;
+    const tokRes = await fetch(tokenUrl, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+        'Accept-Language': 'en-US,en;q=0.9',
+      },
+    });
+    if (!tokRes.ok) return [];
+    const vqdM = (await tokRes.text()).match(/vqd=['"]?([\d-]+)['"]?/);
+    if (!vqdM) return [];
+    const dfParam = opts?.recent ? 'y' : '';
+    const apiUrl = `https://duckduckgo.com/i.js?l=us-en&o=json&q=${encodeURIComponent(query)}&vqd=${vqdM[1]}&f=,,,,,${dfParam ? ',df:' + dfParam : ''}&p=1`;
+    const apiRes = await fetch(apiUrl, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+        'Accept-Language': 'en-US,en;q=0.9',
+        'Referer': 'https://duckduckgo.com/',
+        'X-Requested-With': 'XMLHttpRequest',
+      },
+    });
+    if (!apiRes.ok) return [];
+    const data = await apiRes.json().catch(() => null);
+    const results = Array.isArray(data?.results) ? data.results : [];
+    return results.slice(0, 18).map((r: any) => {
+      const url = r?.image || r?.thumbnail || '';
+      return { url, source: 'ddg' as const, query, title: r?.title || '', pageUrl: r?.url || '', width: Number(r?.width) || undefined, height: Number(r?.height) || undefined, ...extractImageDimsFromUrl(url) };
+    }).filter((c: ImageCandidate) => /^https?:\/\//i.test(c.url) && /\.(jpg|jpeg|png|webp)(?:[?#].*)?$/i.test(c.url));
+  } catch (error) {
+    console.error('Error searching DDG image candidates:', error);
+    return [];
+  }
+}
+
 // Combined image search: Google → Bing → DDG, with on-subject preference and
 // a soft fallback so we always return a URL if any source produced one.
 async function searchFeaturedImage(topic: string, subjectName?: string): Promise<string> {

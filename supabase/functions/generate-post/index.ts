@@ -1976,6 +1976,7 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
 
   let softFallback = '';
   let oldFallback = '';
+  const relaxedFallbacks: ImageCandidate[] = [];
   // Collect all ranked, on-subject fresh hits so the publisher can retry with
   // alternates when the first hot-link is blocked by the source host.
   const freshHits: string[] = [];
@@ -2061,6 +2062,22 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
     candidate.height = probe.height;
     candidateMeta.set(candidate.url, candidate);
     return { ok: true, reason: `${probe.width}x${probe.height} via ${probe.source}` };
+  };
+
+  const passesRelaxedImageProbe = async (candidate: ImageCandidate): Promise<{ ok: boolean; reason: string }> => {
+    if (hasHardRejectHints(candidate)) return { ok: false, reason: 'hard-reject URL/title hint' };
+    const probe = await probeImage(candidate);
+    if (!probe) return { ok: false, reason: 'dimensions unavailable' };
+    const ratio = probe.width / probe.height;
+    if (probe.width < 600) return { ok: false, reason: `fallback width too small ${probe.width}px` };
+    if (probe.height < 320) return { ok: false, reason: `fallback height too small ${probe.height}px` };
+    if (ratio < 1.05) return { ok: false, reason: `fallback not landscape ${probe.width}x${probe.height}` };
+    if (ratio > 2.6) return { ok: false, reason: `fallback too wide/cropped ${probe.width}x${probe.height}` };
+    if (probe.bytes > 0 && probe.bytes < 12000) return { ok: false, reason: `fallback file too small ${probe.bytes}b` };
+    candidate.width = probe.width;
+    candidate.height = probe.height;
+    candidateMeta.set(candidate.url, candidate);
+    return { ok: true, reason: `${probe.width}x${probe.height} fallback via ${probe.source}` };
   };
 
   const imageQualityScore = (url: string): number => {

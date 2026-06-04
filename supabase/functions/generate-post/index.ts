@@ -2173,6 +2173,13 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
           const hard = await passesHardImageProbe(candidate);
           if (!hard.ok) {
             console.log(`Image pass=${passLabel} on-subject HARD-REJECT (${hard.reason}) (${srcName}, q="${q}"): ${u.substring(0, 80)}`);
+            if (!oldImg && !groupImg && !badVisual && relaxedFallbacks.length < 6) {
+              const relaxed = await passesRelaxedImageProbe(candidate);
+              if (relaxed.ok) {
+                console.log(`Image pass=${passLabel} on-subject RELAXED-FALLBACK ${relaxed.reason} (${srcName}, q="${q}"): ${u.substring(0, 80)}`);
+                relaxedFallbacks.push(candidate);
+              }
+            }
             continue;
           }
           console.log(`Image pass=${passLabel} on-subject fresh ${hard.reason} (${srcName}, q="${q}"): ${u.substring(0, 80)}`);

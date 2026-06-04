@@ -1843,7 +1843,7 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
       else if (ratio >= 0.9 && ratio < 1.15) score += 8;
       else if (ratio < 0.9) score -= 35; // portrait/vertical demoted
     }
-    if (RECENT_YEAR_RE.test(url)) score += 12;
+    if (new RegExp(`/(?:${currentYear}|${currentYear - 1}|${currentYear - 2})/`).test(url)) score += 12;
     if (hasBadVisualHints(url)) score -= 80;
     if (isLikelyGroup(url)) score -= 45;
     if (isLowQuality(url)) score -= 45;

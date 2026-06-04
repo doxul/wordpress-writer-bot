@@ -7829,12 +7829,10 @@ Return JSON only.`;
       ]);
       const googleKpData = bioCascadeResult.data;
       const bioCascadeSources = bioCascadeResult.sources;
-      const authoritativePartner = authoritativePartnerForSubject(bioSearchName || subjectName || topic);
-      if (authoritativePartner) {
-        googleKpData.spouse = authoritativePartner;
-        bioCascadeSources.spouse = 'authoritative-partner-map';
-        console.log(`Bio authoritative partner override: subject="${bioSearchName}" spouse="${authoritativePartner}"`);
-      }
+      // Spouse/partner now comes exclusively from the general bio cascade
+      // (Wikidata P26 -> P451 -> Wikipedia infobox -> validated snippets).
+      // No subject-specific overrides are applied here.
+
 
       // searchFeaturedImage already prefers on-subject URLs and falls back
       // to the best-effort top result, so we accept whatever it returned.

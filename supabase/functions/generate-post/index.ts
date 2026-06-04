@@ -1778,7 +1778,6 @@ async function validateImageWithVision(imageUrl: string, subjectName: string): P
       method: 'POST',
       signal: ctl.signal,
       headers: {
-        Authorization: `Bearer ${apiKey}`,
         'Lovable-API-Key': apiKey,
         'X-Lovable-AIG-SDK': 'edge-function-fetch',
         'Content-Type': 'application/json',

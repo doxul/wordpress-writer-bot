@@ -1819,12 +1819,20 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
     'poster', 'cover', 'thumbnail', 'thumb', 'timeline', 'biography', 'net-worth', 'networth',
     'wiki', 'easybib', 'alamy', 'vector', 'illustration', 'rivalry', 'meme', 'quote', 'quotes',
     // AI-generated imagery — never use synthetic portraits
-    'ai-generated', 'aigenerated', 'ai-image', 'ai-art', 'midjourney', 'stable-diffusion',
-    'stablediffusion', 'dall-e', 'dalle', 'generated-image', 'synthetic', '3d-render', '3drender',
-    'render-3d', 'cgi', 'deepfake',
+    'ai-generated', 'aigenerated', 'ai-image', 'ai-art', 'ai_generated', 'ai_image',
+    'midjourney', 'stable-diffusion', 'stablediffusion', 'dall-e', 'dalle',
+    'generated-image', 'synthetic', '3d-render', '3drender', 'render-3d', 'cgi', 'deepfake',
+    'ai-portrait', 'ai_portrait',
     // Back / rear / silhouette shots — we want faces, not backs of heads
     'from-behind', 'from_behind', 'back-view', 'rear-view', 'rearview', 'backview',
-    'back-of-head', 'silhouette', 'shadow-figure',
+    'back-of-head', 'silhouette', 'shadow-figure', 'back-shot', 'rear-shot',
+    // Stock-photo hosts that ship with embedded watermarks unless paid
+    'shutterstock.com', '.alamy.com', 'alamy.com/stock', 'dreamstime.com', 'depositphotos.com',
+    '123rf.com', 'istockphoto.com', 'gettyimages.com/detail', 'stockphoto', 'stock-photo',
+    // Too-close face crops — user wants head + shoulders or wider
+    'closeup', 'close-up', 'close_up', 'face-only', 'face_only', 'faceonly',
+    'face-crop', 'face_crop', 'facecrop', 'mugshot', 'passport-photo', 'passport_photo',
+    'extreme-closeup', 'tight-crop', 'face-portrait',
   ];
   const hasBadVisualHints = (candidate: ImageCandidate | string): boolean => {
     const meta = typeof candidate === 'string' ? candidateMeta.get(candidate) : candidate;
@@ -1855,6 +1863,12 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
     if (isLikelyGroup(url)) score -= 45;
     if (isLowQuality(url)) score -= 45;
     if (isOldImage(url)) score -= 60;
+    // Prefer head-to-toe / head+shoulders shots over tight face crops
+    const blob = `${url} ${meta?.title || ''} ${meta?.pageUrl || ''}`.toLowerCase();
+    if (/(full[-_ ]?body|full[-_ ]?length|head[-_ ]?to[-_ ]?toe|standing|walking|stepping|arriving|attends|event|premiere|awards|stage|performing)/.test(blob)) score += 22;
+    if (/(headshot|head[-_ ]?shot|portrait[-_ ]?crop|bust[-_ ]?shot)/.test(blob)) score -= 18;
+    // Tiny square crops (≤400px and near 1:1) are usually face-only avatars — demote
+    if (width && height && width <= 500 && height <= 500 && Math.abs(width - height) <= 40) score -= 30;
     return score;
   };
 
@@ -1864,16 +1878,16 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
   // posts surface 2025/2026-era photos instead of decade-old editorial shots.
   // Trimmed to 4 queries to keep per-topic wall time under the bulk-generate budget.
   const passARecentQueries = [
-    `${subjectForQuery} ${currentYear} photo`,
-    `${subjectForQuery} ${currentYear - 1} photo`,
+    `${subjectForQuery} ${currentYear} full body photo`,
+    `${subjectForQuery} ${currentYear - 1} event photo`,
     `${subjectForQuery} ${currentYear} HD image`,
     `${subjectForQuery} ${currentYear - 1} interview photo`,
   ];
   // Pass B — Solo/baseline (no date filter). Trimmed to 2 queries; runs only when
   // Pass A returns fewer than 2 fresh on-subject hits.
   const passBBaselineQueries = [
-    `${subjectForQuery} high resolution photo`,
-    `${subjectForQuery} landscape photo`,
+    `${subjectForQuery} full body high resolution photo`,
+    `${subjectForQuery} standing photo`,
     `${cleanQuery} official photo`,
   ];
 

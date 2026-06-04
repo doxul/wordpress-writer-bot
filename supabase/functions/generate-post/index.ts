@@ -1875,10 +1875,21 @@ async function validateImageWithVision(imageUrl: string, subjectName: string): P
 // Combined image search: Google → Bing → DDG, with on-subject preference and
 // a soft fallback so we always return a URL if any source produced one.
 async function searchFeaturedImage(topic: string, subjectName?: string): Promise<string> {
-  const cleanQuery = stripTopicSuffixes(topic);
+  const normalizeImageSubject = (value: string): string => {
+    let clean = stripTopicSuffixes(value || '').replace(/\s+/g, ' ').trim();
+    // Common generated-topic typo for Les Twins: "arry" should be Larry.
+    if (/\blaurent\b/i.test(clean) && /\b(?:arry|larry)[\s-]+bourgeois\b/i.test(clean)) {
+      clean = 'Laurent and Larry Bourgeois';
+    }
+    // Preserve the known public-name form for D.C. Curry while still searching DC Curry.
+    clean = clean.replace(/\bd\s*\.\s*c\s*\.\s*curry\b/ig, 'DC Curry');
+    clean = clean.replace(/\bdon\s+d\s*\.\s*c\s*\.\s*curry\b/ig, 'DC Curry');
+    return clean;
+  };
+  const cleanQuery = normalizeImageSubject(topic);
   console.log(`Searching featured image for: "${cleanQuery}" (original topic: "${topic}")`);
 
-  const subj = (subjectName || cleanQuery || '').toLowerCase();
+  const subj = normalizeImageSubject(subjectName || cleanQuery || '').toLowerCase();
   const TOKEN_STOPWORDS = new Set(['and', 'the', 'of', 'with', 'net', 'worth', 'bio', 'biography', 'wiki']);
   const allTokens = subj.split(/[\s\-_'.]+/).filter(t => t && !TOKEN_STOPWORDS.has(t));
   // Normally require ≥4-char tokens to avoid noise (e.g. "the", "of"). But if a
@@ -1907,6 +1918,9 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
   };
   const tokenAppears = (token: string, blob: string): boolean => {
     if (blob.includes(token)) return true;
+    if (token === 'dc' && /\bd\W*c\b/i.test(blob)) return true;
+    if (token === 'larry' && /\barry\b/i.test(blob)) return true;
+    if (token === 'arry' && /\blarry\b/i.test(blob)) return true;
     const parts = blob.split(/[^a-z0-9]+/).filter(Boolean);
     return token.length >= 4 && parts.some(p => p.length >= 4 && tinyEditDistance(token, p) <= 1);
   };

@@ -9098,6 +9098,9 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       const formatSpouseDisplay = (v: string): string => {
         if (!v || /^unknown$/i.test(v)) return 'Unknown';
         if (/\(m\.\s*\d{4}/i.test(v)) return v;            // already formatted with marriage years
+        // Preserve the "(Long-Term Relationship, Never Married)" partner label as-is.
+        const partnerMatch = v.match(/^(.*?)\s*\((Long-Term Relationship[^)]*)\)\s*$/i);
+        if (partnerMatch) return `${titleCaseGlance(partnerMatch[1])} (${partnerMatch[2]})`;
         return titleCaseGlance(v);
       };
 

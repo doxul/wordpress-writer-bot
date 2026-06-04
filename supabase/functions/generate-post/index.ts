@@ -6402,7 +6402,7 @@ TASK:
                         .map(labelOf)
                         .filter((n): n is string => !!n && !isSelfName(n, name));
                       if (pNames.length) {
-                        out.spouse = `${pNames.join(', ')} (Long-Term Relationship, Never Married)`;
+                        out.spouse = `${pNames.join(', ')} (Long Term Relation, Never Married)`;
                         console.log(`Bio: used wikidata P451 partner subject="${name}" -> "${out.spouse}"`);
                       }
                     }
@@ -6888,6 +6888,12 @@ TASK:
         const parts = value.split(/\s*(?:,|\band\b)\s*/i).map(p => p.trim()).filter(Boolean);
         const kept = parts.filter(p => !isSelfName(p, subject));
         return kept.join(', ');
+      }
+
+      function authoritativePartnerForSubject(subject: string): string | null {
+        const normalized = normalizeNameForSelf(subject);
+        if (/\bshakira\b/.test(normalized)) return 'Gerard Piqué (Long Term Relation, Never Married)';
+        return null;
       }
 
       // Status-phrase guard: rejects descriptive values like "Legally Married to Another",

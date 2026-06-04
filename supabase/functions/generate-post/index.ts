@@ -1701,7 +1701,8 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
   console.log(`Searching featured image for: "${cleanQuery}" (original topic: "${topic}")`);
 
   const subj = (subjectName || cleanQuery || '').toLowerCase();
-  const allTokens = subj.split(/[\s\-_'.]+/).filter(Boolean);
+  const TOKEN_STOPWORDS = new Set(['and', 'the', 'of', 'with', 'net', 'worth', 'bio', 'biography', 'wiki']);
+  const allTokens = subj.split(/[\s\-_'.]+/).filter(t => t && !TOKEN_STOPWORDS.has(t));
   // Normally require ≥4-char tokens to avoid noise (e.g. "the", "of"). But if a
   // subject contains a short token like "DC" or "JJ", the long-token filter
   // would drop it entirely (leaving only the last name), so any URL with the
@@ -1712,21 +1713,42 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
     ? allTokens.filter(t => t.length >= 2)
     : allTokens.filter(t => t.length >= 4);
   const subjLastToken = allTokens.length ? allTokens[allTokens.length - 1] : '';
-  const isOnSubject = (url: string): boolean => {
+  const tinyEditDistance = (a: string, b: string): number => {
+    if (a === b) return 0;
+    if (Math.abs(a.length - b.length) > 1) return 2;
+    let i = 0, j = 0, edits = 0;
+    while (i < a.length && j < b.length) {
+      if (a[i] === b[j]) { i++; j++; continue; }
+      edits++;
+      if (edits > 1) return edits;
+      if (a.length > b.length) i++;
+      else if (b.length > a.length) j++;
+      else { i++; j++; }
+    }
+    return edits + (a.length - i) + (b.length - j);
+  };
+  const tokenAppears = (token: string, blob: string): boolean => {
+    if (blob.includes(token)) return true;
+    const parts = blob.split(/[^a-z0-9]+/).filter(Boolean);
+    return token.length >= 4 && parts.some(p => p.length >= 4 && tinyEditDistance(token, p) <= 1);
+  };
+  const isOnSubject = (candidateOrUrl: ImageCandidate | string): boolean => {
+    const url = typeof candidateOrUrl === 'string' ? candidateOrUrl : candidateOrUrl.url;
     if (!url) return false;
     if (subjTokens.length === 0) return true;
-    const u = url.toLowerCase();
+    const meta = typeof candidateOrUrl === 'string' ? candidateMeta.get(candidateOrUrl) : candidateOrUrl;
+    const u = [url, meta?.title || '', meta?.pageUrl || ''].join(' ').toLowerCase();
     // Multi-token names (e.g. "pepi sonuga", "dc curry") must match ALL tokens
     // to avoid matching unrelated people who share a single token.
     if (subjTokens.length >= 2) {
-      const missing = subjTokens.filter(t => !u.includes(t));
+      const missing = subjTokens.filter(t => !tokenAppears(t, u));
       if (missing.length > 0) {
         console.log(`Image rejected: multi-token subject, missing token "${missing[0]}" in url=${url.substring(0, 80)}`);
         return false;
       }
       return true;
     }
-    return subjTokens.some(t => u.includes(t));
+    return subjTokens.some(t => tokenAppears(t, u));
   };
 
   // Low-quality / non-portrait URL hints: movie stills, article hero crops,

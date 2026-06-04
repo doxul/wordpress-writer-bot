@@ -1898,7 +1898,7 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
         if (!u) continue;
         candidateMeta.set(u, candidate);
         const srcName = candidate.source;
-        const onSubject = isOnSubject(u);
+        const onSubject = isOnSubject(candidate);
         const oldImg = isOldImage(u);
         const groupImg = isLikelyGroup(u);
         const lowQ = isLowQuality(u);
@@ -1909,8 +1909,12 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
           if (passLabel === 'A') passAHits.push(u);
           continue;
         }
-        if (onSubject && !oldImg && (groupImg || lowQ || badVisual)) {
-          console.log(`Image pass=${passLabel} on-subject ${badVisual ? 'TEXT/LOGO-like' : lowQ ? 'LOW-QUALITY' : 'GROUP-like'} (${srcName}, q="${q}"): ${u.substring(0, 80)} — held as fallback`);
+        if (onSubject && badVisual) {
+          console.log(`Image pass=${passLabel} on-subject TEXT/LOGO-like (${srcName}, q="${q}"): ${u.substring(0, 80)} — rejected`);
+          continue;
+        }
+        if (onSubject && !oldImg && (groupImg || lowQ)) {
+          console.log(`Image pass=${passLabel} on-subject ${lowQ ? 'LOW-QUALITY' : 'GROUP-like'} (${srcName}, q="${q}"): ${u.substring(0, 80)} — held as fallback`);
           if (groupFallback.length < 4) groupFallback.push(u);
           continue;
         }
@@ -1928,7 +1932,7 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
           const ok = subjTokens.length >= 2
             ? subjTokens.every(t => u2.includes(t))
             : (subjLastToken ? u2.includes(subjLastToken) : false);
-          if (ok) softFallback = u;
+          if (ok && !badVisual) softFallback = u;
         }
       }
       if (freshHits.length >= earlyExit) return true;
@@ -1946,9 +1950,8 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
   // /2025/, /2024/) — moves recent press photos ahead of decade-old uploads when
   // the engines return both (fixes stale Walter Wang style hits).
   const RECENT_YEAR_RE = new RegExp(`/(?:${currentYear}|${currentYear - 1}|${currentYear - 2})/`);
-  const recencyScore = (u: string) => (RECENT_YEAR_RE.test(u) ? 0 : 1);
-  const sortedFresh = [...freshHits].sort((a, b) => recencyScore(a) - recencyScore(b));
-  const sortedPassA = [...passAHits].sort((a, b) => recencyScore(a) - recencyScore(b));
+  const sortedFresh = [...freshHits].sort((a, b) => imageQualityScore(b) - imageQualityScore(a));
+  const sortedPassA = [...passAHits].sort((a, b) => imageQualityScore(b) - imageQualityScore(a));
 
   if (sortedFresh.length > 0) {
     const primary = sortedPassA[0] || sortedFresh[0];

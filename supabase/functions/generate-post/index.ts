@@ -1863,6 +1863,12 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
     if (isLikelyGroup(url)) score -= 45;
     if (isLowQuality(url)) score -= 45;
     if (isOldImage(url)) score -= 60;
+    // Prefer head-to-toe / head+shoulders shots over tight face crops
+    const blob = `${url} ${meta?.title || ''} ${meta?.pageUrl || ''}`.toLowerCase();
+    if (/(full[-_ ]?body|full[-_ ]?length|head[-_ ]?to[-_ ]?toe|standing|walking|stepping|arriving|attends|event|premiere|awards|stage|performing)/.test(blob)) score += 22;
+    if (/(headshot|head[-_ ]?shot|portrait[-_ ]?crop|bust[-_ ]?shot)/.test(blob)) score -= 18;
+    // Tiny square crops (≤400px and near 1:1) are usually face-only avatars — demote
+    if (width && height && width <= 500 && height <= 500 && Math.abs(width - height) <= 40) score -= 30;
     return score;
   };
 

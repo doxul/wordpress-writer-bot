@@ -272,8 +272,36 @@ async function processJob(jobId: string, supabaseUrl: string, serviceRoleKey: st
   const completedPosts: any[] = job.completed_posts || [];
   const failedPosts: any[] = job.failed_posts || [];
   let currentIndex = job.current_index || 0;
-  
+
   console.log(`Job ${jobId}: Starting from index ${currentIndex}, total topics: ${topics.length}`);
+
+  // Live activity ticker — surfaced to UI via `current_activity` column.
+  const setActivity = async (text: string) => {
+    try {
+      await supabase
+        .from('bulk_generation_jobs')
+        .update({ current_activity: text, updated_at: new Date().toISOString() })
+        .eq('id', jobId);
+    } catch (e) {
+      console.warn('setActivity failed:', e);
+    }
+  };
+
+  // Incremental snapshot save of completed/failed arrays (for real-time counts).
+  const persistCounts = async () => {
+    try {
+      await supabase
+        .from('bulk_generation_jobs')
+        .update({
+          completed_posts: completedPosts,
+          failed_posts: failedPosts,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', jobId);
+    } catch (e) {
+      console.warn('persistCounts failed:', e);
+    }
+  };
 
   // Helper: remove a topic row from the Topics tab once its post is confirmed
   // published on WordPress (or skipped because it already exists on WordPress).
@@ -1453,6 +1481,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
 
     if (shouldCheckDuplicates) {
       console.log(`\n=== Duplicate scan: topics ${scanIndex + 1}-${scanEnd}/${topics.length} (${scanBatch.length} checks) ===`);
+      await setActivity(`Checking for duplicates: topics ${scanIndex + 1}–${scanEnd} of ${topics.length}`);
 
       // PHASE A: Local wp_slug_cache lookup — instant, no WP REST traffic.
       const topicSlugs = scanBatch.map((t) => dupHelpers.slugify(t.name));
@@ -1622,6 +1651,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       }
 
       console.log(`\n=== Generating batch: ${genBatch.length} topic(s) ===`);
+      await setActivity(`Generating: ${genBatch.map(t => t.name).join(', ')}`);
       let batchHadRateLimit = false;
       
       // Pipeline: generate + save/publish in one parallel pass per topic
@@ -1685,6 +1715,16 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         }
         
         topicsProcessedThisRun++;
+
+        // Real-time counts update after each topic finishes
+        await persistCounts();
+        const doneCp = completedPosts.filter((p: any) => !p.skipped).length;
+        const doneSk = completedPosts.filter((p: any) => p.skipped).length;
+        const doneFa = failedPosts.length;
+        const justFinished = saveResult.topic.name;
+        const verb = saveResult.failedPost ? 'Failed' : (saveResult.completedPost?.skipped ? 'Skipped' : 'Finished');
+        await setActivity(`${verb}: ${justFinished} • ${doneCp} done · ${doneSk} skipped · ${doneFa} failed`);
+
 
         if (consecutiveFailures >= 5) {
           // If all recent failures are rate-limit and we haven't used the cooldown reset yet,
@@ -1754,6 +1794,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         current_index: topics.length,
         completed_posts: completedPosts,
         failed_posts: failedPosts,
+        current_activity: null,
       })
       .eq('id', jobId)
       .eq('status', 'running') // Only complete if WE are still the owner

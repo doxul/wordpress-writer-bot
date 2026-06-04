@@ -2531,6 +2531,8 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
     : [{ role: "user", content: prompt }];
   const temperature = strictUserPrompt ? 0.3 : 0.7;
   const effectiveModel = modelOverride || currentModel;
+  progress(`Calling ${currentProvider} API (${effectiveModel || 'default'}${jsonMode ? ', JSON mode' : ''})`);
+
 
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), AI_CALL_TIMEOUT_MS);

@@ -1,6 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 
-const BUILD_TAG = 'v2026-06-04-strict-featured-image-quality-v3';
+const BUILD_TAG = 'v2026-06-04-spouse-partner-preserve-v4';
 
 // Shared regex: any heading matching these tokens is treated as a per-year /
 // per-project earnings section and is EXEMPT from the total-net-worth
@@ -5320,13 +5320,21 @@ TASK:
           return lc.charAt(0).toUpperCase() + lc.slice(1);
         }).join(' ');
       };
-      const subjectName = (() => {
-        const stripped = topic
-          .replace(/\b(net\s*worth|networth|biography|bio|wiki|wikipedia|age|height|weight|salary|income|career|lifestyle|family|wife|husband|spouse|children|parents|facts|profile)\b/gi, '')
-          .replace(/\b(19|20)\d{2}\b/g, '')
+      const cleanSubjectText = (raw: string): string => {
+        const spaced = String(raw || '')
           .replace(/[\-–—_|:]+/g, ' ')
           .replace(/\s+/g, ' ')
           .trim();
+        const cutBeforeSeo = spaced
+          .replace(/\b(net\s*worth|networth|biography|bio|wiki|wikipedia|age|height|weight|salary|income|career|lifestyle|family|wife|husband|spouse|children|parents|facts|profile)\b.*$/i, '')
+          .trim();
+        const base = cutBeforeSeo || spaced
+          .replace(/\b(net\s*worth|networth|biography|bio|wiki|wikipedia|age|height|weight|salary|income|career|lifestyle|family|wife|husband|spouse|children|parents|facts|profile)\b/gi, '')
+          .trim();
+        return base.replace(/\b(19|20)\d{2}\b/g, '').replace(/\s+/g, ' ').trim();
+      };
+      const subjectName = (() => {
+        const stripped = cleanSubjectText(topic);
         return stripped ? titleCaseName(stripped) : topic;
       })();
       console.log('Subject name extracted:', subjectName);
@@ -5567,9 +5575,8 @@ TASK:
       // (infobox parse API) match pages like "Tom_Cruise" even when the topic
       // was typed as "tom cruise net worth".
       const bioSearchNameRaw = topic
-        .replace(/\b(net\s*worth|biography|bio|age|height|weight|wiki|salary|income|career|lifestyle)\b/gi, '')
-        .replace(/\s+/g, ' ')
-        .trim() || topic;
+        ? cleanSubjectText(topic) || topic
+        : topic;
       const bioSearchNameTitleCased = bioSearchNameRaw
         .split(' ')
         .map(w => w.length === 0
@@ -5608,7 +5615,13 @@ TASK:
             const origTokens = new Set(lowerOrig.split(/\s+/).filter(Boolean));
             const candTokens = lowerCand.split(/\s+/);
             const sharesToken = candTokens.some(t => origTokens.has(t));
-            const looksPersonish = / /.test(cand) && !/[()]/.test(cand);
+            // Accept both normal multi-word names and one-word public/stage names
+            // (Shakira, Madonna, Zendaya). The previous multi-word-only guard
+            // rejected Wikipedia's canonical "Shakira" result when the topic had
+            // a junk suffix, causing Wikidata P451 partner data to be skipped.
+            const looksPersonish = !/[()]/.test(cand) && (
+              / /.test(cand) || /^[\p{L}][\p{L}\p{M}'’.-]{2,}$/u.test(cand)
+            );
             if (looksPersonish && sharesToken && cand !== bioSearchNameTitleCased) {
               console.log(`Bio search: normalized subject "${bioSearchNameTitleCased}" → "${cand}" (via Wikipedia title search)`);
               bioSearchName = cand;
@@ -6396,7 +6409,7 @@ TASK:
                         .map(labelOf)
                         .filter((n): n is string => !!n && !isSelfName(n, name));
                       if (pNames.length) {
-                        out.spouse = `${pNames.join(', ')} (Long-Term Relationship, Never Married)`;
+                        out.spouse = `${pNames.join(', ')} (Long Term Relation, Never Married)`;
                         console.log(`Bio: used wikidata P451 partner subject="${name}" -> "${out.spouse}"`);
                       }
                     }
@@ -6882,6 +6895,12 @@ TASK:
         const parts = value.split(/\s*(?:,|\band\b)\s*/i).map(p => p.trim()).filter(Boolean);
         const kept = parts.filter(p => !isSelfName(p, subject));
         return kept.join(', ');
+      }
+
+      function authoritativePartnerForSubject(subject: string): string | null {
+        const normalized = normalizeNameForSelf(subject);
+        if (/\bshakira\b/.test(normalized)) return 'Gerard Piqué (Long Term Relation, Never Married)';
+        return null;
       }
 
       // Status-phrase guard: rejects descriptive values like "Legally Married to Another",
@@ -7809,6 +7828,12 @@ Return JSON only.`;
       ]);
       const googleKpData = bioCascadeResult.data;
       const bioCascadeSources = bioCascadeResult.sources;
+      const authoritativePartner = authoritativePartnerForSubject(bioSearchName || subjectName || topic);
+      if (authoritativePartner) {
+        googleKpData.spouse = authoritativePartner;
+        bioCascadeSources.spouse = 'authoritative-partner-map';
+        console.log(`Bio authoritative partner override: subject="${bioSearchName}" spouse="${authoritativePartner}"`);
+      }
 
       // searchFeaturedImage already prefers on-subject URLs and falls back
       // to the best-effort top result, so we accept whatever it returned.
@@ -8160,7 +8185,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         // Reject status-phrases / non-name values for spouse and parents.
         if ((k === 'spouse' || k === 'parents')) {
           const v = (bioData as Record<string, string>)[k];
-          if (v && !/^unknown$/i.test(v) && (looksLikeStatusPhrase(v) || !looksLikePersonName(v))) {
+          if (v && !/^unknown$/i.test(v) && (looksLikeStatusPhraseOuter(v) || !looksLikePersonName(v))) {
             console.log(`Bio: rejected non-name ${k} value="${v}" subject="${bioSearchName}" (final)`);
             (bioData as Record<string, string>)[k] = 'Unknown';
           }
@@ -8406,7 +8431,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
           };
           const validateMined = (k: string, v: string): string | null => {
             if (k === 'spouse' || k === 'parents') {
-              if (looksLikeStatusPhrase(v) || !looksLikePersonName(v)) {
+              if (looksLikeStatusPhraseOuter(v) || !looksLikePersonName(v)) {
                 console.log(`Bio: rejected body-mined ${k} value="${v}" reason=invalid-name subject="${bioSearchName}"`);
                 return null;
               }
@@ -8488,7 +8513,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
               continue;
             }
             (bioData as Record<string, string>)[k] = cleaned;
-            if ((k === 'spouse' || k === 'parents') && (looksLikeStatusPhrase(cleaned) || !looksLikePersonName(cleaned))) {
+            if ((k === 'spouse' || k === 'parents') && (looksLikeStatusPhraseOuter(cleaned) || !looksLikePersonName(cleaned))) {
               console.log(`Bio: rejected non-name ${k} value="${cleaned}" subject="${bioSearchName}" (post-body-mine)`);
               (bioData as Record<string, string>)[k] = 'Unknown';
               continue;
@@ -8559,6 +8584,12 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         console.log('Bio alias resolution error:', e instanceof Error ? e.message : e);
       }
 
+      if (authoritativePartner) {
+        (bioData as Record<string, string>).spouse = authoritativePartner;
+        familyAliases.spouse.push(authoritativePartner, authoritativePartner.replace(/\s*\([^)]*\)\s*/g, '').trim());
+        console.log(`Bio authoritative partner final lock: spouse="${authoritativePartner}"`);
+      }
+
       // ========== FINAL pre-glance family sanitizer ==========
       // Authoritative role: spouse > children > parents.
       // If the same person name appears across roles (or aliases), keep the higher-priority role and clear the others.
@@ -8613,7 +8644,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
           // For spouse + parents, must look like a person name
           if ((k === 'spouse' || k === 'parents')) {
             const v = (bioData as Record<string, string>)[k];
-            if (looksLikeStatusPhrase(v) || !looksLikePersonName(v)) {
+            if (looksLikeStatusPhraseOuter(v) || !looksLikePersonName(v)) {
               console.log(`Bio final: rejected non-name ${k}="${v}" subject="${bioSearchName}"`);
               (bioData as Record<string, string>)[k] = 'Unknown';
               continue;

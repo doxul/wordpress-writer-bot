@@ -9596,7 +9596,13 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         { label: 'Height',        value: bioData.height || 'Unknown' },
         { label: 'Profession',    value: titleCaseGlance(bioData.profession || 'Unknown') },
         { label: 'Spouse',        value: formatSpouseDisplay(bioData.spouse || 'Unknown') },
-        { label: 'Children',      value: titleCaseGlance(bioData.children || 'Unknown') },
+        { label: 'Children',      value: (() => {
+          const raw = (bioData.children || '').trim();
+          if (!raw || /^unknown$/i.test(raw)) return 'Unknown';
+          if (isFormattedChildrenString(raw)) return raw;
+          const coerced = coerceChildrenStringToDisplay(raw);
+          return coerced || 'Unknown';
+        })() },
         { label: 'Parents',       value: titleCaseGlance(bioData.parents || 'Unknown') },
         { label: 'Gender',        value: titleCaseGlance(bioData.gender || 'Unknown') },
       ];

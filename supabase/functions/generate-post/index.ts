@@ -7821,6 +7821,12 @@ Return JSON only.`;
       ]);
       const googleKpData = bioCascadeResult.data;
       const bioCascadeSources = bioCascadeResult.sources;
+      const authoritativePartner = authoritativePartnerForSubject(bioSearchName || subjectName || topic);
+      if (authoritativePartner) {
+        googleKpData.spouse = authoritativePartner;
+        bioCascadeSources.spouse = 'authoritative-partner-map';
+        console.log(`Bio authoritative partner override: subject="${bioSearchName}" spouse="${authoritativePartner}"`);
+      }
 
       // searchFeaturedImage already prefers on-subject URLs and falls back
       // to the best-effort top result, so we accept whatever it returned.
@@ -8172,7 +8178,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         // Reject status-phrases / non-name values for spouse and parents.
         if ((k === 'spouse' || k === 'parents')) {
           const v = (bioData as Record<string, string>)[k];
-          if (v && !/^unknown$/i.test(v) && (looksLikeStatusPhrase(v) || !looksLikePersonName(v))) {
+          if (v && !/^unknown$/i.test(v) && (looksLikeStatusPhraseOuter(v) || !looksLikePersonName(v))) {
             console.log(`Bio: rejected non-name ${k} value="${v}" subject="${bioSearchName}" (final)`);
             (bioData as Record<string, string>)[k] = 'Unknown';
           }

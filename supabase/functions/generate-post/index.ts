@@ -8424,7 +8424,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
           };
           const validateMined = (k: string, v: string): string | null => {
             if (k === 'spouse' || k === 'parents') {
-              if (looksLikeStatusPhrase(v) || !looksLikePersonName(v)) {
+              if (looksLikeStatusPhraseOuter(v) || !looksLikePersonName(v)) {
                 console.log(`Bio: rejected body-mined ${k} value="${v}" reason=invalid-name subject="${bioSearchName}"`);
                 return null;
               }
@@ -8506,7 +8506,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
               continue;
             }
             (bioData as Record<string, string>)[k] = cleaned;
-            if ((k === 'spouse' || k === 'parents') && (looksLikeStatusPhrase(cleaned) || !looksLikePersonName(cleaned))) {
+            if ((k === 'spouse' || k === 'parents') && (looksLikeStatusPhraseOuter(cleaned) || !looksLikePersonName(cleaned))) {
               console.log(`Bio: rejected non-name ${k} value="${cleaned}" subject="${bioSearchName}" (post-body-mine)`);
               (bioData as Record<string, string>)[k] = 'Unknown';
               continue;
@@ -8631,7 +8631,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
           // For spouse + parents, must look like a person name
           if ((k === 'spouse' || k === 'parents')) {
             const v = (bioData as Record<string, string>)[k];
-            if (looksLikeStatusPhrase(v) || !looksLikePersonName(v)) {
+            if (looksLikeStatusPhraseOuter(v) || !looksLikePersonName(v)) {
               console.log(`Bio final: rejected non-name ${k}="${v}" subject="${bioSearchName}"`);
               (bioData as Record<string, string>)[k] = 'Unknown';
               continue;

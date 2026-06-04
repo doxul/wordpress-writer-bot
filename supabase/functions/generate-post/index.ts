@@ -2151,15 +2151,26 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
     // group/soft fallback (which also won't be ideal but at least is on-subject),
     // and ultimately publish without an image rather than a bad one.
   }
-  if (groupFallback.length > 0) {
-    console.log(`No solo image found; using group-like on-subject fallback: ${groupFallback[0].substring(0, 80)}`);
-    (searchFeaturedImage as any)._lastAlternates = groupFallback.slice(1);
-    return groupFallback[0];
+  // Group/soft fallbacks: also vision-check before accepting. Better to publish
+  // without an image than with a back-view/face-only/logo/wrong-person image.
+  const visionSubject2 = (subjectName || subjectForQuery || cleanQuery || '').trim();
+  for (const u of groupFallback.slice(0, 2)) {
+    const v = await validateImageWithVision(u, visionSubject2);
+    if (v.ok) {
+      console.log(`Group fallback passed vision (${v.reason}): ${u.substring(0, 80)}`);
+      (searchFeaturedImage as any)._lastAlternates = groupFallback.filter(x => x !== u);
+      return u;
+    }
+    console.log(`Group fallback REJECT (${v.reason}): ${u.substring(0, 80)}`);
   }
   if (softFallback) {
-    console.log(`No on-subject fresh image; using soft fallback: ${softFallback.substring(0, 80)}`);
-    (searchFeaturedImage as any)._lastAlternates = [];
-    return softFallback;
+    const v = await validateImageWithVision(softFallback, visionSubject2);
+    if (v.ok) {
+      console.log(`Soft fallback passed vision (${v.reason}): ${softFallback.substring(0, 80)}`);
+      (searchFeaturedImage as any)._lastAlternates = [];
+      return softFallback;
+    }
+    console.log(`Soft fallback REJECT (${v.reason}): ${softFallback.substring(0, 80)} — publishing without image`);
   }
   if (oldFallback) {
     console.log(`Only OLD on-subject images found — skipping featured image entirely (URL was: ${oldFallback.substring(0, 80)})`);

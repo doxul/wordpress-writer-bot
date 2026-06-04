@@ -2295,6 +2295,15 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
     }
     console.log(`Soft fallback REJECT (${v.reason}): ${softFallback.substring(0, 80)} — publishing without image`);
   }
+  for (const candidate of relaxedFallbacks.slice(0, 3)) {
+    const v = await validateImageWithVision(candidate.url, visionSubject2);
+    if (v.ok) {
+      console.log(`Relaxed fallback passed vision (${v.reason}): ${candidate.url.substring(0, 80)}`);
+      (searchFeaturedImage as any)._lastAlternates = relaxedFallbacks.map(c => c.url).filter(u => u !== candidate.url);
+      return candidate.url;
+    }
+    console.log(`Relaxed fallback REJECT (${v.reason}): ${candidate.url.substring(0, 80)}`);
+  }
   if (oldFallback) {
     console.log(`Only OLD on-subject images found — skipping featured image entirely (URL was: ${oldFallback.substring(0, 80)})`);
     (searchFeaturedImage as any)._lastAlternates = [];

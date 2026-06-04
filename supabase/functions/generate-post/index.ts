@@ -1755,6 +1755,73 @@ async function searchDuckDuckGoImageCandidates(query: string, opts?: { recent?: 
   }
 }
 
+// AI vision validator for featured-image candidates. Uses Lovable AI Gateway
+// (Gemini Flash, supports vision) to inspect the actual pixels and reject:
+//   - back-view / from-behind shots
+//   - face-only / extreme close-up crops (we want head + shoulders or wider)
+//   - logos, large text overlays, watermarks, posters, collages
+//   - AI-generated / synthetic-looking imagery
+//   - vertical/portrait images
+//   - obviously wrong person / irrelevant subjects
+// Returns { ok, reason } so the caller can fall back to alternates.
+async function validateImageWithVision(imageUrl: string, subjectName: string): Promise<{ ok: boolean; reason: string }> {
+  const apiKey = Deno.env.get('LOVABLE_API_KEY');
+  if (!apiKey) return { ok: true, reason: 'vision-skipped: no LOVABLE_API_KEY' };
+  if (!imageUrl) return { ok: false, reason: 'no-url' };
+  try {
+    // Route through weserv proxy so the model fetches an accessible image
+    // (bypasses hotlink protection and normalizes to JPEG).
+    const stripped = imageUrl.replace(/^https?:\/\//i, '');
+    const proxiedUrl = `https://images.weserv.nl/?url=${encodeURIComponent(stripped)}&w=1024&output=jpg&q=85`;
+
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 15000);
+    const resp = await fetch('https://ai.gateway.lovable.dev/v1/chat/completions', {
+      method: 'POST',
+      signal: ctl.signal,
+      headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: 'google/gemini-3-flash-preview',
+        messages: [
+          {
+            role: 'system',
+            content: 'You validate featured photos for blog articles about public figures. Be strict. Reply with ONLY a JSON object {"ok":bool,"reason":"..."}.',
+          },
+          {
+            role: 'user',
+            content: [
+              {
+                type: 'text',
+                text: `Subject: "${subjectName}".\n\nDoes this image satisfy ALL of:\n1. Horizontal/landscape orientation (wider than tall).\n2. Shows a real person — not AI-generated, not a 3D render, not a cartoon.\n3. Person is facing the camera (front or 3/4 view). REJECT if shot from behind, back of head, or only side profile.\n4. Framing is head-and-shoulders or wider — NOT a tight face-only crop, mugshot, or extreme close-up.\n5. No logos, no large text overlays, no watermarks, no captions, no song lyrics, no movie posters, no album covers, no collages.\n6. Plausibly the actual subject "${subjectName}" (or at least clearly a single celebrity-style portrait, not an unrelated scene/object).\n\nReply with JSON: {"ok": true} if ALL pass. Otherwise {"ok": false, "reason": "<short reason>"}.`,
+              },
+              { type: 'image_url', image_url: { url: proxiedUrl } },
+            ],
+          },
+        ],
+        response_format: { type: 'json_object' },
+      }),
+    });
+    clearTimeout(timer);
+    if (!resp.ok) {
+      const txt = await resp.text().catch(() => '');
+      console.log(`Vision validate http ${resp.status}: ${txt.slice(0, 120)}`);
+      // On gateway failure, do not block publishing — accept the candidate.
+      return { ok: true, reason: `vision-skipped: http ${resp.status}` };
+    }
+    const j = await resp.json();
+    const raw = j?.choices?.[0]?.message?.content || '{}';
+    let parsed: any = {};
+    try { parsed = JSON.parse(raw); } catch { parsed = {}; }
+    const ok = parsed?.ok === true;
+    const reason = String(parsed?.reason || (ok ? 'pass' : 'rejected')).slice(0, 120);
+    return { ok, reason };
+  } catch (e) {
+    console.log('Vision validate error:', e instanceof Error ? e.message : e);
+    // Network/timeout: do not block publishing.
+    return { ok: true, reason: 'vision-skipped: error' };
+  }
+}
+
 // Combined image search: Google → Bing → DDG, with on-subject preference and
 // a soft fallback so we always return a URL if any source produced one.
 async function searchFeaturedImage(topic: string, subjectName?: string): Promise<string> {

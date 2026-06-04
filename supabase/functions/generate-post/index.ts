@@ -1,6 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 
-const BUILD_TAG = 'v2026-06-04-searlo-credit-reduction';
+const BUILD_TAG = 'v2026-06-04-featured-image-quality-v2';
 
 // Shared regex: any heading matching these tokens is treated as a per-year /
 // per-project earnings section and is EXEMPT from the total-net-worth
@@ -1572,6 +1572,128 @@ async function searchDuckDuckGoImage(query: string, opts?: { recent?: boolean })
   }
 }
 
+type ImageSource = 'google' | 'bing' | 'ddg';
+type ImageCandidate = { url: string; source: ImageSource; query: string; title?: string; pageUrl?: string; width?: number; height?: number };
+
+function extractImageDimsFromUrl(url: string): { width?: number; height?: number } {
+  const m = url.match(/(?:^|[^0-9])([3-9]\d{2,4})\s*[xX]\s*([3-9]\d{2,4})(?:[^0-9]|$)/);
+  if (!m) return {};
+  return { width: parseInt(m[1], 10), height: parseInt(m[2], 10) };
+}
+
+function decodeLooseUrl(value: string): string {
+  return value.replace(/\\u002f/gi, '/').replace(/\\\//g, '/').replace(/&amp;/g, '&');
+}
+
+async function searchBingImageCandidates(query: string, opts?: { recent?: boolean }): Promise<ImageCandidate[]> {
+  try {
+    const qft = opts?.recent ? '&qft=+filterui:age-lt43200' : '';
+    const searchUrl = `https://www.bing.com/images/async?q=${encodeURIComponent(query)}&first=1&mmasync=1${qft}`;
+    const response = await fetch(searchUrl, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+        'Accept-Language': 'en-US,en;q=0.9',
+      },
+    });
+    if (!response.ok) return [];
+    const html = await response.text();
+    const candidates: ImageCandidate[] = [];
+    const seen = new Set<string>();
+    const mAttrMatches = html.match(/m="({[^"}]*murl[^"}]*})"/gi) || [];
+    for (const match of mAttrMatches.slice(0, 18)) {
+      try {
+        const data = JSON.parse(match.slice(3, -1).replace(/&quot;/g, '"').replace(/&amp;/g, '&'));
+        const url = decodeLooseUrl(data?.murl || '');
+        if (!url || seen.has(url) || !/\.(jpg|jpeg|png|webp)(?:[?#].*)?$/i.test(url)) continue;
+        seen.add(url);
+        candidates.push({ url, source: 'bing', query, title: data?.t || data?.desc || '', pageUrl: data?.purl || '', ...extractImageDimsFromUrl(url) });
+      } catch { /* ignore malformed Bing metadata */ }
+    }
+    const murlRe = /"murl"\s*:\s*"(https?:\/\/[^"\s]+?\.(?:jpg|jpeg|png|webp)(?:[^"\s]*)?)"/gi;
+    let m: RegExpExecArray | null;
+    while ((m = murlRe.exec(html)) !== null && candidates.length < 18) {
+      const url = decodeLooseUrl(m[1]);
+      if (seen.has(url)) continue;
+      seen.add(url);
+      candidates.push({ url, source: 'bing', query, ...extractImageDimsFromUrl(url) });
+    }
+    return candidates;
+  } catch (error) {
+    console.error('Error searching Bing image candidates:', error);
+    return [];
+  }
+}
+
+async function searchGoogleImageCandidates(query: string, opts?: { recent?: boolean }): Promise<ImageCandidate[]> {
+  try {
+    const tbs = opts?.recent ? '&tbs=qdr:y' : '';
+    const searchUrl = `https://www.google.com/search?q=${encodeURIComponent(query)}&tbm=isch${tbs}`;
+    const response = await fetch(searchUrl, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+        'Accept-Language': 'en-US,en;q=0.9',
+      },
+    });
+    if (!response.ok) return [];
+    const html = await response.text();
+    const candidates: ImageCandidate[] = [];
+    const seen = new Set<string>();
+    const add = (raw: string) => {
+      const url = decodeLooseUrl(raw);
+      if (!url || seen.has(url) || url.includes('encrypted-tbn') || !/\.(jpg|jpeg|png|webp)(?:[?#].*)?$/i.test(url)) return;
+      seen.add(url);
+      candidates.push({ url, source: 'google', query, ...extractImageDimsFromUrl(url) });
+    };
+    const regexes = [
+      /\["(https?:\/\/[^"\s]+?\.(?:jpg|jpeg|png|webp)(?:[^"\s]*)?)",\d+,\d+\]/gi,
+      /"ou":"(https?:\/\/[^"\s]+?\.(?:jpg|jpeg|png|webp)(?:[^"\s]*)?)"/gi,
+    ];
+    for (const re of regexes) {
+      let m: RegExpExecArray | null;
+      while ((m = re.exec(html)) !== null && candidates.length < 18) add(m[1]);
+    }
+    return candidates;
+  } catch (error) {
+    console.error('Error searching Google image candidates:', error);
+    return [];
+  }
+}
+
+async function searchDuckDuckGoImageCandidates(query: string, opts?: { recent?: boolean }): Promise<ImageCandidate[]> {
+  try {
+    const tokenUrl = `https://duckduckgo.com/?q=${encodeURIComponent(query)}&iar=images&iax=images&ia=images`;
+    const tokRes = await fetch(tokenUrl, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+        'Accept-Language': 'en-US,en;q=0.9',
+      },
+    });
+    if (!tokRes.ok) return [];
+    const vqdM = (await tokRes.text()).match(/vqd=['"]?([\d-]+)['"]?/);
+    if (!vqdM) return [];
+    const dfParam = opts?.recent ? 'y' : '';
+    const apiUrl = `https://duckduckgo.com/i.js?l=us-en&o=json&q=${encodeURIComponent(query)}&vqd=${vqdM[1]}&f=,,,,,${dfParam ? ',df:' + dfParam : ''}&p=1`;
+    const apiRes = await fetch(apiUrl, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+        'Accept-Language': 'en-US,en;q=0.9',
+        'Referer': 'https://duckduckgo.com/',
+        'X-Requested-With': 'XMLHttpRequest',
+      },
+    });
+    if (!apiRes.ok) return [];
+    const data = await apiRes.json().catch(() => null);
+    const results = Array.isArray(data?.results) ? data.results : [];
+    return results.slice(0, 18).map((r: any) => {
+      const url = r?.image || r?.thumbnail || '';
+      return { url, source: 'ddg' as const, query, title: r?.title || '', pageUrl: r?.url || '', width: Number(r?.width) || undefined, height: Number(r?.height) || undefined, ...extractImageDimsFromUrl(url) };
+    }).filter((c: ImageCandidate) => /^https?:\/\//i.test(c.url) && /\.(jpg|jpeg|png|webp)(?:[?#].*)?$/i.test(c.url));
+  } catch (error) {
+    console.error('Error searching DDG image candidates:', error);
+    return [];
+  }
+}
+
 // Combined image search: Google → Bing → DDG, with on-subject preference and
 // a soft fallback so we always return a URL if any source produced one.
 async function searchFeaturedImage(topic: string, subjectName?: string): Promise<string> {
@@ -1579,7 +1701,8 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
   console.log(`Searching featured image for: "${cleanQuery}" (original topic: "${topic}")`);
 
   const subj = (subjectName || cleanQuery || '').toLowerCase();
-  const allTokens = subj.split(/[\s\-_'.]+/).filter(Boolean);
+  const TOKEN_STOPWORDS = new Set(['and', 'the', 'of', 'with', 'net', 'worth', 'bio', 'biography', 'wiki']);
+  const allTokens = subj.split(/[\s\-_'.]+/).filter(t => t && !TOKEN_STOPWORDS.has(t));
   // Normally require ≥4-char tokens to avoid noise (e.g. "the", "of"). But if a
   // subject contains a short token like "DC" or "JJ", the long-token filter
   // would drop it entirely (leaving only the last name), so any URL with the
@@ -1590,21 +1713,42 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
     ? allTokens.filter(t => t.length >= 2)
     : allTokens.filter(t => t.length >= 4);
   const subjLastToken = allTokens.length ? allTokens[allTokens.length - 1] : '';
-  const isOnSubject = (url: string): boolean => {
+  const tinyEditDistance = (a: string, b: string): number => {
+    if (a === b) return 0;
+    if (Math.abs(a.length - b.length) > 1) return 2;
+    let i = 0, j = 0, edits = 0;
+    while (i < a.length && j < b.length) {
+      if (a[i] === b[j]) { i++; j++; continue; }
+      edits++;
+      if (edits > 1) return edits;
+      if (a.length > b.length) i++;
+      else if (b.length > a.length) j++;
+      else { i++; j++; }
+    }
+    return edits + (a.length - i) + (b.length - j);
+  };
+  const tokenAppears = (token: string, blob: string): boolean => {
+    if (blob.includes(token)) return true;
+    const parts = blob.split(/[^a-z0-9]+/).filter(Boolean);
+    return token.length >= 4 && parts.some(p => p.length >= 4 && tinyEditDistance(token, p) <= 1);
+  };
+  const isOnSubject = (candidateOrUrl: ImageCandidate | string): boolean => {
+    const url = typeof candidateOrUrl === 'string' ? candidateOrUrl : candidateOrUrl.url;
     if (!url) return false;
     if (subjTokens.length === 0) return true;
-    const u = url.toLowerCase();
+    const meta = typeof candidateOrUrl === 'string' ? candidateMeta.get(candidateOrUrl) : candidateOrUrl;
+    const u = [url, meta?.title || '', meta?.pageUrl || ''].join(' ').toLowerCase();
     // Multi-token names (e.g. "pepi sonuga", "dc curry") must match ALL tokens
     // to avoid matching unrelated people who share a single token.
     if (subjTokens.length >= 2) {
-      const missing = subjTokens.filter(t => !u.includes(t));
+      const missing = subjTokens.filter(t => !tokenAppears(t, u));
       if (missing.length > 0) {
         console.log(`Image rejected: multi-token subject, missing token "${missing[0]}" in url=${url.substring(0, 80)}`);
         return false;
       }
       return true;
     }
-    return subjTokens.some(t => u.includes(t));
+    return subjTokens.some(t => tokenAppears(t, u));
   };
 
   // Low-quality / non-portrait URL hints: movie stills, article hero crops,
@@ -1643,12 +1787,15 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
   // Collect all ranked, on-subject fresh hits so the publisher can retry with
   // alternates when the first hot-link is blocked by the source host.
   const freshHits: string[] = [];
+  const candidateMeta = new Map<string, ImageCandidate>();
   const seenAlt = new Set<string>();
-  const pushAlt = (u: string) => {
+  const pushAlt = (candidate: ImageCandidate | string) => {
+    const u = typeof candidate === 'string' ? candidate : candidate.url;
     if (!u) return;
     const key = u.split('#')[0];
     if (seenAlt.has(key)) return;
     seenAlt.add(key);
+    if (typeof candidate !== 'string') candidateMeta.set(u, candidate);
     freshHits.push(u);
   };
 
@@ -1667,22 +1814,60 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
     return GROUP_HINTS.some(h => u.includes(h));
   };
 
+  const BAD_VISUAL_HINTS = [
+    'logo', 'watermark', 'watermarked', 'caption', 'headline', 'infographic', 'graphic',
+    'poster', 'cover', 'thumbnail', 'thumb', 'timeline', 'biography', 'net-worth', 'networth',
+    'wiki', 'easybib', 'alamy', 'vector', 'illustration', 'rivalry', 'meme', 'quote', 'quotes',
+  ];
+  const hasBadVisualHints = (candidate: ImageCandidate | string): boolean => {
+    const meta = typeof candidate === 'string' ? candidateMeta.get(candidate) : candidate;
+    const blob = [typeof candidate === 'string' ? candidate : candidate.url, meta?.title || '', meta?.pageUrl || '', meta?.query || '']
+      .join(' ')
+      .toLowerCase();
+    return BAD_VISUAL_HINTS.some(h => blob.includes(h));
+  };
+
+  const imageQualityScore = (url: string): number => {
+    const meta = candidateMeta.get(url);
+    const dims = meta || extractImageDimsFromUrl(url);
+    const width = dims?.width || 0;
+    const height = dims?.height || 0;
+    let score = 0;
+    if (width >= 1200) score += 30;
+    else if (width >= 800) score += 18;
+    else if (width >= 600) score += 8;
+    if (height >= 600) score += 10;
+    if (width && height) {
+      const ratio = width / height;
+      if (ratio >= 1.15 && ratio <= 2.4) score += 28; // horizontal/landscape preferred
+      else if (ratio >= 0.9 && ratio < 1.15) score += 8;
+      else if (ratio < 0.9) score -= 35; // portrait/vertical demoted
+    }
+    if (new RegExp(`/(?:${currentYear}|${currentYear - 1}|${currentYear - 2})/`).test(url)) score += 12;
+    if (hasBadVisualHints(url)) score -= 80;
+    if (isLikelyGroup(url)) score -= 45;
+    if (isLowQuality(url)) score -= 45;
+    if (isOldImage(url)) score -= 60;
+    return score;
+  };
+
   const subjectForQuery = (subjectName || cleanQuery || '').trim();
 
   // Pass A — Recent (date-filtered, year-qualified). Tried FIRST so famous-person
   // posts surface 2025/2026-era photos instead of decade-old editorial shots.
   // Trimmed to 4 queries to keep per-topic wall time under the bulk-generate budget.
   const passARecentQueries = [
-    `${subjectForQuery} ${currentYear}`,
-    `${subjectForQuery} ${currentYear - 1}`,
-    `${subjectForQuery} ${currentYear} portrait`,
-    `${subjectForQuery} ${currentYear - 1} portrait`,
+    `${subjectForQuery} ${currentYear} photo`,
+    `${subjectForQuery} ${currentYear - 1} photo`,
+    `${subjectForQuery} ${currentYear} HD image`,
+    `${subjectForQuery} ${currentYear - 1} interview photo`,
   ];
   // Pass B — Solo/baseline (no date filter). Trimmed to 2 queries; runs only when
   // Pass A returns fewer than 2 fresh on-subject hits.
   const passBBaselineQueries = [
-    `${subjectForQuery} portrait`,
-    `${cleanQuery} biography`,
+    `${subjectForQuery} high resolution photo`,
+    `${subjectForQuery} landscape photo`,
+    `${cleanQuery} official photo`,
   ];
 
   const groupFallback: string[] = [];
@@ -1698,29 +1883,34 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
       // Fan out 2 engines in parallel per query (Google + Bing — the dominant
       // successful engines). DDG is only tried when both miss — this halves the
       // peak HTML buffered per query and is the main fix for OOM crashes.
-      let results: (string | null)[] = await Promise.all([
-        searchGoogleImage(q, { recent }).catch(() => null),
-        searchBingImage(q, { recent }).catch(() => null),
-      ]);
-      let labels: ('google' | 'bing' | 'ddg')[] = ['google', 'bing'];
+      let results: ImageCandidate[] = (await Promise.all([
+        searchGoogleImageCandidates(q, { recent }).catch(() => [] as ImageCandidate[]),
+        searchBingImageCandidates(q, { recent }).catch(() => [] as ImageCandidate[]),
+      ])).flat();
       // Fallback to DDG only when the cheap parallel pair returned nothing usable.
-      if (!results.some(Boolean)) {
-        const ddg = await searchDuckDuckGoImage(q, { recent }).catch(() => null);
-        results = [...results, ddg];
-        labels = [...labels, 'ddg'];
+      if (!results.some(c => !!c.url)) {
+        const ddg = await searchDuckDuckGoImageCandidates(q, { recent }).catch(() => [] as ImageCandidate[]);
+        results = [...results, ...ddg];
       }
       for (let i = 0; i < results.length; i++) {
-        const u = results[i];
+        const candidate = results[i];
+        const u = candidate?.url;
         if (!u) continue;
-        const srcName = labels[i];
-        const onSubject = isOnSubject(u);
+        candidateMeta.set(u, candidate);
+        const srcName = candidate.source;
+        const onSubject = isOnSubject(candidate);
         const oldImg = isOldImage(u);
         const groupImg = isLikelyGroup(u);
         const lowQ = isLowQuality(u);
-        if (onSubject && !oldImg && !groupImg && !lowQ) {
+        const badVisual = hasBadVisualHints(candidate);
+        if (onSubject && !oldImg && !groupImg && !lowQ && !badVisual) {
           console.log(`Image pass=${passLabel} on-subject fresh (${srcName}, q="${q}"): ${u.substring(0, 80)}`);
-          pushAlt(u);
+          pushAlt(candidate);
           if (passLabel === 'A') passAHits.push(u);
+          continue;
+        }
+        if (onSubject && badVisual) {
+          console.log(`Image pass=${passLabel} on-subject TEXT/LOGO-like (${srcName}, q="${q}"): ${u.substring(0, 80)} — rejected`);
           continue;
         }
         if (onSubject && !oldImg && (groupImg || lowQ)) {
@@ -1742,7 +1932,7 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
           const ok = subjTokens.length >= 2
             ? subjTokens.every(t => u2.includes(t))
             : (subjLastToken ? u2.includes(subjLastToken) : false);
-          if (ok) softFallback = u;
+          if (ok && !badVisual) softFallback = u;
         }
       }
       if (freshHits.length >= earlyExit) return true;
@@ -1760,9 +1950,8 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
   // /2025/, /2024/) — moves recent press photos ahead of decade-old uploads when
   // the engines return both (fixes stale Walter Wang style hits).
   const RECENT_YEAR_RE = new RegExp(`/(?:${currentYear}|${currentYear - 1}|${currentYear - 2})/`);
-  const recencyScore = (u: string) => (RECENT_YEAR_RE.test(u) ? 0 : 1);
-  const sortedFresh = [...freshHits].sort((a, b) => recencyScore(a) - recencyScore(b));
-  const sortedPassA = [...passAHits].sort((a, b) => recencyScore(a) - recencyScore(b));
+  const sortedFresh = [...freshHits].sort((a, b) => imageQualityScore(b) - imageQualityScore(a));
+  const sortedPassA = [...passAHits].sort((a, b) => imageQualityScore(b) - imageQualityScore(a));
 
   if (sortedFresh.length > 0) {
     const primary = sortedPassA[0] || sortedFresh[0];

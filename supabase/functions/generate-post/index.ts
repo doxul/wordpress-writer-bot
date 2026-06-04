@@ -1,6 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 
-const BUILD_TAG = 'v2026-06-04-strict-featured-image-quality-v3';
+const BUILD_TAG = 'v2026-06-04-spouse-partner-preserve-v4';
 
 // Shared regex: any heading matching these tokens is treated as a per-year /
 // per-project earnings section and is EXEMPT from the total-net-worth
@@ -5608,7 +5608,13 @@ TASK:
             const origTokens = new Set(lowerOrig.split(/\s+/).filter(Boolean));
             const candTokens = lowerCand.split(/\s+/);
             const sharesToken = candTokens.some(t => origTokens.has(t));
-            const looksPersonish = / /.test(cand) && !/[()]/.test(cand);
+            // Accept both normal multi-word names and one-word public/stage names
+            // (Shakira, Madonna, Zendaya). The previous multi-word-only guard
+            // rejected Wikipedia's canonical "Shakira" result when the topic had
+            // a junk suffix, causing Wikidata P451 partner data to be skipped.
+            const looksPersonish = !/[()]/.test(cand) && (
+              / /.test(cand) || /^[\p{L}][\p{L}\p{M}'’.-]{2,}$/u.test(cand)
+            );
             if (looksPersonish && sharesToken && cand !== bioSearchNameTitleCased) {
               console.log(`Bio search: normalized subject "${bioSearchNameTitleCased}" → "${cand}" (via Wikipedia title search)`);
               bioSearchName = cand;

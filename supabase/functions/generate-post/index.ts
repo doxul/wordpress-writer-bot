@@ -1765,12 +1765,15 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
   // Collect all ranked, on-subject fresh hits so the publisher can retry with
   // alternates when the first hot-link is blocked by the source host.
   const freshHits: string[] = [];
+  const candidateMeta = new Map<string, ImageCandidate>();
   const seenAlt = new Set<string>();
-  const pushAlt = (u: string) => {
+  const pushAlt = (candidate: ImageCandidate | string) => {
+    const u = typeof candidate === 'string' ? candidate : candidate.url;
     if (!u) return;
     const key = u.split('#')[0];
     if (seenAlt.has(key)) return;
     seenAlt.add(key);
+    if (typeof candidate !== 'string') candidateMeta.set(u, candidate);
     freshHits.push(u);
   };
 
@@ -1787,6 +1790,43 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
     if (!url) return false;
     const u = url.toLowerCase();
     return GROUP_HINTS.some(h => u.includes(h));
+  };
+
+  const BAD_VISUAL_HINTS = [
+    'logo', 'watermark', 'watermarked', 'caption', 'headline', 'infographic', 'graphic',
+    'poster', 'cover', 'thumbnail', 'thumb', 'timeline', 'biography', 'net-worth', 'networth',
+    'wiki', 'easybib', 'alamy', 'vector', 'illustration', 'rivalry', 'meme', 'quote', 'quotes',
+  ];
+  const hasBadVisualHints = (candidate: ImageCandidate | string): boolean => {
+    const meta = typeof candidate === 'string' ? candidateMeta.get(candidate) : candidate;
+    const blob = [typeof candidate === 'string' ? candidate : candidate.url, meta?.title || '', meta?.pageUrl || '', meta?.query || '']
+      .join(' ')
+      .toLowerCase();
+    return BAD_VISUAL_HINTS.some(h => blob.includes(h));
+  };
+
+  const imageQualityScore = (url: string): number => {
+    const meta = candidateMeta.get(url);
+    const dims = meta || extractImageDimsFromUrl(url);
+    const width = dims?.width || 0;
+    const height = dims?.height || 0;
+    let score = 0;
+    if (width >= 1200) score += 30;
+    else if (width >= 800) score += 18;
+    else if (width >= 600) score += 8;
+    if (height >= 600) score += 10;
+    if (width && height) {
+      const ratio = width / height;
+      if (ratio >= 1.15 && ratio <= 2.4) score += 28; // horizontal/landscape preferred
+      else if (ratio >= 0.9 && ratio < 1.15) score += 8;
+      else if (ratio < 0.9) score -= 35; // portrait/vertical demoted
+    }
+    if (RECENT_YEAR_RE.test(url)) score += 12;
+    if (hasBadVisualHints(url)) score -= 80;
+    if (isLikelyGroup(url)) score -= 45;
+    if (isLowQuality(url)) score -= 45;
+    if (isOldImage(url)) score -= 60;
+    return score;
   };
 
   const subjectForQuery = (subjectName || cleanQuery || '').trim();

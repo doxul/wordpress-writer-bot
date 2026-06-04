@@ -1,6 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 
-const BUILD_TAG = 'v2026-06-04-featured-image-quality-v2';
+const BUILD_TAG = 'v2026-06-04-vision-validate-partner-preserve';
 
 // Shared regex: any heading matching these tokens is treated as a per-year /
 // per-project earnings section and is EXEMPT from the total-net-worth
@@ -1755,6 +1755,73 @@ async function searchDuckDuckGoImageCandidates(query: string, opts?: { recent?: 
   }
 }
 
+// AI vision validator for featured-image candidates. Uses Lovable AI Gateway
+// (Gemini Flash, supports vision) to inspect the actual pixels and reject:
+//   - back-view / from-behind shots
+//   - face-only / extreme close-up crops (we want head + shoulders or wider)
+//   - logos, large text overlays, watermarks, posters, collages
+//   - AI-generated / synthetic-looking imagery
+//   - vertical/portrait images
+//   - obviously wrong person / irrelevant subjects
+// Returns { ok, reason } so the caller can fall back to alternates.
+async function validateImageWithVision(imageUrl: string, subjectName: string): Promise<{ ok: boolean; reason: string }> {
+  const apiKey = Deno.env.get('LOVABLE_API_KEY');
+  if (!apiKey) return { ok: true, reason: 'vision-skipped: no LOVABLE_API_KEY' };
+  if (!imageUrl) return { ok: false, reason: 'no-url' };
+  try {
+    // Route through weserv proxy so the model fetches an accessible image
+    // (bypasses hotlink protection and normalizes to JPEG).
+    const stripped = imageUrl.replace(/^https?:\/\//i, '');
+    const proxiedUrl = `https://images.weserv.nl/?url=${encodeURIComponent(stripped)}&w=1024&output=jpg&q=85`;
+
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 15000);
+    const resp = await fetch('https://ai.gateway.lovable.dev/v1/chat/completions', {
+      method: 'POST',
+      signal: ctl.signal,
+      headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: 'google/gemini-3-flash-preview',
+        messages: [
+          {
+            role: 'system',
+            content: 'You validate featured photos for blog articles about public figures. Be strict. Reply with ONLY a JSON object {"ok":bool,"reason":"..."}.',
+          },
+          {
+            role: 'user',
+            content: [
+              {
+                type: 'text',
+                text: `Subject: "${subjectName}".\n\nDoes this image satisfy ALL of:\n1. Horizontal/landscape orientation (wider than tall).\n2. Shows a real person — not AI-generated, not a 3D render, not a cartoon.\n3. Person is facing the camera (front or 3/4 view). REJECT if shot from behind, back of head, or only side profile.\n4. Framing is head-and-shoulders or wider — NOT a tight face-only crop, mugshot, or extreme close-up.\n5. No logos, no large text overlays, no watermarks, no captions, no song lyrics, no movie posters, no album covers, no collages.\n6. Plausibly the actual subject "${subjectName}" (or at least clearly a single celebrity-style portrait, not an unrelated scene/object).\n\nReply with JSON: {"ok": true} if ALL pass. Otherwise {"ok": false, "reason": "<short reason>"}.`,
+              },
+              { type: 'image_url', image_url: { url: proxiedUrl } },
+            ],
+          },
+        ],
+        response_format: { type: 'json_object' },
+      }),
+    });
+    clearTimeout(timer);
+    if (!resp.ok) {
+      const txt = await resp.text().catch(() => '');
+      console.log(`Vision validate http ${resp.status}: ${txt.slice(0, 120)}`);
+      // On gateway failure, do not block publishing — accept the candidate.
+      return { ok: true, reason: `vision-skipped: http ${resp.status}` };
+    }
+    const j = await resp.json();
+    const raw = j?.choices?.[0]?.message?.content || '{}';
+    let parsed: any = {};
+    try { parsed = JSON.parse(raw); } catch { parsed = {}; }
+    const ok = parsed?.ok === true;
+    const reason = String(parsed?.reason || (ok ? 'pass' : 'rejected')).slice(0, 120);
+    return { ok, reason };
+  } catch (e) {
+    console.log('Vision validate error:', e instanceof Error ? e.message : e);
+    // Network/timeout: do not block publishing.
+    return { ok: true, reason: 'vision-skipped: error' };
+  }
+}
+
 // Combined image search: Google → Bing → DDG, with on-subject preference and
 // a soft fallback so we always return a URL if any source produced one.
 async function searchFeaturedImage(topic: string, subjectName?: string): Promise<string> {
@@ -2042,22 +2109,68 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
   const sortedPassA = [...passAHits].sort((a, b) => imageQualityScore(b) - imageQualityScore(a));
 
   if (sortedFresh.length > 0) {
-    const primary = sortedPassA[0] || sortedFresh[0];
-    const alternates = sortedFresh.filter(u => u !== primary);
-    (searchFeaturedImage as any)._lastAlternates = alternates;
-    const recentTag = RECENT_YEAR_RE.test(primary) ? ' (recent-year)' : '';
-    console.log(`Image chosen: pass=${passAHits.includes(primary) ? 'A' : 'B'}${recentTag} url=${primary.substring(0, 80)}`);
-    return primary;
+    // Build ranked list: passA hits first (recent + on-subject), then remaining fresh hits.
+    const ranked: string[] = [];
+    for (const u of sortedPassA) if (!ranked.includes(u)) ranked.push(u);
+    for (const u of sortedFresh) if (!ranked.includes(u)) ranked.push(u);
+
+    // Vision-validate the top candidates. Walk the ranked list and pick the
+    // first URL that passes Gemini's check (front-facing, head+shoulders+,
+    // horizontal, no logo/text/watermark, not AI-generated, plausibly subject).
+    // Limit to 5 vision calls per topic to bound latency/cost.
+    const VISION_BUDGET = 5;
+    const visionSubject = (subjectName || subjectForQuery || cleanQuery || '').trim();
+    let chosen: string | null = null;
+    let visionChecked = 0;
+    const rejected: string[] = [];
+    for (const candidate of ranked) {
+      if (visionChecked >= VISION_BUDGET) {
+        console.log(`Vision: budget exhausted (${VISION_BUDGET}), accepting next candidate without check`);
+        chosen = candidate;
+        break;
+      }
+      visionChecked++;
+      const verdict = await validateImageWithVision(candidate, visionSubject);
+      if (verdict.ok) {
+        console.log(`Vision OK (${verdict.reason}) for: ${candidate.substring(0, 80)}`);
+        chosen = candidate;
+        break;
+      }
+      console.log(`Vision REJECT (${verdict.reason}) for: ${candidate.substring(0, 80)}`);
+      rejected.push(`${candidate.substring(0, 60)} :: ${verdict.reason}`);
+    }
+    if (chosen) {
+      const alternates = ranked.filter(u => u !== chosen);
+      (searchFeaturedImage as any)._lastAlternates = alternates;
+      const recentTag = RECENT_YEAR_RE.test(chosen) ? ' (recent-year)' : '';
+      console.log(`Image chosen: pass=${passAHits.includes(chosen) ? 'A' : 'B'}${recentTag} vision-checked=${visionChecked} url=${chosen.substring(0, 80)}`);
+      return chosen;
+    }
+    console.log(`Image: all ${visionChecked} top candidates failed vision validation — falling through to group/soft fallback. Rejected: ${rejected.slice(0, 3).join(' | ')}`);
+    // Intentionally do NOT return a fresh hit here — fall through so we try
+    // group/soft fallback (which also won't be ideal but at least is on-subject),
+    // and ultimately publish without an image rather than a bad one.
   }
-  if (groupFallback.length > 0) {
-    console.log(`No solo image found; using group-like on-subject fallback: ${groupFallback[0].substring(0, 80)}`);
-    (searchFeaturedImage as any)._lastAlternates = groupFallback.slice(1);
-    return groupFallback[0];
+  // Group/soft fallbacks: also vision-check before accepting. Better to publish
+  // without an image than with a back-view/face-only/logo/wrong-person image.
+  const visionSubject2 = (subjectName || subjectForQuery || cleanQuery || '').trim();
+  for (const u of groupFallback.slice(0, 2)) {
+    const v = await validateImageWithVision(u, visionSubject2);
+    if (v.ok) {
+      console.log(`Group fallback passed vision (${v.reason}): ${u.substring(0, 80)}`);
+      (searchFeaturedImage as any)._lastAlternates = groupFallback.filter(x => x !== u);
+      return u;
+    }
+    console.log(`Group fallback REJECT (${v.reason}): ${u.substring(0, 80)}`);
   }
   if (softFallback) {
-    console.log(`No on-subject fresh image; using soft fallback: ${softFallback.substring(0, 80)}`);
-    (searchFeaturedImage as any)._lastAlternates = [];
-    return softFallback;
+    const v = await validateImageWithVision(softFallback, visionSubject2);
+    if (v.ok) {
+      console.log(`Soft fallback passed vision (${v.reason}): ${softFallback.substring(0, 80)}`);
+      (searchFeaturedImage as any)._lastAlternates = [];
+      return softFallback;
+    }
+    console.log(`Soft fallback REJECT (${v.reason}): ${softFallback.substring(0, 80)} — publishing without image`);
   }
   if (oldFallback) {
     console.log(`Only OLD on-subject images found — skipping featured image entirely (URL was: ${oldFallback.substring(0, 80)})`);
@@ -6668,16 +6781,33 @@ TASK:
         return null;
       }
 
-      // Validates a value is one or more proper-noun person names (allows "(m. YYYY)" annotations).
+      // Validates a value is one or more proper-noun person names.
+      // Allows parenthetical annotations like "(m. YYYY-YYYY)" and
+      // "(Long-Term Relationship, Never Married)" — these are stripped before
+      // the name shape check so accented/Unicode names (Piqué) and stage names
+      // with $/./- (A$AP Rocky, A.J. McLean) still pass.
       function looksLikePersonName(value: string): boolean {
         if (!value) return false;
-        const stripped = value.replace(/\s*\([^)]*\)\s*/g, ' ').trim();
+        const stripped = value.replace(/\s*\([^)]*\)\s*/g, ' ').replace(/\s+/g, ' ').trim();
         if (!stripped) return false;
+        // STATUS_PHRASE_RE is tested only on the OUTSIDE-of-parentheses portion,
+        // so labels like "(Long-Term Relationship, Never Married)" don't trip it.
         if (STATUS_PHRASE_RE.test(stripped)) return false;
         const entries = stripped.split(/\s*(?:,|\band\b|\/|;)\s*/i).map(s => s.trim()).filter(Boolean);
         if (entries.length === 0) return false;
-        const nameRe = /^[A-Z][A-Za-z'’\-.]+(?:\s+[A-Z][A-Za-z'’\-.]+){1,4}$/;
+        // Unicode-aware: \p{L} matches letters in any script (é, ñ, ü, etc.).
+        // Allow $ and digits to support stage names like A$AP Rocky, will.i.am, 50 Cent.
+        const nameRe = /^[\p{L}$][\p{L}\p{M}'’\-.$0-9]+(?:\s+[\p{L}$0-9][\p{L}\p{M}'’\-.$0-9]*){0,4}$/u;
         return entries.every(e => nameRe.test(e));
+      }
+      // Variant that also strips parentheticals before status-phrase check.
+      // Used to validate values that may legitimately carry a "(Long-Term
+      // Relationship, Never Married)" or "(m. YYYY)" tail.
+      function looksLikeStatusPhraseOuter(value: string): boolean {
+        if (!value) return false;
+        const outer = value.replace(/\s*\([^)]*\)\s*/g, ' ').trim();
+        if (!outer) return false;
+        return STATUS_PHRASE_RE.test(outer);
       }
 
       function extractSearloSnippets(json: any, subject: string = ''): Record<string, string> | null {
@@ -6764,11 +6894,28 @@ TASK:
             if (cv && (pureInt || intWithNames || nameList || intIncluding)) out.children = cv;
           }
         }
-        // Parents
+        // Parents — broadened to catch more public-bio phrasings:
+        //   "Parents: X and Y"
+        //   "his/her parents are X and Y"
+        //   "son/daughter of X and Y"
+        //   "born to X and Y"
+        //   "father is X, mother is Y"  (composed below)
+        //   "His father, X, ..." / "Her mother, Y, ..."
         const parents =
           text.match(/\bParents?\s*[:\-]\s*([A-Z][A-Za-z'’\-.\s,&]+?)(?=\s{2,}|\.|$)/) ||
-          text.match(/\bparents?\s+(?:are|were|include)\s+([^.;\n]{4,120})/i) ||
-          text.match(/\b(?:son|daughter)\s+of\s+([A-Z][A-Za-z'’\-.]+(?:\s+[A-Z][A-Za-z'’\-.]+)?(?:\s+and\s+[A-Z][A-Za-z'’\-.]+(?:\s+[A-Z][A-Za-z'’\-.]+)?)?)/i);
+          text.match(/\b(?:his|her|their)?\s*parents?\s+(?:are|were|include|named)\s+([^.;\n]{4,120})/i) ||
+          text.match(/\b(?:son|daughter|child)\s+of\s+([A-Z][A-Za-z'’\-.]+(?:\s+[A-Z][A-Za-z'’\-.]+)?(?:\s+and\s+[A-Z][A-Za-z'’\-.]+(?:\s+[A-Z][A-Za-z'’\-.]+)?)?)/i) ||
+          text.match(/\bborn\s+to\s+([A-Z][A-Za-z'’\-.]+(?:\s+[A-Z][A-Za-z'’\-.]+)?\s+and\s+[A-Z][A-Za-z'’\-.]+(?:\s+[A-Z][A-Za-z'’\-.]+)?)/i) ||
+          text.match(/\b(?:his|her)\s+father,?\s+([A-Z][A-Za-z'’\-.]+(?:\s+[A-Z][A-Za-z'’\-.]+){0,2}),?\s+and\s+(?:his|her)?\s*mother,?\s+([A-Z][A-Za-z'’\-.]+(?:\s+[A-Z][A-Za-z'’\-.]+){0,2})/i) ||
+          text.match(/\bfather(?:'s name)?\s+(?:is|was)\s+([A-Z][A-Za-z'’\-.]+(?:\s+[A-Z][A-Za-z'’\-.]+){0,2})[^.\n]{0,80}?\bmother(?:'s name)?\s+(?:is|was)\s+([A-Z][A-Za-z'’\-.]+(?:\s+[A-Z][A-Za-z'’\-.]+){0,2})/i);
+        // If we caught the dual-capture "father ... mother" pattern, combine.
+        if (parents && parents[2] && !/^[A-Z][A-Za-z'’\-.]+(?:\s+|,|and)/i.test(parents[1] + ' ' + parents[2])) {
+          // no-op; combination handled below via parents[1] only
+        }
+        if (parents && parents[2] && !(parents[0] || '').toLowerCase().includes('parents')) {
+          // father+mother dual capture — concatenate
+          (parents as any)[1] = `${parents[1].trim()}, ${parents[2].trim()}`;
+        }
         if (parents) {
           let pv = parents[1].trim().replace(/\s+/g, ' ');
           // Reject if surrounding context (±50 chars) suggests spouse/marriage rather than parentage.
@@ -7351,10 +7498,10 @@ TASK:
             if (sv && isSelfName(sv, name)) {
               console.log(`Bio: rejected self-as-spouse value="${sv}" subject="${name}" (step5)`);
               merged.spouse = ''; cleared.push('spouse');
-            } else if (sv && (looksLikeStatusPhrase(sv) || !looksLikePersonName(sv))) {
+            } else if (sv && (looksLikeStatusPhraseOuter(sv) || !looksLikePersonName(sv))) {
               console.log(`Bio: rejected non-name spouse value="${sv}" subject="${name}" (step5)`);
               merged.spouse = ''; cleared.push('spouse');
-            } else if (sv && (/^(husband|wife|spouse|partner|boyfriend|girlfriend|ex|fiance|fiancee)$/i.test(sv) || !/[A-Z][a-z]+/.test(sv) || /\bunknown\b/i.test(sv))) {
+            } else if (sv && (/^(husband|wife|spouse|partner|boyfriend|girlfriend|ex|fiance|fiancee)$/i.test(sv) || !/[\p{L}]/u.test(sv) || /\bunknown\b/i.test(sv))) {
               merged.spouse = ''; cleared.push('spouse');
             }
             let cv = (merged.children || '').trim();
@@ -7382,8 +7529,8 @@ TASK:
               pv = filteredP;
               merged.parents = pv;
             }
-            if (pv && (proseWordsScrub.test(pv) || /\bunknown\b/i.test(pv) || !/^[A-Z]/.test(pv) || looksLikeStatusPhrase(pv) || !looksLikePersonName(pv))) {
-              if (pv && (looksLikeStatusPhrase(pv) || !looksLikePersonName(pv))) console.log(`Bio: rejected non-name parents value="${pv}" subject="${name}" (step5)`);
+            if (pv && (proseWordsScrub.test(pv) || /\bunknown\b/i.test(pv) || !/^[\p{L}]/u.test(pv) || looksLikeStatusPhraseOuter(pv) || !looksLikePersonName(pv))) {
+              if (pv && (looksLikeStatusPhraseOuter(pv) || !looksLikePersonName(pv))) console.log(`Bio: rejected non-name parents value="${pv}" subject="${name}" (step5)`);
               merged.parents = ''; cleared.push('parents');
             } else if (!pv && merged.parents === '') {
               cleared.push('parents');
@@ -7444,8 +7591,8 @@ Return JSON only.`;
                 const isInvalid = (k: string, v: string): boolean => {
                   if (!v) return true;
                   if (/\bunknown\b/i.test(v)) return true;
-                  if ((k === 'parents' || k === 'spouse') && (proseWords.test(v) || !/^[A-Z]/.test(v))) return true;
-                  if ((k === 'parents' || k === 'spouse') && (looksLikeStatusPhrase(v) || !looksLikePersonName(v))) return true;
+                  if ((k === 'parents' || k === 'spouse') && (proseWords.test(v) || !/^[\p{L}]/u.test(v))) return true;
+                  if ((k === 'parents' || k === 'spouse') && (looksLikeStatusPhraseOuter(v) || !looksLikePersonName(v))) return true;
                   if (k === 'spouse' && /^(husband|wife|spouse|partner|boyfriend|girlfriend|ex|fiance|fiancee)$/i.test(v)) return true;
                   if (k === 'children') {
                     const okPureInt = /^\d+$/.test(v);

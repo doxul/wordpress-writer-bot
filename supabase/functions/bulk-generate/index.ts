@@ -1794,6 +1794,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         current_index: topics.length,
         completed_posts: completedPosts,
         failed_posts: failedPosts,
+        current_activity: null,
       })
       .eq('id', jobId)
       .eq('status', 'running') // Only complete if WE are still the owner

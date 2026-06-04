@@ -2170,7 +2170,7 @@ function resetTokenUsage() { tokenUsage = { prompt_tokens: 0, completion_tokens:
 // Counts every HTTP attempt — retries count too, since each is billed.
 let searloApiCalls = 0;
 function resetSearloApiCalls() { searloApiCalls = 0; }
-function bumpSearloApiCall() { searloApiCalls++; }
+function bumpSearloApiCall() { searloApiCalls++; progress(`Calling Searlo API (call #${searloApiCalls})`); }
 // Per-request cache of citation URLs collected from the bio cascade's Searlo calls.
 // Reused by gatherArticleResearch to skip a redundant Searlo query when we already
 // have enough non-social URLs to scrape. Reset alongside searloApiCalls.

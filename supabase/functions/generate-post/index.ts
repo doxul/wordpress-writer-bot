@@ -2699,6 +2699,7 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
 // Sends a full message history so each provider sees prior rounds.
 async function generateWithAIMessages(messages: Array<{ role: string; content: string }>): Promise<string> {
   const temperature = 0.9;
+  progress(`Calling ${currentProvider} API (${currentModel || 'default'}, multi-turn)`);
   // Per-call hard timeout so a hung upstream cannot stall the joke loop past the 150s idle limit.
   const AI_CALL_TIMEOUT_MS = 45000;
   const ctrl = new AbortController();

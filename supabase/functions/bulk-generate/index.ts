@@ -10,7 +10,7 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
 
-const BULK_BUILD_TAG = 'v2026-06-04-featured-image-quality-v2';
+const BULK_BUILD_TAG = 'v2026-06-04-proxy-only-image-verify-v3';
 console.log(`bulk-generate BUILD=${BULK_BUILD_TAG} (module load)`);
 
 // Wrap the source URL through images.weserv.nl so hotlink-protected hosts
@@ -1086,14 +1086,11 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
                 const candidates: string[] = [featuredUrl, ...alternates].slice(0, 4);
                 console.log(`[${savedPost.title}] image verify: ${candidates.length} candidate(s) to try`);
 
-                // Verify a URL by HEAD/GET from the WP origin — checks the host
-                // allows direct fetch with a browser-like UA + referer matching
-                // the WP site (closest proxy for what the user's browser sees).
+                // Verify the exact proxied URL visitors load. Do NOT require the
+                // original source URL to load directly: many valid image hosts block
+                // hotlink/direct requests, which is exactly why we publish through
+                // images.weserv.nl. Requiring both caused good images to be stripped.
                 const verifyImage = async (imgUrl: string): Promise<{ ok: boolean; reason: string }> => {
-                  // Verify the weserv-proxied URL (what visitors actually load) AND
-                  // the source URL. weserv sometimes 404s a host that returns 200
-                  // direct (e.g. filmfare.wwmindia.com) — we must check the proxy
-                  // because that's the URL embedded in the published <img src>.
                   const proxiedUrl = toProxiedImageUrl(imgUrl);
                   const fetchOne = async (url: string, label: string): Promise<{ ok: boolean; reason: string }> => {
                     try {
@@ -1128,17 +1125,14 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
                   // weserv first — that's what visitors load. If it fails, candidate is unusable.
                   const proxyRes = await fetchOne(proxiedUrl, 'weserv');
                   if (!proxyRes.ok) return proxyRes;
-                  // Source must also work (sanity check).
-                  const srcRes = await fetchOne(imgUrl, 'source');
-                  if (!srcRes.ok) return srcRes;
-                  return { ok: true, reason: `weserv+source ok` };
+                  return { ok: true, reason: proxyRes.reason };
                 };
 
                 // Patch the WordPress post content with a different image URL.
                 const patchWordPressImage = async (newImgUrl: string): Promise<boolean> => {
                   try {
                     let body = (wpContent || '').replace(FEATURED_LEAD_STRIP_RE, '');
-                    body = `${buildFeaturedImageBlock(newImgUrl, savedPost.title || '')}\n${body}`;
+                    if (newImgUrl) body = `${buildFeaturedImageBlock(newImgUrl, savedPost.title || '')}\n${body}`;
                     const patchResp = await fetch(`${wpApiUrl}/${wpResult.id}`, {
                       method: 'POST',
                       headers: { 'Authorization': `Basic ${credentials}`, 'Content-Type': 'application/json' },

@@ -1875,10 +1875,21 @@ async function validateImageWithVision(imageUrl: string, subjectName: string): P
 // Combined image search: Google → Bing → DDG, with on-subject preference and
 // a soft fallback so we always return a URL if any source produced one.
 async function searchFeaturedImage(topic: string, subjectName?: string): Promise<string> {
-  const cleanQuery = stripTopicSuffixes(topic);
+  const normalizeImageSubject = (value: string): string => {
+    let clean = stripTopicSuffixes(value || '').replace(/\s+/g, ' ').trim();
+    // Common generated-topic typo for Les Twins: "arry" should be Larry.
+    if (/\blaurent\b/i.test(clean) && /\b(?:arry|larry)[\s-]+bourgeois\b/i.test(clean)) {
+      clean = 'Laurent and Larry Bourgeois';
+    }
+    // Preserve the known public-name form for D.C. Curry while still searching DC Curry.
+    clean = clean.replace(/\bd\s*\.\s*c\s*\.\s*curry\b/ig, 'DC Curry');
+    clean = clean.replace(/\bdon\s+d\s*\.\s*c\s*\.\s*curry\b/ig, 'DC Curry');
+    return clean;
+  };
+  const cleanQuery = normalizeImageSubject(topic);
   console.log(`Searching featured image for: "${cleanQuery}" (original topic: "${topic}")`);
 
-  const subj = (subjectName || cleanQuery || '').toLowerCase();
+  const subj = normalizeImageSubject(subjectName || cleanQuery || '').toLowerCase();
   const TOKEN_STOPWORDS = new Set(['and', 'the', 'of', 'with', 'net', 'worth', 'bio', 'biography', 'wiki']);
   const allTokens = subj.split(/[\s\-_'.]+/).filter(t => t && !TOKEN_STOPWORDS.has(t));
   // Normally require ≥4-char tokens to avoid noise (e.g. "the", "of"). But if a
@@ -1907,6 +1918,9 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
   };
   const tokenAppears = (token: string, blob: string): boolean => {
     if (blob.includes(token)) return true;
+    if (token === 'dc' && /\bd\W*c\b/i.test(blob)) return true;
+    if (token === 'larry' && /\barry\b/i.test(blob)) return true;
+    if (token === 'arry' && /\blarry\b/i.test(blob)) return true;
     const parts = blob.split(/[^a-z0-9]+/).filter(Boolean);
     return token.length >= 4 && parts.some(p => p.length >= 4 && tinyEditDistance(token, p) <= 1);
   };
@@ -1962,6 +1976,7 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
 
   let softFallback = '';
   let oldFallback = '';
+  const relaxedFallbacks: ImageCandidate[] = [];
   // Collect all ranked, on-subject fresh hits so the publisher can retry with
   // alternates when the first hot-link is blocked by the source host.
   const freshHits: string[] = [];
@@ -2049,6 +2064,22 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
     return { ok: true, reason: `${probe.width}x${probe.height} via ${probe.source}` };
   };
 
+  const passesRelaxedImageProbe = async (candidate: ImageCandidate): Promise<{ ok: boolean; reason: string }> => {
+    if (hasHardRejectHints(candidate)) return { ok: false, reason: 'hard-reject URL/title hint' };
+    const probe = await probeImage(candidate);
+    if (!probe) return { ok: false, reason: 'dimensions unavailable' };
+    const ratio = probe.width / probe.height;
+    if (probe.width < 600) return { ok: false, reason: `fallback width too small ${probe.width}px` };
+    if (probe.height < 320) return { ok: false, reason: `fallback height too small ${probe.height}px` };
+    if (ratio < 1.05) return { ok: false, reason: `fallback not landscape ${probe.width}x${probe.height}` };
+    if (ratio > 2.6) return { ok: false, reason: `fallback too wide/cropped ${probe.width}x${probe.height}` };
+    if (probe.bytes > 0 && probe.bytes < 12000) return { ok: false, reason: `fallback file too small ${probe.bytes}b` };
+    candidate.width = probe.width;
+    candidate.height = probe.height;
+    candidateMeta.set(candidate.url, candidate);
+    return { ok: true, reason: `${probe.width}x${probe.height} fallback via ${probe.source}` };
+  };
+
   const imageQualityScore = (url: string): number => {
     const meta = candidateMeta.get(url);
     const dims = meta || extractImageDimsFromUrl(url);
@@ -2079,24 +2110,26 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
     return score;
   };
 
-  const subjectForQuery = (subjectName || cleanQuery || '').trim();
+  const subjectForQuery = normalizeImageSubject(subjectName || cleanQuery || '').trim();
+  const imageSearchNames = [subjectForQuery];
+  if (/\bdc curry\b/i.test(subjectForQuery)) imageSearchNames.push('Don DC Curry comedian', 'Don D.C. Curry comedian');
+  if (/\blaurent and larry bourgeois\b/i.test(subjectForQuery)) imageSearchNames.push('Les Twins Laurent Larry Bourgeois');
+  const uniqueImageSearchNames = imageSearchNames.filter((name, index, arr) => name && arr.indexOf(name) === index).slice(0, 3);
 
   // Pass A — Recent (date-filtered, year-qualified). Tried FIRST so famous-person
   // posts surface 2025/2026-era photos instead of decade-old editorial shots.
   // Trimmed to 4 queries to keep per-topic wall time under the bulk-generate budget.
-  const passARecentQueries = [
-    `${subjectForQuery} ${currentYear} event portrait photo -movie -film -poster -scene`,
-    `${subjectForQuery} ${currentYear - 1} red carpet photo -movie -film -poster -scene`,
-    `${subjectForQuery} ${currentYear} interview portrait photo -movie -film -poster -scene`,
-    `${subjectForQuery} ${currentYear - 1} press conference photo -movie -film -poster -scene`,
-  ];
+  const passARecentQueries = uniqueImageSearchNames.flatMap(name => [
+    `${name} ${currentYear} event portrait photo -movie -film -poster -scene`,
+    `${name} ${currentYear - 1} red carpet photo -movie -film -poster -scene`,
+  ]).slice(0, 6);
   // Pass B — Solo/baseline (no date filter). Trimmed to 2 queries; runs only when
   // Pass A returns fewer than 2 fresh on-subject hits.
-  const passBBaselineQueries = [
-    `${subjectForQuery} high resolution event portrait photo -movie -film -poster -scene`,
-    `${subjectForQuery} single portrait photo -movie -film -poster -scene`,
-    `${cleanQuery} press portrait photo -movie -film -poster -scene`,
-  ];
+  const passBBaselineQueries = uniqueImageSearchNames.flatMap(name => [
+    `${name} high resolution event portrait photo -movie -film -poster -scene`,
+    `${name} single portrait photo -movie -film -poster -scene`,
+    `${name} press portrait photo -movie -film -poster -scene`,
+  ]).slice(0, 6);
 
   const groupFallback: string[] = [];
   const passAHits: string[] = [];
@@ -2140,6 +2173,13 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
           const hard = await passesHardImageProbe(candidate);
           if (!hard.ok) {
             console.log(`Image pass=${passLabel} on-subject HARD-REJECT (${hard.reason}) (${srcName}, q="${q}"): ${u.substring(0, 80)}`);
+            if (!oldImg && !groupImg && !badVisual && relaxedFallbacks.length < 6) {
+              const relaxed = await passesRelaxedImageProbe(candidate);
+              if (relaxed.ok) {
+                console.log(`Image pass=${passLabel} on-subject RELAXED-FALLBACK ${relaxed.reason} (${srcName}, q="${q}"): ${u.substring(0, 80)}`);
+                relaxedFallbacks.push(candidate);
+              }
+            }
             continue;
           }
           console.log(`Image pass=${passLabel} on-subject fresh ${hard.reason} (${srcName}, q="${q}"): ${u.substring(0, 80)}`);
@@ -2254,6 +2294,15 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
       return softFallback;
     }
     console.log(`Soft fallback REJECT (${v.reason}): ${softFallback.substring(0, 80)} — publishing without image`);
+  }
+  for (const candidate of relaxedFallbacks.slice(0, 3)) {
+    const v = await validateImageWithVision(candidate.url, visionSubject2);
+    if (v.ok) {
+      console.log(`Relaxed fallback passed vision (${v.reason}): ${candidate.url.substring(0, 80)}`);
+      (searchFeaturedImage as any)._lastAlternates = relaxedFallbacks.map(c => c.url).filter(u => u !== candidate.url);
+      return candidate.url;
+    }
+    console.log(`Relaxed fallback REJECT (${v.reason}): ${candidate.url.substring(0, 80)}`);
   }
   if (oldFallback) {
     console.log(`Only OLD on-subject images found — skipping featured image entirely (URL was: ${oldFallback.substring(0, 80)})`);

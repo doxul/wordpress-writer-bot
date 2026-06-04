@@ -8583,11 +8583,6 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         console.log('Bio alias resolution error:', e instanceof Error ? e.message : e);
       }
 
-      if (authoritativePartner) {
-        (bioData as Record<string, string>).spouse = authoritativePartner;
-        familyAliases.spouse.push(authoritativePartner, authoritativePartner.replace(/\s*\([^)]*\)\s*/g, '').trim());
-        console.log(`Bio authoritative partner final lock: spouse="${authoritativePartner}"`);
-      }
 
       // ========== FINAL pre-glance family sanitizer ==========
       // Authoritative role: spouse > children > parents.

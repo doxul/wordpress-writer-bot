@@ -1651,6 +1651,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       }
 
       console.log(`\n=== Generating batch: ${genBatch.length} topic(s) ===`);
+      await setActivity(`Generating: ${genBatch.map(t => t.name).join(', ')}`);
       let batchHadRateLimit = false;
       
       // Pipeline: generate + save/publish in one parallel pass per topic

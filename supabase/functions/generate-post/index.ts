@@ -1753,6 +1753,56 @@ async function searchDuckDuckGoImageCandidates(query: string, opts?: { recent?: 
   }
 }
 
+type ImageProbe = { width: number; height: number; bytes: number; source: 'metadata' | 'source' | 'proxy' };
+
+function readImageDimensions(bytes: Uint8Array): { width?: number; height?: number } {
+  if (bytes.length >= 24 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) {
+    return { width: (bytes[16] << 24) | (bytes[17] << 16) | (bytes[18] << 8) | bytes[19], height: (bytes[20] << 24) | (bytes[21] << 16) | (bytes[22] << 8) | bytes[23] };
+  }
+  if (bytes.length >= 12 && bytes[0] === 0xff && bytes[1] === 0xd8) {
+    let i = 2;
+    while (i + 9 < bytes.length) {
+      if (bytes[i] !== 0xff) { i++; continue; }
+      const marker = bytes[i + 1];
+      const len = (bytes[i + 2] << 8) | bytes[i + 3];
+      if (len < 2) break;
+      if ((marker >= 0xc0 && marker <= 0xc3) || (marker >= 0xc5 && marker <= 0xc7) || (marker >= 0xc9 && marker <= 0xcb) || (marker >= 0xcd && marker <= 0xcf)) {
+        return { height: (bytes[i + 5] << 8) | bytes[i + 6], width: (bytes[i + 7] << 8) | bytes[i + 8] };
+      }
+      i += 2 + len;
+    }
+  }
+  if (bytes.length >= 30 && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 && bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50) {
+    const chunk = String.fromCharCode(bytes[12], bytes[13], bytes[14], bytes[15]);
+    if (chunk === 'VP8X' && bytes.length >= 30) return { width: 1 + bytes[24] + (bytes[25] << 8) + (bytes[26] << 16), height: 1 + bytes[27] + (bytes[28] << 8) + (bytes[29] << 16) };
+    if (chunk === 'VP8 ' && bytes.length >= 30) return { width: bytes[26] | ((bytes[27] & 0x3f) << 8), height: bytes[28] | ((bytes[29] & 0x3f) << 8) };
+  }
+  return {};
+}
+
+async function probeImage(candidate: ImageCandidate): Promise<ImageProbe | null> {
+  const metaWidth = candidate.width || 0;
+  const metaHeight = candidate.height || 0;
+  if (metaWidth && metaHeight) return { width: metaWidth, height: metaHeight, bytes: 0, source: 'metadata' };
+  const urls = [candidate.url, `https://images.weserv.nl/?url=${encodeURIComponent(candidate.url.replace(/^https?:\/\//i, ''))}&w=1200&output=jpg&q=86`];
+  for (let i = 0; i < urls.length; i++) {
+    try {
+      const ctl = new AbortController();
+      const timer = setTimeout(() => ctl.abort(), 7000);
+      const response = await fetch(urls[i], {
+        signal: ctl.signal,
+        headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36', 'Accept': 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8' },
+      });
+      clearTimeout(timer);
+      if (!response.ok || !(response.headers.get('content-type') || '').toLowerCase().startsWith('image/')) continue;
+      const buf = new Uint8Array(await response.arrayBuffer());
+      const dims = readImageDimensions(buf);
+      if (dims.width && dims.height) return { width: dims.width, height: dims.height, bytes: buf.byteLength, source: i === 0 ? 'source' : 'proxy' };
+    } catch { /* try next source */ }
+  }
+  return null;
+}
+
 // AI vision validator for featured-image candidates. Uses Lovable AI Gateway
 // (Gemini Flash, supports vision) to inspect the actual pixels and reject:
 //   - back-view / from-behind shots

@@ -166,12 +166,14 @@ async function recoverStuckJobs(supabase: any, supabaseUrl: string, anonKey: str
 async function selfContinue(jobId: string, supabaseUrl: string, anonKey: string) {
   console.log(`Self-continuing job ${jobId}...`);
   try {
-    // Use apikey header for function invocation (no JWT verification needed)
+    const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
     const response = await fetch(`${supabaseUrl}/functions/v1/bulk-generate`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         'apikey': anonKey,
+        // Auth guard requires a Bearer token; use service role for machine-to-machine self-invocation.
+        'Authorization': `Bearer ${serviceRoleKey}`,
       },
       body: JSON.stringify({ jobId }),
     });
@@ -1815,6 +1817,16 @@ serve(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
   }
+
+  // Auth guard: require an Authorization Bearer token (user JWT or service role for self-invocation).
+  const authHeader = req.headers.get('Authorization');
+  if (!authHeader || !authHeader.toLowerCase().startsWith('bearer ')) {
+    return new Response(
+      JSON.stringify({ success: false, error: 'Unauthorized' }),
+      { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+    );
+  }
+
 
   try {
     const body = await req.json().catch(() => ({}));

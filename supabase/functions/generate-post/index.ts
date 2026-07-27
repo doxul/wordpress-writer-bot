@@ -1,4 +1,5 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 const BUILD_TAG = 'v2026-06-04-parents-partners-format-v1';
 
@@ -3713,7 +3714,7 @@ serve(async (req) => {
     return new Response(null, { headers: corsHeaders });
   }
 
-  // Auth guard — reject unauthenticated callers (protects paid AI credits).
+  // Auth guard — verify a real Supabase session or the service-role key (for internal self-invocation from bulk-generate).
   const authHeader = req.headers.get('Authorization');
   if (!authHeader || !authHeader.toLowerCase().startsWith('bearer ')) {
     return new Response(
@@ -3721,6 +3722,24 @@ serve(async (req) => {
       { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
   }
+  {
+    const token = authHeader.slice(7).trim();
+    const serviceKeyEnv = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+    if (!serviceKeyEnv || token !== serviceKeyEnv) {
+      const authClient = createAuthClient(
+        Deno.env.get('SUPABASE_URL')!,
+        Deno.env.get('SUPABASE_ANON_KEY')!,
+      );
+      const { data, error } = await authClient.auth.getUser(token);
+      if (error || !data?.user) {
+        return new Response(
+          JSON.stringify({ success: false, error: 'Unauthorized' }),
+          { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        );
+      }
+    }
+  }
+
 
 
   try {

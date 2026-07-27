@@ -144,15 +144,72 @@ function parseFeed(xml: string, fallbackSource: string): RssItem[] {
   return items;
 }
 
+function isPrivateIp(ip: string): boolean {
+  // IPv4
+  const m = ip.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (m) {
+    const [a, b] = [parseInt(m[1], 10), parseInt(m[2], 10)];
+    if (a === 10) return true;
+    if (a === 127) return true;
+    if (a === 0) return true;
+    if (a === 169 && b === 254) return true; // link-local (incl. cloud metadata 169.254.169.254)
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT
+    if (a >= 224) return true; // multicast / reserved
+    return false;
+  }
+  // IPv6 — treat anything non-global as private
+  const lower = ip.toLowerCase();
+  if (lower === "::1" || lower === "::") return true;
+  if (lower.startsWith("fe80:") || lower.startsWith("fc") || lower.startsWith("fd")) return true;
+  if (lower.startsWith("::ffff:")) return isPrivateIp(lower.slice(7));
+  return false;
+}
+
+async function isSafeFeedUrl(url: string): Promise<boolean> {
+  let parsed: URL;
+  try { parsed = new URL(url); } catch { return false; }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
+  const host = parsed.hostname.replace(/^\[|\]$/g, "");
+  if (!host || host === "localhost" || host.endsWith(".localhost") || host.endsWith(".internal") || host.endsWith(".local")) return false;
+  // If host is a literal IP, check it directly.
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.includes(":")) {
+    return !isPrivateIp(host);
+  }
+  // Otherwise resolve DNS and reject if any address is private.
+  try {
+    const results = await Promise.allSettled([
+      Deno.resolveDns(host, "A"),
+      Deno.resolveDns(host, "AAAA"),
+    ]);
+    const addrs: string[] = [];
+    for (const r of results) if (r.status === "fulfilled") addrs.push(...r.value);
+    if (!addrs.length) return false;
+    return addrs.every((ip) => !isPrivateIp(ip));
+  } catch {
+    return false;
+  }
+}
+
 async function fetchFeed(url: string): Promise<RssItem[]> {
   try {
+    if (!(await isSafeFeedUrl(url))) {
+      console.log(`Feed ${url} rejected: unsafe/private URL`);
+      return [];
+    }
     const ctrl = new AbortController();
     const t = setTimeout(() => ctrl.abort(), 8000);
     const res = await fetch(url, {
       signal: ctrl.signal,
+      redirect: "manual",
       headers: { "User-Agent": "Mozilla/5.0 (compatible; FashionNewsBot/1.0)" },
     });
     clearTimeout(t);
+    if (res.status >= 300 && res.status < 400) {
+      console.log(`Feed ${url} returned redirect ${res.status} — not following (SSRF guard)`);
+      return [];
+    }
     if (!res.ok) {
       console.log(`Feed ${url} returned ${res.status}`);
       return [];
@@ -165,6 +222,7 @@ async function fetchFeed(url: string): Promise<RssItem[]> {
     return [];
   }
 }
+
 
 async function rewriteWithMistral(item: RssItem, rewritePrompt: string): Promise<{ title: string; excerpt: string; content: string }> {
   const apiKey = Deno.env.get("MISTRAL_API_KEY");

@@ -1818,7 +1818,7 @@ serve(async (req) => {
     return new Response(null, { headers: corsHeaders });
   }
 
-  // Auth guard: require an Authorization Bearer token (user JWT or service role for self-invocation).
+  // Auth guard: require a real Supabase session or the service-role key (for self-invocation).
   const authHeader = req.headers.get('Authorization');
   if (!authHeader || !authHeader.toLowerCase().startsWith('bearer ')) {
     return new Response(
@@ -1826,6 +1826,24 @@ serve(async (req) => {
       { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
   }
+  {
+    const token = authHeader.slice(7).trim();
+    const serviceKeyEnv = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+    if (!serviceKeyEnv || token !== serviceKeyEnv) {
+      const authClient = createClient(
+        Deno.env.get('SUPABASE_URL')!,
+        Deno.env.get('SUPABASE_ANON_KEY')!,
+      );
+      const { data, error } = await authClient.auth.getUser(token);
+      if (error || !data?.user) {
+        return new Response(
+          JSON.stringify({ success: false, error: 'Unauthorized' }),
+          { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        );
+      }
+    }
+  }
+
 
 
   try {

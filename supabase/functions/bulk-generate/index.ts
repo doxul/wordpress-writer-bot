@@ -171,8 +171,9 @@ async function selfContinue(jobId: string, supabaseUrl: string, anonKey: string)
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'apikey': anonKey,
-        // Auth guard requires a Bearer token; use service role for machine-to-machine self-invocation.
+        // Use service-role key in BOTH headers. Mixing the publishable `sb_` apikey with a
+        // service-role JWT in Authorization triggers "Conflicting API keys" (401) on the gateway.
+        'apikey': serviceRoleKey,
         'Authorization': `Bearer ${serviceRoleKey}`,
       },
       body: JSON.stringify({ jobId }),

@@ -751,6 +751,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       const usage = generateResult?.usage || {};
       const promptTokens = Number(usage.prompt_tokens) || 0;
       const completionTokens = Number(usage.completion_tokens) || 0;
+      const cachedPromptTokens = Number(usage.cached_prompt_tokens) || 0;
       const callCount = Number(usage.calls) || 0;
       const searloCalls = Number(generateResult?.searloCalls) || 0;
 
@@ -768,9 +769,11 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         featured_image_url: generateResult.featuredImageUrl || null,
         prompt_tokens: promptTokens,
         completion_tokens: completionTokens,
+        cached_prompt_tokens: cachedPromptTokens,
         searlo_calls: searloCalls,
       };
-      console.log(`Searlo credits for "${generateResult.title}": ${searloCalls}`);
+      const cachePct = promptTokens > 0 ? Math.round((cachedPromptTokens / promptTokens) * 100) : 0;
+      console.log(`Searlo credits for "${generateResult.title}": ${searloCalls} | prompt=${promptTokens} cached=${cachedPromptTokens} (${cachePct}%)`);
 
       const fmtErr = (e: any) => {
         if (!e) return '';

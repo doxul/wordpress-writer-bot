@@ -302,6 +302,7 @@ export type Database = {
         Row: {
           ai_model: string
           ai_provider: string
+          cached_prompt_tokens: number
           categories: string[] | null
           completion_tokens: number | null
           content: string | null
@@ -326,6 +327,7 @@ export type Database = {
         Insert: {
           ai_model: string
           ai_provider: string
+          cached_prompt_tokens?: number
           categories?: string[] | null
           completion_tokens?: number | null
           content?: string | null
@@ -350,6 +352,7 @@ export type Database = {
         Update: {
           ai_model?: string
           ai_provider?: string
+          cached_prompt_tokens?: number
           categories?: string[] | null
           completion_tokens?: number | null
           content?: string | null

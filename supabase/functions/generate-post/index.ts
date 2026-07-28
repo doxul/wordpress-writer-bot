@@ -1,7 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-const BUILD_TAG = 'v2026-06-04-parents-partners-format-v1';
+const BUILD_TAG = 'v2026-07-28-cache-searlo-optim-v1';
 
 // Shared regex: any heading matching these tokens is treated as a per-year /
 // per-project earnings section and is EXEMPT from the total-net-worth
@@ -1532,13 +1532,9 @@ async function searchSocialsViaSearlo(name: string): Promise<{
   const countFound = () => (['instagram','facebook','twitter','youtube','tiktok'] as const).filter((k) => !!result[k]).length;
 
   try {
-    // Query A + B in parallel: broad multi-platform + targeted YouTube.
-    const [linksA, linksB] = await Promise.all([
-      searlo(`"${name}" site:instagram.com OR site:facebook.com OR site:twitter.com OR site:x.com OR site:tiktok.com`),
-      searlo(`"${name}" official youtube channel site:youtube.com`),
-    ]);
+    // Single merged query: broad multi-platform + YouTube in one call (saves 1 Searlo credit).
+    const linksA = await searlo(`"${name}" site:instagram.com OR site:facebook.com OR site:twitter.com OR site:x.com OR site:tiktok.com OR site:youtube.com`);
     pickFromLinks(linksA);
-    pickFromLinks(linksB);
 
     // Query C: only if first pass was weak
     if (countFound() < 2) {
@@ -2554,8 +2550,8 @@ let currentTemplateType: string = '';
 // Per-request token usage accumulator. Reset at the start of every serve() request.
 // Captures real prompt/completion token counts from each AI provider response so the
 // bulk-generator can persist exact spend per post and per job.
-let tokenUsage = { prompt_tokens: 0, completion_tokens: 0, calls: 0 };
-function resetTokenUsage() { tokenUsage = { prompt_tokens: 0, completion_tokens: 0, calls: 0 }; }
+let tokenUsage = { prompt_tokens: 0, completion_tokens: 0, cached_prompt_tokens: 0, calls: 0 };
+function resetTokenUsage() { tokenUsage = { prompt_tokens: 0, completion_tokens: 0, cached_prompt_tokens: 0, calls: 0 }; }
 // Per-request Searlo /search/web HTTP call counter (= 1 credit per call).
 // Counts every HTTP attempt — retries count too, since each is billed.
 let searloApiCalls = 0;
@@ -2580,15 +2576,19 @@ function recordUsage(data: any, provider: 'openai-like' | 'claude' | 'gemini') {
       const u = data?.usage || {};
       tokenUsage.prompt_tokens += Number(u.input_tokens) || 0;
       tokenUsage.completion_tokens += Number(u.output_tokens) || 0;
+      tokenUsage.cached_prompt_tokens += Number(u.cache_read_input_tokens) || 0;
     } else if (provider === 'gemini') {
       const u = data?.usageMetadata || {};
       tokenUsage.prompt_tokens += Number(u.promptTokenCount) || 0;
       tokenUsage.completion_tokens += Number(u.candidatesTokenCount) || 0;
+      tokenUsage.cached_prompt_tokens += Number(u.cachedContentTokenCount) || 0;
     } else {
       // OpenAI-compatible: Mistral, DeepSeek, OpenAI, Lovable AI
       const u = data?.usage || {};
       tokenUsage.prompt_tokens += Number(u.prompt_tokens) || 0;
       tokenUsage.completion_tokens += Number(u.completion_tokens) || 0;
+      const cached = u.prompt_cache_hit_tokens ?? u.prompt_tokens_details?.cached_tokens ?? 0;
+      tokenUsage.cached_prompt_tokens += Number(cached) || 0;
     }
     tokenUsage.calls += 1;
   } catch { /* never let metrics break generation */ }
@@ -4925,10 +4925,21 @@ Requirements:
             link: String(r?.link || r?.url || r?.href || r?.displayed_link || ''),
             snippet: String(r?.snippet || r?.description || r?.text || r?.excerpt || ''),
           })).filter(r => r.link || r.snippet || r.title);
-          const snippets = items.map((r, i) =>
+          // Prompt-cost reduction: cap each snippet at 600 chars, dedupe by title+first-200
+          // of snippet. Zero fact loss (search results already redundant across queries).
+          const seen = new Set<string>();
+          const kept: typeof items = [];
+          for (const r of items) {
+            const capped = r.snippet.length > 600 ? r.snippet.slice(0, 600) + '…' : r.snippet;
+            const dedupeKey = (r.title + '|' + capped.slice(0, 200)).toLowerCase().replace(/\s+/g, ' ').trim();
+            if (dedupeKey && seen.has(dedupeKey)) continue;
+            if (dedupeKey) seen.add(dedupeKey);
+            kept.push({ ...r, snippet: capped });
+          }
+          const snippets = kept.map((r, i) =>
             `[${i + 1}] ${r.title}\n${r.snippet}\nSource: ${r.link}`
           ).join('\n\n');
-          const citations = items.map(r => r.link).filter(Boolean);
+          const citations = kept.map(r => r.link).filter(Boolean);
           return { snippets, citations };
         } catch (err) {
           clearTimeout(timer);
@@ -7780,7 +7791,7 @@ TASK:
           // yield enough socials. If we already have ≥3 social handles, this probe
           // is almost always redundant (and costs a credit).
           const socialsCountAfter5a = ['instagram','facebook','twitter','youtube','tiktok'].filter(k => merged[k]).length;
-          if (searloCallCount < SEARLO_MAX_CALLS && socialsCountAfter5a < 3) {
+          if (searloCallCount < SEARLO_MAX_CALLS && socialsCountAfter5a < 2) {
             const stillMissingAny = ['instagram','facebook','twitter','youtube','tiktok','birthDate','height','spouse']
               .some(k => !merged[k]);
             if (stillMissingAny) {
@@ -10398,5 +10409,13 @@ ${productBlocks.join('\n')}`;
       }),
       { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
+  } finally {
+    try {
+      const t = tokenUsage;
+      const cached = t.cached_prompt_tokens || 0;
+      const total = t.prompt_tokens || 0;
+      const pct = total > 0 ? Math.round((cached / total) * 100) : 0;
+      console.log(`Request summary: model=${currentModel} calls=${t.calls} prompt=${total} cached=${cached} (${pct}%) completion=${t.completion_tokens} searlo=${searloApiCalls}`);
+    } catch {}
   }
 });

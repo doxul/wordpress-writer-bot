@@ -1,0 +1,1 @@
+ALTER TABLE public.posts ADD COLUMN IF NOT EXISTS cached_prompt_tokens integer NOT NULL DEFAULT 0;

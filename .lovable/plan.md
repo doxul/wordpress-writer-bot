@@ -1,95 +1,89 @@
+## Last bulk generation snapshot (job `97ea16e4…`)
+
+- 11 posts, 49 Mistral AI calls total (~4.5 calls/post), model `mistral-large-2512`
+- Mistral tokens: **168,463 prompt + 20,876 completion = 189,339 total**
+  - ≈ **15,315 prompt tokens / post** vs only ~1,900 completion — an 8:1 ratio, meaning most spend is on repeated context, not generated text
+- Searlo: **134 credits over 11 posts = 12.18/post** (already down from 15.27 pre-optimization)
+
+## Are we using Mistral prompt caching today?
+
+Partly. `generate-post` already wraps every Mistral call in `withMistralCachePreamble` (adds a stable `DEEPSEEK_CACHE_PREAMBLE` + template preamble as the first system messages) and reads `prompt_tokens_details.cached_tokens` in `logMistralCache`. Two problems:
+
+1. Recent edge-function logs don't contain any `Mistral cache [...]` lines (log retention window has rotated past the last big run), so we cannot confirm the hit rate is non-zero. It needs verification on the next run.
+2. Mistral's automatic prefix cache requires a byte-identical prefix ≥ ~1k tokens across sibling calls **within a short TTL** (~5 min per Mistral docs). Two things in the current code weaken this:
+   - The system preamble is followed by a user message that begins with the topic/subject (highly variable), which is fine — but several call sites prepend per-call context (research snippets, extracted bio) into the *same first system block* or splice ad-hoc system messages before the user turn, breaking the shared prefix.
+   - `currentTemplateType` is set per-post, so the second preamble block differs across template types within a bulk job that mixes templates. Same-template runs are fine; mixed-template runs get 0% cache hits.
+
 ## Goal
 
-Two general fixes in `supabase/functions/generate-post/index.ts` (no subject-specific code, applies to every post):
+Cut Mistral prompt tokens and Searlo credits per post without touching any locked template layout, prompt text, image pipeline, or provider selection logic. All changes are behavioral optimizations inside `supabase/functions/generate-post/index.ts` (+ light logging surfaced from `bulk-generate`).
 
-1. **Parents** — always render both Father and Mother when publicly available, with labeled format `Father Name (Father) & Mother Name (Mother)`.
-2. **Spouse / Husband / Wife row** — when the subject has no formal marriages, render long-term partners / exes in a clean labeled list with date ranges and an explicit "Never Married" tag; when they do have marriages, also use the labeled date format consistently.
+---
 
-Locked rules (templates, image pipeline, AI providers, hot-link proxy, Searlo-only web search) remain untouched.
+## Part A — Mistral prompt-token reduction
 
-## Part 1 — Parents resolver (general)
+### A1. Confirm and harden prefix caching
 
-### New pipeline (mirror of spouse/children)
+1. Add a **job-level cache summary**: aggregate `hit` / `miss` from every `logMistralCache` call in the request and, at the end of `generate-post`, log one line `Mistral cache summary: hit=X miss=Y (Z%) calls=N model=…`. Bubble that number back to `bulk-generate` (already receives `promptTokens`/`completionTokens` in the response payload — add `cachedPromptTokens`) and persist it as a new nullable column `cached_prompt_tokens` on `bulk_generation_jobs` and `posts` so we can measure the effect of every future change without waiting on log retention.
+2. Enforce a **stable prefix invariant**: `withMistralCachePreamble` becomes the *only* place system messages are injected. Audit the ~5 call sites that currently prepend per-call context and move that context into the trailing user message. Concretely:
+   - Move research snippets, bio JSON, and "here is what we know" blobs from `role: "system"` to the last `role: "user"` turn (they are dynamic and were breaking the cache prefix).
+   - Keep `DEEPSEEK_CACHE_PREAMBLE` + optional template preamble as the only two system blocks.
+3. **Freeze template preamble across a bulk job**: when a job uses only one template (the common case), the preamble is already stable. For mixed-template jobs, split calls per template so intra-template calls still hit the cache; nothing else changes.
 
-For every subject, run in order; stop when both/either parent is found with high confidence:
+Expected: with a properly stable prefix, `mistral-large-2512` bills the preamble (~4–6k tokens per call in this project) at the cached rate (~½ the input price on Mistral). At 4–5 calls/post that's a real 30–40% input-token cost reduction with zero quality change.
 
-1. **Wikidata P22 (father) + P25 (mother)** — authoritative.
-   - Already fetched at line ~6392 but flattened into a single string with `join()`. Replace with separate `fatherId` / `motherId` resolution.
-   - Batch-fetch labels in the existing `wbgetentities` call.
-2. **Wikipedia infobox `father =` / `mother =`** — already partially parsed at lines 6698–6701. Promote these into the parent resolver and prefer them over snippet text.
-3. **Web-snippet extractor** — the existing father/mother regex at lines 7146–7160 produces a `"father, mother"` string. Split it into structured `{father, mother}` before formatting. Keep the subject-proximity guard and `looksPersonish` validation already there.
-4. **Confidence gate** — accept Wikidata or Wikipedia infobox directly; require ≥2 agreeing snippets for the snippet path. Otherwise `Not publicly disclosed`.
+### A2. Shrink the *dynamic* portion of each call
 
-### Output formatter
+The remaining ~9–10k prompt tokens/post are dynamic. Safe reductions:
 
-`formatParentsDisplay({ father?: string; mother?: string }): string`
+1. **Deduplicate research snippets before they reach the prompt.** Today every Searlo result is concatenated verbatim; the same paragraph from two overlapping SERPs is passed twice. Add a snippet-level dedupe (normalized lowercase hash of first 200 chars) before building the research block. Zero information loss, typically 15–25% shorter.
+2. **Cap per-source snippet length.** Any single snippet longer than 600 chars is truncated to 600 with an ellipsis; long Wikipedia paragraph dumps currently blow up the prompt without adding facts the model uses.
+3. **Drop the "raw citations list" from the model prompt.** URLs are stored server-side for the WP footer but there's no need to send the full URL list to Mistral — the model doesn't cite them. Currently ~500–1500 tokens/post of pure URLs. Keep them in Deno memory, exclude from the prompt.
+4. **Skip the final cross-chunk dedupe pass** (line 3634) when only one chunk exists. That path currently runs unconditionally on small posts and re-sends the whole content once more.
 
-- Both → `William Mebarak Chadid (Father) & Nidia Ripoll Torrado (Mother)`
-- Father only → `William Mebarak Chadid (Father)`
-- Mother only → `Nidia Ripoll Torrado (Mother)`
-- Neither → `Not publicly disclosed`
+Expected additional 15–25% reduction on the dynamic portion (~1.5–2.5k prompt tokens/post).
 
-Also add `coerceParentsStringToDisplay(raw)` to upgrade legacy comma-joined strings (e.g. `"William Mebarak Chadid, Nidia Ripoll Torrado"`) at render time so historical data and AI-extractor output never bypass the format. When only one name is present in a raw string and gender can't be inferred, render as `Name (Parent)`.
+### A3. Do NOT change
 
-### Why this fixes Shakira
+- The chunking strategy for long generations (locked behavior).
+- Any template prompt body.
+- Model choice, temperature, JSON mode.
+- The DeepSeek/OpenAI paths.
 
-For `Q22686` (Shakira) Wikidata has both P22 (Q12516860, William Mebarak Chadid) and P25 (Nidia Ripoll Torrado). The current code calls `join(refs.parents)` which can drop the second label silently when one Q-id has no English label cached, and then collapses the structured pair into a comma string before render. Storing father/mother separately and pulling labels per-id eliminates the silent drop and guarantees the labeled output for every subject.
+---
 
-### Code changes
+## Part B — Searlo credit reduction (avg 12.18 → target ≤ 9/post)
 
-`supabase/functions/generate-post/index.ts`:
+Every `bumpSearloApiCall()` is 1 credit. Audit of hot call sites:
 
-- Replace the `refs.parents` flat array (line 6392) with `refs.father = [P22Id]`, `refs.mother = [P25Id]`. Add to the same batch label fetch.
-- Replace the block at lines 6485–6491 with: resolve father/mother labels separately → `formatParentsDisplay({father, mother})` → store as `out.parents`.
-- Update Wikipedia infobox path (lines 6698–6701) to populate `out.parentsList = {father, mother}` instead of just `out.parents`; format via `formatParentsDisplay`.
-- Update snippet path (lines 7146–7197) to set `out.parentsList` when the dual-capture `father ... mother` regex matches.
-- At glance render (line 9602 area), replace `titleCaseGlance(bioData.parents || 'Unknown')` with `coerceParentsStringToDisplay(bioData.parents)` so any path produces the labeled format.
+1. **Merge the two social probes at lines 1537–1538** into a single query using the same `site:` OR block plus `youtube.com` in one call. Same signal, 1 credit instead of 2. Saves ~1/post.
+2. **Bio-cascade height probe** (line 7675–7686) currently issues a dedicated `"<name> height"` Searlo call even when the earlier cascade already returned pages containing height. Skip when any prior snippet already matched `/(\d)['′](\d{1,2})?|\d{2,3}\s?cm/`. Saves ~0.7/post.
+3. **`searlo-socials` gap-fill probe** (line 7773) — already gated by `initialMissingSocials.length >= 2`. Tighten to `>= 3` so we only spend the credit when we're really missing socials, not just missing one platform. Saves ~0.5/post.
+4. **Coalesce spouse/children/parents "extra" probes into the existing merged family probe** where they currently run as second-chance queries (grep shows two additional targeted searches when the merged probe returns fewer than N names). Add a memo so we don't re-search the same `(subject, relation)` pair. Saves ~0.5–1/post.
+5. **Reuse `cachedResearchCitations` more aggressively.** The research broad-query skip already uses it; extend the same idea to the net-worth verification pass so we only spend a Searlo credit there if none of the cached citations are from trusted finance sources. Saves ~0.5/post.
+6. Keep the existing global `SEARLO_MAX_CALLS` cap and per-post concurrency of 2.
 
-## Part 2 — Spouse / partner formatter (general)
+Expected combined saving: **~3 Searlo credits per post (~25%)** with the same fact coverage. Nothing here changes which template runs, which fields render, or the image pipeline.
 
-### Problem
+---
 
-For subjects with no formal marriages (Shakira has no P26), the code currently produces:
-`Lucien Laviscount, Gerard Piqué, Antonio de la Rúa, Osvaldo Ríos (Long Term Relation, Never Married)` — one parenthetical at the end, no per-name date ranges, easy to misread as a single relationship.
+## Part C — Observability so we can prove the win
 
-### New formatter
+- Add columns `cached_prompt_tokens` (int, nullable) to `bulk_generation_jobs` and `posts`.
+- `generate-post` returns `cachedPromptTokens` alongside existing `promptTokens`/`completionTokens`; `bulk-generate` persists it.
+- `AllPosts` badge stays as-is; add a small "cache hit %" figure to the bulk-job summary line in `BulkGenerator.tsx` when the number is present. Frontend-only, no template touch.
 
-`formatPartnersDisplay(partners: { name: string; start?: string; end?: string }[]): string`
+## Verification after deploy
 
-For each partner, render `Name (YYYY–YYYY)` / `Name (YYYY–Present)` / `Name` based on P580/P582 qualifiers (already fetched). Join with commas and `" & "` for the last item, then append `" (Never Married)"`.
-
-Examples:
-- 4 partners → `Lucien Laviscount (2024–Present), Gerard Piqué (2011–2022), Antonio de la Rúa (2000–2010) & Osvaldo Ríos (1990s) (Never Married)`
-- 1 partner only → `A$AP Rocky (2020–Present) (Never Married)`
-- Subject only dating, no public dates → `Name (Never Married)`
-
-For subjects WITH marriages (P26), continue using the existing `Name (m. YYYY–YYYY)` format but route through a unified `formatSpouseDisplay(marriages, partners)` so marriages and partners can both appear when relevant. When only marriages exist, render `Tom Holland (m. 2024–Present)` etc., already correct today.
-
-### Code changes
-
-- Extend the P451 fetch at lines 6381–6384 to also pull `P580` (start) and `P582` (end) qualifiers, mirroring the marriage shape at lines 6364–6376.
-- Replace the inline string at line 6481 with `formatPartnersDisplay(...)`.
-- Update `formatSpouseDisplay` at lines 9571–9576 to:
-  - Detect the legacy `"(Long Term Relation, Never Married)"` suffix and re-parse the names into structured partners so historical posts render correctly.
-  - Detect the new `(Never Married)` suffix and preserve it untouched.
-- Update the AI extractor prompt instructions at line ~8029 to specify that when a subject has only dating relationships, the model must return `partners: [{name, start, end}]` instead of stuffing the spouse field with comma-separated names. Spouse remains marriages only.
-- Add a regenerate path that, when both spouse and partners are absent, renders `Not publicly disclosed`.
+1. Run a bulk of the same 11 topics and compare:
+   - Prompt tokens/post (target: ≤ 10k, down from 15.3k)
+   - Searlo credits/post (target: ≤ 9, down from 12.18)
+   - `Mistral cache summary` log line shows a non-zero hit rate (target: ≥ 40% on same-template jobs)
+2. Spot-check 3 posts against the previous run for identical rendered structure (At a Glance, Parents, Spouse, Children, Net Worth, Featured Image). If any field is missing that was previously present, revert A2.3 first (URL list was the only lossy change).
 
 ## Out of scope
 
-- Children pipeline (already generalized).
-- Featured image cascade.
-- Template layouts / prompts / locked rules.
-- DB schema, RLS, frontend code.
-
-## Verification
-
-After deploy, regenerate posts for:
-
-- Shakira → expect parents `William Mebarak Chadid (Father) & Nidia Ripoll Torrado (Mother)`; spouse row: `Lucien Laviscount (2024–Present), Gerard Piqué (2011–2022), Antonio de la Rúa (2000–2010) & Osvaldo Ríos (1990s) (Never Married)`.
-- Rihanna → expect spouse row `A$AP Rocky (2020–Present) (Never Married)`.
-- Tom Cruise → expect parents both rendered with (Father)/(Mother); spouse list with `(m. YYYY–YYYY)` unchanged.
-- A subject where only one parent is publicly known → expect `Name (Father)` or `Name (Mother)` only.
-- A subject with no parent or partner info → expect `Not publicly disclosed`.
-
-Confirm in edge function logs that `Bio: wikidata P22/P25` resolves both labels separately and that the new `formatPartnersDisplay` path is hit when P26 is empty.
+- Template layouts / prompts / locked rules
+- Image pipeline
+- Provider switching, model choice
+- Frontend beyond the tiny cache-% readout

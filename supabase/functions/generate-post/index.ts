@@ -2554,8 +2554,8 @@ let currentTemplateType: string = '';
 // Per-request token usage accumulator. Reset at the start of every serve() request.
 // Captures real prompt/completion token counts from each AI provider response so the
 // bulk-generator can persist exact spend per post and per job.
-let tokenUsage = { prompt_tokens: 0, completion_tokens: 0, calls: 0 };
-function resetTokenUsage() { tokenUsage = { prompt_tokens: 0, completion_tokens: 0, calls: 0 }; }
+let tokenUsage = { prompt_tokens: 0, completion_tokens: 0, cached_prompt_tokens: 0, calls: 0 };
+function resetTokenUsage() { tokenUsage = { prompt_tokens: 0, completion_tokens: 0, cached_prompt_tokens: 0, calls: 0 }; }
 // Per-request Searlo /search/web HTTP call counter (= 1 credit per call).
 // Counts every HTTP attempt — retries count too, since each is billed.
 let searloApiCalls = 0;

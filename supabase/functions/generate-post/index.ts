@@ -1532,13 +1532,9 @@ async function searchSocialsViaSearlo(name: string): Promise<{
   const countFound = () => (['instagram','facebook','twitter','youtube','tiktok'] as const).filter((k) => !!result[k]).length;
 
   try {
-    // Query A + B in parallel: broad multi-platform + targeted YouTube.
-    const [linksA, linksB] = await Promise.all([
-      searlo(`"${name}" site:instagram.com OR site:facebook.com OR site:twitter.com OR site:x.com OR site:tiktok.com`),
-      searlo(`"${name}" official youtube channel site:youtube.com`),
-    ]);
+    // Single merged query: broad multi-platform + YouTube in one call (saves 1 Searlo credit).
+    const linksA = await searlo(`"${name}" site:instagram.com OR site:facebook.com OR site:twitter.com OR site:x.com OR site:tiktok.com OR site:youtube.com`);
     pickFromLinks(linksA);
-    pickFromLinks(linksB);
 
     // Query C: only if first pass was weak
     if (countFound() < 2) {

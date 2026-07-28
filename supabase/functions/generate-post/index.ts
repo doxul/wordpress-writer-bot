@@ -7780,7 +7780,7 @@ TASK:
           // yield enough socials. If we already have ≥3 social handles, this probe
           // is almost always redundant (and costs a credit).
           const socialsCountAfter5a = ['instagram','facebook','twitter','youtube','tiktok'].filter(k => merged[k]).length;
-          if (searloCallCount < SEARLO_MAX_CALLS && socialsCountAfter5a < 3) {
+          if (searloCallCount < SEARLO_MAX_CALLS && socialsCountAfter5a < 2) {
             const stillMissingAny = ['instagram','facebook','twitter','youtube','tiktok','birthDate','height','spouse']
               .some(k => !merged[k]);
             if (stillMissingAny) {

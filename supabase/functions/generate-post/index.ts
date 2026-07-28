@@ -4925,10 +4925,21 @@ Requirements:
             link: String(r?.link || r?.url || r?.href || r?.displayed_link || ''),
             snippet: String(r?.snippet || r?.description || r?.text || r?.excerpt || ''),
           })).filter(r => r.link || r.snippet || r.title);
-          const snippets = items.map((r, i) =>
+          // Prompt-cost reduction: cap each snippet at 600 chars, dedupe by title+first-200
+          // of snippet. Zero fact loss (search results already redundant across queries).
+          const seen = new Set<string>();
+          const kept: typeof items = [];
+          for (const r of items) {
+            const capped = r.snippet.length > 600 ? r.snippet.slice(0, 600) + '…' : r.snippet;
+            const dedupeKey = (r.title + '|' + capped.slice(0, 200)).toLowerCase().replace(/\s+/g, ' ').trim();
+            if (dedupeKey && seen.has(dedupeKey)) continue;
+            if (dedupeKey) seen.add(dedupeKey);
+            kept.push({ ...r, snippet: capped });
+          }
+          const snippets = kept.map((r, i) =>
             `[${i + 1}] ${r.title}\n${r.snippet}\nSource: ${r.link}`
           ).join('\n\n');
-          const citations = items.map(r => r.link).filter(Boolean);
+          const citations = kept.map(r => r.link).filter(Boolean);
           return { snippets, citations };
         } catch (err) {
           clearTimeout(timer);

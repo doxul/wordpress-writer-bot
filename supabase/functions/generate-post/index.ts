@@ -10409,5 +10409,13 @@ ${productBlocks.join('\n')}`;
       }),
       { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
+  } finally {
+    try {
+      const t = tokenUsage;
+      const cached = t.cached_prompt_tokens || 0;
+      const total = t.prompt_tokens || 0;
+      const pct = total > 0 ? Math.round((cached / total) * 100) : 0;
+      console.log(`Request summary: model=${currentModel} calls=${t.calls} prompt=${total} cached=${cached} (${pct}%) completion=${t.completion_tokens} searlo=${searloApiCalls}`);
+    } catch {}
   }
 });

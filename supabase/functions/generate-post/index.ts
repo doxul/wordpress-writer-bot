@@ -2580,15 +2580,19 @@ function recordUsage(data: any, provider: 'openai-like' | 'claude' | 'gemini') {
       const u = data?.usage || {};
       tokenUsage.prompt_tokens += Number(u.input_tokens) || 0;
       tokenUsage.completion_tokens += Number(u.output_tokens) || 0;
+      tokenUsage.cached_prompt_tokens += Number(u.cache_read_input_tokens) || 0;
     } else if (provider === 'gemini') {
       const u = data?.usageMetadata || {};
       tokenUsage.prompt_tokens += Number(u.promptTokenCount) || 0;
       tokenUsage.completion_tokens += Number(u.candidatesTokenCount) || 0;
+      tokenUsage.cached_prompt_tokens += Number(u.cachedContentTokenCount) || 0;
     } else {
       // OpenAI-compatible: Mistral, DeepSeek, OpenAI, Lovable AI
       const u = data?.usage || {};
       tokenUsage.prompt_tokens += Number(u.prompt_tokens) || 0;
       tokenUsage.completion_tokens += Number(u.completion_tokens) || 0;
+      const cached = u.prompt_cache_hit_tokens ?? u.prompt_tokens_details?.cached_tokens ?? 0;
+      tokenUsage.cached_prompt_tokens += Number(cached) || 0;
     }
     tokenUsage.calls += 1;
   } catch { /* never let metrics break generation */ }

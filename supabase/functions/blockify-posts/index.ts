@@ -19,9 +19,9 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-supabase-client-platform, x-supabase-client-platform-version, x-supabase-client-runtime, x-supabase-client-runtime-version',
 };
 
-import { MARKER, blockifyContent, countTopLevelBlocks, assertLossless } from "./blockify.ts";
+import { MARKER, blockifyContent, countTopLevelBlocks, assertLossless, stripBlockComments } from "./blockify.ts";
 
-const BUILD_TAG = 'blockify-v2-cpu-safe';
+const BUILD_TAG = 'blockify-v3-section-groups';
 const PER_PAGE = 20;
 const MAX_PAGES_PER_RUN = 1;   // blockify parsing is CPU-heavy; 1 page/run avoids "CPU Time exceeded"
 const MAX_RUN_MS = 20_000;
@@ -198,7 +198,7 @@ async function processBatch(jobId: string) {
 
 // ===================== Single post =====================
 
-async function blockifyOnePost(siteId: string, slugOrUrl: string) {
+async function blockifyOnePost(siteId: string, slugOrUrl: string, force = true) {
   const { data: site } = await supabase
     .from('wordpress_sites').select('*').eq('id', siteId).maybeSingle();
   if (!site) throw new Error('site not found');
@@ -299,7 +299,7 @@ serve(async (req) => {
           status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
         });
       }
-      const result = await blockifyOnePost(siteId, single);
+      const result = await blockifyOnePost(siteId, single, body?.force !== false);
       return new Response(JSON.stringify({ ...result, build: BUILD_TAG }), {
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });

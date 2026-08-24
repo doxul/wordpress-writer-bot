@@ -6,6 +6,8 @@ import {
   AlertDialogTrigger,
 } from '@/components/ui/alert-dialog';
 import { Progress } from '@/components/ui/progress';
+import { Input } from '@/components/ui/input';
+
 import { Blocks, Eye, Loader2 } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
 import { toast } from '@/hooks/use-toast';
@@ -33,6 +35,33 @@ interface Props {
 export const BlockifyPostsButton = ({ siteId, siteName }: Props) => {
   const [job, setJob] = useState<BlockifyJob | null>(null);
   const [starting, setStarting] = useState<'dry' | 'run' | null>(null);
+  const [singleInput, setSingleInput] = useState('');
+  const [singleBusy, setSingleBusy] = useState(false);
+  const [singleResult, setSingleResult] = useState<string | null>(null);
+
+  const runSingle = async () => {
+    const value = singleInput.trim();
+    if (!value) return;
+    setSingleBusy(true);
+    setSingleResult(null);
+    try {
+      const { data, error } = await supabase.functions.invoke('blockify-posts', {
+        body: { site_id: siteId, post_url: value },
+      });
+      if (error) throw error;
+      if (data?.error) throw new Error(data.error);
+      if (data?.written) {
+        setSingleResult(`✓ ${data.slug}: ${data.blocks_before} → ${data.blocks_after} blocks — saved to WordPress`);
+      } else {
+        setSingleResult(`Skipped ${data?.slug || value}: ${data?.skipped_reason || 'no change needed'}`);
+      }
+    } catch (e) {
+      setSingleResult(`Failed: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setSingleBusy(false);
+    }
+  };
+
 
   useEffect(() => {
     let cancelled = false;
@@ -90,6 +119,33 @@ export const BlockifyPostsButton = ({ siteId, siteName }: Props) => {
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-2">
+        <Input
+          value={singleInput}
+          onChange={(e) => setSingleInput(e.target.value)}
+          placeholder="Post URL or slug"
+          className="h-8 w-64 text-xs"
+          disabled={singleBusy}
+        />
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={singleBusy || !singleInput.trim()}
+          onClick={runSingle}
+        >
+          {singleBusy ? (
+            <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
+          ) : (
+            <Blocks className="w-3.5 h-3.5 mr-1.5" />
+          )}
+          Blockify this post
+        </Button>
+      </div>
+      {singleResult && (
+        <div className="text-xs text-muted-foreground break-words">{singleResult}</div>
+      )}
+
+      <div className="flex flex-wrap items-center gap-2">
+
         <Button
           variant="outline"
           size="sm"

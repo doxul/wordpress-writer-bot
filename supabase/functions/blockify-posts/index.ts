@@ -196,6 +196,64 @@ async function processBatch(jobId: string) {
   scheduleContinue();
 }
 
+// ===================== Single post =====================
+
+async function blockifyOnePost(siteId: string, slugOrUrl: string) {
+  const { data: site } = await supabase
+    .from('wordpress_sites').select('*').eq('id', siteId).maybeSingle();
+  if (!site) throw new Error('site not found');
+
+  const wpUrl = normalizeWpUrl(site.site_url);
+  const authHeaders = { 'Authorization': `Basic ${btoa(`${site.username}:${site.application_password}`)}` };
+
+  let slug = (slugOrUrl || '').trim();
+  if (/^https?:\/\//i.test(slug)) {
+    try { slug = new URL(slug).pathname.replace(/\/+$/, '').split('/').filter(Boolean).pop() || ''; }
+    catch { /* keep as-is */ }
+  }
+  slug = slug.replace(/^\/+|\/+$/g, '');
+  if (!slug) throw new Error('Could not determine post slug');
+
+  const lookup = `${wpUrl}wp-json/wp/v2/posts?slug=${encodeURIComponent(slug)}&context=edit&status=publish,draft,future,private&_fields=id,link,title,content`;
+  const resp = await fetchWithRetry(lookup, { headers: authHeaders });
+  if (!resp.ok) {
+    const body = (await resp.text().catch(() => '')).slice(0, 300);
+    throw new Error(`lookup failed: ${resp.status} ${body}`);
+  }
+  const posts: any[] = await resp.json();
+  const post = posts?.[0];
+  if (!post) throw new Error(`No post found for slug "${slug}"`);
+
+  const raw: string = post?.content?.raw ?? post?.content?.rendered ?? '';
+  if (!raw.trim()) return { slug, post_id: post.id, written: false, skipped_reason: 'post content is empty' };
+  if (raw.includes(MARKER) || /^\s*<!--\s*wp:/.test(raw)) {
+    return { slug, post_id: post.id, written: false, skipped_reason: 'already uses blocks' };
+  }
+
+  const before = countTopLevelBlocks(raw);
+  const { content, blockCount } = blockifyContent(raw);
+  assertLossless(raw, content);
+
+  if (blockCount <= before) {
+    return { slug, post_id: post.id, blocks_before: before, blocks_after: blockCount, written: false, skipped_reason: 'nothing to split' };
+  }
+
+  const putResp = await fetchWithRetry(`${wpUrl}wp-json/wp/v2/posts/${post.id}`, {
+    method: 'POST',
+    headers: { ...authHeaders, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ content }),
+  });
+  if (!putResp.ok) {
+    const body = (await putResp.text().catch(() => '')).slice(0, 300);
+    throw new Error(`update failed: ${putResp.status} ${body}`);
+  }
+
+  await supabase.from('posts').update({ content })
+    .eq('site_id', siteId).eq('wordpress_post_id', post.id);
+
+  return { slug, post_id: post.id, link: post.link, blocks_before: before, blocks_after: blockCount, written: true };
+}
+
 
 serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });

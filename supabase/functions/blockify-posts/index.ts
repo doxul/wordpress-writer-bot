@@ -235,13 +235,16 @@ async function blockifyOnePost(siteId: string, slugOrUrl: string, force = true) 
   // Force path: strip previous block comments and rebuild from the plain HTML.
   const source = alreadyBlocks ? stripBlockComments(raw) : raw;
 
-  const before = countTopLevelBlocks(raw);
+  const before = countTopLevelBlocks(source);
   const { content, blockCount } = blockifyContent(source);
   assertLossless(source, content);
 
-  if (blockCount <= before) {
+  // On a forced re-run the stored content already carries blocks, so a rebuild
+  // that yields the same or fewer blocks is still a legitimate correction.
+  if (blockCount <= before && !alreadyBlocks) {
     return { slug, post_id: post.id, blocks_before: before, blocks_after: blockCount, written: false, skipped_reason: 'nothing to split' };
   }
+
 
 
   const putResp = await fetchWithRetry(`${wpUrl}wp-json/wp/v2/posts/${post.id}`, {

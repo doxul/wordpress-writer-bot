@@ -342,14 +342,24 @@ function unwrapFullBodyWrapper(html: string): { html: string; inherit: Record<st
   return { html: current, inherit };
 }
 
-/** Removes our marker and all Gutenberg block comments so content can be re-parsed. */
+/**
+ * Removes our marker, all Gutenberg block comments, and the `wp-block-group`
+ * class an earlier version of the converter injected, so the content can be
+ * re-parsed back to its original markup.
+ */
 export function stripBlockComments(html: string): string {
   return html
     .split(MARKER).join('')
     .replace(/<!--\s*\/?wp:[\s\S]*?-->/g, '')
+    .replace(/class\s*=\s*"([^"]*)"/gi, (m, cls: string) => {
+      const kept = cls.split(/\s+/).filter(c => c && c !== 'wp-block-group');
+      if (kept.length === cls.split(/\s+/).filter(Boolean).length) return m;
+      return kept.length ? `class="${kept.join(' ')}"` : '';
+    })
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 }
+
 
 
 export function blockifyContent(rawContent: string): { content: string; blockCount: number } {

@@ -207,14 +207,17 @@ function isProseContainer(node: Extract<Node, { kind: 'element' }>): boolean {
   const children = scanNodes(node.inner);
   if (!children.length) return false;
   let elementCount = 0;
+  let textCount = 0;
   for (const c of children) {
     if (c.kind === 'element') {
       if (!PROSE_CHILD_TAGS.has(c.tag)) return false;
       if (/<(div|table|figure|iframe|svg|style|script|img)\b/i.test(c.inner)) return false;
       elementCount++;
+    } else if (c.kind === 'text' && c.raw.trim()) {
+      textCount++;
     }
   }
-  return elementCount >= 1;
+  return elementCount + textCount >= 1;
 }
 
 function inheritableStyles(style: Record<string, string>): Record<string, string> {

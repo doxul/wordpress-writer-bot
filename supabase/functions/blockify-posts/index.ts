@@ -107,7 +107,25 @@ async function processBatch(jobId: string) {
     await supabase.from('blockify_jobs').update({ total_count: total }).eq('id', jobId);
   }
 
-  while (Date.now() - start < MAX_RUN_MS) {
+  const scheduleContinue = () => {
+    const url = `${Deno.env.get('SUPABASE_URL')}/functions/v1/blockify-posts`;
+    const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+    EdgeRuntime.waitUntil(
+      fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'apikey': serviceKey,
+          'Authorization': `Bearer ${serviceKey}`,
+        },
+        body: JSON.stringify({ job_id: jobId, _continue: true }),
+      }).catch(e => console.error('self-continue failed:', e))
+    );
+  };
+
+  let pagesDone = 0;
+
+  while (pagesDone < MAX_PAGES_PER_RUN && Date.now() - start < MAX_RUN_MS) {
     await setActivity(jobId, `Fetching posts page ${page} (${processed}/${total} processed)…`);
 
     const listUrl = `${wpUrl}wp-json/wp/v2/posts?per_page=${PER_PAGE}&page=${page}&context=edit&status=publish,draft,future,private&_fields=id,link,title,content`;
@@ -166,27 +184,16 @@ async function processBatch(jobId: string) {
     }
 
     page++;
+    pagesDone++;
     await finish('running');
 
     if (posts.length < PER_PAGE) { await finish('completed'); return; }
   }
 
-  // Self-continue before the runtime limit.
-  await supabase.from('blockify_jobs').update({ status: 'running' }).eq('id', jobId);
-  const url = `${Deno.env.get('SUPABASE_URL')}/functions/v1/blockify-posts`;
-  const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
-  EdgeRuntime.waitUntil(
-    fetch(url, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'apikey': serviceKey,
-        'Authorization': `Bearer ${serviceKey}`,
-      },
-      body: JSON.stringify({ job_id: jobId, _continue: true }),
-    }).catch(e => console.error('self-continue failed:', e))
-  );
+  // Hand off to a fresh invocation well before the CPU/wall limits.
+  scheduleContinue();
 }
+
 
 serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });

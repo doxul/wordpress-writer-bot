@@ -33,6 +33,33 @@ interface Props {
 export const BlockifyPostsButton = ({ siteId, siteName }: Props) => {
   const [job, setJob] = useState<BlockifyJob | null>(null);
   const [starting, setStarting] = useState<'dry' | 'run' | null>(null);
+  const [singleInput, setSingleInput] = useState('');
+  const [singleBusy, setSingleBusy] = useState(false);
+  const [singleResult, setSingleResult] = useState<string | null>(null);
+
+  const runSingle = async () => {
+    const value = singleInput.trim();
+    if (!value) return;
+    setSingleBusy(true);
+    setSingleResult(null);
+    try {
+      const { data, error } = await supabase.functions.invoke('blockify-posts', {
+        body: { site_id: siteId, post_url: value },
+      });
+      if (error) throw error;
+      if (data?.error) throw new Error(data.error);
+      if (data?.written) {
+        setSingleResult(`✓ ${data.slug}: ${data.blocks_before} → ${data.blocks_after} blocks — saved to WordPress`);
+      } else {
+        setSingleResult(`Skipped ${data?.slug || value}: ${data?.skipped_reason || 'no change needed'}`);
+      }
+    } catch (e) {
+      setSingleResult(`Failed: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setSingleBusy(false);
+    }
+  };
+
 
   useEffect(() => {
     let cancelled = false;

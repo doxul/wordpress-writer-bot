@@ -270,10 +270,58 @@ function nodeToBlocks(node: Node, inherit: Record<string, string>, depth: number
 
   if (el.tag === 'img') return [wpImageBlock(el.raw)];
 
+  // A container whose direct children are each a self-contained section
+  // (recipe card, FAQ accordion, comparison panel): keep the wrapper as a
+  // wp:group so the DOM is identical, but emit one block per section.
+  if (depth < 3 && isSectionContainer(el)) {
+    const inner = scanNodes(el.inner)
+      .flatMap(c => nodeToBlocks(c, inherit, depth + 1))
+      .filter(Boolean);
+    if (inner.length >= 3) return [wpGroupBlock(el, inner)];
+  }
+
   // Everything else (styled divs, tables, figures, iframes, style/script,
   // recipe card sections, TOC, FAQ, embeds) stays byte-identical in wp:html.
   return [wpHtmlBlock(el.raw)];
 }
+
+const SECTION_MIN_BYTES = 150;
+
+/**
+ * True when this element is a plain wrapper around 3+ substantial sibling
+ * sections and holds no loose text of its own. Splitting it into a wp:group
+ * keeps the rendered markup identical while making each section editable.
+ */
+function isSectionContainer(node: Extract<Node, { kind: 'element' }>): boolean {
+  if (node.tag !== 'div' || node.selfClosing) return false;
+  const children = scanNodes(node.inner);
+  let sections = 0;
+  for (const c of children) {
+    if (c.kind === 'comment') continue;
+    if (c.kind === 'text') {
+      if (c.raw.trim()) return false; // loose text — unsafe to re-wrap
+      continue;
+    }
+    if (c.tag === 'style' || c.tag === 'script') continue;
+    // Void / metadata children (link, meta, br, hr) and tiny text-free nodes
+    // ride along without disqualifying the container.
+    if (c.raw.length < SECTION_MIN_BYTES) {
+      if (VOID_TAGS.has(c.tag) || !/[^\s<>]/.test(c.inner.replace(/<[^>]+>/g, ''))) continue;
+      return false;
+    }
+    sections++;
+
+  }
+  return sections >= 3;
+}
+
+function wpGroupBlock(node: Extract<Node, { kind: 'element' }>, innerBlocks: string[]): string {
+  const attrs = /class\s*=\s*"([^"]*)"/i.test(node.attrs)
+    ? node.attrs.replace(/class\s*=\s*"([^"]*)"/i, (_m, c) => `class="${c} wp-block-group"`)
+    : `${node.attrs} class="wp-block-group"`;
+  return `<!-- wp:group -->\n<div${attrs}>\n${innerBlocks.join('\n\n')}\n</div>\n<!-- /wp:group -->`;
+}
+
 
 /** Removes a single wrapper element that contains the whole body. */
 function unwrapFullBodyWrapper(html: string): { html: string; inherit: Record<string, string> } {
@@ -292,13 +340,26 @@ function unwrapFullBodyWrapper(html: string): { html: string; inherit: Record<st
   return { html: current, inherit };
 }
 
+/** Removes our marker and all Gutenberg block comments so content can be re-parsed. */
+export function stripBlockComments(html: string): string {
+  return html
+    .split(MARKER).join('')
+    .replace(/<!--\s*\/?wp:[\s\S]*?-->/g, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+
 export function blockifyContent(rawContent: string): { content: string; blockCount: number } {
   const { html, inherit } = unwrapFullBodyWrapper(rawContent);
   const nodes = scanNodes(html);
   const blocks: string[] = [];
   for (const n of nodes) blocks.push(...nodeToBlocks(n, inherit, 0));
   const clean = blocks.filter(b => b && b.trim());
-  return { content: `${MARKER}\n${clean.join('\n\n')}`, blockCount: clean.length };
+  const content = `${MARKER}\n${clean.join('\n\n')}`;
+  // Count every emitted block, including sections nested inside wp:group.
+  const blockCount = (content.match(/<!--\s*wp:/g) || []).length;
+  return { content, blockCount };
 }
 
 // ===================== Safety guard =====================

@@ -21,9 +21,11 @@ const corsHeaders = {
 
 import { MARKER, blockifyContent, countTopLevelBlocks, assertLossless } from "./blockify.ts";
 
-const BUILD_TAG = 'blockify-v1';
+const BUILD_TAG = 'blockify-v2-cpu-safe';
 const PER_PAGE = 20;
-const MAX_RUN_MS = 100_000;
+const MAX_PAGES_PER_RUN = 1;   // blockify parsing is CPU-heavy; 1 page/run avoids "CPU Time exceeded"
+const MAX_RUN_MS = 20_000;
+
 
 const supabase = createClient(
   Deno.env.get('SUPABASE_URL')!,

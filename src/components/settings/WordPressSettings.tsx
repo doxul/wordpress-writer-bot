@@ -10,6 +10,7 @@ import { useToast } from '@/hooks/use-toast';
 import type { WordPressSite } from '@/types';
 import { CleanupWpMediaButton } from './CleanupWpMediaButton';
 import { SyncWpSlugsButton } from './SyncWpSlugsButton';
+import { BlockifyPostsButton } from './BlockifyPostsButton';
 
 export function WordPressSettings() {
   const { wordpressConfig, addWordPressSite, updateWordPressSite, removeWordPressSite, setDefaultSite } = useAppStore();
@@ -158,6 +159,7 @@ export function WordPressSettings() {
                     <div className="mt-3 space-y-2">
                       <CleanupWpMediaButton siteId={site.id} siteName={site.name} />
                       <SyncWpSlugsButton siteId={site.id} siteName={site.name} />
+                      <BlockifyPostsButton siteId={site.id} siteName={site.name} />
                     </div>
                   </div>
                 </div>

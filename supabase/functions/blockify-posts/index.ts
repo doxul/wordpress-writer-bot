@@ -226,17 +226,23 @@ async function blockifyOnePost(siteId: string, slugOrUrl: string) {
 
   const raw: string = post?.content?.raw ?? post?.content?.rendered ?? '';
   if (!raw.trim()) return { slug, post_id: post.id, written: false, skipped_reason: 'post content is empty' };
-  if (raw.includes(MARKER) || /^\s*<!--\s*wp:/.test(raw)) {
+
+  const alreadyBlocks = raw.includes(MARKER) || /^\s*<!--\s*wp:/.test(raw);
+  if (alreadyBlocks && !force) {
     return { slug, post_id: post.id, written: false, skipped_reason: 'already uses blocks' };
   }
 
+  // Force path: strip previous block comments and rebuild from the plain HTML.
+  const source = alreadyBlocks ? stripBlockComments(raw) : raw;
+
   const before = countTopLevelBlocks(raw);
-  const { content, blockCount } = blockifyContent(raw);
-  assertLossless(raw, content);
+  const { content, blockCount } = blockifyContent(source);
+  assertLossless(source, content);
 
   if (blockCount <= before) {
     return { slug, post_id: post.id, blocks_before: before, blocks_after: blockCount, written: false, skipped_reason: 'nothing to split' };
   }
+
 
   const putResp = await fetchWithRetry(`${wpUrl}wp-json/wp/v2/posts/${post.id}`, {
     method: 'POST',

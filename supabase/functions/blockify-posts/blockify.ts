@@ -356,7 +356,10 @@ export function blockifyContent(rawContent: string): { content: string; blockCou
   const blocks: string[] = [];
   for (const n of nodes) blocks.push(...nodeToBlocks(n, inherit, 0));
   const clean = blocks.filter(b => b && b.trim());
-  return { content: `${MARKER}\n${clean.join('\n\n')}`, blockCount: clean.length };
+  const content = `${MARKER}\n${clean.join('\n\n')}`;
+  // Count every emitted block, including sections nested inside wp:group.
+  const blockCount = (content.match(/<!--\s*wp:/g) || []).length;
+  return { content, blockCount };
 }
 
 // ===================== Safety guard =====================

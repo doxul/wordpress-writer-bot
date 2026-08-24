@@ -270,10 +270,52 @@ function nodeToBlocks(node: Node, inherit: Record<string, string>, depth: number
 
   if (el.tag === 'img') return [wpImageBlock(el.raw)];
 
+  // A container whose direct children are each a self-contained section
+  // (recipe card, FAQ accordion, comparison panel): keep the wrapper as a
+  // wp:group so the DOM is identical, but emit one block per section.
+  if (depth < 3 && isSectionContainer(el)) {
+    const inner = scanNodes(el.inner)
+      .flatMap(c => nodeToBlocks(c, inherit, depth + 1))
+      .filter(Boolean);
+    if (inner.length >= 3) return [wpGroupBlock(el, inner)];
+  }
+
   // Everything else (styled divs, tables, figures, iframes, style/script,
   // recipe card sections, TOC, FAQ, embeds) stays byte-identical in wp:html.
   return [wpHtmlBlock(el.raw)];
 }
+
+const SECTION_MIN_BYTES = 150;
+
+/**
+ * True when this element is a plain wrapper around 3+ substantial sibling
+ * sections and holds no loose text of its own. Splitting it into a wp:group
+ * keeps the rendered markup identical while making each section editable.
+ */
+function isSectionContainer(node: Extract<Node, { kind: 'element' }>): boolean {
+  if (node.tag !== 'div' || node.selfClosing) return false;
+  const children = scanNodes(node.inner);
+  let sections = 0;
+  for (const c of children) {
+    if (c.kind === 'comment') continue;
+    if (c.kind === 'text') {
+      if (c.raw.trim()) return false; // loose text — unsafe to re-wrap
+      continue;
+    }
+    if (c.tag === 'style' || c.tag === 'script') continue;
+    if (c.raw.length < SECTION_MIN_BYTES) return false;
+    sections++;
+  }
+  return sections >= 3;
+}
+
+function wpGroupBlock(node: Extract<Node, { kind: 'element' }>, innerBlocks: string[]): string {
+  const attrs = /class\s*=\s*"([^"]*)"/i.test(node.attrs)
+    ? node.attrs.replace(/class\s*=\s*"([^"]*)"/i, (_m, c) => `class="${c} wp-block-group"`)
+    : `${node.attrs} class="wp-block-group"`;
+  return `<!-- wp:group -->\n<div${attrs}>\n${innerBlocks.join('\n\n')}\n</div>\n<!-- /wp:group -->`;
+}
+
 
 /** Removes a single wrapper element that contains the whole body. */
 function unwrapFullBodyWrapper(html: string): { html: string; inherit: Record<string, string> } {

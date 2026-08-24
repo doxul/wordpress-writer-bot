@@ -334,6 +334,16 @@ function unwrapFullBodyWrapper(html: string): { html: string; inherit: Record<st
   return { html: current, inherit };
 }
 
+/** Removes our marker and all Gutenberg block comments so content can be re-parsed. */
+export function stripBlockComments(html: string): string {
+  return html
+    .split(MARKER).join('')
+    .replace(/<!--\s*\/?wp:[\s\S]*?-->/g, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+
 export function blockifyContent(rawContent: string): { content: string; blockCount: number } {
   const { html, inherit } = unwrapFullBodyWrapper(rawContent);
   const nodes = scanNodes(html);

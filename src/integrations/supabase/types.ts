@@ -62,6 +62,77 @@ export type Database = {
         }
         Relationships: []
       }
+      blockify_jobs: {
+        Row: {
+          blocks_after: number
+          blocks_before: number
+          converted_count: number
+          created_at: string
+          current_activity: string | null
+          current_page: number
+          dry_run: boolean
+          error: string | null
+          failed_count: number
+          failed_posts: Json
+          id: string
+          processed_count: number
+          site_id: string
+          skipped_count: number
+          status: string
+          total_count: number
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          blocks_after?: number
+          blocks_before?: number
+          converted_count?: number
+          created_at?: string
+          current_activity?: string | null
+          current_page?: number
+          dry_run?: boolean
+          error?: string | null
+          failed_count?: number
+          failed_posts?: Json
+          id?: string
+          processed_count?: number
+          site_id: string
+          skipped_count?: number
+          status?: string
+          total_count?: number
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          blocks_after?: number
+          blocks_before?: number
+          converted_count?: number
+          created_at?: string
+          current_activity?: string | null
+          current_page?: number
+          dry_run?: boolean
+          error?: string | null
+          failed_count?: number
+          failed_posts?: Json
+          id?: string
+          processed_count?: number
+          site_id?: string
+          skipped_count?: number
+          status?: string
+          total_count?: number
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "blockify_jobs_site_id_fkey"
+            columns: ["site_id"]
+            isOneToOne: false
+            referencedRelation: "wordpress_sites"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       bulk_generation_jobs: {
         Row: {
           ai_calls_count: number

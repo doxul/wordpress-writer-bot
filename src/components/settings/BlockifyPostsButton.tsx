@@ -117,6 +117,33 @@ export const BlockifyPostsButton = ({ siteId, siteName }: Props) => {
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-2">
+        <Input
+          value={singleInput}
+          onChange={(e) => setSingleInput(e.target.value)}
+          placeholder="Post URL or slug"
+          className="h-8 w-64 text-xs"
+          disabled={singleBusy}
+        />
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={singleBusy || !singleInput.trim()}
+          onClick={runSingle}
+        >
+          {singleBusy ? (
+            <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
+          ) : (
+            <Blocks className="w-3.5 h-3.5 mr-1.5" />
+          )}
+          Blockify this post
+        </Button>
+      </div>
+      {singleResult && (
+        <div className="text-xs text-muted-foreground break-words">{singleResult}</div>
+      )}
+
+      <div className="flex flex-wrap items-center gap-2">
+
         <Button
           variant="outline"
           size="sm"

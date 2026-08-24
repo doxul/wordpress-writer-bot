@@ -102,7 +102,10 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
                                         
                                             
                                             check if searlo and mistral api are attached`,
-    section2Prompt: '',
+    section2Prompt: `'''Do not make any visual modifications. The phrases I write are commands to understand what I want, not to be written down. Understand their content well, then execute what is required.'''
+                                        
+                                            
+                                            no i just wanted to know if the searlo and mistral api are attached no changes were required if you have done any changes roll them back.`,
   },
   {
     id: 'default-joke',

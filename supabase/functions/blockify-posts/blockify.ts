@@ -294,6 +294,9 @@ const SECTION_MIN_BYTES = 150;
  */
 function isSectionContainer(node: Extract<Node, { kind: 'element' }>): boolean {
   if (node.tag !== 'div' || node.selfClosing) return false;
+  // Layout rows (flex/grid/table strips like the recipe times bar) must stay a
+  // single block — re-wrapping them can disturb how their cells line up.
+  if (/display\s*:\s*(flex|inline-flex|grid|inline-grid|table)/i.test(node.attrs)) return false;
   const children = scanNodes(node.inner);
   let sections = 0;
   for (const c of children) {
@@ -315,12 +318,11 @@ function isSectionContainer(node: Extract<Node, { kind: 'element' }>): boolean {
   return sections >= 3;
 }
 
+/** Wraps the original div untouched — no extra classes, so theme CSS is unchanged. */
 function wpGroupBlock(node: Extract<Node, { kind: 'element' }>, innerBlocks: string[]): string {
-  const attrs = /class\s*=\s*"([^"]*)"/i.test(node.attrs)
-    ? node.attrs.replace(/class\s*=\s*"([^"]*)"/i, (_m, c) => `class="${c} wp-block-group"`)
-    : `${node.attrs} class="wp-block-group"`;
-  return `<!-- wp:group -->\n<div${attrs}>\n${innerBlocks.join('\n\n')}\n</div>\n<!-- /wp:group -->`;
+  return `<!-- wp:group -->\n<div${node.attrs}>\n${innerBlocks.join('\n\n')}\n</div>\n<!-- /wp:group -->`;
 }
+
 
 
 /** Removes a single wrapper element that contains the whole body. */
@@ -340,14 +342,24 @@ function unwrapFullBodyWrapper(html: string): { html: string; inherit: Record<st
   return { html: current, inherit };
 }
 
-/** Removes our marker and all Gutenberg block comments so content can be re-parsed. */
+/**
+ * Removes our marker, all Gutenberg block comments, and the `wp-block-group`
+ * class an earlier version of the converter injected, so the content can be
+ * re-parsed back to its original markup.
+ */
 export function stripBlockComments(html: string): string {
   return html
     .split(MARKER).join('')
     .replace(/<!--\s*\/?wp:[\s\S]*?-->/g, '')
+    .replace(/class\s*=\s*"([^"]*)"/gi, (m, cls: string) => {
+      const kept = cls.split(/\s+/).filter(c => c && c !== 'wp-block-group');
+      if (kept.length === cls.split(/\s+/).filter(Boolean).length) return m;
+      return kept.length ? `class="${kept.join(' ')}"` : '';
+    })
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 }
+
 
 
 export function blockifyContent(rawContent: string): { content: string; blockCount: number } {

@@ -285,6 +285,21 @@ serve(async (req) => {
       userId = userData.user.id;
     }
 
+    // Single-post mode: synchronous, no job row.
+    const single: string | undefined = body?.post_url || body?.slug;
+    if (single && !jobId) {
+      if (!siteId) {
+        return new Response(JSON.stringify({ error: 'site_id required' }), {
+          status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
+      }
+      const result = await blockifyOnePost(siteId, single);
+      return new Response(JSON.stringify({ ...result, build: BUILD_TAG }), {
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+
+
     if (!jobId) {
       if (!siteId || !userId) {
         return new Response(JSON.stringify({ error: 'site_id required' }), {

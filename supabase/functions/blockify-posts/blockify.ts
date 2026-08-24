@@ -303,8 +303,14 @@ function isSectionContainer(node: Extract<Node, { kind: 'element' }>): boolean {
       continue;
     }
     if (c.tag === 'style' || c.tag === 'script') continue;
-    if (c.raw.length < SECTION_MIN_BYTES) return false;
+    // Void / metadata children (link, meta, br, hr) and tiny text-free nodes
+    // ride along without disqualifying the container.
+    if (c.raw.length < SECTION_MIN_BYTES) {
+      if (VOID_TAGS.has(c.tag) || !/[^\s<>]/.test(c.inner.replace(/<[^>]+>/g, ''))) continue;
+      return false;
+    }
     sections++;
+
   }
   return sections >= 3;
 }

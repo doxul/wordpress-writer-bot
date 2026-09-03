@@ -4942,11 +4942,23 @@ Requirements:
           console.log('Searlo: SEARLO_API_KEY not set, returning empty');
           return { snippets: '', citations: [] };
         }
+        // Per-request cache: identical query already fired → 0 extra credits.
+        const cacheKey = `web:${normalizeSearloQuery(query)}:${limit}`;
+        const cachedHit = searloQueryCache.get(cacheKey);
+        if (cachedHit) {
+          console.log(`Searlo: cache hit (0 credits) for "${query.substring(0, 80)}"`);
+          return cachedHit;
+        }
+        if (!searloBudgetLeft()) {
+          console.log(`Searlo: per-post budget (${SEARLO_TOTAL_BUDGET}) reached, skipping "${query.substring(0, 80)}"`);
+          return { snippets: '', citations: [] };
+        }
         const ctl = new AbortController();
         const timer = setTimeout(() => ctl.abort(), 8000);
         try {
           const url = `https://api.searlo.tech/api/v1/search/web?q=${encodeURIComponent(query)}&limit=${limit}&gl=us&safe=off`;
           bumpSearloApiCall();
+
           const resp = await fetch(url, { signal: ctl.signal, headers: { 'x-api-key': apiKey, 'Accept': 'application/json' } });
           clearTimeout(timer);
           if (!resp.ok) {

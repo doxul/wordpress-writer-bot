@@ -391,6 +391,7 @@ export type Database = {
           status: string
           template_id: string | null
           title: string
+          token_usage: Json | null
           updated_at: string
           user_id: string
           wordpress_post_id: number | null
@@ -416,6 +417,7 @@ export type Database = {
           status?: string
           template_id?: string | null
           title: string
+          token_usage?: Json | null
           updated_at?: string
           user_id: string
           wordpress_post_id?: number | null
@@ -441,6 +443,7 @@ export type Database = {
           status?: string
           template_id?: string | null
           title?: string
+          token_usage?: Json | null
           updated_at?: string
           user_id?: string
           wordpress_post_id?: number | null

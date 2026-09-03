@@ -7292,9 +7292,8 @@ TASK:
                       const genderByQid: Record<string, ChildGender> = {};
                       try {
                         const gUrl = `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${refs.children.join('|')}&props=claims&format=json&origin=*`;
-                        const gResp = await timedFetch(gUrl, 6000, { 'Accept': 'application/json' });
-                        if (gResp && gResp.ok) {
-                          const gData = await gResp.json();
+                        const gData = await wikiJson(gUrl, 10000, 3, 'wd-child-gender');
+                        if (gData) {
                           for (const cid of refs.children) {
                             const gid = gData?.entities?.[cid]?.claims?.P21?.[0]?.mainsnak?.datavalue?.value?.id;
                             if (gid === 'Q6581097') genderByQid[cid] = 'Son';
@@ -7305,6 +7304,7 @@ TASK:
                       } catch (e) {
                         console.log(`Bio: wikidata child-gender batch threw: ${e instanceof Error ? e.message : String(e)}`);
                       }
+
                       const entries = refs.children
                         .map(cid => ({ id: cid, name: labelOf(cid) || '', gender: (genderByQid[cid] || 'Child') as ChildGender }))
                         .filter(e => e.name && !isSelfName(e.name, name))

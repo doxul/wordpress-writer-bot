@@ -2468,6 +2468,8 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
     if (isLikelyGroup(url)) score -= 45;
     if (isLowQuality(url)) score -= 45;
     if (isOldImage(url)) score -= 60;
+    if (isDeprioritizedHost(url)) score -= 55; // YouTube thumbs / tour + ticket banners
+
     // Prefer head-to-toe / head+shoulders shots over tight face crops
     const blob = `${url} ${meta?.title || ''} ${meta?.pageUrl || ''}`.toLowerCase();
     if (/(full[-_ ]?body|full[-_ ]?length|head[-_ ]?to[-_ ]?toe|standing|walking|stepping|arriving|attends|event|premiere|awards|stage|performing)/.test(blob)) score += 22;

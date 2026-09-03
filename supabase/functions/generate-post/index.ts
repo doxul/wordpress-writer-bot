@@ -8794,7 +8794,8 @@ Return JSON only.`;
         const finalSocials = ['instagram','facebook','twitter','youtube','tiktok'].filter(k => merged[k]).length;
         const sufficient = finalCore && finalSocials >= 2;
         console.log(`[${name}] cascade final: sufficient=${sufficient} fields=[${Object.keys(merged).join(',')}]`);
-        return { data: merged, sources, sufficient };
+        return await finish(sufficient, 'full-cascade');
+
       }
 
       // Run cascade + AI + youtube + image in parallel. Searlo bio queries are deferred

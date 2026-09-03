@@ -2506,16 +2506,28 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
     `${name} photo`,
     `${name} interview photo landscape`,
   ]).slice(0, 4);
+  // Pass D — press-photo widening round. Runs only when strict vision rejected
+  // EVERY candidate the earlier passes produced (the DC Curry case: the pool was
+  // nothing but YouTube thumbnails and tour posters). Phrasing aims at real
+  // photography instead of promo art. Free scraping — no Searlo credits.
+  const passDPressQueries = uniqueImageSearchNames.flatMap(name => [
+    `"${name}" headshot photo -poster -tour -tickets`,
+    `"${name}" press photo -poster -tour -tickets -youtube`,
+    `"${name}" performing on stage photo -poster -flyer`,
+    `"${name}" interview candid photo getty -poster`,
+  ]).slice(0, 6);
 
   const groupFallback: string[] = [];
   const passAHits: string[] = [];
+  const passDHits: string[] = [];
 
   const runPass = async (
-    passLabel: 'A' | 'B' | 'C',
+    passLabel: 'A' | 'B' | 'C' | 'D',
     qList: string[],
     recent: boolean,
     earlyExit: number,
   ): Promise<boolean> => {
+
     for (const q of qList) {
       // Fan out 2 engines in parallel per query (Google + Bing — the dominant
       // successful engines). DDG is only tried when both miss — this halves the

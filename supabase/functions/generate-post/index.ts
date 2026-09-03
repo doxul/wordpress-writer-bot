@@ -6996,12 +6996,22 @@ TASK:
       async function fetchSearloWeb(query: string, opts: { timeoutMs?: number; retries?: number } = {}): Promise<any | null> {
         if (!useResearch) return null;
         if (!SEARLO_API_KEY) return null;
+        const bioCacheKey = `bio:${normalizeSearloQuery(query)}`;
+        if (searloQueryCache.has(bioCacheKey)) {
+          console.log('Searlo: cache hit (0 credits) for query:', query);
+          return searloQueryCache.get(bioCacheKey);
+        }
         if (searloCallCount >= SEARLO_MAX_CALLS) {
           console.log('Searlo: cap reached, skipping query:', query);
           return null;
         }
+        if (!searloBudgetLeft()) {
+          console.log(`Searlo: per-post budget (${SEARLO_TOTAL_BUDGET}) reached, skipping query:`, query);
+          return null;
+        }
         await acquireSearloSlot();
         try {
+
         // Inter-call gap: ensure ~600ms between any two Searlo requests to avoid 429.
         const sinceLast = Date.now() - lastSearloAt;
         if (lastSearloAt && sinceLast < 600) {

@@ -3790,6 +3790,8 @@ serve(async (req) => {
     resetTokenUsage();
     resetSearloApiCalls();
     resetCachedResearchCitations();
+    resetSearloCaches();
+
     const request: GenerateRequest = await req.json();
     const { topic, keywords, itemCount, tone, includeImages, includeAffiliateLinks, templateType, contentPrompt, amazonAffiliateTag } = request;
     resetProgress(request.jobId || null, topic || null);

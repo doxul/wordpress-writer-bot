@@ -205,6 +205,90 @@ function flushProgress(): Promise<void> {
     body,
   }).then(() => undefined).catch(() => undefined);
 }
+
+// ===== Persistent bio-fact cache (public.bio_facts) =====
+// Family fields (parents / children / spouse) are resolved from flaky external
+// sources. Once a value is confirmed we remember it so a later lookup failure
+// can never regress the At-a-Glance row back to "Not publicly disclosed".
+const BIO_CACHE_FIELDS = ['fullName','birthDate','birthPlace','nationality','height','profession','gender','spouse','partner','children','parents'];
+
+function bioSubjectKey(name: string): string {
+  return String(name || '')
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/(^-+|-+$)/g, '');
+}
+
+function bioCacheRest(): { url: string; key: string } | null {
+  const url = Deno.env.get('SUPABASE_URL');
+  const key = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+  if (!url || !key) return null;
+  return { url, key };
+}
+
+async function loadBioFacts(name: string): Promise<Record<string, { value: string; source: string }>> {
+  const cfg = bioCacheRest();
+  const out: Record<string, { value: string; source: string }> = {};
+  if (!cfg) return out;
+  const key = bioSubjectKey(name);
+  if (!key) return out;
+  try {
+    const r = await fetch(`${cfg.url}/rest/v1/bio_facts?subject_key=eq.${encodeURIComponent(key)}&select=field,value,source`, {
+      headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` },
+    });
+    if (!r.ok) { console.log(`bio_facts load: status=${r.status}`); return out; }
+    const rows = await r.json();
+    if (Array.isArray(rows)) {
+      for (const row of rows) {
+        if (row?.field && row?.value) out[row.field] = { value: String(row.value), source: String(row.source || 'cache') };
+      }
+    }
+    console.log(`bio_facts load: subject="${name}" cachedFields=[${Object.keys(out).join(',')}]`);
+  } catch (e) {
+    console.log('bio_facts load error:', e instanceof Error ? e.message : e);
+  }
+  return out;
+}
+
+async function saveBioFacts(name: string, data: Record<string, string>, sources: Record<string, string>): Promise<void> {
+  const cfg = bioCacheRest();
+  if (!cfg) return;
+  const key = bioSubjectKey(name);
+  if (!key) return;
+  const rows = BIO_CACHE_FIELDS
+    .filter(f => {
+      const v = (data[f] || '').trim();
+      return !!v && !/^unknown$/i.test(v);
+    })
+    .map(f => ({
+      subject_key: key,
+      subject_name: name,
+      field: f,
+      value: (data[f] || '').trim(),
+      source: sources[f] || 'unknown',
+      updated_at: new Date().toISOString(),
+    }));
+  if (!rows.length) return;
+  try {
+    const r = await fetch(`${cfg.url}/rest/v1/bio_facts?on_conflict=subject_key,field`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        apikey: cfg.key,
+        Authorization: `Bearer ${cfg.key}`,
+        Prefer: 'resolution=merge-duplicates,return=minimal',
+      },
+      body: JSON.stringify(rows),
+    });
+    if (!r.ok) console.log(`bio_facts save: status=${r.status} ${(await r.text()).slice(0, 160)}`);
+    else console.log(`bio_facts save: subject="${name}" fields=[${rows.map(x => x.field).join(',')}]`);
+  } catch (e) {
+    console.log('bio_facts save error:', e instanceof Error ? e.message : e);
+  }
+}
+
 function progress(line: string) {
   try {
     const prefix = currentTopic ? `[${currentTopic}] ` : '';

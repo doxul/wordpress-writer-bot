@@ -1,7 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-const BUILD_TAG = 'v2026-09-04-searlo-and-input-token-reduction';
+const BUILD_TAG = 'v2026-09-04-writer-prompt-input-reduction';
 
 // Shared regex: any heading matching these tokens is treated as a per-year /
 // per-project earnings section and is EXEMPT from the total-net-worth
@@ -5110,8 +5110,39 @@ Answer concisely and factually, based strictly on the evidence above.`;
           console.log(`Research: ${urls.length} unique URLs (${filtered} filtered by host) for "${subject}"`);
           if (urls.length === 0) return '';
 
-          const PAGE_CAP = 3500;
-          const TOTAL_CAP = 14000;
+          // Token-cost reduction: page text used to be cut at 3500 chars by POSITION,
+          // which on celebrity sites means nav labels, category lists and cookie text
+          // reach the model before the biography starts. distillPageText() keeps only
+          // sentences that carry usable ground truth (subject name, money, years,
+          // places, family/career words), so the same facts arrive in far fewer tokens.
+          const PAGE_CAP = 2000;
+          const TOTAL_CAP = 10000;
+          const RELEVANT_RE = /(\$|€|£|million|billion|thousand|\b(19|20)\d{2}\b|net worth|salary|earn|income|born|birth|age\b|marri|wife|husband|spouse|partner|son|daughter|child|father|mother|parents|school|college|university|grew up|hometown|career|debut|starred|role|album|film|series|show|company|founded|owns|bought|purchas|house|mansion|car\b|estate|brand|endorse|deal|contract|award|nominat)/i;
+          function distillPageText(text: string, subj: string): string {
+            const subjTokens = subj.toLowerCase().split(/\s+/).filter(t => t.length > 2);
+            // Split on sentence boundaries; keep it cheap (no lookbehind).
+            const sentences = text.split(/(?<=[.!?])\s+/);
+            const kept: string[] = [];
+            let len = 0;
+            for (const raw of sentences) {
+              const s = raw.trim();
+              if (s.length < 40 || s.length > 600) continue;          // nav fragments / junk blobs
+              const words = s.split(/\s+/);
+              if (words.length < 6) continue;
+              // Boilerplate / navigation heuristics
+              if (/(cookie|privacy policy|terms of|subscribe|newsletter|sign in|log in|all rights reserved|advertisement|read more|share this|follow us|comments? \(|related (posts|articles))/i.test(s)) continue;
+              const lower = s.toLowerCase();
+              const mentionsSubject = subjTokens.some(t => lower.includes(t));
+              if (!mentionsSubject && !RELEVANT_RE.test(s)) continue;
+              if (len + s.length > PAGE_CAP) break;
+              kept.push(s);
+              len += s.length + 1;
+            }
+            // If distillation found almost nothing (unusual markup), fall back to a
+            // positional slice so research never silently disappears.
+            if (len < 300) return text.slice(0, PAGE_CAP);
+            return kept.join(' ');
+          }
           const pages = await Promise.all(urls.map(async (u) => {
             const ts = Date.now();
             try {
@@ -5152,7 +5183,9 @@ Answer concisely and factually, based strictly on the evidence above.`;
                 .trim();
               console.log(`Research: scraped ${text.length}ch (raw=${rawHtml.length}ch) ${u} (${Date.now() - ts}ms)`);
               if (text.length < 100) return null;
-              return { url: u, text: text.slice(0, PAGE_CAP) };
+              // Keep a wider window here so the on-subject filter below still sees the
+              // full page; distillation to PAGE_CAP happens when blocks are assembled.
+              return { url: u, text: text.slice(0, 12000) };
             } catch (e) {
               console.log(`Research: fetch failed ${u} (${Date.now() - ts}ms):`, (e as Error)?.message || e);
               return null;
@@ -5188,7 +5221,8 @@ Answer concisely and factually, based strictly on the evidence above.`;
           let total = 0;
           const blocks: string[] = [];
           for (let i = 0; i < good.length; i++) {
-            const piece = `[${i + 1}] ${good[i].url}\n${good[i].text}`;
+            const distilled = distillPageText(good[i].text, subject);
+            const piece = `[${i + 1}] ${good[i].url}\n${distilled}`;
             if (total + piece.length > TOTAL_CAP) {
               const remaining = TOTAL_CAP - total;
               if (remaining > 400) blocks.push(piece.slice(0, remaining));
@@ -5198,18 +5232,19 @@ Answer concisely and factually, based strictly on the evidence above.`;
             total += piece.length;
           }
           console.log(`Research: injected ${blocks.length} pages, ${total}ch total (${Date.now() - t0}ms)`);
+          // Emitted as a SUFFIX (appended after the instruction prompt) so the stable
+          // template + rules text forms an identical leading prefix across posts and
+          // becomes eligible for Mistral prefix caching.
           return [
-            'You will write the article below using the user\'s instructions.',
-            'Use the following web research as your factual ground truth.',
+            '',
+            '',
+            '---',
+            'WEB RESEARCH — use the following as your factual ground truth for the task above.',
             'Prefer facts that appear in multiple sources. If a fact is missing, omit it rather than invent.',
             'Do NOT quote the sources verbatim and do NOT mention them.',
             '',
             'RESEARCH SOURCES:',
             blocks.join('\n\n'),
-            '',
-            '---',
-            'USER PROMPT:',
-            '',
           ].join('\n');
         } catch (err) {
           console.error('Research: gather failed:', err);
@@ -5741,40 +5776,49 @@ TASK:
         }, 28000));
         researchBlock = await Promise.race([researchPromise, timeoutPromise]);
         if (researchBlock) {
-          filledArticlePrompt = researchBlock + filledArticlePrompt;
+          // Research is APPENDED (not prepended) so the template + static rules stay
+          // as a stable cacheable prefix.
+          filledArticlePrompt = filledArticlePrompt + researchBlock;
         }
       }
 
-      // Token-cost reduction: the full research block (up to ~14k chars) is only
-      // needed by the main article call, which writes every factual section. The
-      // intro and section2 (FAQ) calls write far less text, so they receive a
-      // compact digest of the SAME sources instead of a third full copy. Same
-      // instructions, same ground truth, ~3x less input per side call.
-      const researchDigest = (() => {
+      // Token-cost reduction: the full research block is only needed by the main
+      // article call, which writes every factual section. The intro and section2
+      // (FAQ) calls write far less text, so they receive a compact digest of the
+      // SAME sources. Same instructions, same ground truth, far less input.
+      const buildResearchDigest = (digestCap: number): string => {
         if (!researchBlock) return '';
         const marker = 'RESEARCH SOURCES:';
         const at = researchBlock.indexOf(marker);
-        if (at === -1) return researchBlock;
+        // Fallback: never return the FULL block — hard-truncate to the cap instead.
+        if (at === -1) return researchBlock.slice(0, digestCap);
         const header = researchBlock.slice(0, at + marker.length);
-        const tailAt = researchBlock.lastIndexOf('\n---\nUSER PROMPT:');
-        const body = researchBlock.slice(at + marker.length, tailAt === -1 ? undefined : tailAt);
-        const footer = tailAt === -1 ? '' : researchBlock.slice(tailAt);
-        const PER_SOURCE_CAP = 1400;
-        const DIGEST_CAP = 4800;
+        const body = researchBlock.slice(at + marker.length);
+        const perSourceCap = Math.min(1400, digestCap);
         const blocks = body.split(/\n\n(?=\[\d+\]\s)/).map(b => b.trim()).filter(Boolean);
         const out: string[] = [];
         let total = 0;
         for (const b of blocks) {
-          const trimmed = b.length > PER_SOURCE_CAP ? b.slice(0, PER_SOURCE_CAP) : b;
-          if (total + trimmed.length > DIGEST_CAP) break;
+          const trimmed = b.length > perSourceCap ? b.slice(0, perSourceCap) : b;
+          if (total + trimmed.length > digestCap) break;
           out.push(trimmed);
           total += trimmed.length;
         }
-        if (out.length === 0) return researchBlock;
-        const digest = `${header}\n${out.join('\n\n')}${footer}`;
-        console.log(`Research digest: ${researchBlock.length}ch → ${digest.length}ch (${out.length}/${blocks.length} sources)`);
+        // If not even one source fits, truncate the first source to the cap rather
+        // than falling back to the entire block (the old bug that made intro/section2
+        // cost as much as the article call).
+        if (out.length === 0) {
+          const first = (blocks[0] || body.trim()).slice(0, digestCap);
+          return `${header}\n${first}`;
+        }
+        const digest = `${header}\n${out.join('\n\n')}`;
+        console.log(`Research digest: ${researchBlock.length}ch → ${digest.length}ch (${out.length}/${blocks.length} sources, cap=${digestCap})`);
         return digest;
-      })();
+      };
+      const introResearchDigest = buildResearchDigest(2400);
+      const section2ResearchDigest = buildResearchDigest(1200);
+
+
 
 
       // Build parallel AI calls
@@ -5796,6 +5840,12 @@ TASK:
       console.log('Section 1: Searching YouTube for:', youtubeQuery);
       const youtubePromise = searchYouTube(youtubeQuery);
       
+      // Shared static rule suffix — built once instead of three times. Identical text
+      // per post, appended right after the (locked) template so the leading prefix
+      // stays cache-friendly.
+      const staticRulesSuffix = `${strictSubjectGuard || ''}${strictFactsBlock || ''}`;
+      const netWorthRuleSuffix = headingFigure ? buildNetWorthPromptRule(headingFigure) : '';
+
       // Intro section prompt (appears after net worth box, before at-a-glance)
       const introSectionPrompt = request.introPrompt?.trim();
       if (introSectionPrompt) {
@@ -5806,13 +5856,11 @@ TASK:
           .replace(/\{name\}/gi, subjectName)
           .replace(/\{\{NET_?WORTH\}\}/gi, headingFigure);
 
-        if (strictSubjectGuard) filledIntro += strictSubjectGuard;
-        if (strictFactsBlock) filledIntro += strictFactsBlock;
-        if (headingFigure) {
-          filledIntro += buildNetWorthPromptRule(headingFigure);
-        }
-        if (researchDigest) {
-          filledIntro = researchDigest + filledIntro;
+        // Intro writes no per-year earnings sections, so the long net-worth figure
+        // rule is not needed here (the figure is already substituted above).
+        filledIntro += staticRulesSuffix;
+        if (introResearchDigest) {
+          filledIntro += introResearchDigest;
         }
         console.log('Intro section prompt:', filledIntro.substring(0, 100) + '...');
         introCallIndex = aiCalls.length;
@@ -5829,14 +5877,9 @@ TASK:
           .replace(/\{name\}/gi, subjectName)
           .replace(/\{\{NET_?WORTH\}\}/gi, headingFigure);
 
-        
-        if (strictSubjectGuard) filledSection2 += strictSubjectGuard;
-        if (strictFactsBlock) filledSection2 += strictFactsBlock;
-        if (headingFigure) {
-          filledSection2 += buildNetWorthPromptRule(headingFigure);
-        }
-        if (researchDigest) {
-          filledSection2 = researchDigest + filledSection2;
+        filledSection2 += staticRulesSuffix + netWorthRuleSuffix;
+        if (section2ResearchDigest) {
+          filledSection2 += section2ResearchDigest;
         }
         
         console.log('Section 2 prompt:', filledSection2.substring(0, 100) + '...');

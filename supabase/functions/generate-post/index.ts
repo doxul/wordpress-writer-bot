@@ -1,7 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-const BUILD_TAG = 'v2026-09-03-token-usage-instrumentation';
+const BUILD_TAG = 'v2026-09-04-searlo-and-input-token-reduction';
 
 // Shared regex: any heading matching these tokens is treated as a per-year /
 // per-project earnings section and is EXEMPT from the total-net-worth
@@ -2568,6 +2568,22 @@ function bumpSearloApiCall() { searloApiCalls++; progress(`Calling Searlo API (c
 // have enough non-social URLs to scrape. Reset alongside searloApiCalls.
 let cachedResearchCitations: string[] = [];
 function resetCachedResearchCitations() { cachedResearchCitations = []; }
+
+// ---- Searlo cost controls (per request) ----------------------------------
+// Hard per-post credit budget across ALL Searlo subsystems (bio cascade,
+// article research, net-worth rounds, data calls). 1 credit = 1 /search/web
+// HTTP call. Every subsystem already degrades gracefully on an empty result,
+// so exceeding the budget trims the long tail instead of failing the post.
+const SEARLO_TOTAL_BUDGET = 12;
+function searloBudgetLeft(): boolean { return searloApiCalls < SEARLO_TOTAL_BUDGET; }
+// Per-request result cache. Identical (normalized) queries fired by different
+// subsystems reuse the cached payload and cost 0 extra credits.
+const searloQueryCache = new Map<string, any>();
+function normalizeSearloQuery(q: string): string {
+  return q.toLowerCase().replace(/["']/g, '').replace(/\s+/g, ' ').trim();
+}
+function resetSearloCaches() { searloQueryCache.clear(); }
+
 function pushCachedCitations(urls: string[] | undefined | null) {
   if (!urls) return;
   for (const u of urls) {
@@ -3774,6 +3790,8 @@ serve(async (req) => {
     resetTokenUsage();
     resetSearloApiCalls();
     resetCachedResearchCitations();
+    resetSearloCaches();
+
     const request: GenerateRequest = await req.json();
     const { topic, keywords, itemCount, tone, includeImages, includeAffiliateLinks, templateType, contentPrompt, amazonAffiliateTag } = request;
     resetProgress(request.jobId || null, topic || null);
@@ -4924,11 +4942,23 @@ Requirements:
           console.log('Searlo: SEARLO_API_KEY not set, returning empty');
           return { snippets: '', citations: [] };
         }
+        // Per-request cache: identical query already fired → 0 extra credits.
+        const cacheKey = `web:${normalizeSearloQuery(query)}:${limit}`;
+        const cachedHit = searloQueryCache.get(cacheKey);
+        if (cachedHit) {
+          console.log(`Searlo: cache hit (0 credits) for "${query.substring(0, 80)}"`);
+          return cachedHit;
+        }
+        if (!searloBudgetLeft()) {
+          console.log(`Searlo: per-post budget (${SEARLO_TOTAL_BUDGET}) reached, skipping "${query.substring(0, 80)}"`);
+          return { snippets: '', citations: [] };
+        }
         const ctl = new AbortController();
         const timer = setTimeout(() => ctl.abort(), 8000);
         try {
           const url = `https://api.searlo.tech/api/v1/search/web?q=${encodeURIComponent(query)}&limit=${limit}&gl=us&safe=off`;
           bumpSearloApiCall();
+
           const resp = await fetch(url, { signal: ctl.signal, headers: { 'x-api-key': apiKey, 'Accept': 'application/json' } });
           clearTimeout(timer);
           if (!resp.ok) {
@@ -4968,7 +4998,10 @@ Requirements:
             `[${i + 1}] ${r.title}\n${r.snippet}\nSource: ${r.link}`
           ).join('\n\n');
           const citations = kept.map(r => r.link).filter(Boolean);
-          return { snippets, citations };
+          const result = { snippets, citations };
+          searloQueryCache.set(cacheKey, result);
+          return result;
+
         } catch (err) {
           clearTimeout(timer);
           console.error(`Searlo search error for "${query.substring(0, 80)}":`, (err as Error)?.message || err);
@@ -5712,6 +5745,38 @@ TASK:
         }
       }
 
+      // Token-cost reduction: the full research block (up to ~14k chars) is only
+      // needed by the main article call, which writes every factual section. The
+      // intro and section2 (FAQ) calls write far less text, so they receive a
+      // compact digest of the SAME sources instead of a third full copy. Same
+      // instructions, same ground truth, ~3x less input per side call.
+      const researchDigest = (() => {
+        if (!researchBlock) return '';
+        const marker = 'RESEARCH SOURCES:';
+        const at = researchBlock.indexOf(marker);
+        if (at === -1) return researchBlock;
+        const header = researchBlock.slice(0, at + marker.length);
+        const tailAt = researchBlock.lastIndexOf('\n---\nUSER PROMPT:');
+        const body = researchBlock.slice(at + marker.length, tailAt === -1 ? undefined : tailAt);
+        const footer = tailAt === -1 ? '' : researchBlock.slice(tailAt);
+        const PER_SOURCE_CAP = 1400;
+        const DIGEST_CAP = 4800;
+        const blocks = body.split(/\n\n(?=\[\d+\]\s)/).map(b => b.trim()).filter(Boolean);
+        const out: string[] = [];
+        let total = 0;
+        for (const b of blocks) {
+          const trimmed = b.length > PER_SOURCE_CAP ? b.slice(0, PER_SOURCE_CAP) : b;
+          if (total + trimmed.length > DIGEST_CAP) break;
+          out.push(trimmed);
+          total += trimmed.length;
+        }
+        if (out.length === 0) return researchBlock;
+        const digest = `${header}\n${out.join('\n\n')}${footer}`;
+        console.log(`Research digest: ${researchBlock.length}ch → ${digest.length}ch (${out.length}/${blocks.length} sources)`);
+        return digest;
+      })();
+
+
       // Build parallel AI calls
       const aiCalls: Promise<string>[] = [];
       let introCallIndex = -1;
@@ -5746,8 +5811,8 @@ TASK:
         if (headingFigure) {
           filledIntro += buildNetWorthPromptRule(headingFigure);
         }
-        if (researchBlock) {
-          filledIntro = researchBlock + filledIntro;
+        if (researchDigest) {
+          filledIntro = researchDigest + filledIntro;
         }
         console.log('Intro section prompt:', filledIntro.substring(0, 100) + '...');
         introCallIndex = aiCalls.length;
@@ -5770,8 +5835,8 @@ TASK:
         if (headingFigure) {
           filledSection2 += buildNetWorthPromptRule(headingFigure);
         }
-        if (researchBlock) {
-          filledSection2 = researchBlock + filledSection2;
+        if (researchDigest) {
+          filledSection2 = researchDigest + filledSection2;
         }
         
         console.log('Section 2 prompt:', filledSection2.substring(0, 100) + '...');
@@ -6921,7 +6986,11 @@ TASK:
       // ========== 5. SEARLO.TECH (gated by SEARLO_API_KEY) ==========
       const SEARLO_API_KEY = Deno.env.get('SEARLO_API_KEY');
       let searloCallCount = 0;
-      const SEARLO_MAX_CALLS = 10;
+      // Bio-cascade share of the global SEARLO_TOTAL_BUDGET. Kept below the global
+      // budget so data-critical net-worth/research queries always keep room; the
+      // free cascade (Wikipedia/Wikidata/IMDb/FamousBirthdays/Bing/DDG) runs first.
+      const SEARLO_MAX_CALLS = 6;
+
 
       // Normalize Searlo response into a common items[] shape, regardless of which
       // key the API uses (items / results / organic / data.results / web.results / etc).
@@ -6963,12 +7032,22 @@ TASK:
       async function fetchSearloWeb(query: string, opts: { timeoutMs?: number; retries?: number } = {}): Promise<any | null> {
         if (!useResearch) return null;
         if (!SEARLO_API_KEY) return null;
+        const bioCacheKey = `bio:${normalizeSearloQuery(query)}`;
+        if (searloQueryCache.has(bioCacheKey)) {
+          console.log('Searlo: cache hit (0 credits) for query:', query);
+          return searloQueryCache.get(bioCacheKey);
+        }
         if (searloCallCount >= SEARLO_MAX_CALLS) {
           console.log('Searlo: cap reached, skipping query:', query);
           return null;
         }
+        if (!searloBudgetLeft()) {
+          console.log(`Searlo: per-post budget (${SEARLO_TOTAL_BUDGET}) reached, skipping query:`, query);
+          return null;
+        }
         await acquireSearloSlot();
         try {
+
         // Inter-call gap: ensure ~600ms between any two Searlo requests to avoid 429.
         const sinceLast = Date.now() - lastSearloAt;
         if (lastSearloAt && sinceLast < 600) {
@@ -7022,7 +7101,9 @@ TASK:
               console.log(`Searlo: items=${itemCount} for query="${query}" (attempt ${attempt + 1})`);
             }
             (j as any).__items = items;
+            searloQueryCache.set(bioCacheKey, j);
             return j;
+
           } catch (e) {
             lastErr = e;
             console.log(`Searlo fetch failed (attempt ${attempt + 1}/${retries + 1}):`, e instanceof Error ? e.message : e);
@@ -7788,17 +7869,28 @@ TASK:
           // Accumulate raw snippet text across every Searlo call so we can do
           // an LLM extraction pass at the end for fields the regex missed.
           const searloRawSnippets: string[] = [];
+          // Line-level dedupe: consecutive Searlo probes return heavily overlapping
+          // result sets, so the same snippet text was previously sent to the LLM
+          // several times. Keeping one copy of each line loses no facts.
+          const seenSnippetLines = new Set<string>();
           const collectSnippets = (j: any, label: string) => {
             try {
               const items: any[] = (j as any)?.__items || [];
               if (!items.length) return;
-              const block = items.slice(0, 10)
+              const lines = items.slice(0, 10)
                 .map((r: any) => `${r?.title || ''}. ${r?.snippet || r?.description || ''}`.trim())
                 .filter(Boolean)
-                .join('\n');
+                .filter((line: string) => {
+                  const key = line.toLowerCase().replace(/\s+/g, ' ').slice(0, 180);
+                  if (seenSnippetLines.has(key)) return false;
+                  seenSnippetLines.add(key);
+                  return true;
+                });
+              const block = lines.join('\n');
               if (block) searloRawSnippets.push(`[${label}]\n${block}`);
             } catch { /* ignore */ }
           };
+
 
           // Step 5a: Dedicated socials probe FIRST (Step 1 already used the bare-name call).
           const initialMissingSocials = ['instagram','facebook','twitter','youtube','tiktok'].filter(k => !merged[k]);
@@ -7864,7 +7956,7 @@ TASK:
           const stillMissingBio = bioKeys.filter(k => !merged[k]);
           const MISTRAL_API_KEY = Deno.env.get('MISTRAL_API_KEY');
           if (stillMissingBio.length > 0 && searloRawSnippets.length > 0 && MISTRAL_API_KEY) {
-            const blob = searloRawSnippets.join('\n\n').slice(0, 12000);
+            const blob = searloRawSnippets.join('\n\n').slice(0, 7000);
             const sys = `You extract biographical facts about a public figure. Reply with ONLY a JSON object. Use ONLY what the provided snippets explicitly state about THIS subject. Do NOT use training-memory or guesses for ANY field, especially spouse, children, or parents — hallucinating family is the #1 failure mode. If a snippet mentions a name but does not clearly tie it to this subject as their spouse/child/parent, return "Unknown" for that field. CRITICAL: "spouse", "children", and "parents" must NEVER equal or contain the subject's own name. If the only candidate is the subject themselves, return "Unknown". CRITICAL: "spouse", "parents", and "children" must be PROPER-NOUN PERSON NAMES ONLY. NEVER return status descriptions like "Legally Married to Another", "Separated", "Currently Single", "Undisclosed", "Reportedly Married", "Not Disclosed", "Private", or generic words. If snippets are about a different person with a similar name, return "Unknown" for everything. When in doubt, return "Unknown".`;
             const usr = `Subject: ${name}\n\nMissing fields: ${stillMissingBio.join(', ')}\n\nReturn JSON with exactly these keys (only the missing ones above):\n- fullName: legal/full name (snippets only)\n- birthDate: "Month DD, YYYY" (snippets only)\n- birthPlace: "City, Region/Country" (snippets only)\n- nationality: demonym (e.g. "American", "British"). If snippets state a country/region/state, infer the demonym. Use "Unknown" only if no country/region is mentioned.\n- height: "X'Y\\" (Z cm)" (snippets only)\n- profession: short comma list, lowercase (snippets only)\n- spouse: ONLY if the snippets explicitly identify a spouse of THIS subject by name. Otherwise "Unknown". No training memory.\n- children: ONLY if the snippets explicitly identify children of THIS subject (number or names). Otherwise "Unknown". No training memory.\n- parents: ONLY if the snippets explicitly identify a parent of THIS subject by name. Otherwise "Unknown". No training memory.\n- gender: "Male" or "Female" (snippets or obvious from context)\n\nSnippets:\n${blob}`;
             try {

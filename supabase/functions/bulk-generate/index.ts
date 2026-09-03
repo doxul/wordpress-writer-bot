@@ -807,6 +807,8 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         searlo_calls: searloCalls,
         token_usage: byLabel,
         image_diag: generateResult.featuredImageDiag || null,
+        bio_diag: generateResult.bioDiag || null,
+
       };
       const cachePct = promptTokens > 0 ? Math.round((cachedPromptTokens / promptTokens) * 100) : 0;
       console.log(`Searlo credits for "${generateResult.title}": ${searloCalls} | prompt=${promptTokens} cached=${cachedPromptTokens} (${cachePct}%)`);

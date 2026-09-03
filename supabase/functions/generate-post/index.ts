@@ -7353,10 +7353,15 @@ TASK:
                 const val = typeof raw === 'string' ? raw : (raw?.text || '');
                 if (val && !out[key]) out[key] = build(String(val).trim());
               }
+            } else {
+              wdFamilyLookupFailed = true;
+              console.log(`Bio: wikidata entity fetch returned nothing qid=${qid} subject="${name}"`);
             }
           } catch (e) {
+            wdFamilyLookupFailed = true;
             console.log('Wikidata entity fetch failed:', e instanceof Error ? e.message : e);
           }
+
         }
 
         // Stage 2: Wikipedia REST summary as backup for fields still missing.

@@ -7371,9 +7371,9 @@ TASK:
         if (!out.birthDate || !out.birthPlace || !out.profession || needSummaryName) {
           try {
             const wUrl = `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(name.replace(/\s+/g, '_'))}`;
-            const wResp = await timedFetch(wUrl, 6000, { 'Accept': 'application/json' });
-            if (wResp && wResp.ok) {
-              const wData = await wResp.json();
+            const wData = await wikiJson(wUrl, 9000, 3, 'wp-summary');
+            if (wData) {
+
               const extract: string = wData?.extract || '';
               if (extract) {
                 if (!out.birthDate) {

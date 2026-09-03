@@ -7869,17 +7869,28 @@ TASK:
           // Accumulate raw snippet text across every Searlo call so we can do
           // an LLM extraction pass at the end for fields the regex missed.
           const searloRawSnippets: string[] = [];
+          // Line-level dedupe: consecutive Searlo probes return heavily overlapping
+          // result sets, so the same snippet text was previously sent to the LLM
+          // several times. Keeping one copy of each line loses no facts.
+          const seenSnippetLines = new Set<string>();
           const collectSnippets = (j: any, label: string) => {
             try {
               const items: any[] = (j as any)?.__items || [];
               if (!items.length) return;
-              const block = items.slice(0, 10)
+              const lines = items.slice(0, 10)
                 .map((r: any) => `${r?.title || ''}. ${r?.snippet || r?.description || ''}`.trim())
                 .filter(Boolean)
-                .join('\n');
+                .filter((line: string) => {
+                  const key = line.toLowerCase().replace(/\s+/g, ' ').slice(0, 180);
+                  if (seenSnippetLines.has(key)) return false;
+                  seenSnippetLines.add(key);
+                  return true;
+                });
+              const block = lines.join('\n');
               if (block) searloRawSnippets.push(`[${label}]\n${block}`);
             } catch { /* ignore */ }
           };
+
 
           // Step 5a: Dedicated socials probe FIRST (Step 1 already used the bare-name call).
           const initialMissingSocials = ['instagram','facebook','twitter','youtube','tiktok'].filter(k => !merged[k]);

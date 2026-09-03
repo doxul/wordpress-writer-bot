@@ -7425,9 +7425,9 @@ TASK:
         try {
           const pageTitle = name.replace(/\s+/g, '_');
           const url = `https://en.wikipedia.org/w/api.php?action=parse&page=${encodeURIComponent(pageTitle)}&prop=text&section=0&format=json&origin=*`;
-          const resp = await timedFetch(url, 8000, { 'Accept': 'application/json' });
-          if (!resp || !resp.ok) return null;
-          const data = await resp.json();
+          const data = await wikiJson(url, 12000, 3, 'wp-infobox');
+          if (!data) return null;
+
           const html: string = data?.parse?.text?.['*'] || '';
           if (!html) return null;
           const tableMatch = html.match(/<table[^>]*class="[^"]*infobox[^"]*"[\s\S]*?<\/table>/i);

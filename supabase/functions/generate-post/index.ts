@@ -1,7 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-const BUILD_TAG = 'v2026-09-05-image-delivery-and-identity-gate';
+const BUILD_TAG = 'v2026-09-05-image-press-pass-d-and-minor-text-tier';
 
 // Shared regex: any heading matching these tokens is treated as a per-year /
 // per-project earnings section and is EXEMPT from the total-net-worth
@@ -2148,11 +2148,15 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
     chosen_url: string;
     chosen_dims: string;
     chosen_delivery: string;
+    pass_d_ran: boolean;
+    reject_kinds: { minor_text: number; hard_text: number; orientation: number; wrong_person: number; other: number };
+    empty_reason?: string;
     vision_error?: string;
   } = {
     subject: '', candidates_seen: 0, passed_filters: 0, hard_rejects: 0, off_subject: 0,
     vision_checks: 0, vision_unavailable: 0, vision_rejects: [], render_rejects: [], chosen_tier: 'none',
-    chosen_url: '', chosen_dims: '', chosen_delivery: '',
+    chosen_url: '', chosen_dims: '', chosen_delivery: '', pass_d_ran: false,
+    reject_kinds: { minor_text: 0, hard_text: 0, orientation: 0, wrong_person: 0, other: 0 },
   };
   // Delivery gate: the winner must be loadable the way the article renders it.
   // people.com (403 to weserv) and hosts that 302 make the proxy return a JSON
@@ -2265,6 +2269,22 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
     const u = url.toLowerCase();
     return LOW_QUALITY_HINTS.some(h => u.includes(h));
   };
+
+  // Hosts whose images are almost always thumbnails, tour posters or ticket
+  // banners with burned-in text (the DC Curry pool was 100% these). Not rejected
+  // outright — just pushed behind real photos so press shots surface first.
+  const DEPRIORITIZED_IMAGE_HOSTS = [
+    'i.ytimg.com', 'ytimg.com', 'i9.ytimg.com',
+    'happeningnext.com', 'eventbrite', 'ticketmaster', 'stubhub', 'seatgeek',
+    'axs.com', 'bandsintown', 'songkick', 'ticketweb', 'etix.com', 'venuepilot',
+    'consequence.net/wp-content', 'tourposter', 'tour-poster',
+  ];
+  const isDeprioritizedHost = (url: string): boolean => {
+    if (!url) return false;
+    const u = url.toLowerCase();
+    return DEPRIORITIZED_IMAGE_HOSTS.some(h => u.includes(h));
+  };
+
 
   // Reject URLs whose filename contains an obviously old year token (older than
   // ~5 years). Prevents picking up 1986 "Top Gun" style editorial photos when a
@@ -2448,6 +2468,8 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
     if (isLikelyGroup(url)) score -= 45;
     if (isLowQuality(url)) score -= 45;
     if (isOldImage(url)) score -= 60;
+    if (isDeprioritizedHost(url)) score -= 55; // YouTube thumbs / tour + ticket banners
+
     // Prefer head-to-toe / head+shoulders shots over tight face crops
     const blob = `${url} ${meta?.title || ''} ${meta?.pageUrl || ''}`.toLowerCase();
     if (/(full[-_ ]?body|full[-_ ]?length|head[-_ ]?to[-_ ]?toe|standing|walking|stepping|arriving|attends|event|premiere|awards|stage|performing)/.test(blob)) score += 22;
@@ -2484,16 +2506,28 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
     `${name} photo`,
     `${name} interview photo landscape`,
   ]).slice(0, 4);
+  // Pass D — press-photo widening round. Runs only when strict vision rejected
+  // EVERY candidate the earlier passes produced (the DC Curry case: the pool was
+  // nothing but YouTube thumbnails and tour posters). Phrasing aims at real
+  // photography instead of promo art. Free scraping — no Searlo credits.
+  const passDPressQueries = uniqueImageSearchNames.flatMap(name => [
+    `"${name}" headshot photo -poster -tour -tickets`,
+    `"${name}" press photo -poster -tour -tickets -youtube`,
+    `"${name}" performing on stage photo -poster -flyer`,
+    `"${name}" interview candid photo getty -poster`,
+  ]).slice(0, 6);
 
   const groupFallback: string[] = [];
   const passAHits: string[] = [];
+  const passDHits: string[] = [];
 
   const runPass = async (
-    passLabel: 'A' | 'B' | 'C',
+    passLabel: 'A' | 'B' | 'C' | 'D',
     qList: string[],
     recent: boolean,
     earlyExit: number,
   ): Promise<boolean> => {
+
     for (const q of qList) {
       // Fan out 2 engines in parallel per query (Google + Bing — the dominant
       // successful engines). DDG is only tried when both miss — this halves the
@@ -2503,12 +2537,12 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
         searchGoogleImageCandidates(q, { recent }).catch(() => [] as ImageCandidate[]),
         searchBingImageCandidates(q, { recent }).catch(() => [] as ImageCandidate[]),
       ];
-      if (passLabel === 'C') {
+      if (passLabel === 'C' || passLabel === 'D') {
         engines.push(searchDuckDuckGoImageCandidates(q, { recent }).catch(() => [] as ImageCandidate[]));
       }
       let results: ImageCandidate[] = (await Promise.all(engines)).flat();
       // Fallback to DDG only when the cheap parallel pair returned nothing usable.
-      if (passLabel !== 'C' && !results.some(c => !!c.url)) {
+      if (passLabel !== 'C' && passLabel !== 'D' && !results.some(c => !!c.url)) {
         const ddg = await searchDuckDuckGoImageCandidates(q, { recent }).catch(() => [] as ImageCandidate[]);
         results = [...results, ...ddg];
       }
@@ -2548,6 +2582,8 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
           console.log(`Image pass=${passLabel} on-subject fresh ${hard.reason} (${srcName}, q="${q}"): ${u.substring(0, 80)}`);
           pushAlt(candidate);
           if (passLabel === 'A') passAHits.push(u);
+          if (passLabel === 'D') passDHits.push(u);
+
           continue;
         }
         if (onSubject && badVisual) {
@@ -2577,7 +2613,9 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
           if (ok && !badVisual) softFallback = u;
         }
       }
-      if (freshHits.length >= earlyExit) return true;
+      if (passLabel === 'D') {
+        if (passDHits.length >= earlyExit) return true;
+      } else if (freshHits.length >= earlyExit) return true;
     }
     return false;
   };
@@ -2607,6 +2645,18 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
   // the hard probe (landscape, >=900px, sane ratio, sharp enough).
   let visionOutage = false;
   let probeVerifiedTop = '';
+  // Every strict-vision rejection, kept so a run that ends with no image can
+  // explain itself and so the minor-text last-resort tier has something to pick
+  // from instead of publishing an imageless post.
+  const visionRejectLog: { url: string; reason: string; kind: 'minor_text' | 'hard_text' | 'orientation' | 'wrong_person' | 'other' }[] = [];
+  const classifyReject = (reason: string): 'minor_text' | 'hard_text' | 'orientation' | 'wrong_person' | 'other' => {
+    const r = (reason || '').toLowerCase();
+    if (/(different person|not the subject|wrong person|does not (?:appear|show)|someone else|unrelated person)/.test(r)) return 'wrong_person';
+    if (/(collage|multiple photos|multiple images|split image|grid of|poster|flyer|tour dates|album cover|book cover|screenshot|ai-generated|generated by ai|back of (?:the )?head|from behind|rear view)/.test(r)) return 'hard_text';
+    if (/(vertical|portrait orientation|orientation)/.test(r)) return 'orientation';
+    if (/(text|logo|watermark|caption|handle|credit|branding|typography)/.test(r)) return 'minor_text';
+    return 'other';
+  };
   const checkVision = async (url: string): Promise<VisionVerdict> => {
     diag.vision_checks++;
     const v = await validateImageWithVision(url, visionSubject2);
@@ -2615,56 +2665,78 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
       visionOutage = true;
     } else if (!v.ok) {
       if (diag.vision_rejects.length < 6) diag.vision_rejects.push(`${url.substring(0, 60)} :: ${v.reason}`);
+      const kind = classifyReject(v.reason || '');
+      diag.reject_kinds[kind]++;
+      visionRejectLog.push({ url, reason: v.reason || '', kind });
     }
     return v;
   };
 
-  if (sortedFresh.length > 0) {
-    // Build ranked list: passA hits first (recent + on-subject), then remaining fresh hits.
-    const ranked: string[] = [];
-    for (const u of sortedPassA) if (!ranked.includes(u)) ranked.push(u);
-    for (const u of sortedFresh) if (!ranked.includes(u)) ranked.push(u);
-    probeVerifiedTop = ranked[0] || '';
-
-    // Vision-validate the top candidates. Walk the ranked list and pick the
-    // first URL that passes Gemini's check (front-facing, head+shoulders+,
-    // horizontal, no logo/text/watermark, not AI-generated, plausibly subject).
-    // Limit to 5 vision calls per topic to bound latency/cost.
-    const VISION_BUDGET = 5;
-    let chosen: string | null = null;
-    let visionChecked = 0;
-    const rejected: string[] = [];
+  const visionChecked = new Set<string>();
+  // Walk a ranked list, vision-validate and delivery-gate; returns the winner.
+  const trySelectFromRanked = async (ranked: string[], budget: number): Promise<string | null> => {
+    let used = 0;
     for (const candidate of ranked) {
-      if (visionChecked >= VISION_BUDGET) {
-        console.log(`Vision: budget exhausted (${VISION_BUDGET}), refusing unchecked remaining candidates`);
+      if (visionChecked.has(candidate)) continue;
+      if (used >= budget) {
+        console.log(`Vision: budget exhausted (${budget}), refusing unchecked remaining candidates`);
         break;
       }
-      visionChecked++;
+      used++;
+      visionChecked.add(candidate);
       const verdict = await checkVision(candidate);
       if (verdict.ok) {
-        if (!(await passesDelivery(candidate))) {
-          rejected.push(`${candidate.substring(0, 60)} :: not loadable`);
-          continue;
-        }
+        if (!(await passesDelivery(candidate))) continue;
         console.log(`Vision OK (${verdict.reason}) for: ${candidate.substring(0, 80)}`);
-        chosen = candidate;
-        break;
+        return candidate;
       }
       console.log(`Vision ${verdict.unavailable ? 'UNAVAILABLE' : 'REJECT'} (${verdict.reason}) for: ${candidate.substring(0, 80)}`);
-      rejected.push(`${candidate.substring(0, 60)} :: ${verdict.reason}`);
     }
+    return null;
+  };
+
+  const buildRanked = (): string[] => {
+    const sf = [...freshHits].sort((a, b) => imageQualityScore(b) - imageQualityScore(a));
+    const spa = [...passAHits].sort((a, b) => imageQualityScore(b) - imageQualityScore(a));
+    const ranked: string[] = [];
+    for (const u of spa) if (!ranked.includes(u)) ranked.push(u);
+    for (const u of sf) if (!ranked.includes(u)) ranked.push(u);
+    return ranked;
+  };
+
+  if (sortedFresh.length > 0) {
+    const ranked = buildRanked();
+    probeVerifiedTop = ranked[0] || '';
+    const chosen = await trySelectFromRanked(ranked, 5);
     if (chosen) {
-      const alternates = ranked.filter(u => u !== chosen);
-      (searchFeaturedImage as any)._lastAlternates = alternates;
+      (searchFeaturedImage as any)._lastAlternates = ranked.filter(u => u !== chosen);
       const recentTag = RECENT_YEAR_RE.test(chosen) ? ' (recent-year)' : '';
-      console.log(`Image chosen: pass=${passAHits.includes(chosen) ? 'A' : 'B'}${recentTag} vision-checked=${visionChecked} url=${chosen.substring(0, 80)}`);
+      console.log(`Image chosen: pass=${passAHits.includes(chosen) ? 'A' : 'B'}${recentTag} url=${chosen.substring(0, 80)}`);
       return finishDiag('fresh-vision-ok', chosen);
     }
-    console.log(`Image: all ${visionChecked} top candidates failed vision validation — falling through to group/soft fallback. Rejected: ${rejected.slice(0, 3).join(' | ')}`);
-    // Intentionally do NOT return a fresh hit here — fall through so we try
-    // group/soft fallback (which also won't be ideal but at least is on-subject),
-    // and ultimately publish without an image rather than a bad one.
+    console.log('Image: every top candidate failed vision validation — running press-photo widening pass D');
   }
+
+  // Pass D — press-photo widening round, only after strict vision rejected the
+  // whole pool (or the pool was empty). Free search, no Searlo credits.
+  if (!visionOutage) {
+    diag.pass_d_ran = true;
+    await runPass('D', passDPressQueries, false, 3);
+    if (passDHits.length > 0) {
+      const rankedD = buildRanked();
+      if (!probeVerifiedTop) probeVerifiedTop = rankedD[0] || '';
+      const chosenD = await trySelectFromRanked(rankedD, 4);
+      if (chosenD) {
+        (searchFeaturedImage as any)._lastAlternates = rankedD.filter(u => u !== chosenD);
+        console.log(`Image chosen: pass=D url=${chosenD.substring(0, 80)}`);
+        return finishDiag('press-pass-d-vision-ok', chosenD);
+      }
+      console.log('Image: pass D candidates also failed vision — falling through to fallback tiers');
+    } else {
+      console.log('Image: pass D produced no new probe-verified candidates');
+    }
+  }
+
   // Group/soft fallbacks: also vision-check before accepting. Better to publish
   // without an image than with a back-view/face-only/logo/wrong-person image.
   for (const u of groupFallback.slice(0, 2)) {
@@ -2726,7 +2798,36 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
       console.log(`Old fallback REJECT (${v.reason}): ${oldFallback.substring(0, 80)}`);
     }
   }
-  console.log(`Image fallback tier reached: chose=none subject="${subjectForQuery}" — publishing without featured image`);
+  // Last resort before publishing imageless: a real photo of the subject whose
+  // ONLY vision complaint was minor text (a corner logo, a credit line, a
+  // handle). Collages, tour/event posters, vertical images, screenshots,
+  // AI art and wrong-person picks are still refused outright. The candidate must
+  // already have cleared the strict hard probe (landscape, >=900px, sharp) and
+  // must still pass the delivery gate.
+  const minorTextCandidates = visionRejectLog
+    .filter(r => r.kind === 'minor_text' && freshHits.includes(r.url) && !isDeprioritizedHost(r.url))
+    .sort((a, b) => imageQualityScore(b.url) - imageQualityScore(a.url));
+  for (const r of minorTextCandidates.slice(0, 3)) {
+    if (await passesDelivery(r.url)) {
+      console.log(`Last-resort minor-text tier: accepting ${r.url.substring(0, 80)} (vision note: ${r.reason.slice(0, 120)})`);
+      (searchFeaturedImage as any)._lastAlternates = minorTextCandidates.map(x => x.url).filter(u => u !== r.url).slice(0, 6);
+      return finishDiag('minor-text-last-resort', r.url);
+    }
+  }
+
+  const k = diag.reject_kinds;
+  diag.empty_reason = diag.candidates_seen === 0
+    ? 'no_candidates'
+    : freshHits.length === 0
+      ? 'no_candidate_passed_probe'
+      : k.hard_text > 0 || k.minor_text > 0
+        ? 'all_rejected_text'
+        : k.orientation > 0
+          ? 'all_rejected_orientation'
+          : k.wrong_person > 0
+            ? 'all_rejected_wrong_person'
+            : 'all_rejected_other';
+  console.log(`Image fallback tier reached: chose=none subject="${subjectForQuery}" reason=${diag.empty_reason} — publishing without featured image`);
   (searchFeaturedImage as any)._lastAlternates = [];
   return finishDiag('none', '');
 }

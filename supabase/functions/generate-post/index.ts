@@ -8394,15 +8394,42 @@ TASK:
           }
         };
 
+        // Single exit point: apply the remembered-facts fallback, persist newly
+        // confirmed facts, and emit per-field diagnostics.
+        const finish = async (sufficient: boolean, stage: string) => {
+          const diag: Record<string, unknown> = { stage, wdFamilyLookupFailed, fields: {} as Record<string, unknown> };
+          for (const k of BIO_CACHE_FIELDS) {
+            const live = (merged[k] || '').trim();
+            if (!live && cachedFacts[k]) {
+              merged[k] = cachedFacts[k].value;
+              sources[k] = `bio-cache(${cachedFacts[k].source})`;
+              console.log(`Bio cache restore: ${k}="${cachedFacts[k].value}" subject="${name}"`);
+            }
+            (diag.fields as Record<string, unknown>)[k] = {
+              value: merged[k] || '',
+              source: sources[k] || (merged[k] ? 'unknown' : 'missing'),
+            };
+          }
+          await saveBioFacts(name, merged, sources);
+          return { data: merged, sources, sufficient, diag };
+        };
+
         // Sufficiency short-circuit: if we have core facts + at least 2 socials, skip everything below.
         // But first ensure height is filled — otherwise famous figures end up with height=Unknown.
+        // Family fields must also be settled: skipping ahead while parents/children
+        // are missing is exactly what produced "Not publicly disclosed" for
+        // well-documented families.
         const coreOk = !!merged.birthDate && !!merged.birthPlace && (!!merged.spouse || !!merged.partner);
         const socialsCount = ['instagram','facebook','twitter','youtube','tiktok'].filter(k => merged[k]).length;
-        if (coreOk && socialsCount >= 2) {
+        if (coreOk && socialsCount >= 2 && familySettled()) {
           if (!merged.height) await runHeightProbe('pre-shortcut-1');
           console.log(`[${name}] Bio cascade: wiki+imdb+fb sufficient (core+${socialsCount} socials, height=${merged.height ? 'ok' : 'still-missing'}), skipping Bing/DDG/Yahoo/Searlo`);
-          return { data: merged, sources, sufficient: true };
+          return await finish(true, 'wiki-imdb-fb');
         }
+        if (coreOk && socialsCount >= 2) {
+          console.log(`[${name}] Bio cascade: core ok but family unsettled (wdFail=${wdFamilyLookupFailed} parents=${hasVal('parents')} children=${hasVal('children')} spouse=${hasVal('spouse')}) → continuing to free scrapes`);
+        }
+
 
         // Step 4: Bing + DDG + Yahoo (free scrape gap-fill, in parallel)
         const [bing, ddg, yahoo] = await Promise.allSettled([

@@ -6974,24 +6974,22 @@ TASK:
 
         // Stage 1: Wikidata entity lookup
         let qid: string | null = null;
-        try {
+        {
           const sUrl = `https://www.wikidata.org/w/api.php?action=wbsearchentities&search=${encodeURIComponent(name)}&language=en&format=json&limit=1&origin=*`;
-          const sResp = await timedFetch(sUrl, 6000, { 'Accept': 'application/json' });
-          if (sResp && sResp.ok) {
-            const sData = await sResp.json();
-            qid = sData?.search?.[0]?.id || null;
-          }
-        } catch { /* ignore */ }
+          const sData = await wikiJson(sUrl, 8000, 3, 'wd-search');
+          qid = sData?.search?.[0]?.id || null;
+          if (!qid) console.log(`Bio: wikidata entity search found nothing for "${name}"`);
+        }
 
         if (qid) {
           try {
             const eUrl = `https://www.wikidata.org/wiki/Special:EntityData/${qid}.json`;
-            const eResp = await timedFetch(eUrl, 8000, { 'Accept': 'application/json' });
-            if (eResp && eResp.ok) {
-              const eData = await eResp.json();
+            const eData = await wikiJson(eUrl, 12000, 3, 'wd-entity');
+            if (eData) {
               const claims = eData?.entities?.[qid]?.claims || {};
               const labels = eData?.entities?.[qid]?.labels?.en?.value;
               if (labels && !containsNonLatin(labels)) out.fullName = labels;
+
 
               const getMain = (p: string) => claims[p]?.[0]?.mainsnak?.datavalue?.value;
               const getAll = (p: string) => (claims[p] || []).map((c: any) => c?.mainsnak?.datavalue?.value).filter(Boolean);

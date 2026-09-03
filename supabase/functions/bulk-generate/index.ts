@@ -10,7 +10,7 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
 
-const BULK_BUILD_TAG = 'v2026-06-04-proxy-only-image-verify-v3';
+const BULK_BUILD_TAG = 'v2026-09-05-image-delivery-fallback';
 console.log(`bulk-generate BUILD=${BULK_BUILD_TAG} (module load)`);
 
 // Wrap the source URL through images.weserv.nl so hotlink-protected hosts
@@ -26,9 +26,41 @@ function toProxiedImageUrl(src: string): string {
 // Featured-image block: real <img> (always renders) routed through the weserv
 // proxy (bypasses hotlink blocks) with skip-lazy classes so the WP lazy-load
 // plugin won't replace it with an SVG placeholder.
-function buildFeaturedImageBlock(src: string, alt: string): string {
-  const altSafe = (alt || '').replace(/"/g, '&quot;');
+// Some hosts refuse the weserv proxy (people.com returns 403, others 302), and
+// weserv then answers with a small JSON error body — the live post showed a broken
+// image. Verify the proxied URL actually serves image bytes and hot-link the
+// source directly when it does not.
+async function fetchIsImage(url: string, timeoutMs = 10000): Promise<boolean> {
+  try {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), timeoutMs);
+    const r = await fetch(url, { signal: ctl.signal, headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36' } });
+    clearTimeout(timer);
+    if (!r.ok) { await r.body?.cancel().catch(() => {}); return false; }
+    const ct = (r.headers.get('content-type') || '').toLowerCase();
+    const buf = await r.arrayBuffer().catch(() => null);
+    if (!buf) return false;
+    return ct.startsWith('image/') && buf.byteLength > 5000;
+  } catch {
+    return false;
+  }
+}
+
+async function resolveDisplayImageUrl(src: string): Promise<string> {
+  if (!src) return src;
   const proxied = toProxiedImageUrl(src);
+  if (await fetchIsImage(proxied)) return proxied;
+  if (await fetchIsImage(src)) {
+    console.log(`Featured image: weserv refused host, hot-linking source directly: ${src.substring(0, 90)}`);
+    return src;
+  }
+  console.log(`Featured image: neither proxy nor source loads, using proxy URL anyway: ${src.substring(0, 90)}`);
+  return proxied;
+}
+
+async function buildFeaturedImageBlock(src: string, alt: string): Promise<string> {
+  const altSafe = (alt || '').replace(/"/g, '&quot;');
+  const proxied = await resolveDisplayImageUrl(src);
   return `<img src="${proxied}" alt="${altSafe}" class="hotlinked-featured skip-lazy no-lazyload" style="width:100%;max-width:100%;height:auto;display:block;margin-bottom:1rem;" />`;
 }
 
@@ -434,7 +466,7 @@ async function processJob(jobId: string, supabaseUrl: string, serviceRoleKey: st
 
           let republishContent = stripAsterisks(post.content || '').replace(FEATURED_LEAD_STRIP_RE, '');
           if (republishUrl) {
-            republishContent = `${buildFeaturedImageBlock(republishUrl, post.title || '')}\n${republishContent}`;
+            republishContent = `${await buildFeaturedImageBlock(republishUrl, post.title || '')}\n${republishContent}`;
           }
           const wpPostData: any = {
             title: post.title,
@@ -907,7 +939,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           let wpContent = stripAsterisks(savedPost.content || '');
           wpContent = wpContent.replace(FEATURED_LEAD_STRIP_RE, '');
           if (featuredUrl) {
-            wpContent = `${buildFeaturedImageBlock(featuredUrl, savedPost.title || '')}\n${wpContent}`;
+            wpContent = `${await buildFeaturedImageBlock(featuredUrl, savedPost.title || '')}\n${wpContent}`;
           }
 
 
@@ -1149,7 +1181,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
                 const patchWordPressImage = async (newImgUrl: string): Promise<boolean> => {
                   try {
                     let body = (wpContent || '').replace(FEATURED_LEAD_STRIP_RE, '');
-                    if (newImgUrl) body = `${buildFeaturedImageBlock(newImgUrl, savedPost.title || '')}\n${body}`;
+                    if (newImgUrl) body = `${await buildFeaturedImageBlock(newImgUrl, savedPost.title || '')}\n${body}`;
                     const patchResp = await fetch(`${wpApiUrl}/${wpResult.id}`, {
                       method: 'POST',
                       headers: { 'Authorization': `Basic ${credentials}`, 'Content-Type': 'application/json' },

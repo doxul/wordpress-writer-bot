@@ -1,7 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-const BUILD_TAG = 'v2026-09-04-vision-inline-base64';
+const BUILD_TAG = 'v2026-09-05-image-delivery-and-identity-gate';
 
 // Shared regex: any heading matching these tokens is treated as a per-year /
 // per-project earnings section and is EXEMPT from the total-net-worth
@@ -1996,6 +1996,49 @@ async function fetchImageAsDataUrl(imageUrl: string): Promise<string | null> {
   return null;
 }
 
+// The exact URL the WordPress post will render. MUST stay identical to
+// toProxiedImageUrl() in publish-post and bulk-generate, otherwise the delivery
+// gate below validates a URL that is not the one readers load.
+function toProxiedImageUrl(src: string): string {
+  if (!src) return src;
+  const stripped = src.replace(/^https?:\/\//i, '');
+  return `https://images.weserv.nl/?url=${encodeURIComponent(stripped)}&w=1600&we&output=jpg&q=88`;
+}
+
+async function fetchIsImage(url: string, timeoutMs = 12000): Promise<boolean> {
+  try {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), timeoutMs);
+    const r = await fetch(url, {
+      signal: ctl.signal,
+      headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36' },
+    });
+    clearTimeout(timer);
+    if (!r.ok) { await r.body?.cancel().catch(() => {}); return false; }
+    const ct = (r.headers.get('content-type') || '').toLowerCase();
+    const buf = await r.arrayBuffer().catch(() => null);
+    if (!buf) return false;
+    // weserv answers refused hosts with a small JSON error body and HTTP 404/200,
+    // so content-type + plausible size is the reliable signal.
+    return ct.startsWith('image/') && buf.byteLength > 5000;
+  } catch {
+    return false;
+  }
+}
+
+// Can this candidate actually be displayed in the published article?
+// 'proxy'  = the weserv URL the post renders works.
+// 'direct' = the proxy refuses the host (403/302) but the source hot-links fine.
+// null     = neither works — never publish it, a broken <img> is worse than none.
+async function checkImageDelivery(src: string): Promise<'proxy' | 'direct' | null> {
+  if (!src) return null;
+  if (await fetchIsImage(toProxiedImageUrl(src))) return 'proxy';
+  if (await fetchIsImage(src)) return 'direct';
+  return null;
+}
+
+
+
 async function visionAttempt(imageUrl: string, subjectName: string): Promise<VisionVerdict> {
   const apiKey = Deno.env.get('LOVABLE_API_KEY');
   if (!apiKey) return { ok: false, reason: 'vision-unavailable: no LOVABLE_API_KEY', unavailable: true };
@@ -2022,14 +2065,14 @@ async function visionAttempt(imageUrl: string, subjectName: string): Promise<Vis
         messages: [
           {
             role: 'system',
-            content: 'You validate featured photos for blog articles about public figures. Be strict. Reply with ONLY a JSON object {"ok":bool,"reason":"..."}.',
+            content: 'You validate featured photos for blog articles about public figures. Be strict about identity: an image of a DIFFERENT person must always be rejected. Reply with ONLY a JSON object {"ok":bool,"person":"who you see, or unknown","reason":"..."}.',
           },
           {
             role: 'user',
             content: [
               {
                 type: 'text',
-                text: `Subject: "${subjectName}".\n\nDoes this image satisfy ALL of:\n1. Horizontal/landscape orientation (wider than tall) and not blurry, pixelated, compressed, or low-resolution.\n2. Shows a real person — not AI-generated, not a 3D render, not a cartoon.\n3. Person is facing the camera (front or 3/4 view). REJECT if shot from behind, back of head, or only side profile.\n4. Framing is head-and-shoulders or wider — NOT a tight face-only crop, mugshot, or extreme close-up.\n5. No logos, no large text overlays, no watermarks, no captions, no song lyrics, no movie posters, no album covers, no collages.\n6. Must be a public appearance, event, interview, press, candid, or single portrait photo. REJECT movie/TV/film stills, scenes from films, screenshots, character shots, promotional posters, or images where the person appears as a fictional role.\n7. Plausibly the actual subject "${subjectName}" (or at least clearly a single celebrity-style portrait, not an unrelated scene/object).\n\nReply with JSON: {"ok": true} if ALL pass. Otherwise {"ok": false, "reason": "<short reason>"}.`,
+                text: `Subject: "${subjectName}".\n\nDoes this image satisfy ALL of:\n1. Horizontal/landscape orientation (wider than tall) and not blurry, pixelated, compressed, or low-resolution.\n2. Shows a real person — not AI-generated, not a 3D render, not a cartoon.\n3. Person is facing the camera (front or 3/4 view). REJECT if shot from behind, back of head, or only side profile.\n4. Framing is head-and-shoulders or wider — NOT a tight face-only crop, mugshot, or extreme close-up.\n5. No logos, no large text overlays, no watermarks, no captions, no song lyrics, no movie posters, no album covers, no collages.\n6. Must be a public appearance, event, interview, press, candid, or single portrait photo. REJECT movie/TV/film stills, scenes from films, screenshots, character shots, promotional posters, or images where the person appears as a fictional role.\n7. IDENTITY: the person shown must actually be "${subjectName}". First identify who is in the photo. If you recognise a different public figure, or the person clearly cannot be "${subjectName}" (wrong gender, wrong ethnicity, wrong era, wrong age), REJECT. Do NOT accept an image just because it is a nice celebrity portrait. If the subject is not famous enough for you to recognise and nothing contradicts the identity, you may accept.\n\nReply with JSON: {"ok": true, "person": "<who you see>"} if ALL pass. Otherwise {"ok": false, "person": "<who you see, or unknown>", "reason": "<short reason>"}.`,
               },
               { type: 'image_url', image_url: { url: dataUrl } },
             ],
@@ -2054,8 +2097,22 @@ async function visionAttempt(imageUrl: string, subjectName: string): Promise<Vis
       return { ok: false, reason: 'vision-unavailable: unparseable response', unavailable: true };
     }
     const ok = parsed.ok === true;
-    const reason = String(parsed?.reason || (ok ? 'pass' : 'rejected')).slice(0, 120);
+    const person = String(parsed?.person || '').trim().slice(0, 60);
+    // Second identity guard in code: if the model names a person whose name shares
+    // no token with the subject, treat it as a wrong-person rejection even when it
+    // answered ok (e.g. "Willie Nelson" returned for "DC Curry").
+    if (ok && person && !/^(unknown|n\/?a|not sure|unrecognis|unrecogniz)/i.test(person)) {
+      const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').split(/\s+/).filter(t => t.length >= 3);
+      const subjTok = norm(subjectName);
+      const seenTok = norm(person);
+      const shares = subjTok.some(t => seenTok.includes(t));
+      if (subjTok.length && seenTok.length && !shares) {
+        return { ok: false, reason: `wrong person: looks like ${person}`.slice(0, 120) };
+      }
+    }
+    const reason = `${String(parsed?.reason || (ok ? 'pass' : 'rejected'))}${person ? ` [person: ${person}]` : ''}`.slice(0, 160);
     return { ok, reason };
+
   } catch (e) {
     console.log('Vision validate error:', e instanceof Error ? e.message : e);
     return { ok: false, reason: 'vision-unavailable: error', unavailable: true };
@@ -2086,26 +2143,46 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
     vision_checks: number;
     vision_unavailable: number;
     vision_rejects: string[];
+    render_rejects: string[];
     chosen_tier: string;
     chosen_url: string;
     chosen_dims: string;
+    chosen_delivery: string;
     vision_error?: string;
   } = {
     subject: '', candidates_seen: 0, passed_filters: 0, hard_rejects: 0, off_subject: 0,
-    vision_checks: 0, vision_unavailable: 0, vision_rejects: [], chosen_tier: 'none',
-    chosen_url: '', chosen_dims: '',
+    vision_checks: 0, vision_unavailable: 0, vision_rejects: [], render_rejects: [], chosen_tier: 'none',
+    chosen_url: '', chosen_dims: '', chosen_delivery: '',
+  };
+  // Delivery gate: the winner must be loadable the way the article renders it.
+  // people.com (403 to weserv) and hosts that 302 make the proxy return a JSON
+  // error, which showed up as a broken featured image on the live post.
+  let chosenDelivery: 'proxy' | 'direct' | null = null;
+  const passesDelivery = async (url: string): Promise<boolean> => {
+    const d = await checkImageDelivery(url);
+    if (!d) {
+      if (diag.render_rejects.length < 6) diag.render_rejects.push(`${url.substring(0, 70)} :: not loadable via proxy or direct`);
+      console.log(`Delivery REJECT (proxy+direct both failed): ${url.substring(0, 80)}`);
+      return false;
+    }
+    chosenDelivery = d;
+    if (d === 'direct') console.log(`Delivery: proxy refused host, will hot-link directly: ${url.substring(0, 80)}`);
+    return true;
   };
   const finishDiag = (tier: string, url: string): string => {
     diag.chosen_tier = tier;
     diag.chosen_url = url || '';
     const m = candidateMeta.get(url);
     diag.chosen_dims = m?.width && m?.height ? `${m.width}x${m.height}` : '';
+    diag.chosen_delivery = url ? (chosenDelivery || '') : '';
     if (diag.vision_unavailable > 0 && LAST_VISION_ERROR) diag.vision_error = LAST_VISION_ERROR.slice(0, 200);
     (searchFeaturedImage as any)._lastImageDiag = diag;
+    (searchFeaturedImage as any)._lastDelivery = url ? (chosenDelivery || '') : '';
 
-    console.log(`Image diag: ${JSON.stringify(diag).slice(0, 600)}`);
+    console.log(`Image diag: ${JSON.stringify(diag).slice(0, 700)}`);
     return url;
   };
+
   const normalizeImageSubject = (value: string): string => {
     let clean = stripTopicSuffixes(value || '').replace(/\s+/g, ' ').trim();
     // Common generated-topic typo for Les Twins: "arry" should be Larry.
@@ -2565,6 +2642,10 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
       visionChecked++;
       const verdict = await checkVision(candidate);
       if (verdict.ok) {
+        if (!(await passesDelivery(candidate))) {
+          rejected.push(`${candidate.substring(0, 60)} :: not loadable`);
+          continue;
+        }
         console.log(`Vision OK (${verdict.reason}) for: ${candidate.substring(0, 80)}`);
         chosen = candidate;
         break;
@@ -2588,7 +2669,7 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
   // without an image than with a back-view/face-only/logo/wrong-person image.
   for (const u of groupFallback.slice(0, 2)) {
     const v = await checkVision(u);
-    if (v.ok) {
+    if (v.ok && await passesDelivery(u)) {
       console.log(`Group fallback passed vision (${v.reason}): ${u.substring(0, 80)}`);
       (searchFeaturedImage as any)._lastAlternates = groupFallback.filter(x => x !== u);
       return finishDiag('group-fallback', u);
@@ -2597,7 +2678,7 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
   }
   if (softFallback) {
     const v = await checkVision(softFallback);
-    if (v.ok) {
+    if (v.ok && await passesDelivery(softFallback)) {
       console.log(`Soft fallback passed vision (${v.reason}): ${softFallback.substring(0, 80)}`);
       (searchFeaturedImage as any)._lastAlternates = [];
       return finishDiag('soft-fallback', softFallback);
@@ -2606,7 +2687,7 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
   }
   for (const candidate of relaxedFallbacks.slice(0, 3)) {
     const v = await checkVision(candidate.url);
-    if (v.ok) {
+    if (v.ok && await passesDelivery(candidate.url)) {
       console.log(`Relaxed fallback passed vision (${v.reason}): ${candidate.url.substring(0, 80)}`);
       (searchFeaturedImage as any)._lastAlternates = relaxedFallbacks.map(c => c.url).filter(u => u !== candidate.url);
       return finishDiag('relaxed-fallback', candidate.url);
@@ -2617,7 +2698,7 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
   // above was actually judged on its pixels. Rather than discard a photo that
   // already passed the strict probe (landscape, >=900px wide, sharp enough,
   // not a stock comp), publish it.
-  if (visionOutage && probeVerifiedTop) {
+  if (visionOutage && probeVerifiedTop && await passesDelivery(probeVerifiedTop)) {
     console.log(`Image: vision unavailable for every check — accepting probe-verified top candidate ${probeVerifiedTop.substring(0, 80)}`);
     (searchFeaturedImage as any)._lastAlternates = sortedFresh.filter(u => u !== probeVerifiedTop).slice(0, 6);
     return finishDiag('probe-verified-vision-outage', probeVerifiedTop);
@@ -2632,12 +2713,12 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
       console.log(`Old fallback rejected by probe (${probeOk.reason}): ${oldFallback.substring(0, 80)}`);
     } else {
       const v = await checkVision(oldFallback);
-      if (v.ok) {
+      if (v.ok && await passesDelivery(oldFallback)) {
         console.log(`Image fallback tier reached: chose=oldFallback (${probeOk.reason}) url=${oldFallback.substring(0, 80)}`);
         (searchFeaturedImage as any)._lastAlternates = [];
         return finishDiag('old-fallback', oldFallback);
       }
-      if (v.unavailable) {
+      if (v.unavailable && await passesDelivery(oldFallback)) {
         console.log(`Old fallback: vision unavailable but probe passed (${probeOk.reason}) — accepting ${oldFallback.substring(0, 80)}`);
         (searchFeaturedImage as any)._lastAlternates = [];
         return finishDiag('old-fallback-vision-outage', oldFallback);
@@ -8424,7 +8505,11 @@ Return JSON only.`;
       const [aiResults, youtubeContent, rawArticleImageUrl, bioCascadeResult] = await Promise.all([
         Promise.all(aiCalls),
         youtubePromise,
-        searchFeaturedImage(bioSearchName || subjectName || topic, bioSearchName || subjectName || topic),
+        // Image search/validation must use the PUBLIC name from the topic, never a
+        // Wikipedia-normalized alias: "DC Curry" was resolved to "Don Curry", which
+        // made the searches and the identity check run against a different person.
+        searchFeaturedImage(bioSearchNameTitleCased || subjectName || topic, bioSearchNameTitleCased || subjectName || topic),
+
         bioCascadePromise,
       ]);
       const googleKpData = bioCascadeResult.data;

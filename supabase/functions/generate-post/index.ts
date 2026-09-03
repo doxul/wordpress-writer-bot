@@ -7065,7 +7065,9 @@ TASK:
               console.log(`Searlo: items=${itemCount} for query="${query}" (attempt ${attempt + 1})`);
             }
             (j as any).__items = items;
+            searloQueryCache.set(bioCacheKey, j);
             return j;
+
           } catch (e) {
             lastErr = e;
             console.log(`Searlo fetch failed (attempt ${attempt + 1}/${retries + 1}):`, e instanceof Error ? e.message : e);

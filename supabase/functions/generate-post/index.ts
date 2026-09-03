@@ -2148,11 +2148,15 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
     chosen_url: string;
     chosen_dims: string;
     chosen_delivery: string;
+    pass_d_ran: boolean;
+    reject_kinds: { minor_text: number; hard_text: number; orientation: number; wrong_person: number; other: number };
+    empty_reason?: string;
     vision_error?: string;
   } = {
     subject: '', candidates_seen: 0, passed_filters: 0, hard_rejects: 0, off_subject: 0,
     vision_checks: 0, vision_unavailable: 0, vision_rejects: [], render_rejects: [], chosen_tier: 'none',
-    chosen_url: '', chosen_dims: '', chosen_delivery: '',
+    chosen_url: '', chosen_dims: '', chosen_delivery: '', pass_d_ran: false,
+    reject_kinds: { minor_text: 0, hard_text: 0, orientation: 0, wrong_person: 0, other: 0 },
   };
   // Delivery gate: the winner must be loadable the way the article renders it.
   // people.com (403 to weserv) and hosts that 302 make the proxy return a JSON

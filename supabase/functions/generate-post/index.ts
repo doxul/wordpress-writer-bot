@@ -4998,7 +4998,10 @@ Requirements:
             `[${i + 1}] ${r.title}\n${r.snippet}\nSource: ${r.link}`
           ).join('\n\n');
           const citations = kept.map(r => r.link).filter(Boolean);
-          return { snippets, citations };
+          const result = { snippets, citations };
+          searloQueryCache.set(cacheKey, result);
+          return result;
+
         } catch (err) {
           clearTimeout(timer);
           console.error(`Searlo search error for "${query.substring(0, 80)}":`, (err as Error)?.message || err);

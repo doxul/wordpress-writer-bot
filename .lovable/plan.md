@@ -54,14 +54,18 @@ Ordered by savings:
 
 Locked behaviour that stays untouched: template prompts, output structure, the 6-heading Net Worth layout, the bio cascade order, and the image strategy.
 
-## Implementation steps
+## Implementation steps (decided)
 
-1. Add per-call-site token instrumentation: a `token_usage` jsonb on `posts` (or a small `ai_call_log` table) keyed by call label (`bio-extract`, `bio-refine`, `article`, `glance`, `body-mine`), written by the existing usage handler in `generate-post`. Run one 3-topic bulk job to produce the real breakdown.
-2. Apply reductions 1-5 above in `generate-post` (prompt assembly only, no change to model instructions or output shape).
-3. Add a Mistral Batch path: a `mistral_batch_jobs` table, `.jsonl` upload + `POST /v1/batch/jobs`, and a polling continuation in `bulk-generate`, with a per-run toggle "Use Mistral batch pricing (slower, 50% cheaper)" so live runs stay available.
-4. Re-run an 11-topic job and publish a before/after table (input tokens, output tokens, Searlo credits, USD).
+**Step 1 — Instrumentation lands first, on its own.**
+Add per-call-site token instrumentation: a `token_usage` jsonb on `posts` (plus a small `ai_call_log` table if per-call rows are wanted), keyed by call label (`bio-extract`, `bio-refine`, `article`, `glance`, `body-mine`), written by the existing usage handler in `generate-post`. Then run one 3-topic bulk job and publish the real per-call-site breakdown. No prompt or output changes in this step.
 
-## Questions before building
+**Step 2 — Input-token reductions.**
+Apply reductions 1-5 above in `generate-post` (prompt assembly only — no change to model instructions or output shape), measured against the Step 1 baseline.
 
-- Is the batch delay acceptable for bulk runs (posts land in one wave, possibly hours later), or should batch be opt-in per run only?
-- Should instrumentation land first as its own step so the reductions can be measured, or do you want everything in one pass?
+**Step 3 — Mistral Batch as an opt-in toggle in the Bulk Generate tab.**
+- UI: a switch in `BulkGenerator.tsx` — "Use Mistral batch pricing (50% cheaper, slower)" — off by default, so today's live per-post flow is unchanged unless the user turns it on. Helper text states results arrive in one wave and may take minutes to hours.
+- The flag is stored on the job row (`bulk_generation_jobs.use_batch`) so the worker and the progress UI both know the mode.
+- Backend: a `mistral_batch_jobs` table, `.jsonl` upload + `POST /v1/batch/jobs`, and a polling continuation in `bulk-generate` that respects the existing bounded-work, single-flight, idempotent-progress and pause guards.
+- Progress line in batch mode: research phase shows per-topic activity as today, then "waiting on Mistral batch job (n/N returned)", then assembly/publish per post.
+
+**Step 4 — Verification.** Re-run an 11-topic job in both modes and publish a before/after table (input tokens, output tokens, Searlo credits, USD).

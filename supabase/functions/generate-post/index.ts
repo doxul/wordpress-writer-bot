@@ -5745,6 +5745,38 @@ TASK:
         }
       }
 
+      // Token-cost reduction: the full research block (up to ~14k chars) is only
+      // needed by the main article call, which writes every factual section. The
+      // intro and section2 (FAQ) calls write far less text, so they receive a
+      // compact digest of the SAME sources instead of a third full copy. Same
+      // instructions, same ground truth, ~3x less input per side call.
+      const researchDigest = (() => {
+        if (!researchBlock) return '';
+        const marker = 'RESEARCH SOURCES:';
+        const at = researchBlock.indexOf(marker);
+        if (at === -1) return researchBlock;
+        const header = researchBlock.slice(0, at + marker.length);
+        const tailAt = researchBlock.lastIndexOf('\n---\nUSER PROMPT:');
+        const body = researchBlock.slice(at + marker.length, tailAt === -1 ? undefined : tailAt);
+        const footer = tailAt === -1 ? '' : researchBlock.slice(tailAt);
+        const PER_SOURCE_CAP = 1400;
+        const DIGEST_CAP = 4800;
+        const blocks = body.split(/\n\n(?=\[\d+\]\s)/).map(b => b.trim()).filter(Boolean);
+        const out: string[] = [];
+        let total = 0;
+        for (const b of blocks) {
+          const trimmed = b.length > PER_SOURCE_CAP ? b.slice(0, PER_SOURCE_CAP) : b;
+          if (total + trimmed.length > DIGEST_CAP) break;
+          out.push(trimmed);
+          total += trimmed.length;
+        }
+        if (out.length === 0) return researchBlock;
+        const digest = `${header}\n${out.join('\n\n')}${footer}`;
+        console.log(`Research digest: ${researchBlock.length}ch → ${digest.length}ch (${out.length}/${blocks.length} sources)`);
+        return digest;
+      })();
+
+
       // Build parallel AI calls
       const aiCalls: Promise<string>[] = [];
       let introCallIndex = -1;

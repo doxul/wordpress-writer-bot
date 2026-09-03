@@ -2568,6 +2568,22 @@ function bumpSearloApiCall() { searloApiCalls++; progress(`Calling Searlo API (c
 // have enough non-social URLs to scrape. Reset alongside searloApiCalls.
 let cachedResearchCitations: string[] = [];
 function resetCachedResearchCitations() { cachedResearchCitations = []; }
+
+// ---- Searlo cost controls (per request) ----------------------------------
+// Hard per-post credit budget across ALL Searlo subsystems (bio cascade,
+// article research, net-worth rounds, data calls). 1 credit = 1 /search/web
+// HTTP call. Every subsystem already degrades gracefully on an empty result,
+// so exceeding the budget trims the long tail instead of failing the post.
+const SEARLO_TOTAL_BUDGET = 12;
+function searloBudgetLeft(): boolean { return searloApiCalls < SEARLO_TOTAL_BUDGET; }
+// Per-request result cache. Identical (normalized) queries fired by different
+// subsystems reuse the cached payload and cost 0 extra credits.
+const searloQueryCache = new Map<string, any>();
+function normalizeSearloQuery(q: string): string {
+  return q.toLowerCase().replace(/["']/g, '').replace(/\s+/g, ' ').trim();
+}
+function resetSearloCaches() { searloQueryCache.clear(); }
+
 function pushCachedCitations(urls: string[] | undefined | null) {
   if (!urls) return;
   for (const u of urls) {

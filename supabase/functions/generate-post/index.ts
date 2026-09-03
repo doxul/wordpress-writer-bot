@@ -2582,6 +2582,8 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
           console.log(`Image pass=${passLabel} on-subject fresh ${hard.reason} (${srcName}, q="${q}"): ${u.substring(0, 80)}`);
           pushAlt(candidate);
           if (passLabel === 'A') passAHits.push(u);
+          if (passLabel === 'D') passDHits.push(u);
+
           continue;
         }
         if (onSubject && badVisual) {

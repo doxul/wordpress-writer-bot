@@ -2613,7 +2613,9 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
           if (ok && !badVisual) softFallback = u;
         }
       }
-      if (freshHits.length >= earlyExit) return true;
+      if (passLabel === 'D') {
+        if (passDHits.length >= earlyExit) return true;
+      } else if (freshHits.length >= earlyExit) return true;
     }
     return false;
   };

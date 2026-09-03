@@ -382,6 +382,7 @@ export type Database = {
           excerpt: string | null
           featured_image_url: string | null
           id: string
+          image_diag: Json | null
           keywords: string[] | null
           prompt_tokens: number | null
           published_at: string | null
@@ -408,6 +409,7 @@ export type Database = {
           excerpt?: string | null
           featured_image_url?: string | null
           id?: string
+          image_diag?: Json | null
           keywords?: string[] | null
           prompt_tokens?: number | null
           published_at?: string | null
@@ -434,6 +436,7 @@ export type Database = {
           excerpt?: string | null
           featured_image_url?: string | null
           id?: string
+          image_diag?: Json | null
           keywords?: string[] | null
           prompt_tokens?: number | null
           published_at?: string | null

@@ -10809,6 +10809,8 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
           featuredImageUrl: articleImageUrl || null,
           featuredImageAlternates: articleImageAlternates,
           featuredImageDiag: articleImageDiag,
+          bioDiag: bioCascadeDiag,
+
           products: [],
           tags: [],
           keywords: keywords || [],

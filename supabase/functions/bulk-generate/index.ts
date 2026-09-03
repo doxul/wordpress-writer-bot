@@ -772,9 +772,17 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         completion_tokens: completionTokens,
         cached_prompt_tokens: cachedPromptTokens,
         searlo_calls: searloCalls,
+        token_usage: byLabel,
       };
       const cachePct = promptTokens > 0 ? Math.round((cachedPromptTokens / promptTokens) * 100) : 0;
       console.log(`Searlo credits for "${generateResult.title}": ${searloCalls} | prompt=${promptTokens} cached=${cachedPromptTokens} (${cachePct}%)`);
+      if (byLabel) {
+        const breakdown = Object.entries(byLabel as Record<string, any>)
+          .sort((a, b) => (Number(b[1]?.prompt_tokens) || 0) - (Number(a[1]?.prompt_tokens) || 0))
+          .map(([k, v]) => `${k}: in=${v?.prompt_tokens || 0} cached=${v?.cached_prompt_tokens || 0} out=${v?.completion_tokens || 0} calls=${v?.calls || 0}`)
+          .join(' | ');
+        console.log(`Token breakdown for "${generateResult.title}": ${breakdown}`);
+      }
 
       const fmtErr = (e: any) => {
         if (!e) return '';

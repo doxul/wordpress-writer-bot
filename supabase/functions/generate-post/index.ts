@@ -2537,12 +2537,12 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
         searchGoogleImageCandidates(q, { recent }).catch(() => [] as ImageCandidate[]),
         searchBingImageCandidates(q, { recent }).catch(() => [] as ImageCandidate[]),
       ];
-      if (passLabel === 'C') {
+      if (passLabel === 'C' || passLabel === 'D') {
         engines.push(searchDuckDuckGoImageCandidates(q, { recent }).catch(() => [] as ImageCandidate[]));
       }
       let results: ImageCandidate[] = (await Promise.all(engines)).flat();
       // Fallback to DDG only when the cheap parallel pair returned nothing usable.
-      if (passLabel !== 'C' && !results.some(c => !!c.url)) {
+      if (passLabel !== 'C' && passLabel !== 'D' && !results.some(c => !!c.url)) {
         const ddg = await searchDuckDuckGoImageCandidates(q, { recent }).catch(() => [] as ImageCandidate[]);
         results = [...results, ...ddg];
       }

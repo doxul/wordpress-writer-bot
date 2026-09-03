@@ -7158,12 +7158,35 @@ TASK:
               const allIds = Array.from(new Set(Object.values(refs).flat()));
               if (allIds.length > 0) {
                 try {
-                  const lUrl = `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${allIds.join('|')}&props=labels&languages=en&format=json&origin=*`;
-                  const lResp = await timedFetch(lUrl, 8000, { 'Accept': 'application/json' });
-                  if (lResp && lResp.ok) {
-                    const lData = await lResp.json();
-                    const labelOf = (id: string): string | null => lData?.entities?.[id]?.labels?.en?.value || null;
+                  // Family Q-ids get their OWN label call with retries — losing this
+                  // response is what silently produced "Not publicly disclosed" for
+                  // well-documented parents/spouses/children.
+                  const familyIds = Array.from(new Set([...refs.spouse, ...refs.partner, ...refs.father, ...refs.mother, ...refs.children]));
+                  const otherIds = allIds.filter(id => !familyIds.includes(id));
+                  const labelMap: Record<string, string> = {};
+                  const labelUrl = (ids: string[]) => `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${ids.join('|')}&props=labels&languages=en&format=json&origin=*`;
+                  const collect = (d: any) => {
+                    const ents = d?.entities || {};
+                    for (const id of Object.keys(ents)) {
+                      const v = ents[id]?.labels?.en?.value;
+                      if (v) labelMap[id] = v;
+                    }
+                  };
+                  let familyOk = true;
+                  if (familyIds.length) {
+                    const fData = await wikiJson(labelUrl(familyIds), 12000, 3, 'wd-family-labels');
+                    if (fData) collect(fData);
+                    else { familyOk = false; wdFamilyLookupFailed = true; }
+                    console.log(`Bio: wikidata family labels ok=${familyOk} ids=${familyIds.length} resolved=${familyIds.filter(id => labelMap[id]).length}`);
+                  }
+                  if (otherIds.length) {
+                    const oData = await wikiJson(labelUrl(otherIds), 10000, 2, 'wd-other-labels');
+                    if (oData) collect(oData);
+                  }
+                  if (Object.keys(labelMap).length > 0 || allIds.length === 0) {
+                    const labelOf = (id: string): string | null => labelMap[id] || null;
                     const join = (ids: string[]) => ids.map(labelOf).filter(Boolean).join(', ');
+
                     if (refs.birthPlace.length) {
                       const cityLabel = join(refs.birthPlace);
                       if (cityLabel) {

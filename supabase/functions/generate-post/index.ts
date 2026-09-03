@@ -8397,8 +8397,26 @@ TASK:
         // Single exit point: apply the remembered-facts fallback, persist newly
         // confirmed facts, and emit per-field diagnostics.
         const finish = async (sufficient: boolean, stage: string) => {
+          // Birth-place hygiene: some Wikipedia infoboxes put the birth date and an
+          // "(age NN)" fragment in the same cell, which leaked into the row
+          // (e.g. "February 20, 1988 (age&#160;38), Saint Michael, Barbados").
+          if (merged.birthPlace) {
+            const before = merged.birthPlace;
+            let bp = before
+              .replace(/&#160;|&nbsp;/g, ' ')
+              .replace(/\(\s*age[^)]*\)/gi, '')
+              .replace(/^[^A-Za-z]*(?:[A-Z][a-z]+\s+\d{1,2},?\s*)?\d{4}\s*[,;)\s]*/, '')
+              .replace(/^\d{1,2}\s+[A-Z][a-z]+\s+\d{4}\s*[,;)\s]*/, '')
+              .replace(/\s{2,}/g, ' ')
+              .replace(/^[,\s]+|[,\s]+$/g, '');
+            if (bp.length >= 3) {
+              if (bp !== before) console.log(`Bio birthPlace cleanup: "${before}" → "${bp}"`);
+              merged.birthPlace = bp;
+            }
+          }
           const diag: Record<string, unknown> = { stage, wdFamilyLookupFailed, fields: {} as Record<string, unknown> };
           for (const k of BIO_CACHE_FIELDS) {
+
             const live = (merged[k] || '').trim();
             if (!live && cachedFacts[k]) {
               merged[k] = cachedFacts[k].value;

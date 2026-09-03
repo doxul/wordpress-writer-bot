@@ -2928,7 +2928,9 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
 
 
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), AI_CALL_TIMEOUT_MS);
+  const timer = currentProvider === "deepseek"
+    ? undefined
+    : setTimeout(() => ctrl.abort(), AI_CALL_TIMEOUT_MS);
   const requestSignal = currentProvider === "deepseek" ? undefined : ctrl.signal;
 
   try {
@@ -3098,7 +3100,9 @@ async function generateWithAIMessages(messages: Array<{ role: string; content: s
   // than aborting a slow, billable generation at an arbitrary deadline.
   const AI_CALL_TIMEOUT_MS = 45000;
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), AI_CALL_TIMEOUT_MS);
+  const timer = currentProvider === "deepseek"
+    ? undefined
+    : setTimeout(() => ctrl.abort(), AI_CALL_TIMEOUT_MS);
   const requestSignal = currentProvider === "deepseek" ? undefined : ctrl.signal;
   const fetchOpts = (body: any, headers: Record<string, string>) => ({
     method: "POST",

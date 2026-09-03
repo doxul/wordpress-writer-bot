@@ -2889,7 +2889,7 @@ function logMistralCache(data: any, model: string, label: string) {
 }
 
 
-async function callOpenAI(model: string, messages: any[], temperature: number, signal?: AbortSignal, jsonMode: boolean = false): Promise<string> {
+async function callOpenAI(model: string, messages: any[], temperature: number, signal?: AbortSignal, jsonMode: boolean = false, label: string = "other"): Promise<string> {
   if (openaiKeys.length === 0) {
     throw new Error("No OpenAI API keys configured. Add at least one key in Settings → AI Settings.");
   }
@@ -2910,7 +2910,7 @@ async function callOpenAI(model: string, messages: any[], temperature: number, s
       });
       if (resp.ok) {
         const data = await resp.json();
-        recordUsage(data, 'openai-like');
+        recordUsage(data, 'openai-like', label);
         return data.choices?.[0]?.message?.content || "";
       }
       const errText = await resp.text();
@@ -2936,7 +2936,7 @@ async function callOpenAI(model: string, messages: any[], temperature: number, s
 // guard until their request paths are migrated independently.
 const AI_CALL_TIMEOUT_MS = 45000;
 
-async function generateWithAI(prompt: string, strictUserPrompt: boolean = false, modelOverride?: string, systemPrompt?: string, jsonMode: boolean = false): Promise<string> {
+async function generateWithAI(prompt: string, strictUserPrompt: boolean = false, modelOverride?: string, systemPrompt?: string, jsonMode: boolean = false, label: string = "other"): Promise<string> {
   const messages = systemPrompt
     ? [{ role: "system", content: systemPrompt }, { role: "user", content: prompt }]
     : [{ role: "user", content: prompt }];
@@ -2972,12 +2972,12 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
       }
 
       const data = await response.json();
-      recordUsage(data, 'openai-like');
+      recordUsage(data, 'openai-like', label);
       return data.choices?.[0]?.message?.content || "";
     }
 
     if (currentProvider === "openai") {
-      return await callOpenAI(effectiveModel || "gpt-5-mini", messages, temperature, requestSignal, jsonMode);
+      return await callOpenAI(effectiveModel || "gpt-5-mini", messages, temperature, requestSignal, jsonMode, label);
     }
 
     if (currentProvider === "deepseek") {
@@ -3001,8 +3001,8 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
       }
 
       const data = await response.json();
-      recordUsage(data, 'openai-like');
-      logDeepSeekCache(data, effectiveModel || 'deepseek-chat', 'generateWithAI');
+      recordUsage(data, 'openai-like', label);
+      logDeepSeekCache(data, effectiveModel || 'deepseek-chat', label);
       return data.choices?.[0]?.message?.content || "";
     }
 
@@ -3037,7 +3037,7 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
       }
 
       const data = await response.json();
-      recordUsage(data, 'claude');
+      recordUsage(data, 'claude', label);
       return data.content?.[0]?.text || "";
     }
 
@@ -3061,8 +3061,8 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
 
       if (response.ok) {
         const data = await response.json();
-        recordUsage(data, 'openai-like');
-        logMistralCache(data, effectiveModel || 'mistral-large-2512', 'generateWithAI');
+        recordUsage(data, 'openai-like', label);
+        logMistralCache(data, effectiveModel || 'mistral-large-2512', label);
         return data.choices?.[0]?.message?.content || "";
       }
 
@@ -3111,7 +3111,7 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
 
 // Multi-turn AI call (used by joke template's continuation loop).
 // Sends a full message history so each provider sees prior rounds.
-async function generateWithAIMessages(messages: Array<{ role: string; content: string }>): Promise<string> {
+async function generateWithAIMessages(messages: Array<{ role: string; content: string }>, label: string = "multi-turn"): Promise<string> {
   const temperature = 0.9;
   progress(`Calling ${currentProvider} API (${currentModel || 'default'}, multi-turn)`);
   // Keep the legacy guard for other providers, but let DeepSeek finish rather
@@ -3136,12 +3136,12 @@ async function generateWithAIMessages(messages: Array<{ role: string; content: s
       const r = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions",
         fetchOpts({ model: currentModel || "google/gemini-3-flash-preview", messages, temperature }, { Authorization: `Bearer ${apiKey}` }));
       if (!r.ok) throw new Error(`Lovable AI failed: ${await r.text()}`);
-      const dj = await r.json(); recordUsage(dj, 'openai-like');
+      const dj = await r.json(); recordUsage(dj, 'openai-like', label);
       return dj.choices?.[0]?.message?.content || "";
     }
 
     if (currentProvider === "openai") {
-      return await callOpenAI(currentModel || "gpt-5-mini", messages, temperature, requestSignal);
+      return await callOpenAI(currentModel || "gpt-5-mini", messages, temperature, requestSignal, false, label);
     }
 
 
@@ -3153,8 +3153,8 @@ async function generateWithAIMessages(messages: Array<{ role: string; content: s
       const r = await fetch("https://api.deepseek.com/v1/chat/completions",
         fetchOpts({ model: currentModel, messages: cachedMessages, temperature }, { Authorization: `Bearer ${apiKey}` }));
       if (!r.ok) throw new Error(`DeepSeek failed: ${await r.text()}`);
-      const dj = await r.json(); recordUsage(dj, 'openai-like');
-      logDeepSeekCache(dj, currentModel || 'deepseek-chat', 'generateWithAIMessages');
+      const dj = await r.json(); recordUsage(dj, 'openai-like', label);
+      logDeepSeekCache(dj, currentModel || 'deepseek-chat', label);
       return dj.choices?.[0]?.message?.content || "";
     }
 
@@ -3168,7 +3168,7 @@ async function generateWithAIMessages(messages: Array<{ role: string; content: s
         fetchOpts({ model: currentModel || "claude-sonnet-4-20250514", max_tokens: 8192, messages: claudeMessages, temperature },
           { "x-api-key": apiKey, "anthropic-version": "2023-06-01" }));
       if (!r.ok) throw new Error(`Claude failed: ${await r.text()}`);
-      const dj = await r.json(); recordUsage(dj, 'claude');
+      const dj = await r.json(); recordUsage(dj, 'claude', label);
       return dj.content?.[0]?.text || "";
     }
 
@@ -3179,8 +3179,8 @@ async function generateWithAIMessages(messages: Array<{ role: string; content: s
     const r = await fetch("https://api.mistral.ai/v1/chat/completions",
       fetchOpts({ model: currentModel || "mistral-large-2512", messages: cachedMessages, temperature }, { Authorization: `Bearer ${apiKey}` }));
     if (!r.ok) throw new Error(`Mistral failed: ${await r.text()}`);
-    const dj = await r.json(); recordUsage(dj, 'openai-like');
-    logMistralCache(dj, currentModel || 'mistral-large-2512', 'generateWithAIMessages');
+    const dj = await r.json(); recordUsage(dj, 'openai-like', label);
+    logMistralCache(dj, currentModel || 'mistral-large-2512', label);
     return dj.choices?.[0]?.message?.content || "";
 
   } finally {

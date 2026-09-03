@@ -2912,7 +2912,10 @@ async function callOpenAI(model: string, messages: any[], temperature: number, s
   throw new Error(`OpenAI generation failed after trying all ${openaiKeys.length} key(s): ${lastErr}`);
 }
 
-// Per-call hard timeout so a hung upstream cannot eat the 150s edge runtime budget.
+// DeepSeek article generations regularly need more than 45 seconds. Do not
+// abort those requests on a timer: the upstream work may still complete and
+// be billed after the client disconnects. Other providers retain the existing
+// guard until their request paths are migrated independently.
 const AI_CALL_TIMEOUT_MS = 45000;
 
 async function generateWithAI(prompt: string, strictUserPrompt: boolean = false, modelOverride?: string, systemPrompt?: string, jsonMode: boolean = false): Promise<string> {
@@ -2926,6 +2929,7 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
 
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), AI_CALL_TIMEOUT_MS);
+  const requestSignal = currentProvider === "deepseek" ? undefined : ctrl.signal;
 
   try {
     if (currentProvider === "lovable-ai") {
@@ -2936,7 +2940,7 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
         method: "POST",
         headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
         body: JSON.stringify({ model: effectiveModel || "google/gemini-3-flash-preview", messages, temperature, ...(jsonMode ? { response_format: { type: 'json_object' }, max_tokens: 8000 } : {}) }),
-        signal: ctrl.signal,
+        signal: requestSignal,
       });
 
       if (!response.ok) {
@@ -2953,7 +2957,7 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
     }
 
     if (currentProvider === "openai") {
-      return await callOpenAI(effectiveModel || "gpt-5-mini", messages, temperature, ctrl.signal, jsonMode);
+      return await callOpenAI(effectiveModel || "gpt-5-mini", messages, temperature, requestSignal, jsonMode);
     }
 
     if (currentProvider === "deepseek") {
@@ -2965,7 +2969,7 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
         method: "POST",
         headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
         body: JSON.stringify({ model: effectiveModel, messages: cachedMessages, temperature, ...(jsonMode ? { response_format: { type: 'json_object' }, max_tokens: 8000 } : {}) }),
-        signal: ctrl.signal,
+        signal: requestSignal,
       });
 
       if (!response.ok) {
@@ -3001,7 +3005,7 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
           messages: [{ role: "user", content: prompt }],
           temperature,
         }),
-        signal: ctrl.signal,
+        signal: requestSignal,
       });
 
       if (!response.ok) {
@@ -3032,7 +3036,7 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
         method: "POST",
         headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
         body: JSON.stringify({ model: effectiveModel || "mistral-large-2512", messages: cachedMessages, temperature, ...(jsonMode ? { response_format: { type: 'json_object' }, max_tokens: 8000 } : {}) }),
-        signal: ctrl.signal,
+        signal: requestSignal,
       });
 
       if (response.ok) {
@@ -3090,15 +3094,17 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
 async function generateWithAIMessages(messages: Array<{ role: string; content: string }>): Promise<string> {
   const temperature = 0.9;
   progress(`Calling ${currentProvider} API (${currentModel || 'default'}, multi-turn)`);
-  // Per-call hard timeout so a hung upstream cannot stall the joke loop past the 150s idle limit.
+  // Keep the legacy guard for other providers, but let DeepSeek finish rather
+  // than aborting a slow, billable generation at an arbitrary deadline.
   const AI_CALL_TIMEOUT_MS = 45000;
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), AI_CALL_TIMEOUT_MS);
+  const requestSignal = currentProvider === "deepseek" ? undefined : ctrl.signal;
   const fetchOpts = (body: any, headers: Record<string, string>) => ({
     method: "POST",
     headers: { "Content-Type": "application/json", ...headers },
     body: JSON.stringify(body),
-    signal: ctrl.signal,
+    signal: requestSignal,
   });
 
   try {
@@ -3113,7 +3119,7 @@ async function generateWithAIMessages(messages: Array<{ role: string; content: s
     }
 
     if (currentProvider === "openai") {
-      return await callOpenAI(currentModel || "gpt-5-mini", messages, temperature, ctrl.signal);
+      return await callOpenAI(currentModel || "gpt-5-mini", messages, temperature, requestSignal);
     }
 
 

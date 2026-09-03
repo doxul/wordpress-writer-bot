@@ -8442,14 +8442,26 @@ TASK:
         if (yahoo.status === 'fulfilled') merge(yahoo.value, 'yahoo');
         console.log(`[${name}] cascade after bing/ddg/yahoo: filled=[${Object.keys(merged).join(',')}]`);
 
+        // Free second attempt at Wikidata/Wikipedia when the first family lookup
+        // was lost to throttling — cheaper and more accurate than any paid probe.
+        if (wdFamilyLookupFailed) {
+          console.log(`[${name}] Bio cascade: retrying wikidata/wikipedia after family lookup failure`);
+          wdFamilyLookupFailed = false;
+          const [wiki2, info2] = await Promise.allSettled([fetchWikipedia(name), fetchWikipediaInfobox(name)]);
+          if (wiki2.status === 'fulfilled') merge(wiki2.value, 'wikidata-retry');
+          if (info2.status === 'fulfilled') merge(info2.value, 'wiki-infobox-retry');
+          console.log(`[${name}] wikidata retry: parents=${hasVal('parents')} children=${hasVal('children')} spouse=${hasVal('spouse')} failed=${wdFamilyLookupFailed}`);
+        }
+
         // Re-check sufficiency before paying for Searlo
         const coreOk2 = !!merged.birthDate && !!merged.birthPlace && (!!merged.spouse || !!merged.partner);
         const socialsCount2 = ['instagram','facebook','twitter','youtube','tiktok'].filter(k => merged[k]).length;
-        if (coreOk2 && socialsCount2 >= 2) {
+        if (coreOk2 && socialsCount2 >= 2 && familySettled()) {
           if (!merged.height) await runHeightProbe('pre-shortcut-2');
           console.log(`[${name}] Bio cascade: sufficient after free scrape (core+${socialsCount2} socials, height=${merged.height ? 'ok' : 'still-missing'}), skipping Searlo`);
-          return { data: merged, sources, sufficient: true };
+          return await finish(true, 'free-scrape');
         }
+
 
         // Step 5: Searlo (Google KP + snippets + socials) — paid, gated
         if (SEARLO_API_KEY) {

@@ -6954,7 +6954,11 @@ TASK:
       // ========== 5. SEARLO.TECH (gated by SEARLO_API_KEY) ==========
       const SEARLO_API_KEY = Deno.env.get('SEARLO_API_KEY');
       let searloCallCount = 0;
-      const SEARLO_MAX_CALLS = 10;
+      // Bio-cascade share of the global SEARLO_TOTAL_BUDGET. Kept below the global
+      // budget so data-critical net-worth/research queries always keep room; the
+      // free cascade (Wikipedia/Wikidata/IMDb/FamousBirthdays/Bing/DDG) runs first.
+      const SEARLO_MAX_CALLS = 6;
+
 
       // Normalize Searlo response into a common items[] shape, regardless of which
       // key the API uses (items / results / organic / data.results / web.results / etc).

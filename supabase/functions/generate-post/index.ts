@@ -6517,6 +6517,38 @@ TASK:
         }
       }
 
+      // Wikimedia (wikidata.org / wikipedia.org) JSON fetch with an IDENTIFYING
+      // User-Agent (Wikimedia throttles anonymous browser-UA clients hard, which
+      // is why family fields intermittently vanished) plus bounded retries.
+      let wdFamilyLookupFailed = false;
+      async function wikiJson(url: string, ms = 10000, attempts = 3, label = 'wikimedia'): Promise<any | null> {
+        for (let i = 1; i <= attempts; i++) {
+          try {
+            const ctrl = new AbortController();
+            const t = setTimeout(() => ctrl.abort(), ms);
+            const resp = await fetch(url, {
+              signal: ctrl.signal,
+              headers: {
+                'User-Agent': 'WPAutoPublisher/1.0 (Lovable app; contact: admin@cinenetworth.com)',
+                'Accept': 'application/json',
+                'Accept-Language': 'en',
+              },
+            });
+            clearTimeout(t);
+            if (resp.ok) return await resp.json();
+            console.log(`${label}: HTTP ${resp.status} (attempt ${i}/${attempts})`);
+            await resp.body?.cancel().catch(() => {});
+            if (resp.status < 500 && resp.status !== 429) return null;
+          } catch (e) {
+            console.log(`${label}: ${e instanceof Error ? e.message : e} (attempt ${i}/${attempts})`);
+          }
+          if (i < attempts) await new Promise(r => setTimeout(r, 400 * i));
+        }
+        return null;
+      }
+
+
+
       // ========== 1. GOOGLE KNOWLEDGE PANEL (fixed parser) ==========
       async function fetchGoogleKnowledgePanel(name: string): Promise<Record<string, string> | null> {
         const url = `https://www.google.com/search?q=${encodeURIComponent(name)}&num=10&hl=en&gl=us&pws=0&gws_rd=cr`;

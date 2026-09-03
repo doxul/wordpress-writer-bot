@@ -6,7 +6,7 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
 
-const PUBLISH_BUILD_TAG = 'v2026-06-04-featured-image-quality-v2';
+const PUBLISH_BUILD_TAG = 'v2026-09-04-no-upscale-featured-image';
 console.log(`publish-post BUILD=${PUBLISH_BUILD_TAG} (module load)`);
 
 function stripAsterisks(s: string | null | undefined): string {
@@ -26,8 +26,9 @@ function toProxiedImageUrl(src: string): string {
   // Strip protocol for weserv (it expects host/path with no scheme).
   const stripped = src.replace(/^https?:\/\//i, '');
   // Width-only resize preserves the original aspect ratio so portraits aren't
-  // cropped to 16:9. The frontend <img> displays at the natural ratio.
-  return `https://images.weserv.nl/?url=${encodeURIComponent(stripped)}&w=1600&output=jpg&q=88`;
+  // cropped to 16:9. `we` = "without enlargement": a source narrower than 1600px
+  // is served at its native width instead of being upscaled into a blurry hero.
+  return `https://images.weserv.nl/?url=${encodeURIComponent(stripped)}&w=1600&we&output=jpg&q=88`;
 }
 
 // Featured-image block: render as a real <img> so the browser always shows it,

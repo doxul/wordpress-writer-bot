@@ -19,7 +19,8 @@ console.log(`bulk-generate BUILD=${BULK_BUILD_TAG} (module load)`);
 function toProxiedImageUrl(src: string): string {
   if (!src) return src;
   const stripped = src.replace(/^https?:\/\//i, '');
-  return `https://images.weserv.nl/?url=${encodeURIComponent(stripped)}&w=1600&output=jpg&q=88`;
+  // `we` = without enlargement — never upscale a small source into a blurry hero.
+  return `https://images.weserv.nl/?url=${encodeURIComponent(stripped)}&w=1600&we&output=jpg&q=88`;
 }
 
 // Featured-image block: real <img> (always renders) routed through the weserv
@@ -773,6 +774,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         cached_prompt_tokens: cachedPromptTokens,
         searlo_calls: searloCalls,
         token_usage: byLabel,
+        image_diag: generateResult.featuredImageDiag || null,
       };
       const cachePct = promptTokens > 0 ? Math.round((cachedPromptTokens / promptTokens) * 100) : 0;
       console.log(`Searlo credits for "${generateResult.title}": ${searloCalls} | prompt=${promptTokens} cached=${cachedPromptTokens} (${cachePct}%)`);

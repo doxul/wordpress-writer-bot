@@ -5811,8 +5811,8 @@ TASK:
         if (headingFigure) {
           filledIntro += buildNetWorthPromptRule(headingFigure);
         }
-        if (researchBlock) {
-          filledIntro = researchBlock + filledIntro;
+        if (researchDigest) {
+          filledIntro = researchDigest + filledIntro;
         }
         console.log('Intro section prompt:', filledIntro.substring(0, 100) + '...');
         introCallIndex = aiCalls.length;
@@ -5835,8 +5835,8 @@ TASK:
         if (headingFigure) {
           filledSection2 += buildNetWorthPromptRule(headingFigure);
         }
-        if (researchBlock) {
-          filledSection2 = researchBlock + filledSection2;
+        if (researchDigest) {
+          filledSection2 = researchDigest + filledSection2;
         }
         
         console.log('Section 2 prompt:', filledSection2.substring(0, 100) + '...');

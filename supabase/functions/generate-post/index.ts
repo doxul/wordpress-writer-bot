@@ -2798,7 +2798,36 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
       console.log(`Old fallback REJECT (${v.reason}): ${oldFallback.substring(0, 80)}`);
     }
   }
-  console.log(`Image fallback tier reached: chose=none subject="${subjectForQuery}" — publishing without featured image`);
+  // Last resort before publishing imageless: a real photo of the subject whose
+  // ONLY vision complaint was minor text (a corner logo, a credit line, a
+  // handle). Collages, tour/event posters, vertical images, screenshots,
+  // AI art and wrong-person picks are still refused outright. The candidate must
+  // already have cleared the strict hard probe (landscape, >=900px, sharp) and
+  // must still pass the delivery gate.
+  const minorTextCandidates = visionRejectLog
+    .filter(r => r.kind === 'minor_text' && freshHits.includes(r.url) && !isDeprioritizedHost(r.url))
+    .sort((a, b) => imageQualityScore(b.url) - imageQualityScore(a.url));
+  for (const r of minorTextCandidates.slice(0, 3)) {
+    if (await passesDelivery(r.url)) {
+      console.log(`Last-resort minor-text tier: accepting ${r.url.substring(0, 80)} (vision note: ${r.reason.slice(0, 120)})`);
+      (searchFeaturedImage as any)._lastAlternates = minorTextCandidates.map(x => x.url).filter(u => u !== r.url).slice(0, 6);
+      return finishDiag('minor-text-last-resort', r.url);
+    }
+  }
+
+  const k = diag.reject_kinds;
+  diag.empty_reason = diag.candidates_seen === 0
+    ? 'no_candidates'
+    : freshHits.length === 0
+      ? 'no_candidate_passed_probe'
+      : k.hard_text > 0 || k.minor_text > 0
+        ? 'all_rejected_text'
+        : k.orientation > 0
+          ? 'all_rejected_orientation'
+          : k.wrong_person > 0
+            ? 'all_rejected_wrong_person'
+            : 'all_rejected_other';
+  console.log(`Image fallback tier reached: chose=none subject="${subjectForQuery}" reason=${diag.empty_reason} — publishing without featured image`);
   (searchFeaturedImage as any)._lastAlternates = [];
   return finishDiag('none', '');
 }

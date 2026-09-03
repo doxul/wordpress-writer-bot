@@ -7328,13 +7328,16 @@ TASK:
                       else if (g) out.gender = join(refs.gender);
                     }
                   } else {
-                    console.log(`Bio: wikidata label batch HTTP fail status=${lResp?.status ?? 'no-response'} ids=${allIds.length}`);
+                    wdFamilyLookupFailed = true;
+                    console.log(`Bio: wikidata label batch returned no labels ids=${allIds.length}`);
                   }
                 } catch (e) {
                   // Previously swallowed silently — this was the main reason
                   // children/parents quietly disappeared for some celebrities.
+                  wdFamilyLookupFailed = true;
                   console.log(`Bio: wikidata label batch threw subject="${name}" err=${e instanceof Error ? e.message : String(e)}`);
                 }
+
               }
 
               // Social handles (string-valued claims)

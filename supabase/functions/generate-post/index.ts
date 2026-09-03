@@ -1,7 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-const BUILD_TAG = 'v2026-09-04-writer-prompt-input-reduction';
+const BUILD_TAG = 'v2026-09-04-vision-inline-base64';
 
 // Shared regex: any heading matching these tokens is treated as a per-year /
 // per-project earnings section and is EXEMPT from the total-net-worth
@@ -1918,8 +1918,13 @@ function readImageDimensions(bytes: Uint8Array): { width?: number; height?: numb
 async function probeImage(candidate: ImageCandidate): Promise<ImageProbe | null> {
   const metaWidth = candidate.width || 0;
   const metaHeight = candidate.height || 0;
-  if (metaWidth && metaHeight) return { width: metaWidth, height: metaHeight, bytes: 0, source: 'metadata' };
-  const urls = [candidate.url, `https://images.weserv.nl/?url=${encodeURIComponent(candidate.url.replace(/^https?:\/\//i, ''))}&w=1200&output=jpg&q=86`];
+  // Engine-supplied dimensions are only trusted when they are clearly NOT a
+  // thumbnail. Small/square metadata is frequently the search engine's own
+  // preview size, not the real asset — probing the bytes avoids accepting a
+  // 612x612 comp that then gets upscaled into a blurry hero.
+  const metaLooksFullSize = metaWidth >= 900 && metaHeight >= 450;
+  if (metaLooksFullSize) return { width: metaWidth, height: metaHeight, bytes: 0, source: 'metadata' };
+  const urls = [candidate.url, `https://images.weserv.nl/?url=${encodeURIComponent(candidate.url.replace(/^https?:\/\//i, ''))}&w=1200&we&output=jpg&q=86`];
   for (let i = 0; i < urls.length; i++) {
     try {
       const ctl = new AbortController();
@@ -1935,8 +1940,11 @@ async function probeImage(candidate: ImageCandidate): Promise<ImageProbe | null>
       if (dims.width && dims.height) return { width: dims.width, height: dims.height, bytes: buf.byteLength, source: i === 0 ? 'source' : 'proxy' };
     } catch { /* try next source */ }
   }
+  // No decodable bytes — fall back to whatever metadata we had (may be small).
+  if (metaWidth && metaHeight) return { width: metaWidth, height: metaHeight, bytes: 0, source: 'metadata' };
   return null;
 }
+
 
 // AI vision validator for featured-image candidates. Uses Lovable AI Gateway
 // (Gemini Flash, supports vision) to inspect the actual pixels and reject:
@@ -1946,16 +1954,58 @@ async function probeImage(candidate: ImageCandidate): Promise<ImageProbe | null>
 //   - AI-generated / synthetic-looking imagery
 //   - vertical/portrait images
 //   - obviously wrong person / irrelevant subjects
-// Returns { ok, reason } so the caller can fall back to alternates.
-async function validateImageWithVision(imageUrl: string, subjectName: string): Promise<{ ok: boolean; reason: string }> {
+// Returns { ok, reason, unavailable } — `unavailable: true` means the check
+// could not run (no key, HTTP error, timeout) and must NOT be treated as a
+// rejection of the image itself.
+type VisionVerdict = { ok: boolean; reason: string; unavailable?: boolean };
+
+// Last gateway error text seen by the vision checker (persisted in diagnostics).
+let LAST_VISION_ERROR = '';
+
+// Fetch the image bytes ourselves (through the weserv proxy, which works fine
+// server-side) and inline them as a base64 data URL. Passing a proxy URL to the
+// gateway fails deterministically: the model's fetcher honours robots.txt and
+// weserv disallows crawlers, so every check returned HTTP 400.
+async function fetchImageAsDataUrl(imageUrl: string): Promise<string | null> {
+  const stripped = imageUrl.replace(/^https?:\/\//i, '');
+  const urls = [
+    `https://images.weserv.nl/?url=${encodeURIComponent(stripped)}&w=1024&we&output=jpg&q=80`,
+    imageUrl,
+  ];
+  for (const u of urls) {
+    try {
+      const ctl = new AbortController();
+      const timer = setTimeout(() => ctl.abort(), 12000);
+      const r = await fetch(u, { signal: ctl.signal, headers: { 'User-Agent': 'Mozilla/5.0' } });
+      clearTimeout(timer);
+      if (!r.ok) continue;
+      const buf = new Uint8Array(await r.arrayBuffer());
+      if (buf.byteLength < 2000) continue;
+      // Keep the payload small — ~6MB of raw bytes is the practical ceiling.
+      if (buf.byteLength > 6_000_000) continue;
+      let bin = '';
+      const CHUNK = 0x8000;
+      for (let i = 0; i < buf.length; i += CHUNK) {
+        bin += String.fromCharCode(...buf.subarray(i, i + CHUNK));
+      }
+      const ct = (r.headers.get('content-type') || '').toLowerCase();
+      const mime = ct.startsWith('image/') ? ct.split(';')[0] : 'image/jpeg';
+      return `data:${mime};base64,${btoa(bin)}`;
+    } catch { /* try next */ }
+  }
+  return null;
+}
+
+async function visionAttempt(imageUrl: string, subjectName: string): Promise<VisionVerdict> {
   const apiKey = Deno.env.get('LOVABLE_API_KEY');
-  if (!apiKey) return { ok: false, reason: 'vision-unavailable: no LOVABLE_API_KEY' };
+  if (!apiKey) return { ok: false, reason: 'vision-unavailable: no LOVABLE_API_KEY', unavailable: true };
   if (!imageUrl) return { ok: false, reason: 'no-url' };
   try {
-    // Route through weserv proxy so the model fetches an accessible image
-    // (bypasses hotlink protection and normalizes to JPEG).
-    const stripped = imageUrl.replace(/^https?:\/\//i, '');
-    const proxiedUrl = `https://images.weserv.nl/?url=${encodeURIComponent(stripped)}&w=1024&output=jpg&q=85`;
+    const dataUrl = await fetchImageAsDataUrl(imageUrl);
+    if (!dataUrl) {
+      LAST_VISION_ERROR = 'could not download image bytes';
+      return { ok: false, reason: 'vision-unavailable: image fetch failed', unavailable: true };
+    }
 
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), 15000);
@@ -1981,7 +2031,7 @@ async function validateImageWithVision(imageUrl: string, subjectName: string): P
                 type: 'text',
                 text: `Subject: "${subjectName}".\n\nDoes this image satisfy ALL of:\n1. Horizontal/landscape orientation (wider than tall) and not blurry, pixelated, compressed, or low-resolution.\n2. Shows a real person — not AI-generated, not a 3D render, not a cartoon.\n3. Person is facing the camera (front or 3/4 view). REJECT if shot from behind, back of head, or only side profile.\n4. Framing is head-and-shoulders or wider — NOT a tight face-only crop, mugshot, or extreme close-up.\n5. No logos, no large text overlays, no watermarks, no captions, no song lyrics, no movie posters, no album covers, no collages.\n6. Must be a public appearance, event, interview, press, candid, or single portrait photo. REJECT movie/TV/film stills, scenes from films, screenshots, character shots, promotional posters, or images where the person appears as a fictional role.\n7. Plausibly the actual subject "${subjectName}" (or at least clearly a single celebrity-style portrait, not an unrelated scene/object).\n\nReply with JSON: {"ok": true} if ALL pass. Otherwise {"ok": false, "reason": "<short reason>"}.`,
               },
-              { type: 'image_url', image_url: { url: proxiedUrl } },
+              { type: 'image_url', image_url: { url: dataUrl } },
             ],
           },
         ],
@@ -1991,25 +2041,71 @@ async function validateImageWithVision(imageUrl: string, subjectName: string): P
     clearTimeout(timer);
     if (!resp.ok) {
       const txt = await resp.text().catch(() => '');
-      console.log(`Vision validate http ${resp.status}: ${txt.slice(0, 120)}`);
-      return { ok: false, reason: `vision-unavailable: http ${resp.status}` };
+      LAST_VISION_ERROR = `http ${resp.status}: ${txt.slice(0, 160)}`;
+      console.log(`Vision validate http ${resp.status}: ${txt.slice(0, 200)}`);
+      return { ok: false, reason: `vision-unavailable: http ${resp.status}`, unavailable: true };
     }
+
     const j = await resp.json();
     const raw = j?.choices?.[0]?.message?.content || '{}';
     let parsed: any = {};
     try { parsed = JSON.parse(raw); } catch { parsed = {}; }
-    const ok = parsed?.ok === true;
+    if (typeof parsed?.ok !== 'boolean') {
+      return { ok: false, reason: 'vision-unavailable: unparseable response', unavailable: true };
+    }
+    const ok = parsed.ok === true;
     const reason = String(parsed?.reason || (ok ? 'pass' : 'rejected')).slice(0, 120);
     return { ok, reason };
   } catch (e) {
     console.log('Vision validate error:', e instanceof Error ? e.message : e);
-    return { ok: false, reason: 'vision-unavailable: error' };
+    return { ok: false, reason: 'vision-unavailable: error', unavailable: true };
   }
 }
+
+// Wrapper: retries once when the checker itself was unavailable, so a transient
+// gateway hiccup never silently discards every candidate for a topic.
+async function validateImageWithVision(imageUrl: string, subjectName: string): Promise<VisionVerdict> {
+  const first = await visionAttempt(imageUrl, subjectName);
+  if (!first.unavailable) return first;
+  console.log(`Vision retrying after unavailable (${first.reason})`);
+  return await visionAttempt(imageUrl, subjectName);
+}
+
 
 // Combined image search: Google → Bing → DDG, with on-subject preference and
 // a soft fallback so we always return a URL if any source produced one.
 async function searchFeaturedImage(topic: string, subjectName?: string): Promise<string> {
+  // Per-topic image diagnostics — persisted on the post so a run can be
+  // explained afterwards instead of only reporting "no result".
+  const diag: {
+    subject: string;
+    candidates_seen: number;
+    passed_filters: number;
+    hard_rejects: number;
+    off_subject: number;
+    vision_checks: number;
+    vision_unavailable: number;
+    vision_rejects: string[];
+    chosen_tier: string;
+    chosen_url: string;
+    chosen_dims: string;
+    vision_error?: string;
+  } = {
+    subject: '', candidates_seen: 0, passed_filters: 0, hard_rejects: 0, off_subject: 0,
+    vision_checks: 0, vision_unavailable: 0, vision_rejects: [], chosen_tier: 'none',
+    chosen_url: '', chosen_dims: '',
+  };
+  const finishDiag = (tier: string, url: string): string => {
+    diag.chosen_tier = tier;
+    diag.chosen_url = url || '';
+    const m = candidateMeta.get(url);
+    diag.chosen_dims = m?.width && m?.height ? `${m.width}x${m.height}` : '';
+    if (diag.vision_unavailable > 0 && LAST_VISION_ERROR) diag.vision_error = LAST_VISION_ERROR.slice(0, 200);
+    (searchFeaturedImage as any)._lastImageDiag = diag;
+
+    console.log(`Image diag: ${JSON.stringify(diag).slice(0, 600)}`);
+    return url;
+  };
   const normalizeImageSubject = (value: string): string => {
     let clean = stripTopicSuffixes(value || '').replace(/\s+/g, ' ').trim();
     // Common generated-topic typo for Les Twins: "arry" should be Larry.
@@ -2175,12 +2271,46 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
     'lowres', 'low-res', 'small-', '150x', '300x', '400x', 'thumbnail', 'thumb', 'avatar', 'icon',
     'sprite', 'placeholder', 'logo', 'watermark', 'caption', 'infographic', 'graphic', 'collage',
   ];
+  // Watermarked stock "comp"/preview assets. These are low-resolution previews
+  // that carry a visible watermark burned into the pixels — e.g.
+  // media.gettyimages.com/id/.../photo/...?s=612x612&w=gi&k=... — and the URL
+  // does not contain any of the usual watermark/stock hints.
+  const STOCK_COMP_HOSTS = [
+    'media.gettyimages.com', 'gettyimages.com', 'gettyimages.co', 'media.gettyimages.co',
+    'shutterstock.com', 'image.shutterstock.com', 'alamy.com', 'c8.alamy.com',
+    'dreamstime.com', 'thumbs.dreamstime.com', 'depositphotos.com', 'st.depositphotos.com',
+    '123rf.com', 'us.123rf.com', 'istockphoto.com', 'media.istockphoto.com',
+    'agefotostock.com', 'imago-images.', 'zumapress.com', 'newscom.com', 'profimedia.',
+  ];
+  const isWatermarkedStockComp = (url: string): boolean => {
+    if (!url) return false;
+    const u = url.toLowerCase();
+    if (STOCK_COMP_HOSTS.some(h => u.includes(h))) return true;
+    // Getty/istock comp size + kind params, and generic "comp" preview paths.
+    if (/[?&]s=\d{3,4}x\d{3,4}/.test(u) && /[?&]k=/.test(u)) return true;
+    if (/[?&]w=gi(?:&|$)/.test(u)) return true;
+    if (/\/comp\//.test(u) || /-comp\.(jpg|jpeg|png|webp)/.test(u)) return true;
+    return false;
+  };
+
   const hasHardRejectHints = (candidate: ImageCandidate | string): boolean => {
+    const url = typeof candidate === 'string' ? candidate : candidate.url;
+    if (isWatermarkedStockComp(url)) return true;
     const meta = typeof candidate === 'string' ? candidateMeta.get(candidate) : candidate;
-    const blob = [typeof candidate === 'string' ? candidate : candidate.url, meta?.title || '', meta?.pageUrl || '']
+    const blob = [url, meta?.title || '', meta?.pageUrl || '']
       .join(' ')
       .toLowerCase();
     return HARD_REJECT_HINTS.some(h => blob.includes(h));
+  };
+
+  // Sharpness guard: a heavily recompressed thumbnail carries far fewer bytes
+  // per pixel than a real press photo. Rejecting these stops the weserv proxy
+  // from being handed an image that can only look soft at hero size.
+  const bytesPerPixelTooLow = (probe: ImageProbe, floor: number): string | null => {
+    if (!probe.bytes || !probe.width || !probe.height) return null;
+    const bpp = probe.bytes / (probe.width * probe.height);
+    if (bpp < floor) return `too compressed ${bpp.toFixed(3)} bytes/px at ${probe.width}x${probe.height}`;
+    return null;
   };
 
   const passesHardImageProbe = async (candidate: ImageCandidate): Promise<{ ok: boolean; reason: string }> => {
@@ -2193,6 +2323,8 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
     if (ratio < 1.15) return { ok: false, reason: `not landscape ${probe.width}x${probe.height}` };
     if (ratio > 2.35) return { ok: false, reason: `too wide/cropped ${probe.width}x${probe.height}` };
     if (probe.bytes > 0 && probe.bytes < 25000) return { ok: false, reason: `file too small ${probe.bytes}b` };
+    const soft = bytesPerPixelTooLow(probe, 0.035);
+    if (soft) return { ok: false, reason: soft };
     candidate.width = probe.width;
     candidate.height = probe.height;
     candidateMeta.set(candidate.url, candidate);
@@ -2209,11 +2341,14 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
     if (ratio < 1.05) return { ok: false, reason: `fallback not landscape ${probe.width}x${probe.height}` };
     if (ratio > 2.6) return { ok: false, reason: `fallback too wide/cropped ${probe.width}x${probe.height}` };
     if (probe.bytes > 0 && probe.bytes < 12000) return { ok: false, reason: `fallback file too small ${probe.bytes}b` };
+    const soft = bytesPerPixelTooLow(probe, 0.025);
+    if (soft) return { ok: false, reason: `fallback ${soft}` };
     candidate.width = probe.width;
     candidate.height = probe.height;
     candidateMeta.set(candidate.url, candidate);
     return { ok: true, reason: `${probe.width}x${probe.height} fallback via ${probe.source}` };
   };
+
 
   const imageQualityScore = (url: string): number => {
     const meta = candidateMeta.get(url);
@@ -2265,12 +2400,19 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
     `${name} single portrait photo -movie -film -poster -scene`,
     `${name} press portrait photo -movie -film -poster -scene`,
   ]).slice(0, 6);
+  // Pass C — last widening attempt, only when A+B produced NOTHING usable.
+  // Search-engine scraping is free (no Searlo credits), so the only cost here is
+  // a few seconds of wall time.
+  const passCWideQueries = uniqueImageSearchNames.flatMap(name => [
+    `${name} photo`,
+    `${name} interview photo landscape`,
+  ]).slice(0, 4);
 
   const groupFallback: string[] = [];
   const passAHits: string[] = [];
 
   const runPass = async (
-    passLabel: 'A' | 'B',
+    passLabel: 'A' | 'B' | 'C',
     qList: string[],
     recent: boolean,
     earlyExit: number,
@@ -2279,12 +2421,17 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
       // Fan out 2 engines in parallel per query (Google + Bing — the dominant
       // successful engines). DDG is only tried when both miss — this halves the
       // peak HTML buffered per query and is the main fix for OOM crashes.
-      let results: ImageCandidate[] = (await Promise.all([
+      // Pass C is the widening pass, so DDG runs alongside from the start there.
+      const engines = [
         searchGoogleImageCandidates(q, { recent }).catch(() => [] as ImageCandidate[]),
         searchBingImageCandidates(q, { recent }).catch(() => [] as ImageCandidate[]),
-      ])).flat();
+      ];
+      if (passLabel === 'C') {
+        engines.push(searchDuckDuckGoImageCandidates(q, { recent }).catch(() => [] as ImageCandidate[]));
+      }
+      let results: ImageCandidate[] = (await Promise.all(engines)).flat();
       // Fallback to DDG only when the cheap parallel pair returned nothing usable.
-      if (!results.some(c => !!c.url)) {
+      if (passLabel !== 'C' && !results.some(c => !!c.url)) {
         const ddg = await searchDuckDuckGoImageCandidates(q, { recent }).catch(() => [] as ImageCandidate[]);
         results = [...results, ...ddg];
       }
@@ -2293,8 +2440,10 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
         const u = candidate?.url;
         if (!u) continue;
         candidateMeta.set(u, candidate);
+        diag.candidates_seen++;
         const srcName = candidate.source;
         const onSubject = isOnSubject(candidate);
+        if (!onSubject) diag.off_subject++;
         const oldImg = isOldImage(u);
         const groupImg = isLikelyGroup(u);
         const lowQ = isLowQuality(u);
@@ -2307,6 +2456,7 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
         if (onSubject && !oldImg && !groupImg && !lowQ && !badVisual && !isVertical) {
           const hard = await passesHardImageProbe(candidate);
           if (!hard.ok) {
+            diag.hard_rejects++;
             console.log(`Image pass=${passLabel} on-subject HARD-REJECT (${hard.reason}) (${srcName}, q="${q}"): ${u.substring(0, 80)}`);
             if (!oldImg && !groupImg && !badVisual && relaxedFallbacks.length < 6) {
               const relaxed = await passesRelaxedImageProbe(candidate);
@@ -2317,6 +2467,7 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
             }
             continue;
           }
+          diag.passed_filters++;
           console.log(`Image pass=${passLabel} on-subject fresh ${hard.reason} (${srcName}, q="${q}"): ${u.substring(0, 80)}`);
           pushAlt(candidate);
           if (passLabel === 'A') passAHits.push(u);
@@ -2359,6 +2510,13 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
   if (freshHits.length < 2) {
     await runPass('B', passBBaselineQueries, false, 4);
   }
+  // Pass C — widening pass, only when A+B left us with no usable pool at all.
+  if (freshHits.length === 0 && relaxedFallbacks.length === 0 && groupFallback.length === 0) {
+    console.log('Image: pool empty after passes A+B — running widening pass C (free, no Searlo)');
+    await runPass('C', passCWideQueries, false, 3);
+  }
+
+  diag.subject = subjectForQuery;
 
   // Prefer URLs whose path contains the current or prior two years (e.g. /2026/,
   // /2025/, /2024/) — moves recent press photos ahead of decade-old uploads when
@@ -2367,18 +2525,35 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
   const sortedFresh = [...freshHits].sort((a, b) => imageQualityScore(b) - imageQualityScore(a));
   const sortedPassA = [...passAHits].sort((a, b) => imageQualityScore(b) - imageQualityScore(a));
 
+  const visionSubject2 = (subjectName || subjectForQuery || cleanQuery || '').trim();
+  // Tracked so a vision outage never discards a candidate that already passed
+  // the hard probe (landscape, >=900px, sane ratio, sharp enough).
+  let visionOutage = false;
+  let probeVerifiedTop = '';
+  const checkVision = async (url: string): Promise<VisionVerdict> => {
+    diag.vision_checks++;
+    const v = await validateImageWithVision(url, visionSubject2);
+    if (v.unavailable) {
+      diag.vision_unavailable++;
+      visionOutage = true;
+    } else if (!v.ok) {
+      if (diag.vision_rejects.length < 6) diag.vision_rejects.push(`${url.substring(0, 60)} :: ${v.reason}`);
+    }
+    return v;
+  };
+
   if (sortedFresh.length > 0) {
     // Build ranked list: passA hits first (recent + on-subject), then remaining fresh hits.
     const ranked: string[] = [];
     for (const u of sortedPassA) if (!ranked.includes(u)) ranked.push(u);
     for (const u of sortedFresh) if (!ranked.includes(u)) ranked.push(u);
+    probeVerifiedTop = ranked[0] || '';
 
     // Vision-validate the top candidates. Walk the ranked list and pick the
     // first URL that passes Gemini's check (front-facing, head+shoulders+,
     // horizontal, no logo/text/watermark, not AI-generated, plausibly subject).
     // Limit to 5 vision calls per topic to bound latency/cost.
     const VISION_BUDGET = 5;
-    const visionSubject = (subjectName || subjectForQuery || cleanQuery || '').trim();
     let chosen: string | null = null;
     let visionChecked = 0;
     const rejected: string[] = [];
@@ -2388,13 +2563,13 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
         break;
       }
       visionChecked++;
-      const verdict = await validateImageWithVision(candidate, visionSubject);
+      const verdict = await checkVision(candidate);
       if (verdict.ok) {
         console.log(`Vision OK (${verdict.reason}) for: ${candidate.substring(0, 80)}`);
         chosen = candidate;
         break;
       }
-      console.log(`Vision REJECT (${verdict.reason}) for: ${candidate.substring(0, 80)}`);
+      console.log(`Vision ${verdict.unavailable ? 'UNAVAILABLE' : 'REJECT'} (${verdict.reason}) for: ${candidate.substring(0, 80)}`);
       rejected.push(`${candidate.substring(0, 60)} :: ${verdict.reason}`);
     }
     if (chosen) {
@@ -2402,7 +2577,7 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
       (searchFeaturedImage as any)._lastAlternates = alternates;
       const recentTag = RECENT_YEAR_RE.test(chosen) ? ' (recent-year)' : '';
       console.log(`Image chosen: pass=${passAHits.includes(chosen) ? 'A' : 'B'}${recentTag} vision-checked=${visionChecked} url=${chosen.substring(0, 80)}`);
-      return chosen;
+      return finishDiag('fresh-vision-ok', chosen);
     }
     console.log(`Image: all ${visionChecked} top candidates failed vision validation — falling through to group/soft fallback. Rejected: ${rejected.slice(0, 3).join(' | ')}`);
     // Intentionally do NOT return a fresh hit here — fall through so we try
@@ -2411,46 +2586,70 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
   }
   // Group/soft fallbacks: also vision-check before accepting. Better to publish
   // without an image than with a back-view/face-only/logo/wrong-person image.
-  const visionSubject2 = (subjectName || subjectForQuery || cleanQuery || '').trim();
   for (const u of groupFallback.slice(0, 2)) {
-    const v = await validateImageWithVision(u, visionSubject2);
+    const v = await checkVision(u);
     if (v.ok) {
       console.log(`Group fallback passed vision (${v.reason}): ${u.substring(0, 80)}`);
       (searchFeaturedImage as any)._lastAlternates = groupFallback.filter(x => x !== u);
-      return u;
+      return finishDiag('group-fallback', u);
     }
     console.log(`Group fallback REJECT (${v.reason}): ${u.substring(0, 80)}`);
   }
   if (softFallback) {
-    const v = await validateImageWithVision(softFallback, visionSubject2);
+    const v = await checkVision(softFallback);
     if (v.ok) {
       console.log(`Soft fallback passed vision (${v.reason}): ${softFallback.substring(0, 80)}`);
       (searchFeaturedImage as any)._lastAlternates = [];
-      return softFallback;
+      return finishDiag('soft-fallback', softFallback);
     }
     console.log(`Soft fallback REJECT (${v.reason}): ${softFallback.substring(0, 80)} — publishing without image`);
   }
   for (const candidate of relaxedFallbacks.slice(0, 3)) {
-    const v = await validateImageWithVision(candidate.url, visionSubject2);
+    const v = await checkVision(candidate.url);
     if (v.ok) {
       console.log(`Relaxed fallback passed vision (${v.reason}): ${candidate.url.substring(0, 80)}`);
       (searchFeaturedImage as any)._lastAlternates = relaxedFallbacks.map(c => c.url).filter(u => u !== candidate.url);
-      return candidate.url;
+      return finishDiag('relaxed-fallback', candidate.url);
     }
     console.log(`Relaxed fallback REJECT (${v.reason}): ${candidate.url.substring(0, 80)}`);
   }
+  // Vision outage rescue: the checker itself never ran successfully, so nothing
+  // above was actually judged on its pixels. Rather than discard a photo that
+  // already passed the strict probe (landscape, >=900px wide, sharp enough,
+  // not a stock comp), publish it.
+  if (visionOutage && probeVerifiedTop) {
+    console.log(`Image: vision unavailable for every check — accepting probe-verified top candidate ${probeVerifiedTop.substring(0, 80)}`);
+    (searchFeaturedImage as any)._lastAlternates = sortedFresh.filter(u => u !== probeVerifiedTop).slice(0, 6);
+    return finishDiag('probe-verified-vision-outage', probeVerifiedTop);
+  }
   if (oldFallback) {
-    // Prefer an older on-subject image over publishing with no image at all.
-    // The hot-link pipeline still routes the URL through images.weserv.nl, so
-    // it will render even if the source host blocks direct hot-linking.
-    console.log(`Image fallback tier reached: chose=oldFallback url=${oldFallback.substring(0, 80)}`);
-    (searchFeaturedImage as any)._lastAlternates = [];
-    return oldFallback;
+    // An older on-subject image is acceptable, but only after the SAME probe and
+    // vision checks as every other tier — this tier used to return unchecked,
+    // which is how a 2014 watermarked 612px Getty comp became a featured image.
+    const oldCandidate: ImageCandidate = candidateMeta.get(oldFallback) || { url: oldFallback, source: 'google', query: '' } as ImageCandidate;
+    const probeOk = await passesRelaxedImageProbe(oldCandidate);
+    if (!probeOk.ok) {
+      console.log(`Old fallback rejected by probe (${probeOk.reason}): ${oldFallback.substring(0, 80)}`);
+    } else {
+      const v = await checkVision(oldFallback);
+      if (v.ok) {
+        console.log(`Image fallback tier reached: chose=oldFallback (${probeOk.reason}) url=${oldFallback.substring(0, 80)}`);
+        (searchFeaturedImage as any)._lastAlternates = [];
+        return finishDiag('old-fallback', oldFallback);
+      }
+      if (v.unavailable) {
+        console.log(`Old fallback: vision unavailable but probe passed (${probeOk.reason}) — accepting ${oldFallback.substring(0, 80)}`);
+        (searchFeaturedImage as any)._lastAlternates = [];
+        return finishDiag('old-fallback-vision-outage', oldFallback);
+      }
+      console.log(`Old fallback REJECT (${v.reason}): ${oldFallback.substring(0, 80)}`);
+    }
   }
   console.log(`Image fallback tier reached: chose=none subject="${subjectForQuery}" — publishing without featured image`);
   (searchFeaturedImage as any)._lastAlternates = [];
-  return '';
+  return finishDiag('none', '');
 }
+
 
 
 // YouTube search via HTML scraping — returns an iframe embed for the top relevant result
@@ -10211,6 +10410,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         ? (searchFeaturedImage as any)._lastAlternates.slice(0, 6)
         : [];
       console.log('Article image alternates:', articleImageAlternates.length);
+      const articleImageDiag = (searchFeaturedImage as any)._lastImageDiag || null;
 
       return new Response(
         JSON.stringify({
@@ -10220,6 +10420,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
           excerpt,
           featuredImageUrl: articleImageUrl || null,
           featuredImageAlternates: articleImageAlternates,
+          featuredImageDiag: articleImageDiag,
           products: [],
           tags: [],
           keywords: keywords || [],

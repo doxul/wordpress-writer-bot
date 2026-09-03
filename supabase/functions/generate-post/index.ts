@@ -8815,6 +8815,8 @@ Return JSON only.`;
       ]);
       const googleKpData = bioCascadeResult.data;
       const bioCascadeSources = bioCascadeResult.sources;
+      const bioCascadeDiag = bioCascadeResult.diag || null;
+
       // Spouse/partner now comes exclusively from the general bio cascade
       // (Wikidata P26 -> P451 -> Wikipedia infobox -> validated snippets).
       // No subject-specific overrides are applied here.

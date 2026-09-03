@@ -4524,8 +4524,8 @@ Requirements:
       console.log(`infolist items: requested=${listItemCount} model=${currentModel || '(default)'} provider=${currentProvider}`);
       const infolistStartedAt = Date.now();
       const [mainResult, introContent, featuredImageUrl] = await Promise.all([
-        generateWithAI(mainPrompt, true, undefined, undefined, true),
-        generateWithAI(introPromptFilled),
+        generateWithAI(mainPrompt, true, undefined, undefined, true, 'article'),
+        generateWithAI(introPromptFilled, false, undefined, undefined, false, 'intro'),
         customTopImageUrl ? overlayTitleOnImage(customTopImageUrl, topic) : generateFeaturedImage(topic),
       ]);
 
@@ -4742,7 +4742,7 @@ Requirements:
       if (section2Prompt) {
         // Use custom FAQ prompt
         const filledFaq = section2Prompt.replace(/\{\{TOPIC\}\}/g, topic).replace(/\{topic\}/g, topic);
-        const faqContent = await generateWithAI(filledFaq);
+        const faqContent = await generateWithAI(filledFaq, false, undefined, undefined, false, 'faq');
         faqHtml = `
 <div style="margin: 40px 0;">
   <h2 style="color: #1a202c; margin: 0 0 24px 0;">Frequently Asked Questions</h2>
@@ -4980,7 +4980,7 @@ Requirements:
       async function generateWithSearlo(prompt: string, _options?: { model?: string; searchDomainFilter?: string[]; searchRecencyFilter?: string }): Promise<string> {
         if (!useResearch) {
           console.log('Searlo data call skipped (useResearch=false), using AI directly');
-          return generateWithAI(prompt, true);
+          return generateWithAI(prompt, true, undefined, undefined, false, 'searlo-data');
         }
         try {
           // Use the prompt itself as the search query (truncated). This works well for short
@@ -4991,7 +4991,7 @@ Requirements:
           const { snippets, citations } = await searloWebSearch(query, 10);
           if (!snippets) {
             console.log('Searlo returned no snippets, falling back to main provider for data call');
-            return generateWithAI(prompt, true);
+            return generateWithAI(prompt, true, undefined, undefined, false, 'searlo-data');
           }
           const extractionPrompt = `You are an expert research assistant. Use ONLY the web search evidence below to answer the user's request. Prefer authoritative sources (Wikipedia, official sites, well-known publications). Do not invent figures.
 
@@ -5002,10 +5002,10 @@ USER REQUEST:
 ${prompt}
 
 Answer concisely and factually, based strictly on the evidence above.`;
-          return await generateWithAI(extractionPrompt, true);
+          return await generateWithAI(extractionPrompt, true, undefined, undefined, false, 'searlo-data');
         } catch (err) {
           console.error('Searlo data call error, falling back:', err);
-          return generateWithAI(prompt, true);
+          return generateWithAI(prompt, true, undefined, undefined, false, 'searlo-data');
         }
       }
 
@@ -5270,7 +5270,7 @@ TASK:
 5. If ZERO figures are attributable to "${t}" in the evidence, output exactly: FINAL: NONE
 6. Do NOT speculate. Do NOT use figures from snippets that are about other people.`;
 
-        const raw = await generateWithAI(extractionPrompt, true);
+        const raw = await generateWithAI(extractionPrompt, true, undefined, undefined, false, 'networth-extract');
         const text = (raw || '').replace(/\r/g, '');
         const m = text.match(/FINAL:\s*([^\n]+)/i);
         if (!m) return '';
@@ -5719,7 +5719,7 @@ TASK:
       let bioCallIndex = -1;
       
       // Call 0: Main article content
-      aiCalls.push(generateWithAI(filledArticlePrompt));
+      aiCalls.push(generateWithAI(filledArticlePrompt, false, undefined, undefined, false, 'article'));
 
       
       // Section 1: YouTube video search
@@ -5751,7 +5751,7 @@ TASK:
         }
         console.log('Intro section prompt:', filledIntro.substring(0, 100) + '...');
         introCallIndex = aiCalls.length;
-        aiCalls.push(generateWithAI(filledIntro));
+        aiCalls.push(generateWithAI(filledIntro, false, undefined, undefined, false, 'intro'));
       }
       
       // Section 2 (e.g. FAQs) if prompt provided
@@ -5776,7 +5776,7 @@ TASK:
         
         console.log('Section 2 prompt:', filledSection2.substring(0, 100) + '...');
         section2CallIndex = aiCalls.length;
-        aiCalls.push(generateWithAI(filledSection2));
+        aiCalls.push(generateWithAI(filledSection2, false, undefined, undefined, false, 'section2'));
       }
       console.log(`Research block applied to: main${researchBlock ? ' + intro' : ''}${researchBlock && section2Prompt ? ' + section2' : ''}`);
       
@@ -7883,6 +7883,7 @@ TASK:
               clearTimeout(to);
               if (r.ok) {
                 const j = await r.json();
+                recordUsage(j, 'openai-like', 'bio-extract');
                 const content = j?.choices?.[0]?.message?.content || '{}';
                 const parsed = JSON.parse(content);
                 const cleaned: Record<string, string> = {};
@@ -7999,6 +8000,7 @@ Return JSON only.`;
               clearTimeout(toR);
               if (rR.ok) {
                 const jR = await rR.json();
+                recordUsage(jR, 'openai-like', 'bio-refine');
                 const contentR = jR?.choices?.[0]?.message?.content || '{}';
                 const parsedR = JSON.parse(contentR);
                 const upgrades: Record<string, string> = {};
@@ -8228,7 +8230,7 @@ Return ONLY a valid JSON object:
 CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
 
           // Bio extraction: snippets already collected via Searlo above — just structure them with the main provider.
-          const extractionResult = await generateWithAI(extractionPrompt, true);
+          const extractionResult = await generateWithAI(extractionPrompt, true, undefined, undefined, false, 'bio-extract');
           const cleanedExtraction = cleanAIContent(extractionResult);
           const jsonMatch = cleanedExtraction.match(/\{[\s\S]*\}/);
           if (jsonMatch) {
@@ -8746,6 +8748,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
               clearTimeout(to);
               if (r.ok) {
                 const j = await r.json();
+                recordUsage(j, 'openai-like', 'body-mine');
                 const parsed = JSON.parse(j?.choices?.[0]?.message?.content || '{}');
                 for (const k of stillMissingBody) {
                   let v = parsed?.[k];
@@ -8823,6 +8826,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
           clearTimeout(to);
           if (r.ok) {
             const j = await r.json();
+            recordUsage(j, 'openai-like', 'bio-alias');
             const parsed = JSON.parse(j?.choices?.[0]?.message?.content || '{}');
             const publicName = typeof parsed?.publicName === 'string' ? parsed.publicName.trim() : '';
             const isAlias = parsed?.isAlias === true;
@@ -10120,7 +10124,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
     if (topicQuery && !queryVariants.includes(topicQuery)) queryVariants.push(topicQuery);
     try {
       const variantPrompt = `Generate 3 distinct short Amazon search queries (3-6 words each, lowercase, no punctuation, no quotes) for the article titled "${title}" (topic: "${topic}"). Each query should approach the product from a different angle (e.g. style, audience, product noun). Output strict JSON only: {"queries":["q1","q2","q3"]}`;
-      const variantRaw = await generateWithAI(variantPrompt, true);
+      const variantRaw = await generateWithAI(variantPrompt, true, undefined, undefined, false, 'amazon-query');
       const m = variantRaw.replace(/```json|```/gi, '').match(/\{[\s\S]*\}/);
       if (m) {
         const parsed = JSON.parse(m[0]);
@@ -10199,7 +10203,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
     const productResultsPromise = generateProductsBatched(finalProducts, topic, productPrompt);
 
     const [introContent, productResults, listicleImageUrl] = await Promise.all([
-      generateWithAI(filledIntroPrompt),
+      generateWithAI(filledIntroPrompt, false, undefined, undefined, false, 'intro'),
       productResultsPromise,
       searchFeaturedImage(topic),
     ]);

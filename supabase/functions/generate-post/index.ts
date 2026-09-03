@@ -8223,9 +8223,24 @@ TASK:
       }
 
       // ========== Cascade runner ==========
-      async function runBioCascade(name: string): Promise<{ data: Record<string, string>; sources: Record<string, string>; sufficient: boolean }> {
+      async function runBioCascade(name: string): Promise<{ data: Record<string, string>; sources: Record<string, string>; sufficient: boolean; diag: Record<string, unknown> }> {
         const sources: Record<string, string> = {};
         const merged: Record<string, string> = {};
+        wdFamilyLookupFailed = false;
+
+        // Remembered facts for this subject from previous runs. Used only as a
+        // LAST-RESORT fallback so a transient lookup failure can't regress the
+        // At-a-Glance family rows back to "Not publicly disclosed".
+        const cachedFacts = await loadBioFacts(name);
+        const FAMILY_FIELDS = ['spouse', 'children', 'parents'];
+        const hasVal = (k: string) => !!(merged[k] || '').trim();
+        // "Settled" = the family rows are not silently missing because a lookup
+        // failed. Cached values count, so a known subject doesn't re-probe.
+        const familySettled = () => {
+          if (wdFamilyLookupFailed) return false;
+          return FAMILY_FIELDS.every(k => hasVal(k) || !!cachedFacts[k]);
+        };
+
 
         const merge = (src: Record<string, string> | null, label: string) => {
           if (!src) return;

@@ -2270,6 +2270,22 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
     return LOW_QUALITY_HINTS.some(h => u.includes(h));
   };
 
+  // Hosts whose images are almost always thumbnails, tour posters or ticket
+  // banners with burned-in text (the DC Curry pool was 100% these). Not rejected
+  // outright — just pushed behind real photos so press shots surface first.
+  const DEPRIORITIZED_IMAGE_HOSTS = [
+    'i.ytimg.com', 'ytimg.com', 'i9.ytimg.com',
+    'happeningnext.com', 'eventbrite', 'ticketmaster', 'stubhub', 'seatgeek',
+    'axs.com', 'bandsintown', 'songkick', 'ticketweb', 'etix.com', 'venuepilot',
+    'consequence.net/wp-content', 'tourposter', 'tour-poster',
+  ];
+  const isDeprioritizedHost = (url: string): boolean => {
+    if (!url) return false;
+    const u = url.toLowerCase();
+    return DEPRIORITIZED_IMAGE_HOSTS.some(h => u.includes(h));
+  };
+
+
   // Reject URLs whose filename contains an obviously old year token (older than
   // ~5 years). Prevents picking up 1986 "Top Gun" style editorial photos when a
   // recent photo is available. We still keep them as a last-resort fallback.

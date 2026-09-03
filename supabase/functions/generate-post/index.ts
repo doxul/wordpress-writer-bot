@@ -1,7 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-const BUILD_TAG = 'v2026-09-03-deepseek-no-artificial-timeout';
+const BUILD_TAG = 'v2026-09-03-token-usage-instrumentation';
 
 // Shared regex: any heading matching these tokens is treated as a per-year /
 // per-project earnings section and is EXEMPT from the total-net-worth
@@ -2550,8 +2550,14 @@ let currentTemplateType: string = '';
 // Per-request token usage accumulator. Reset at the start of every serve() request.
 // Captures real prompt/completion token counts from each AI provider response so the
 // bulk-generator can persist exact spend per post and per job.
-let tokenUsage = { prompt_tokens: 0, completion_tokens: 0, cached_prompt_tokens: 0, calls: 0 };
-function resetTokenUsage() { tokenUsage = { prompt_tokens: 0, completion_tokens: 0, cached_prompt_tokens: 0, calls: 0 }; }
+// `by_label` breaks the same numbers down per call site (bio-extract, bio-refine,
+// article, glance, body-mine, ...) so cost work can target the real hot spots.
+type LabelUsage = { prompt_tokens: number; completion_tokens: number; cached_prompt_tokens: number; calls: number };
+let tokenUsage: LabelUsage & { by_label: Record<string, LabelUsage> } =
+  { prompt_tokens: 0, completion_tokens: 0, cached_prompt_tokens: 0, calls: 0, by_label: {} };
+function resetTokenUsage() {
+  tokenUsage = { prompt_tokens: 0, completion_tokens: 0, cached_prompt_tokens: 0, calls: 0, by_label: {} };
+}
 // Per-request Searlo /search/web HTTP call counter (= 1 credit per call).
 // Counts every HTTP attempt — retries count too, since each is billed.
 let searloApiCalls = 0;
@@ -2570,27 +2576,39 @@ function pushCachedCitations(urls: string[] | undefined | null) {
     }
   }
 }
-function recordUsage(data: any, provider: 'openai-like' | 'claude' | 'gemini') {
+function recordUsage(data: any, provider: 'openai-like' | 'claude' | 'gemini', label: string = 'other') {
   try {
+    let p = 0, c = 0, cached = 0;
     if (provider === 'claude') {
       const u = data?.usage || {};
-      tokenUsage.prompt_tokens += Number(u.input_tokens) || 0;
-      tokenUsage.completion_tokens += Number(u.output_tokens) || 0;
-      tokenUsage.cached_prompt_tokens += Number(u.cache_read_input_tokens) || 0;
+      p = Number(u.input_tokens) || 0;
+      c = Number(u.output_tokens) || 0;
+      cached = Number(u.cache_read_input_tokens) || 0;
     } else if (provider === 'gemini') {
       const u = data?.usageMetadata || {};
-      tokenUsage.prompt_tokens += Number(u.promptTokenCount) || 0;
-      tokenUsage.completion_tokens += Number(u.candidatesTokenCount) || 0;
-      tokenUsage.cached_prompt_tokens += Number(u.cachedContentTokenCount) || 0;
+      p = Number(u.promptTokenCount) || 0;
+      c = Number(u.candidatesTokenCount) || 0;
+      cached = Number(u.cachedContentTokenCount) || 0;
     } else {
       // OpenAI-compatible: Mistral, DeepSeek, OpenAI, Lovable AI
       const u = data?.usage || {};
-      tokenUsage.prompt_tokens += Number(u.prompt_tokens) || 0;
-      tokenUsage.completion_tokens += Number(u.completion_tokens) || 0;
-      const cached = u.prompt_cache_hit_tokens ?? u.prompt_tokens_details?.cached_tokens ?? 0;
-      tokenUsage.cached_prompt_tokens += Number(cached) || 0;
+      p = Number(u.prompt_tokens) || 0;
+      c = Number(u.completion_tokens) || 0;
+      cached = Number(u.prompt_cache_hit_tokens ?? u.prompt_tokens_details?.cached_tokens ?? 0) || 0;
     }
+    tokenUsage.prompt_tokens += p;
+    tokenUsage.completion_tokens += c;
+    tokenUsage.cached_prompt_tokens += cached;
     tokenUsage.calls += 1;
+
+    const key = label || 'other';
+    const slot = tokenUsage.by_label[key] ||
+      (tokenUsage.by_label[key] = { prompt_tokens: 0, completion_tokens: 0, cached_prompt_tokens: 0, calls: 0 });
+    slot.prompt_tokens += p;
+    slot.completion_tokens += c;
+    slot.cached_prompt_tokens += cached;
+    slot.calls += 1;
+    console.log(`AI usage [${key}]: prompt=${p} cached=${cached} completion=${c}`);
   } catch { /* never let metrics break generation */ }
 }
 
@@ -2871,7 +2889,7 @@ function logMistralCache(data: any, model: string, label: string) {
 }
 
 
-async function callOpenAI(model: string, messages: any[], temperature: number, signal?: AbortSignal, jsonMode: boolean = false): Promise<string> {
+async function callOpenAI(model: string, messages: any[], temperature: number, signal?: AbortSignal, jsonMode: boolean = false, label: string = "other"): Promise<string> {
   if (openaiKeys.length === 0) {
     throw new Error("No OpenAI API keys configured. Add at least one key in Settings → AI Settings.");
   }
@@ -2892,7 +2910,7 @@ async function callOpenAI(model: string, messages: any[], temperature: number, s
       });
       if (resp.ok) {
         const data = await resp.json();
-        recordUsage(data, 'openai-like');
+        recordUsage(data, 'openai-like', label);
         return data.choices?.[0]?.message?.content || "";
       }
       const errText = await resp.text();
@@ -2918,7 +2936,7 @@ async function callOpenAI(model: string, messages: any[], temperature: number, s
 // guard until their request paths are migrated independently.
 const AI_CALL_TIMEOUT_MS = 45000;
 
-async function generateWithAI(prompt: string, strictUserPrompt: boolean = false, modelOverride?: string, systemPrompt?: string, jsonMode: boolean = false): Promise<string> {
+async function generateWithAI(prompt: string, strictUserPrompt: boolean = false, modelOverride?: string, systemPrompt?: string, jsonMode: boolean = false, label: string = "other"): Promise<string> {
   const messages = systemPrompt
     ? [{ role: "system", content: systemPrompt }, { role: "user", content: prompt }]
     : [{ role: "user", content: prompt }];
@@ -2954,12 +2972,12 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
       }
 
       const data = await response.json();
-      recordUsage(data, 'openai-like');
+      recordUsage(data, 'openai-like', label);
       return data.choices?.[0]?.message?.content || "";
     }
 
     if (currentProvider === "openai") {
-      return await callOpenAI(effectiveModel || "gpt-5-mini", messages, temperature, requestSignal, jsonMode);
+      return await callOpenAI(effectiveModel || "gpt-5-mini", messages, temperature, requestSignal, jsonMode, label);
     }
 
     if (currentProvider === "deepseek") {
@@ -2983,8 +3001,8 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
       }
 
       const data = await response.json();
-      recordUsage(data, 'openai-like');
-      logDeepSeekCache(data, effectiveModel || 'deepseek-chat', 'generateWithAI');
+      recordUsage(data, 'openai-like', label);
+      logDeepSeekCache(data, effectiveModel || 'deepseek-chat', label);
       return data.choices?.[0]?.message?.content || "";
     }
 
@@ -3019,7 +3037,7 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
       }
 
       const data = await response.json();
-      recordUsage(data, 'claude');
+      recordUsage(data, 'claude', label);
       return data.content?.[0]?.text || "";
     }
 
@@ -3043,8 +3061,8 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
 
       if (response.ok) {
         const data = await response.json();
-        recordUsage(data, 'openai-like');
-        logMistralCache(data, effectiveModel || 'mistral-large-2512', 'generateWithAI');
+        recordUsage(data, 'openai-like', label);
+        logMistralCache(data, effectiveModel || 'mistral-large-2512', label);
         return data.choices?.[0]?.message?.content || "";
       }
 
@@ -3093,7 +3111,7 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
 
 // Multi-turn AI call (used by joke template's continuation loop).
 // Sends a full message history so each provider sees prior rounds.
-async function generateWithAIMessages(messages: Array<{ role: string; content: string }>): Promise<string> {
+async function generateWithAIMessages(messages: Array<{ role: string; content: string }>, label: string = "multi-turn"): Promise<string> {
   const temperature = 0.9;
   progress(`Calling ${currentProvider} API (${currentModel || 'default'}, multi-turn)`);
   // Keep the legacy guard for other providers, but let DeepSeek finish rather
@@ -3118,12 +3136,12 @@ async function generateWithAIMessages(messages: Array<{ role: string; content: s
       const r = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions",
         fetchOpts({ model: currentModel || "google/gemini-3-flash-preview", messages, temperature }, { Authorization: `Bearer ${apiKey}` }));
       if (!r.ok) throw new Error(`Lovable AI failed: ${await r.text()}`);
-      const dj = await r.json(); recordUsage(dj, 'openai-like');
+      const dj = await r.json(); recordUsage(dj, 'openai-like', label);
       return dj.choices?.[0]?.message?.content || "";
     }
 
     if (currentProvider === "openai") {
-      return await callOpenAI(currentModel || "gpt-5-mini", messages, temperature, requestSignal);
+      return await callOpenAI(currentModel || "gpt-5-mini", messages, temperature, requestSignal, false, label);
     }
 
 
@@ -3135,8 +3153,8 @@ async function generateWithAIMessages(messages: Array<{ role: string; content: s
       const r = await fetch("https://api.deepseek.com/v1/chat/completions",
         fetchOpts({ model: currentModel, messages: cachedMessages, temperature }, { Authorization: `Bearer ${apiKey}` }));
       if (!r.ok) throw new Error(`DeepSeek failed: ${await r.text()}`);
-      const dj = await r.json(); recordUsage(dj, 'openai-like');
-      logDeepSeekCache(dj, currentModel || 'deepseek-chat', 'generateWithAIMessages');
+      const dj = await r.json(); recordUsage(dj, 'openai-like', label);
+      logDeepSeekCache(dj, currentModel || 'deepseek-chat', label);
       return dj.choices?.[0]?.message?.content || "";
     }
 
@@ -3150,7 +3168,7 @@ async function generateWithAIMessages(messages: Array<{ role: string; content: s
         fetchOpts({ model: currentModel || "claude-sonnet-4-20250514", max_tokens: 8192, messages: claudeMessages, temperature },
           { "x-api-key": apiKey, "anthropic-version": "2023-06-01" }));
       if (!r.ok) throw new Error(`Claude failed: ${await r.text()}`);
-      const dj = await r.json(); recordUsage(dj, 'claude');
+      const dj = await r.json(); recordUsage(dj, 'claude', label);
       return dj.content?.[0]?.text || "";
     }
 
@@ -3161,8 +3179,8 @@ async function generateWithAIMessages(messages: Array<{ role: string; content: s
     const r = await fetch("https://api.mistral.ai/v1/chat/completions",
       fetchOpts({ model: currentModel || "mistral-large-2512", messages: cachedMessages, temperature }, { Authorization: `Bearer ${apiKey}` }));
     if (!r.ok) throw new Error(`Mistral failed: ${await r.text()}`);
-    const dj = await r.json(); recordUsage(dj, 'openai-like');
-    logMistralCache(dj, currentModel || 'mistral-large-2512', 'generateWithAIMessages');
+    const dj = await r.json(); recordUsage(dj, 'openai-like', label);
+    logMistralCache(dj, currentModel || 'mistral-large-2512', label);
     return dj.choices?.[0]?.message?.content || "";
 
   } finally {
@@ -4506,8 +4524,8 @@ Requirements:
       console.log(`infolist items: requested=${listItemCount} model=${currentModel || '(default)'} provider=${currentProvider}`);
       const infolistStartedAt = Date.now();
       const [mainResult, introContent, featuredImageUrl] = await Promise.all([
-        generateWithAI(mainPrompt, true, undefined, undefined, true),
-        generateWithAI(introPromptFilled),
+        generateWithAI(mainPrompt, true, undefined, undefined, true, 'article'),
+        generateWithAI(introPromptFilled, false, undefined, undefined, false, 'intro'),
         customTopImageUrl ? overlayTitleOnImage(customTopImageUrl, topic) : generateFeaturedImage(topic),
       ]);
 
@@ -4724,7 +4742,7 @@ Requirements:
       if (section2Prompt) {
         // Use custom FAQ prompt
         const filledFaq = section2Prompt.replace(/\{\{TOPIC\}\}/g, topic).replace(/\{topic\}/g, topic);
-        const faqContent = await generateWithAI(filledFaq);
+        const faqContent = await generateWithAI(filledFaq, false, undefined, undefined, false, 'faq');
         faqHtml = `
 <div style="margin: 40px 0;">
   <h2 style="color: #1a202c; margin: 0 0 24px 0;">Frequently Asked Questions</h2>
@@ -4962,7 +4980,7 @@ Requirements:
       async function generateWithSearlo(prompt: string, _options?: { model?: string; searchDomainFilter?: string[]; searchRecencyFilter?: string }): Promise<string> {
         if (!useResearch) {
           console.log('Searlo data call skipped (useResearch=false), using AI directly');
-          return generateWithAI(prompt, true);
+          return generateWithAI(prompt, true, undefined, undefined, false, 'searlo-data');
         }
         try {
           // Use the prompt itself as the search query (truncated). This works well for short
@@ -4973,7 +4991,7 @@ Requirements:
           const { snippets, citations } = await searloWebSearch(query, 10);
           if (!snippets) {
             console.log('Searlo returned no snippets, falling back to main provider for data call');
-            return generateWithAI(prompt, true);
+            return generateWithAI(prompt, true, undefined, undefined, false, 'searlo-data');
           }
           const extractionPrompt = `You are an expert research assistant. Use ONLY the web search evidence below to answer the user's request. Prefer authoritative sources (Wikipedia, official sites, well-known publications). Do not invent figures.
 
@@ -4984,10 +5002,10 @@ USER REQUEST:
 ${prompt}
 
 Answer concisely and factually, based strictly on the evidence above.`;
-          return await generateWithAI(extractionPrompt, true);
+          return await generateWithAI(extractionPrompt, true, undefined, undefined, false, 'searlo-data');
         } catch (err) {
           console.error('Searlo data call error, falling back:', err);
-          return generateWithAI(prompt, true);
+          return generateWithAI(prompt, true, undefined, undefined, false, 'searlo-data');
         }
       }
 
@@ -5252,7 +5270,7 @@ TASK:
 5. If ZERO figures are attributable to "${t}" in the evidence, output exactly: FINAL: NONE
 6. Do NOT speculate. Do NOT use figures from snippets that are about other people.`;
 
-        const raw = await generateWithAI(extractionPrompt, true);
+        const raw = await generateWithAI(extractionPrompt, true, undefined, undefined, false, 'networth-extract');
         const text = (raw || '').replace(/\r/g, '');
         const m = text.match(/FINAL:\s*([^\n]+)/i);
         if (!m) return '';
@@ -5701,7 +5719,7 @@ TASK:
       let bioCallIndex = -1;
       
       // Call 0: Main article content
-      aiCalls.push(generateWithAI(filledArticlePrompt));
+      aiCalls.push(generateWithAI(filledArticlePrompt, false, undefined, undefined, false, 'article'));
 
       
       // Section 1: YouTube video search
@@ -5733,7 +5751,7 @@ TASK:
         }
         console.log('Intro section prompt:', filledIntro.substring(0, 100) + '...');
         introCallIndex = aiCalls.length;
-        aiCalls.push(generateWithAI(filledIntro));
+        aiCalls.push(generateWithAI(filledIntro, false, undefined, undefined, false, 'intro'));
       }
       
       // Section 2 (e.g. FAQs) if prompt provided
@@ -5758,7 +5776,7 @@ TASK:
         
         console.log('Section 2 prompt:', filledSection2.substring(0, 100) + '...');
         section2CallIndex = aiCalls.length;
-        aiCalls.push(generateWithAI(filledSection2));
+        aiCalls.push(generateWithAI(filledSection2, false, undefined, undefined, false, 'section2'));
       }
       console.log(`Research block applied to: main${researchBlock ? ' + intro' : ''}${researchBlock && section2Prompt ? ' + section2' : ''}`);
       
@@ -7865,6 +7883,7 @@ TASK:
               clearTimeout(to);
               if (r.ok) {
                 const j = await r.json();
+                recordUsage(j, 'openai-like', 'bio-extract');
                 const content = j?.choices?.[0]?.message?.content || '{}';
                 const parsed = JSON.parse(content);
                 const cleaned: Record<string, string> = {};
@@ -7981,6 +8000,7 @@ Return JSON only.`;
               clearTimeout(toR);
               if (rR.ok) {
                 const jR = await rR.json();
+                recordUsage(jR, 'openai-like', 'bio-refine');
                 const contentR = jR?.choices?.[0]?.message?.content || '{}';
                 const parsedR = JSON.parse(contentR);
                 const upgrades: Record<string, string> = {};
@@ -8210,7 +8230,7 @@ Return ONLY a valid JSON object:
 CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
 
           // Bio extraction: snippets already collected via Searlo above — just structure them with the main provider.
-          const extractionResult = await generateWithAI(extractionPrompt, true);
+          const extractionResult = await generateWithAI(extractionPrompt, true, undefined, undefined, false, 'bio-extract');
           const cleanedExtraction = cleanAIContent(extractionResult);
           const jsonMatch = cleanedExtraction.match(/\{[\s\S]*\}/);
           if (jsonMatch) {
@@ -8728,6 +8748,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
               clearTimeout(to);
               if (r.ok) {
                 const j = await r.json();
+                recordUsage(j, 'openai-like', 'body-mine');
                 const parsed = JSON.parse(j?.choices?.[0]?.message?.content || '{}');
                 for (const k of stillMissingBody) {
                   let v = parsed?.[k];
@@ -8805,6 +8826,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
           clearTimeout(to);
           if (r.ok) {
             const j = await r.json();
+            recordUsage(j, 'openai-like', 'bio-alias');
             const parsed = JSON.parse(j?.choices?.[0]?.message?.content || '{}');
             const publicName = typeof parsed?.publicName === 'string' ? parsed.publicName.trim() : '';
             const isAlias = parsed?.isAlias === true;
@@ -10102,7 +10124,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
     if (topicQuery && !queryVariants.includes(topicQuery)) queryVariants.push(topicQuery);
     try {
       const variantPrompt = `Generate 3 distinct short Amazon search queries (3-6 words each, lowercase, no punctuation, no quotes) for the article titled "${title}" (topic: "${topic}"). Each query should approach the product from a different angle (e.g. style, audience, product noun). Output strict JSON only: {"queries":["q1","q2","q3"]}`;
-      const variantRaw = await generateWithAI(variantPrompt, true);
+      const variantRaw = await generateWithAI(variantPrompt, true, undefined, undefined, false, 'amazon-query');
       const m = variantRaw.replace(/```json|```/gi, '').match(/\{[\s\S]*\}/);
       if (m) {
         const parsed = JSON.parse(m[0]);
@@ -10181,7 +10203,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
     const productResultsPromise = generateProductsBatched(finalProducts, topic, productPrompt);
 
     const [introContent, productResults, listicleImageUrl] = await Promise.all([
-      generateWithAI(filledIntroPrompt),
+      generateWithAI(filledIntroPrompt, false, undefined, undefined, false, 'intro'),
       productResultsPromise,
       searchFeaturedImage(topic),
     ]);

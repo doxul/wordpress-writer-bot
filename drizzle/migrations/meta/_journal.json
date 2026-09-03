@@ -15,6 +15,13 @@
       "when": 1788457551989,
       "tag": "0001_add_posts_image_diag",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1788465568894,
+      "tag": "0002_create_bio_facts_cache_and_posts_bio_diag",
+      "breakpoints": true
     }
   ]
 }

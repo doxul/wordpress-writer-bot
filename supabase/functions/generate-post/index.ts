@@ -1,7 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-const BUILD_TAG = 'v2026-09-05-image-press-pass-d-and-minor-text-tier';
+const BUILD_TAG = 'v2026-09-05-bio-family-reliability-and-facts-cache';
 
 // Shared regex: any heading matching these tokens is treated as a per-year /
 // per-project earnings section and is EXEMPT from the total-net-worth
@@ -205,6 +205,90 @@ function flushProgress(): Promise<void> {
     body,
   }).then(() => undefined).catch(() => undefined);
 }
+
+// ===== Persistent bio-fact cache (public.bio_facts) =====
+// Family fields (parents / children / spouse) are resolved from flaky external
+// sources. Once a value is confirmed we remember it so a later lookup failure
+// can never regress the At-a-Glance row back to "Not publicly disclosed".
+const BIO_CACHE_FIELDS = ['fullName','birthDate','birthPlace','nationality','height','profession','gender','spouse','partner','children','parents'];
+
+function bioSubjectKey(name: string): string {
+  return String(name || '')
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/(^-+|-+$)/g, '');
+}
+
+function bioCacheRest(): { url: string; key: string } | null {
+  const url = Deno.env.get('SUPABASE_URL');
+  const key = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+  if (!url || !key) return null;
+  return { url, key };
+}
+
+async function loadBioFacts(name: string): Promise<Record<string, { value: string; source: string }>> {
+  const cfg = bioCacheRest();
+  const out: Record<string, { value: string; source: string }> = {};
+  if (!cfg) return out;
+  const key = bioSubjectKey(name);
+  if (!key) return out;
+  try {
+    const r = await fetch(`${cfg.url}/rest/v1/bio_facts?subject_key=eq.${encodeURIComponent(key)}&select=field,value,source`, {
+      headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` },
+    });
+    if (!r.ok) { console.log(`bio_facts load: status=${r.status}`); return out; }
+    const rows = await r.json();
+    if (Array.isArray(rows)) {
+      for (const row of rows) {
+        if (row?.field && row?.value) out[row.field] = { value: String(row.value), source: String(row.source || 'cache') };
+      }
+    }
+    console.log(`bio_facts load: subject="${name}" cachedFields=[${Object.keys(out).join(',')}]`);
+  } catch (e) {
+    console.log('bio_facts load error:', e instanceof Error ? e.message : e);
+  }
+  return out;
+}
+
+async function saveBioFacts(name: string, data: Record<string, string>, sources: Record<string, string>): Promise<void> {
+  const cfg = bioCacheRest();
+  if (!cfg) return;
+  const key = bioSubjectKey(name);
+  if (!key) return;
+  const rows = BIO_CACHE_FIELDS
+    .filter(f => {
+      const v = (data[f] || '').trim();
+      return !!v && !/^unknown$/i.test(v);
+    })
+    .map(f => ({
+      subject_key: key,
+      subject_name: name,
+      field: f,
+      value: (data[f] || '').trim(),
+      source: sources[f] || 'unknown',
+      updated_at: new Date().toISOString(),
+    }));
+  if (!rows.length) return;
+  try {
+    const r = await fetch(`${cfg.url}/rest/v1/bio_facts?on_conflict=subject_key,field`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        apikey: cfg.key,
+        Authorization: `Bearer ${cfg.key}`,
+        Prefer: 'resolution=merge-duplicates,return=minimal',
+      },
+      body: JSON.stringify(rows),
+    });
+    if (!r.ok) console.log(`bio_facts save: status=${r.status} ${(await r.text()).slice(0, 160)}`);
+    else console.log(`bio_facts save: subject="${name}" fields=[${rows.map(x => x.field).join(',')}]`);
+  } catch (e) {
+    console.log('bio_facts save error:', e instanceof Error ? e.message : e);
+  }
+}
+
 function progress(line: string) {
   try {
     const prefix = currentTopic ? `[${currentTopic}] ` : '';
@@ -6433,6 +6517,38 @@ TASK:
         }
       }
 
+      // Wikimedia (wikidata.org / wikipedia.org) JSON fetch with an IDENTIFYING
+      // User-Agent (Wikimedia throttles anonymous browser-UA clients hard, which
+      // is why family fields intermittently vanished) plus bounded retries.
+      let wdFamilyLookupFailed = false;
+      async function wikiJson(url: string, ms = 10000, attempts = 3, label = 'wikimedia'): Promise<any | null> {
+        for (let i = 1; i <= attempts; i++) {
+          try {
+            const ctrl = new AbortController();
+            const t = setTimeout(() => ctrl.abort(), ms);
+            const resp = await fetch(url, {
+              signal: ctrl.signal,
+              headers: {
+                'User-Agent': 'WPAutoPublisher/1.0 (Lovable app; contact: admin@cinenetworth.com)',
+                'Accept': 'application/json',
+                'Accept-Language': 'en',
+              },
+            });
+            clearTimeout(t);
+            if (resp.ok) return await resp.json();
+            console.log(`${label}: HTTP ${resp.status} (attempt ${i}/${attempts})`);
+            await resp.body?.cancel().catch(() => {});
+            if (resp.status < 500 && resp.status !== 429) return null;
+          } catch (e) {
+            console.log(`${label}: ${e instanceof Error ? e.message : e} (attempt ${i}/${attempts})`);
+          }
+          if (i < attempts) await new Promise(r => setTimeout(r, 400 * i));
+        }
+        return null;
+      }
+
+
+
       // ========== 1. GOOGLE KNOWLEDGE PANEL (fixed parser) ==========
       async function fetchGoogleKnowledgePanel(name: string): Promise<Record<string, string> | null> {
         const url = `https://www.google.com/search?q=${encodeURIComponent(name)}&num=10&hl=en&gl=us&pws=0&gws_rd=cr`;
@@ -6858,24 +6974,22 @@ TASK:
 
         // Stage 1: Wikidata entity lookup
         let qid: string | null = null;
-        try {
+        {
           const sUrl = `https://www.wikidata.org/w/api.php?action=wbsearchentities&search=${encodeURIComponent(name)}&language=en&format=json&limit=1&origin=*`;
-          const sResp = await timedFetch(sUrl, 6000, { 'Accept': 'application/json' });
-          if (sResp && sResp.ok) {
-            const sData = await sResp.json();
-            qid = sData?.search?.[0]?.id || null;
-          }
-        } catch { /* ignore */ }
+          const sData = await wikiJson(sUrl, 8000, 3, 'wd-search');
+          qid = sData?.search?.[0]?.id || null;
+          if (!qid) console.log(`Bio: wikidata entity search found nothing for "${name}"`);
+        }
 
         if (qid) {
           try {
             const eUrl = `https://www.wikidata.org/wiki/Special:EntityData/${qid}.json`;
-            const eResp = await timedFetch(eUrl, 8000, { 'Accept': 'application/json' });
-            if (eResp && eResp.ok) {
-              const eData = await eResp.json();
+            const eData = await wikiJson(eUrl, 12000, 3, 'wd-entity');
+            if (eData) {
               const claims = eData?.entities?.[qid]?.claims || {};
               const labels = eData?.entities?.[qid]?.labels?.en?.value;
               if (labels && !containsNonLatin(labels)) out.fullName = labels;
+
 
               const getMain = (p: string) => claims[p]?.[0]?.mainsnak?.datavalue?.value;
               const getAll = (p: string) => (claims[p] || []).map((c: any) => c?.mainsnak?.datavalue?.value).filter(Boolean);
@@ -7044,12 +7158,35 @@ TASK:
               const allIds = Array.from(new Set(Object.values(refs).flat()));
               if (allIds.length > 0) {
                 try {
-                  const lUrl = `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${allIds.join('|')}&props=labels&languages=en&format=json&origin=*`;
-                  const lResp = await timedFetch(lUrl, 8000, { 'Accept': 'application/json' });
-                  if (lResp && lResp.ok) {
-                    const lData = await lResp.json();
-                    const labelOf = (id: string): string | null => lData?.entities?.[id]?.labels?.en?.value || null;
+                  // Family Q-ids get their OWN label call with retries — losing this
+                  // response is what silently produced "Not publicly disclosed" for
+                  // well-documented parents/spouses/children.
+                  const familyIds = Array.from(new Set([...refs.spouse, ...refs.partner, ...refs.father, ...refs.mother, ...refs.children]));
+                  const otherIds = allIds.filter(id => !familyIds.includes(id));
+                  const labelMap: Record<string, string> = {};
+                  const labelUrl = (ids: string[]) => `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${ids.join('|')}&props=labels&languages=en&format=json&origin=*`;
+                  const collect = (d: any) => {
+                    const ents = d?.entities || {};
+                    for (const id of Object.keys(ents)) {
+                      const v = ents[id]?.labels?.en?.value;
+                      if (v) labelMap[id] = v;
+                    }
+                  };
+                  let familyOk = true;
+                  if (familyIds.length) {
+                    const fData = await wikiJson(labelUrl(familyIds), 12000, 3, 'wd-family-labels');
+                    if (fData) collect(fData);
+                    else { familyOk = false; wdFamilyLookupFailed = true; }
+                    console.log(`Bio: wikidata family labels ok=${familyOk} ids=${familyIds.length} resolved=${familyIds.filter(id => labelMap[id]).length}`);
+                  }
+                  if (otherIds.length) {
+                    const oData = await wikiJson(labelUrl(otherIds), 10000, 2, 'wd-other-labels');
+                    if (oData) collect(oData);
+                  }
+                  if (Object.keys(labelMap).length > 0 || allIds.length === 0) {
+                    const labelOf = (id: string): string | null => labelMap[id] || null;
                     const join = (ids: string[]) => ids.map(labelOf).filter(Boolean).join(', ');
+
                     if (refs.birthPlace.length) {
                       const cityLabel = join(refs.birthPlace);
                       if (cityLabel) {
@@ -7155,9 +7292,8 @@ TASK:
                       const genderByQid: Record<string, ChildGender> = {};
                       try {
                         const gUrl = `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${refs.children.join('|')}&props=claims&format=json&origin=*`;
-                        const gResp = await timedFetch(gUrl, 6000, { 'Accept': 'application/json' });
-                        if (gResp && gResp.ok) {
-                          const gData = await gResp.json();
+                        const gData = await wikiJson(gUrl, 10000, 3, 'wd-child-gender');
+                        if (gData) {
                           for (const cid of refs.children) {
                             const gid = gData?.entities?.[cid]?.claims?.P21?.[0]?.mainsnak?.datavalue?.value?.id;
                             if (gid === 'Q6581097') genderByQid[cid] = 'Son';
@@ -7168,6 +7304,7 @@ TASK:
                       } catch (e) {
                         console.log(`Bio: wikidata child-gender batch threw: ${e instanceof Error ? e.message : String(e)}`);
                       }
+
                       const entries = refs.children
                         .map(cid => ({ id: cid, name: labelOf(cid) || '', gender: (genderByQid[cid] || 'Child') as ChildGender }))
                         .filter(e => e.name && !isSelfName(e.name, name))
@@ -7191,13 +7328,16 @@ TASK:
                       else if (g) out.gender = join(refs.gender);
                     }
                   } else {
-                    console.log(`Bio: wikidata label batch HTTP fail status=${lResp?.status ?? 'no-response'} ids=${allIds.length}`);
+                    wdFamilyLookupFailed = true;
+                    console.log(`Bio: wikidata label batch returned no labels ids=${allIds.length}`);
                   }
                 } catch (e) {
                   // Previously swallowed silently — this was the main reason
                   // children/parents quietly disappeared for some celebrities.
+                  wdFamilyLookupFailed = true;
                   console.log(`Bio: wikidata label batch threw subject="${name}" err=${e instanceof Error ? e.message : String(e)}`);
                 }
+
               }
 
               // Social handles (string-valued claims)
@@ -7213,10 +7353,15 @@ TASK:
                 const val = typeof raw === 'string' ? raw : (raw?.text || '');
                 if (val && !out[key]) out[key] = build(String(val).trim());
               }
+            } else {
+              wdFamilyLookupFailed = true;
+              console.log(`Bio: wikidata entity fetch returned nothing qid=${qid} subject="${name}"`);
             }
           } catch (e) {
+            wdFamilyLookupFailed = true;
             console.log('Wikidata entity fetch failed:', e instanceof Error ? e.message : e);
           }
+
         }
 
         // Stage 2: Wikipedia REST summary as backup for fields still missing.
@@ -7226,9 +7371,9 @@ TASK:
         if (!out.birthDate || !out.birthPlace || !out.profession || needSummaryName) {
           try {
             const wUrl = `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(name.replace(/\s+/g, '_'))}`;
-            const wResp = await timedFetch(wUrl, 6000, { 'Accept': 'application/json' });
-            if (wResp && wResp.ok) {
-              const wData = await wResp.json();
+            const wData = await wikiJson(wUrl, 9000, 3, 'wp-summary');
+            if (wData) {
+
               const extract: string = wData?.extract || '';
               if (extract) {
                 if (!out.birthDate) {
@@ -7280,9 +7425,9 @@ TASK:
         try {
           const pageTitle = name.replace(/\s+/g, '_');
           const url = `https://en.wikipedia.org/w/api.php?action=parse&page=${encodeURIComponent(pageTitle)}&prop=text&section=0&format=json&origin=*`;
-          const resp = await timedFetch(url, 8000, { 'Accept': 'application/json' });
-          if (!resp || !resp.ok) return null;
-          const data = await resp.json();
+          const data = await wikiJson(url, 12000, 3, 'wp-infobox');
+          if (!data) return null;
+
           const html: string = data?.parse?.text?.['*'] || '';
           if (!html) return null;
           const tableMatch = html.match(/<table[^>]*class="[^"]*infobox[^"]*"[\s\S]*?<\/table>/i);
@@ -8078,9 +8223,24 @@ TASK:
       }
 
       // ========== Cascade runner ==========
-      async function runBioCascade(name: string): Promise<{ data: Record<string, string>; sources: Record<string, string>; sufficient: boolean }> {
+      async function runBioCascade(name: string): Promise<{ data: Record<string, string>; sources: Record<string, string>; sufficient: boolean; diag: Record<string, unknown> }> {
         const sources: Record<string, string> = {};
         const merged: Record<string, string> = {};
+        wdFamilyLookupFailed = false;
+
+        // Remembered facts for this subject from previous runs. Used only as a
+        // LAST-RESORT fallback so a transient lookup failure can't regress the
+        // At-a-Glance family rows back to "Not publicly disclosed".
+        const cachedFacts = await loadBioFacts(name);
+        const FAMILY_FIELDS = ['spouse', 'children', 'parents'];
+        const hasVal = (k: string) => !!(merged[k] || '').trim();
+        // "Settled" = the family rows are not silently missing because a lookup
+        // failed. Cached values count, so a known subject doesn't re-probe.
+        const familySettled = () => {
+          if (wdFamilyLookupFailed) return false;
+          return FAMILY_FIELDS.every(k => hasVal(k) || !!cachedFacts[k]);
+        };
+
 
         const merge = (src: Record<string, string> | null, label: string) => {
           if (!src) return;
@@ -8234,15 +8394,60 @@ TASK:
           }
         };
 
+        // Single exit point: apply the remembered-facts fallback, persist newly
+        // confirmed facts, and emit per-field diagnostics.
+        const finish = async (sufficient: boolean, stage: string) => {
+          // Birth-place hygiene: some Wikipedia infoboxes put the birth date and an
+          // "(age NN)" fragment in the same cell, which leaked into the row
+          // (e.g. "February 20, 1988 (age&#160;38), Saint Michael, Barbados").
+          if (merged.birthPlace) {
+            const before = merged.birthPlace;
+            let bp = before
+              .replace(/&#160;|&nbsp;/g, ' ')
+              .replace(/\(\s*age[^)]*\)/gi, '')
+              .replace(/^[^A-Za-z]*(?:[A-Z][a-z]+\s+\d{1,2},?\s*)?\d{4}\s*[,;)\s]*/, '')
+              .replace(/^\d{1,2}\s+[A-Z][a-z]+\s+\d{4}\s*[,;)\s]*/, '')
+              .replace(/\s{2,}/g, ' ')
+              .replace(/^[,\s]+|[,\s]+$/g, '');
+            if (bp.length >= 3) {
+              if (bp !== before) console.log(`Bio birthPlace cleanup: "${before}" → "${bp}"`);
+              merged.birthPlace = bp;
+            }
+          }
+          const diag: Record<string, unknown> = { stage, wdFamilyLookupFailed, fields: {} as Record<string, unknown> };
+          for (const k of BIO_CACHE_FIELDS) {
+
+            const live = (merged[k] || '').trim();
+            if (!live && cachedFacts[k]) {
+              merged[k] = cachedFacts[k].value;
+              sources[k] = `bio-cache(${cachedFacts[k].source})`;
+              console.log(`Bio cache restore: ${k}="${cachedFacts[k].value}" subject="${name}"`);
+            }
+            (diag.fields as Record<string, unknown>)[k] = {
+              value: merged[k] || '',
+              source: sources[k] || (merged[k] ? 'unknown' : 'missing'),
+            };
+          }
+          await saveBioFacts(name, merged, sources);
+          return { data: merged, sources, sufficient, diag };
+        };
+
         // Sufficiency short-circuit: if we have core facts + at least 2 socials, skip everything below.
         // But first ensure height is filled — otherwise famous figures end up with height=Unknown.
+        // Family fields must also be settled: skipping ahead while parents/children
+        // are missing is exactly what produced "Not publicly disclosed" for
+        // well-documented families.
         const coreOk = !!merged.birthDate && !!merged.birthPlace && (!!merged.spouse || !!merged.partner);
         const socialsCount = ['instagram','facebook','twitter','youtube','tiktok'].filter(k => merged[k]).length;
-        if (coreOk && socialsCount >= 2) {
+        if (coreOk && socialsCount >= 2 && familySettled()) {
           if (!merged.height) await runHeightProbe('pre-shortcut-1');
           console.log(`[${name}] Bio cascade: wiki+imdb+fb sufficient (core+${socialsCount} socials, height=${merged.height ? 'ok' : 'still-missing'}), skipping Bing/DDG/Yahoo/Searlo`);
-          return { data: merged, sources, sufficient: true };
+          return await finish(true, 'wiki-imdb-fb');
         }
+        if (coreOk && socialsCount >= 2) {
+          console.log(`[${name}] Bio cascade: core ok but family unsettled (wdFail=${wdFamilyLookupFailed} parents=${hasVal('parents')} children=${hasVal('children')} spouse=${hasVal('spouse')}) → continuing to free scrapes`);
+        }
+
 
         // Step 4: Bing + DDG + Yahoo (free scrape gap-fill, in parallel)
         const [bing, ddg, yahoo] = await Promise.allSettled([
@@ -8255,14 +8460,26 @@ TASK:
         if (yahoo.status === 'fulfilled') merge(yahoo.value, 'yahoo');
         console.log(`[${name}] cascade after bing/ddg/yahoo: filled=[${Object.keys(merged).join(',')}]`);
 
+        // Free second attempt at Wikidata/Wikipedia when the first family lookup
+        // was lost to throttling — cheaper and more accurate than any paid probe.
+        if (wdFamilyLookupFailed) {
+          console.log(`[${name}] Bio cascade: retrying wikidata/wikipedia after family lookup failure`);
+          wdFamilyLookupFailed = false;
+          const [wiki2, info2] = await Promise.allSettled([fetchWikipedia(name), fetchWikipediaInfobox(name)]);
+          if (wiki2.status === 'fulfilled') merge(wiki2.value, 'wikidata-retry');
+          if (info2.status === 'fulfilled') merge(info2.value, 'wiki-infobox-retry');
+          console.log(`[${name}] wikidata retry: parents=${hasVal('parents')} children=${hasVal('children')} spouse=${hasVal('spouse')} failed=${wdFamilyLookupFailed}`);
+        }
+
         // Re-check sufficiency before paying for Searlo
         const coreOk2 = !!merged.birthDate && !!merged.birthPlace && (!!merged.spouse || !!merged.partner);
         const socialsCount2 = ['instagram','facebook','twitter','youtube','tiktok'].filter(k => merged[k]).length;
-        if (coreOk2 && socialsCount2 >= 2) {
+        if (coreOk2 && socialsCount2 >= 2 && familySettled()) {
           if (!merged.height) await runHeightProbe('pre-shortcut-2');
           console.log(`[${name}] Bio cascade: sufficient after free scrape (core+${socialsCount2} socials, height=${merged.height ? 'ok' : 'still-missing'}), skipping Searlo`);
-          return { data: merged, sources, sufficient: true };
+          return await finish(true, 'free-scrape');
         }
+
 
         // Step 5: Searlo (Google KP + snippets + socials) — paid, gated
         if (SEARLO_API_KEY) {
@@ -8595,7 +8812,8 @@ Return JSON only.`;
         const finalSocials = ['instagram','facebook','twitter','youtube','tiktok'].filter(k => merged[k]).length;
         const sufficient = finalCore && finalSocials >= 2;
         console.log(`[${name}] cascade final: sufficient=${sufficient} fields=[${Object.keys(merged).join(',')}]`);
-        return { data: merged, sources, sufficient };
+        return await finish(sufficient, 'full-cascade');
+
       }
 
       // Run cascade + AI + youtube + image in parallel. Searlo bio queries are deferred
@@ -8615,6 +8833,8 @@ Return JSON only.`;
       ]);
       const googleKpData = bioCascadeResult.data;
       const bioCascadeSources = bioCascadeResult.sources;
+      const bioCascadeDiag = bioCascadeResult.diag || null;
+
       // Spouse/partner now comes exclusively from the general bio cascade
       // (Wikidata P26 -> P451 -> Wikipedia infobox -> validated snippets).
       // No subject-specific overrides are applied here.
@@ -10607,6 +10827,8 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
           featuredImageUrl: articleImageUrl || null,
           featuredImageAlternates: articleImageAlternates,
           featuredImageDiag: articleImageDiag,
+          bioDiag: bioCascadeDiag,
+
           products: [],
           tags: [],
           keywords: keywords || [],

@@ -62,6 +62,39 @@ export type Database = {
         }
         Relationships: []
       }
+      bio_facts: {
+        Row: {
+          created_at: string
+          field: string
+          id: string
+          source: string | null
+          subject_key: string
+          subject_name: string
+          updated_at: string
+          value: string
+        }
+        Insert: {
+          created_at?: string
+          field: string
+          id?: string
+          source?: string | null
+          subject_key: string
+          subject_name: string
+          updated_at?: string
+          value: string
+        }
+        Update: {
+          created_at?: string
+          field?: string
+          id?: string
+          source?: string | null
+          subject_key?: string
+          subject_name?: string
+          updated_at?: string
+          value?: string
+        }
+        Relationships: []
+      }
       blockify_jobs: {
         Row: {
           blocks_after: number
@@ -373,6 +406,7 @@ export type Database = {
         Row: {
           ai_model: string
           ai_provider: string
+          bio_diag: Json | null
           cached_prompt_tokens: number
           categories: string[] | null
           completion_tokens: number | null
@@ -400,6 +434,7 @@ export type Database = {
         Insert: {
           ai_model: string
           ai_provider: string
+          bio_diag?: Json | null
           cached_prompt_tokens?: number
           categories?: string[] | null
           completion_tokens?: number | null
@@ -427,6 +462,7 @@ export type Database = {
         Update: {
           ai_model?: string
           ai_provider?: string
+          bio_diag?: Json | null
           cached_prompt_tokens?: number
           categories?: string[] | null
           completion_tokens?: number | null

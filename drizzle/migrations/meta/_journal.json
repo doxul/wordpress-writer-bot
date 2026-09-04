@@ -29,6 +29,13 @@
       "when": 1788533305485,
       "tag": "0003_add_mistral_batch_mode",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1788535370549,
+      "tag": "0004_add_schedule_start_at",
+      "breakpoints": true
     }
   ]
 }

@@ -10,6 +10,10 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Progress } from '@/components/ui/progress';
 import { Input } from '@/components/ui/input';
+import { Calendar as CalendarPicker } from '@/components/ui/calendar';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { format } from 'date-fns';
+import { cn } from '@/lib/utils';
 import { useAppStore } from '@/stores/appStore';
 import { useToast } from '@/hooks/use-toast';
 import { supabase } from '@/integrations/supabase/client';
@@ -114,10 +118,22 @@ export function BulkGenerator() {
   const [scheduleIntervalHours, setScheduleIntervalHours] = useState(4);
   const [scheduleIntervalUnit, setScheduleIntervalUnit] = useState<'minutes' | 'hours'>('hours');
   const [scheduleIntervalMinutes, setScheduleIntervalMinutes] = useState(15);
+  const [scheduleStartDate, setScheduleStartDate] = useState<Date | undefined>(undefined);
+  const [scheduleStartTime, setScheduleStartTime] = useState('09:00');
   const [activeJobs, setActiveJobs] = useState<BulkJob[]>([]);
   const [isStartingJob, setIsStartingJob] = useState(false);
   const [topicsPage, setTopicsPage] = useState(0);
   const TOPICS_PER_PAGE = 10;
+
+  const scheduleStartAt = useMemo(() => {
+    if (!scheduleStartDate) return null;
+    const [h, m] = (scheduleStartTime || '00:00').split(':').map((v) => parseInt(v, 10) || 0);
+    const d = new Date(scheduleStartDate);
+    d.setHours(h, m, 0, 0);
+    return d;
+  }, [scheduleStartDate, scheduleStartTime]);
+
+
 
   const sites = wordpressConfig?.sites || [];
   const selectedSite = sites.find(s => s.id === selectedSiteId);
@@ -310,6 +326,7 @@ export function BulkGenerator() {
           schedule_interval_hours: scheduleEnabled && scheduleIntervalUnit === 'hours' ? scheduleIntervalHours : 0,
           schedule_interval_minutes: scheduleEnabled && scheduleIntervalUnit === 'minutes' ? scheduleIntervalMinutes : 0,
           schedule_first_immediate: true,
+          schedule_start_at: scheduleEnabled ? (scheduleStartAt ? scheduleStartAt.toISOString() : null) : null,
           ai_provider: provider,
           ai_model: model,
           skip_duplicate_check: skipDuplicateCheck,
@@ -479,7 +496,7 @@ export function BulkGenerator() {
                   <div>
                     <p className="font-medium">{getSiteName(job.site_id)}</p>
                     <p className="text-sm text-muted-foreground">
-                      Template: {getTemplateName(job.template_id)} • {job.auto_publish ? ((job as any).schedule_interval_minutes && (job as any).schedule_interval_minutes > 0 ? `Scheduled ${(job as any).schedule_interval_minutes}m apart` : (job.schedule_interval_hours && job.schedule_interval_hours > 0 ? `Scheduled ${job.schedule_interval_hours}h apart` : 'Auto-publish')) : 'Draft only'}
+                      Template: {getTemplateName(job.template_id)} • {job.auto_publish ? ((job as any).schedule_interval_minutes && (job as any).schedule_interval_minutes > 0 ? `Scheduled ${(job as any).schedule_interval_minutes}m apart` : (job.schedule_interval_hours && job.schedule_interval_hours > 0 ? `Scheduled ${job.schedule_interval_hours}h apart` : 'Auto-publish')) : 'Draft only'}{(job as any).schedule_start_at ? ` • from ${format(new Date((job as any).schedule_start_at), "d MMM yyyy 'at' HH:mm")}` : ''}
                     </p>
                   </div>
                   <div className="flex items-center gap-2">
@@ -875,7 +892,7 @@ export function BulkGenerator() {
                         Schedule Posts
                       </Label>
                       <p className="text-xs text-muted-foreground mt-1">
-                        First post publishes now, rest scheduled
+                        {scheduleStartAt ? 'Starts on your chosen date, rest spaced by interval' : 'First post publishes now, rest scheduled'}
                       </p>
                     </div>
                     <Switch
@@ -886,6 +903,42 @@ export function BulkGenerator() {
 
                   {scheduleEnabled && (
                     <div className="space-y-2 pl-6 border-l-2 border-primary/30">
+                      <Label>Start date (optional)</Label>
+                      <div className="flex items-center gap-2">
+                        <Popover>
+                          <PopoverTrigger asChild>
+                            <Button
+                              variant="outline"
+                              className={cn('w-[190px] justify-start text-left font-normal', !scheduleStartDate && 'text-muted-foreground')}
+                            >
+                              <Calendar className="w-4 h-4 mr-2" />
+                              {scheduleStartDate ? format(scheduleStartDate, 'PPP') : <span>Publish immediately</span>}
+                            </Button>
+                          </PopoverTrigger>
+                          <PopoverContent className="w-auto p-0" align="start">
+                            <CalendarPicker
+                              mode="single"
+                              selected={scheduleStartDate}
+                              onSelect={setScheduleStartDate}
+                              disabled={(d) => d < new Date(new Date().setHours(0, 0, 0, 0))}
+                              initialFocus
+                              className={cn('p-3 pointer-events-auto')}
+                            />
+                          </PopoverContent>
+                        </Popover>
+                        <Input
+                          type="time"
+                          value={scheduleStartTime}
+                          onChange={(e) => setScheduleStartTime(e.target.value)}
+                          className="w-28 bg-input"
+                        />
+                        {scheduleStartDate && (
+                          <Button variant="ghost" size="sm" onClick={() => setScheduleStartDate(undefined)}>
+                            Clear
+                          </Button>
+                        )}
+                      </div>
+
                       <Label>Interval between posts</Label>
                       <div className="flex items-center gap-2">
                         {scheduleIntervalUnit === 'hours' ? (
@@ -918,12 +971,17 @@ export function BulkGenerator() {
                         </Select>
                       </div>
                       <p className="text-xs text-muted-foreground">
-                        {scheduleIntervalUnit === 'hours'
-                          ? `E.g. with ${selectedCount} posts at ${scheduleIntervalHours}h intervals, last post schedules ~${Math.round((selectedCount - 1) * scheduleIntervalHours)} hours from now`
-                          : `E.g. with ${selectedCount} posts at ${scheduleIntervalMinutes}-minute intervals, last post schedules ~${(selectedCount - 1) * scheduleIntervalMinutes} minutes from now`}
+                        {(() => {
+                          const intervalMinutes = scheduleIntervalUnit === 'hours' ? scheduleIntervalHours * 60 : scheduleIntervalMinutes;
+                          const base = scheduleStartAt ?? new Date();
+                          const last = new Date(base.getTime() + Math.max(0, selectedCount - 1) * intervalMinutes * 60 * 1000);
+                          const firstLabel = scheduleStartAt ? format(base, "d MMM yyyy 'at' HH:mm") : 'now';
+                          return `${selectedCount} posts — first goes live ${firstLabel}, last on ${format(last, "d MMM yyyy 'at' HH:mm")}`;
+                        })()}
                       </p>
                     </div>
                   )}
+
                 </>
               )}
             </div>

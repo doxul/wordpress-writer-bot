@@ -7186,14 +7186,22 @@ TASK:
                   const familyIds = Array.from(new Set([...refs.spouse, ...refs.partner, ...refs.father, ...refs.mother, ...refs.children]));
                   const otherIds = allIds.filter(id => !familyIds.includes(id));
                   const labelMap: Record<string, string> = {};
-                  const labelUrl = (ids: string[]) => `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${ids.join('|')}&props=labels&languages=en&format=json&origin=*`;
+                  // Multi-language labels: several partner/child entities carry no
+                  // English label (e.g. Shakira's partners are labelled in Spanish),
+                  // and an en-only request silently dropped those names.
+                  const LABEL_LANGS = ['en', 'es', 'pt', 'fr', 'it', 'de', 'ca'];
+                  const labelUrl = (ids: string[]) => `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${ids.join('|')}&props=labels&languages=${LABEL_LANGS.join('|')}&format=json&origin=*`;
                   const collect = (d: any) => {
                     const ents = d?.entities || {};
                     for (const id of Object.keys(ents)) {
-                      const v = ents[id]?.labels?.en?.value;
-                      if (v) labelMap[id] = v;
+                      const labels = ents[id]?.labels || {};
+                      for (const lang of LABEL_LANGS) {
+                        const v = labels?.[lang]?.value;
+                        if (v && !containsNonLatin(v)) { labelMap[id] = v; break; }
+                      }
                     }
                   };
+
                   let familyOk = true;
                   if (familyIds.length) {
                     const fData = await wikiJson(labelUrl(familyIds), 12000, 3, 'wd-family-labels');

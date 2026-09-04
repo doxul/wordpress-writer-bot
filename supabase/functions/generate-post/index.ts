@@ -1,7 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-const BUILD_TAG = 'v2026-09-05-bio-family-reliability-and-facts-cache';
+const BUILD_TAG = 'v2026-09-05-canonical-family-values-entity-verify-passd';
 
 // Shared regex: any heading matching these tokens is treated as a per-year /
 // per-project earnings section and is EXEMPT from the total-net-worth
@@ -156,6 +156,28 @@ function formatPartnersDisplay(
   else joined = `${labeled.slice(0, -1).join(', ')} & ${labeled[labeled.length - 1]}`;
   return `${joined} (Never Married)`;
 }
+
+// Canonical-form recognisers. Values THIS pipeline formatted must never be
+// deleted by the free-text validators further down (that self-inflicted
+// mismatch is what blanked Shakira's children and partner rows).
+function isFormattedPartnersString(s: string): boolean {
+  if (!s) return false;
+  const v = s.trim();
+  return /\((?:m\.\s*)?\d{4}\s*[–-]\s*(?:\d{4}|present)\)/i.test(v) || /\(Never Married\)\s*$/i.test(v);
+}
+function isCanonicalFamilyValue(kind: 'spouse' | 'children' | 'parents', v: string): boolean {
+  const s = (v || '').trim();
+  if (!s) return false;
+  if (kind === 'children') return isFormattedChildrenString(s);
+  if (kind === 'parents') return isFormattedParentsString(s);
+  return isFormattedPartnersString(s);
+}
+
+// Per-field reasons for an empty At-a-Glance row, surfaced in posts.bio_diag.
+const bioFieldReasons: Record<string, string> = {};
+function noteBioReason(field: string, reason: string) { bioFieldReasons[field] = reason; }
+
+
 
 
 
@@ -2052,11 +2074,16 @@ let LAST_VISION_ERROR = '';
 // weserv disallows crawlers, so every check returned HTTP 400.
 async function fetchImageAsDataUrl(imageUrl: string): Promise<string | null> {
   const stripped = imageUrl.replace(/^https?:\/\//i, '');
+  // Two rounds over proxy + direct: a single transient failure used to abort the
+  // vision check entirely and report "could not download image bytes".
   const urls = [
+    `https://images.weserv.nl/?url=${encodeURIComponent(stripped)}&w=1024&we&output=jpg&q=80`,
+    imageUrl,
     `https://images.weserv.nl/?url=${encodeURIComponent(stripped)}&w=1024&we&output=jpg&q=80`,
     imageUrl,
   ];
   for (const u of urls) {
+
     try {
       const ctl = new AbortController();
       const timer = setTimeout(() => ctl.abort(), 12000);
@@ -2803,8 +2830,10 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
 
   // Pass D — press-photo widening round, only after strict vision rejected the
   // whole pool (or the pool was empty). Free search, no Searlo credits.
-  if (!visionOutage) {
+  // Runs even during a vision outage: a widened pool is still better than none.
+  {
     diag.pass_d_ran = true;
+
     await runPass('D', passDPressQueries, false, 3);
     if (passDHits.length > 0) {
       const rankedD = buildRanked();
@@ -6395,9 +6424,13 @@ TASK:
             // first result being unrelated (e.g. typo "Foo Bar" → page "Bar (film)").
             const lowerCand = cand.toLowerCase();
             const lowerOrig = bioSearchNameTitleCased.toLowerCase();
-            const origTokens = new Set(lowerOrig.split(/\s+/).filter(Boolean));
-            const candTokens = lowerCand.split(/\s+/);
-            const sharesToken = candTokens.some(t => origTokens.has(t));
+            const origTokens = lowerOrig.split(/\s+/).filter(Boolean);
+            const candTokens = lowerCand.split(/\s+/).filter(Boolean);
+            // Every token of the topic must be represented in the candidate
+            // (exact or prefix). Sharing only the surname is not enough: "DC Curry"
+            // used to normalize to the unrelated "Don Curry", and every later stage
+            // then researched the wrong person.
+            const sharesToken = origTokens.every(t => candTokens.some(c => c === t || c.startsWith(t) || t.startsWith(c)));
             // Accept both normal multi-word names and one-word public/stage names
             // (Shakira, Madonna, Zendaya). The previous multi-word-only guard
             // rejected Wikipedia's canonical "Shakira" result when the topic had
@@ -6406,6 +6439,7 @@ TASK:
               / /.test(cand) || /^[\p{L}][\p{L}\p{M}'’.-]{2,}$/u.test(cand)
             );
             if (looksPersonish && sharesToken && cand !== bioSearchNameTitleCased) {
+
               console.log(`Bio search: normalized subject "${bioSearchNameTitleCased}" → "${cand}" (via Wikipedia title search)`);
               bioSearchName = cand;
             }
@@ -6972,14 +7006,51 @@ TASK:
 
         const out: Record<string, string> = {};
 
-        // Stage 1: Wikidata entity lookup
+        // Stage 1: Wikidata entity lookup — verified against the topic name so we
+        // never inherit a different person's (empty) family data, which is what
+        // happened when "DC Curry" matched the entity labelled "Don Curry".
         let qid: string | null = null;
         {
-          const sUrl = `https://www.wikidata.org/w/api.php?action=wbsearchentities&search=${encodeURIComponent(name)}&language=en&format=json&limit=1&origin=*`;
+          const sUrl = `https://www.wikidata.org/w/api.php?action=wbsearchentities&search=${encodeURIComponent(name)}&language=en&format=json&limit=5&origin=*`;
           const sData = await wikiJson(sUrl, 8000, 3, 'wd-search');
-          qid = sData?.search?.[0]?.id || null;
-          if (!qid) console.log(`Bio: wikidata entity search found nothing for "${name}"`);
+          const hits: any[] = Array.isArray(sData?.search) ? sData.search : [];
+          const norm = (s: string) => String(s || '').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+          const topicTokens = norm(name).split(' ').filter(t => t.length >= 2);
+          const matches = (h: any): boolean => {
+            const hay = norm([h?.label, h?.match?.text, ...(Array.isArray(h?.aliases) ? h.aliases : [])].filter(Boolean).join(' '));
+            const hayTokens = new Set(hay.split(' ').filter(Boolean));
+            return topicTokens.every(t => hayTokens.has(t));
+          };
+          // Among name-matching hits, prefer the one that is actually a person:
+          // "Rihanna" also matches the entity for the female given name, which
+          // carries no family claims at all.
+          const NON_PERSON = /(given name|surname|family name|disambiguation|song|album|single|film|movie|tv series|episode|track|video game|band|character|genus|village|city|company|book)/i;
+          const PERSON_HINT = /(born\s+\d{3,4}|actor|actress|singer|rapper|comedian|musician|player|politician|model|director|producer|writer|businessperson|entrepreneur|athlete|dancer|presenter|american|british|indian|canadian)/i;
+          const scoreHit = (h: any): number => {
+            const desc = String(h?.description || '');
+            let s = 0;
+            if (PERSON_HINT.test(desc)) s += 3;
+            if (NON_PERSON.test(desc)) s -= 5;
+            if (!desc) s -= 1;
+            return s;
+          };
+          const candidates = hits.filter(matches);
+          const verified = candidates.length
+            ? [...candidates].sort((a, b) => scoreHit(b) - scoreHit(a))[0]
+            : null;
+          if (verified && scoreHit(verified) > -5) {
+            qid = verified.id || null;
+            console.log(`Bio: wikidata entity ${qid} ("${verified.label}" — ${verified.description || 'no description'}) for "${name}"`);
+          } else if (hits.length) {
+            noteBioReason('entity', 'no_record');
+            console.log(`Bio: wikidata entity rejected as mismatch for "${name}" (top="${hits[0]?.label}") — falling back to infobox/free sources`);
+          } else {
+            noteBioReason('entity', 'no_wikidata');
+          }
+
+          if (!qid) console.log(`Bio: wikidata entity search found no verified match for "${name}"`);
         }
+
 
         if (qid) {
           try {
@@ -7164,14 +7235,22 @@ TASK:
                   const familyIds = Array.from(new Set([...refs.spouse, ...refs.partner, ...refs.father, ...refs.mother, ...refs.children]));
                   const otherIds = allIds.filter(id => !familyIds.includes(id));
                   const labelMap: Record<string, string> = {};
-                  const labelUrl = (ids: string[]) => `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${ids.join('|')}&props=labels&languages=en&format=json&origin=*`;
+                  // Multi-language labels: several partner/child entities carry no
+                  // English label (e.g. Shakira's partners are labelled in Spanish),
+                  // and an en-only request silently dropped those names.
+                  const LABEL_LANGS = ['en', 'es', 'pt', 'fr', 'it', 'de', 'ca'];
+                  const labelUrl = (ids: string[]) => `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${ids.join('|')}&props=labels&languages=${LABEL_LANGS.join('|')}&format=json&origin=*`;
                   const collect = (d: any) => {
                     const ents = d?.entities || {};
                     for (const id of Object.keys(ents)) {
-                      const v = ents[id]?.labels?.en?.value;
-                      if (v) labelMap[id] = v;
+                      const labels = ents[id]?.labels || {};
+                      for (const lang of LABEL_LANGS) {
+                        const v = labels?.[lang]?.value;
+                        if (v && !containsNonLatin(v)) { labelMap[id] = v; break; }
+                      }
                     }
                   };
+
                   let familyOk = true;
                   if (familyIds.length) {
                     const fData = await wikiJson(labelUrl(familyIds), 12000, 3, 'wd-family-labels');
@@ -7267,7 +7346,11 @@ TASK:
                           out.spouse = formatted;
                           console.log(`Bio: used wikidata P451 partner subject="${name}" -> "${out.spouse}"`);
                         }
+                      } else {
+                        noteBioReason('spouse', 'label_unresolved');
+                        console.log(`Bio: wikidata partner labels unresolved subject="${name}" ids=${partnerships.map(p => p.id).join(',')}`);
                       }
+
                     }
                     // Parents: resolve P22 (father) + P25 (mother) separately so
                     // each gets a labeled "(Father)" / "(Mother)" tag in the output.
@@ -7314,10 +7397,13 @@ TASK:
                         out.children = formatted;
                         console.log(`Bio: wikidata P40 children resolved subject="${name}" -> "${formatted}"`);
                       } else {
+                        noteBioReason('children', 'label_unresolved');
                         console.log(`Bio: wikidata children labels empty subject="${name}" ids=${refs.children.join(',')}`);
                       }
                     } else {
+                      noteBioReason('children', 'no_record');
                       console.log(`Bio: wikidata returned no P40 claims for subject="${name}"`);
+
                     }
 
                     if (refs.profession.length) { const v = join(refs.profession); if (v) out.profession = v; }
@@ -8226,7 +8312,9 @@ TASK:
       async function runBioCascade(name: string): Promise<{ data: Record<string, string>; sources: Record<string, string>; sufficient: boolean; diag: Record<string, unknown> }> {
         const sources: Record<string, string> = {};
         const merged: Record<string, string> = {};
+        for (const k of Object.keys(bioFieldReasons)) delete bioFieldReasons[k];
         wdFamilyLookupFailed = false;
+
 
         // Remembered facts for this subject from previous runs. Used only as a
         // LAST-RESORT fallback so a transient lookup failure can't regress the
@@ -8414,19 +8502,60 @@ TASK:
               merged.birthPlace = bp;
             }
           }
+          // Namesake protection: when no structured entity backs this subject, an
+          // AI-supplied full name whose given name contradicts the topic (e.g.
+          // "DC Curry" -> "Donald Lamont Curry", the boxer) means the family facts
+          // belong to someone else. Drop them rather than publish a wrong name.
+          const nameTokens = (s: string) => String(s || '').toLowerCase().normalize('NFKD')
+            .replace(/[\u0300-\u036f]/g, '').replace(/[^a-z\s]/g, ' ').split(/\s+/).filter(Boolean);
+          const fullNameConflicts = (): boolean => {
+            const fnSrc = sources['fullName'] || '';
+            if (!merged.fullName || /^(wikidata|wikipedia|imdb|famousbirthdays)/i.test(fnSrc)) return false;
+            const topic = nameTokens(name);
+            const full = nameTokens(merged.fullName);
+            if (!topic.length || !full.length) return false;
+            return topic.some(t => !full.some(f => f === t || f.startsWith(t) || t.startsWith(f)));
+          };
+          const entityReason = bioFieldReasons['entity'];
+          const subjectUnverified = entityReason === 'no_record'
+            || (entityReason === 'no_wikidata' && fullNameConflicts());
+          const GUARDED_FIELDS = ['fullName', 'spouse', 'partner', 'children', 'parents'];
+          const structuredSrc = /^(wikidata|wikipedia|imdb|famousbirthdays)/i;
+          if (subjectUnverified) {
+            for (const k of GUARDED_FIELDS) {
+              const src = sources[k] || '';
+              if (merged[k] && !structuredSrc.test(src)) {
+                console.log(`Bio: dropped unverified ${k}="${merged[k]}" (source=${src}) for "${name}" — no verified entity`);
+                merged[k] = '';
+                delete sources[k];
+                noteBioReason(k, 'unverified_subject');
+              }
+            }
+            // Keep a usable display name: the public topic name is always correct.
+            if (!merged.fullName) { merged.fullName = name; sources.fullName = 'topic-name'; }
+          }
+
           const diag: Record<string, unknown> = { stage, wdFamilyLookupFailed, fields: {} as Record<string, unknown> };
+
           for (const k of BIO_CACHE_FIELDS) {
 
             const live = (merged[k] || '').trim();
-            if (!live && cachedFacts[k]) {
+            const unverifiedSubject = subjectUnverified
+              && GUARDED_FIELDS.includes(k)
+              && !structuredSrc.test(cachedFacts[k]?.source || '');
+            if (!live && cachedFacts[k] && !unverifiedSubject) {
               merged[k] = cachedFacts[k].value;
               sources[k] = `bio-cache(${cachedFacts[k].source})`;
               console.log(`Bio cache restore: ${k}="${cachedFacts[k].value}" subject="${name}"`);
             }
+
+
             (diag.fields as Record<string, unknown>)[k] = {
               value: merged[k] || '',
               source: sources[k] || (merged[k] ? 'unknown' : 'missing'),
+              ...(merged[k] ? {} : bioFieldReasons[k] ? { reason: bioFieldReasons[k] } : { reason: 'no_record' }),
             };
+
           }
           await saveBioFacts(name, merged, sources);
           return { data: merged, sources, sufficient, diag };
@@ -8645,46 +8774,58 @@ TASK:
             const proseWordsScrub = /\b(both|highly|political|activists?|professors?|teachers?|was|were|became|raised|known|famous|prominent|popular)\b/i;
             const cleared: string[] = [];
             const sv = (merged.spouse || '').trim();
+            // Values this pipeline formatted itself (partner lists with date
+            // ranges, "N - Name (Son)", "X (Father) & Y (Mother)") are canonical
+            // and must bypass the free-text validators below.
+            const svCanonical = isCanonicalFamilyValue('spouse', sv);
             if (sv && isSelfName(sv, name)) {
               console.log(`Bio: rejected self-as-spouse value="${sv}" subject="${name}" (step5)`);
-              merged.spouse = ''; cleared.push('spouse');
-            } else if (sv && (looksLikeStatusPhraseOuter(sv) || !looksLikePersonName(sv))) {
+              merged.spouse = ''; cleared.push('spouse'); noteBioReason('spouse', 'rejected_by_validator');
+            } else if (sv && !svCanonical && (looksLikeStatusPhraseOuter(sv) || !looksLikePersonName(sv))) {
               console.log(`Bio: rejected non-name spouse value="${sv}" subject="${name}" (step5)`);
-              merged.spouse = ''; cleared.push('spouse');
-            } else if (sv && (/^(husband|wife|spouse|partner|boyfriend|girlfriend|ex|fiance|fiancee)$/i.test(sv) || !/[\p{L}]/u.test(sv) || /\bunknown\b/i.test(sv))) {
-              merged.spouse = ''; cleared.push('spouse');
+              merged.spouse = ''; cleared.push('spouse'); noteBioReason('spouse', 'rejected_by_validator');
+            } else if (sv && !svCanonical && (/^(husband|wife|spouse|partner|boyfriend|girlfriend|ex|fiance|fiancee)$/i.test(sv) || !/[\p{L}]/u.test(sv) || /\bunknown\b/i.test(sv))) {
+              merged.spouse = ''; cleared.push('spouse'); noteBioReason('spouse', 'rejected_by_validator');
             }
             let cv = (merged.children || '').trim();
-            if (cv && !/^\d+$/.test(cv)) {
+            const cvCanonical = isCanonicalFamilyValue('children', cv);
+            if (cv && !cvCanonical && !/^\d+$/.test(cv)) {
               const filtered = filterSelfFromList(cv, name);
               if (filtered !== cv) console.log(`Bio: stripped self from children "${cv}" -> "${filtered}" subject="${name}" (step5)`);
               cv = filtered;
               merged.children = cv;
             }
-            if (cv) {
+            if (cv && !cvCanonical) {
               const okPureInt = /^\d+$/.test(cv);
               const okIntNames = /^\d+\s*\([A-Z][^)]+\)$/.test(cv);
               const okIntIncl = /^\d+\s*,?\s*including\s+[A-Z]/i.test(cv);
               const okNameList = /^[A-Z][A-Za-z'’\-]+(?:(?:,\s*|\s+and\s+)[A-Z][A-Za-z'’\-]+){0,5}$/.test(cv);
               if (!(okPureInt || okIntNames || okIntIncl || okNameList) || /\bunknown\b/i.test(cv)) {
-                merged.children = ''; cleared.push('children');
+                console.log(`Bio: rejected children value="${cv}" subject="${name}" (step5)`);
+                merged.children = ''; cleared.push('children'); noteBioReason('children', 'rejected_by_validator');
               }
             } else if (merged.children !== undefined && merged.children === '') {
               cleared.push('children');
             }
             let pv = (merged.parents || '').trim();
-            if (pv) {
+            const pvCanonical = isCanonicalFamilyValue('parents', pv);
+            if (pv && !pvCanonical) {
               const filteredP = filterSelfFromList(pv, name);
               if (filteredP !== pv) console.log(`Bio: stripped self from parents "${pv}" -> "${filteredP}" subject="${name}" (step5)`);
               pv = filteredP;
               merged.parents = pv;
             }
-            if (pv && (proseWordsScrub.test(pv) || /\bunknown\b/i.test(pv) || !/^[\p{L}]/u.test(pv) || looksLikeStatusPhraseOuter(pv) || !looksLikePersonName(pv))) {
-              if (pv && (looksLikeStatusPhraseOuter(pv) || !looksLikePersonName(pv))) console.log(`Bio: rejected non-name parents value="${pv}" subject="${name}" (step5)`);
-              merged.parents = ''; cleared.push('parents');
+            // A single-token parents value ("YouTube", "Wikipedia") is never a real
+            // parent name — a parents row needs at least a first and last name.
+            const pvTooShort = !!pv && !/[\s&]/.test(pv);
+            if (pv && !pvCanonical && (pvTooShort || proseWordsScrub.test(pv) || /\bunknown\b/i.test(pv) || !/^[\p{L}]/u.test(pv) || looksLikeStatusPhraseOuter(pv) || !looksLikePersonName(pv))) {
+
+              console.log(`Bio: rejected non-name parents value="${pv}" subject="${name}" (step5)`);
+              merged.parents = ''; cleared.push('parents'); noteBioReason('parents', 'rejected_by_validator');
             } else if (!pv && merged.parents === '') {
               cleared.push('parents');
             }
+
             if (cleared.length) console.log('Bio scrub: cleared', cleared.join(','));
           }
 
@@ -8741,6 +8882,8 @@ Return JSON only.`;
                 const proseWords = /\b(both|highly|political|activists?|professors?|teachers?|was|were|became|raised|known|famous|prominent|popular)\b/i;
                 const isInvalid = (k: string, v: string): boolean => {
                   if (!v) return true;
+                  // Canonical pipeline-formatted values are always valid.
+                  if ((k === 'spouse' || k === 'children' || k === 'parents') && isCanonicalFamilyValue(k as 'spouse' | 'children' | 'parents', v)) return false;
                   if (/\bunknown\b/i.test(v)) return true;
                   if ((k === 'parents' || k === 'spouse') && (proseWords.test(v) || !/^[\p{L}]/u.test(v))) return true;
                   if ((k === 'parents' || k === 'spouse') && (looksLikeStatusPhraseOuter(v) || !looksLikePersonName(v))) return true;
@@ -8754,11 +8897,28 @@ Return JSON only.`;
                   }
                   return false;
                 };
+                const entityMismatch = bioFieldReasons['entity'] === 'no_record';
                 for (const k of refineKeys) {
                   const nv = parsedR?.[k];
                   if (typeof nv !== 'string') continue;
                   const newV = nv.trim();
                   const oldV = (merged[k] || '').trim();
+                  // When no structured entity could be verified for this subject, the
+                  // AI has nothing to anchor family facts to (e.g. "DC Curry" the
+                  // comedian vs "Donald Curry" the boxer). Leave them undisclosed.
+                  if (entityMismatch && (k === 'spouse' || k === 'children' || k === 'parents' || k === 'fullName')) {
+                    console.log(`Bio refine: skipped ${k} — no verified entity for "${name}"`);
+                    noteBioReason(k, 'unverified_subject');
+                    continue;
+                  }
+
+                  // Never downgrade a canonical structured value to the AI's plainer form.
+                  if ((k === 'spouse' || k === 'children' || k === 'parents')
+                      && isCanonicalFamilyValue(k as 'spouse' | 'children' | 'parents', oldV)
+                      && !isCanonicalFamilyValue(k as 'spouse' | 'children' | 'parents', newV)) {
+                    console.log(`Bio refine: kept canonical ${k}="${oldV}", ignored "${newV}"`);
+                    continue;
+                  }
                   // If Mistral returns "Unknown" but old value is invalid garbage, clear the field.
                   if (!newV || /^unknown$/i.test(newV)) {
                     if (oldV && isInvalid(k, oldV)) {
@@ -8768,6 +8928,7 @@ Return JSON only.`;
                     continue;
                   }
                   if (isInvalid(k, newV)) continue;
+
                   if (!oldV) {
                     upgrades[k] = newV;
                   } else if (isInvalid(k, oldV)) {

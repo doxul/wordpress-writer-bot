@@ -1,7 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-const BUILD_TAG = 'v2026-09-05-date-normalize-free-family-probe-cache-guard';
+const BUILD_TAG = 'v2026-09-05-3-sentence-paragraph-splitting-1em';
 
 // Shared regex: any heading matching these tokens is treated as a per-year /
 // per-project earnings section and is EXEMPT from the total-net-worth
@@ -9161,6 +9161,41 @@ Return JSON only.`;
       let introSectionContent = introCallIndex >= 0 ? cleanAIContent(aiResults[introCallIndex] || '') : '';
       let section2Content = section2CallIndex >= 0 ? cleanAIContent(aiResults[section2CallIndex] || '') : '';
 
+      // Formatting-only: split long prose paragraphs into chunks of 3 sentences so
+      // each becomes its own <p> (1em spacing applied at block emission). Headings,
+      // lists, tables, media and any other markup blocks are left untouched.
+      const splitProsePer3Sentences = (html: string): string => {
+        if (!html) return html;
+        try {
+          const blocks = html.replace(/(<\/h[1-6]>)\s*(?=\S)/gi, '$1\n\n').split(/\n\s*\n/);
+          const out: string[] = [];
+          for (const raw of blocks) {
+            const block = raw.trim();
+            if (!block) continue;
+            if (/^<(h[1-6]|ul|ol|li|table|tr|td|iframe|div|figure|img|blockquote|link|style|script)\b/i.test(block)
+                || /<(ul|ol|li|table|tr|td|h[1-6]|iframe|div|figure)\b/i.test(block)) {
+              out.push(block);
+              continue;
+            }
+            const sentences = block.match(/[^.!?]+[.!?]+["')\]]?\s*/g);
+            if (!sentences || sentences.length < 4) { out.push(block); continue; }
+            for (let i = 0; i < sentences.length; i += 3) {
+              const chunk = sentences.slice(i, i + 3).join('').trim();
+              if (chunk) out.push(chunk);
+            }
+          }
+          return out.join('\n\n');
+        } catch (e) {
+          console.log('splitProsePer3Sentences error:', e instanceof Error ? e.message : e);
+          return html;
+        }
+      };
+
+      introSectionContent = splitProsePer3Sentences(introSectionContent);
+      section2Content = splitProsePer3Sentences(section2Content);
+      articleContent = splitProsePer3Sentences(articleContent);
+
+
       // Step A: Build Searlo bio queries ONLY for fields the cascade couldn't fill.
       const has = (k: string) => {
         const v = (googleKpData as Record<string, string>)?.[k];
@@ -11030,16 +11065,16 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         if (netWorthBoxHtml)   parts.push(wpHtmlArt(netWorthBoxHtml));
         if (introSectionContent) {
           // Intro previously inherited #2d3748 from the outer wrapper.
-          // Add 10px bottom margin so the WP auto-generated TOC (or whatever
-          // block follows) sits visibly separated from the intro.
-          parts.push(splitToBlocks(introSectionContent, '#2d3748', 'margin-bottom:10px'));
+          // 1em bottom margin per paragraph keeps the 3-sentence chunks visually separated.
+          parts.push(splitToBlocks(introSectionContent, '#2d3748', 'margin-bottom:1em'));
         }
         if (glanceHtml)        parts.push(wpHtmlArt(glanceHtml));
         if (profilesHtml)      parts.push(wpHtmlArt(profilesHtml));
-        if (articleContent)    parts.push(splitToBlocks(articleContent, '#2d3748'));
+        if (articleContent)    parts.push(splitToBlocks(articleContent, '#2d3748', 'margin-bottom:1em'));
         if (youtubeContent)    parts.push(wpHtmlArt(youtubeContent));
         if (faqHeadingHtml)    parts.push(wpHeadingArt(2, `Frequently Asked Questions About ${(topic.replace(/\b(net\s*worth|biography|bio|age|height|weight|wiki|salary|income|career|lifestyle)\b/gi,'').replace(/\s+/g,' ').trim()) || topic}`, 'color: #1a202c; margin: 40px 0 20px 0;'));
-        if (section2Content)   parts.push(splitToBlocks(section2Content, '#2d3748'));
+        if (section2Content)   parts.push(splitToBlocks(section2Content, '#2d3748', 'margin-bottom:1em'));
+
 
         content = parts.filter(Boolean).join('\n\n');
         console.log(`Gutenberg block emission: produced ${parts.filter(Boolean).length} top-level block groups`);

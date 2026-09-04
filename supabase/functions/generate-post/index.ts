@@ -2825,8 +2825,10 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
 
   // Pass D — press-photo widening round, only after strict vision rejected the
   // whole pool (or the pool was empty). Free search, no Searlo credits.
-  if (!visionOutage) {
+  // Runs even during a vision outage: a widened pool is still better than none.
+  {
     diag.pass_d_ran = true;
+
     await runPass('D', passDPressQueries, false, 3);
     if (passDHits.length > 0) {
       const rankedD = buildRanked();

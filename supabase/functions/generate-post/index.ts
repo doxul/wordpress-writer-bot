@@ -11065,16 +11065,16 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         if (netWorthBoxHtml)   parts.push(wpHtmlArt(netWorthBoxHtml));
         if (introSectionContent) {
           // Intro previously inherited #2d3748 from the outer wrapper.
-          // Add 10px bottom margin so the WP auto-generated TOC (or whatever
-          // block follows) sits visibly separated from the intro.
-          parts.push(splitToBlocks(introSectionContent, '#2d3748', 'margin-bottom:10px'));
+          // 1em bottom margin per paragraph keeps the 3-sentence chunks visually separated.
+          parts.push(splitToBlocks(introSectionContent, '#2d3748', 'margin-bottom:1em'));
         }
         if (glanceHtml)        parts.push(wpHtmlArt(glanceHtml));
         if (profilesHtml)      parts.push(wpHtmlArt(profilesHtml));
-        if (articleContent)    parts.push(splitToBlocks(articleContent, '#2d3748'));
+        if (articleContent)    parts.push(splitToBlocks(articleContent, '#2d3748', 'margin-bottom:1em'));
         if (youtubeContent)    parts.push(wpHtmlArt(youtubeContent));
         if (faqHeadingHtml)    parts.push(wpHeadingArt(2, `Frequently Asked Questions About ${(topic.replace(/\b(net\s*worth|biography|bio|age|height|weight|wiki|salary|income|career|lifestyle)\b/gi,'').replace(/\s+/g,' ').trim()) || topic}`, 'color: #1a202c; margin: 40px 0 20px 0;'));
-        if (section2Content)   parts.push(splitToBlocks(section2Content, '#2d3748'));
+        if (section2Content)   parts.push(splitToBlocks(section2Content, '#2d3748', 'margin-bottom:1em'));
+
 
         content = parts.filter(Boolean).join('\n\n');
         console.log(`Gutenberg block emission: produced ${parts.filter(Boolean).length} top-level block groups`);

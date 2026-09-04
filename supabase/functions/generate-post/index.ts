@@ -1,7 +1,48 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-const BUILD_TAG = 'v2026-09-05-abbreviation-safe-sentence-split';
+const BUILD_TAG = 'v2026-09-05-mistral-batch-prepare-assemble';
+
+// ===== Mistral batch mode (50% pricing) =====
+// 'prepare'  : run all research/bio/image work live, capture the three writer
+//              prompts instead of sending them, return them for batch upload.
+// 'assemble' : re-run with the captured research context restored from cache and
+//              the writer texts supplied from the batch output — zero paid
+//              research calls, zero live writer calls.
+export type BatchPreparedContext = {
+  research?: string;
+  headingFigure?: string;
+  isUnknownNetWorth?: boolean;
+  bioCascade?: { data: Record<string, string>; sources: Record<string, string>; sufficient: boolean; diag: Record<string, unknown> };
+  bioFinal?: Record<string, string>;
+  image?: { url: string; alternates: string[]; diag: unknown };
+  youtube?: string;
+  searloCalls?: number;
+};
+type BatchCapturedPrompt = {
+  label: string;
+  prompt: string;
+  strictUserPrompt: boolean;
+  systemPrompt: string | null;
+  jsonMode: boolean;
+  model: string | null;
+};
+const BATCH_WRITER_LABELS = new Set(['article', 'intro', 'section2']);
+const BATCH_PLACEHOLDER = 'Batch mode placeholder sentence one. Batch mode placeholder sentence two. Batch mode placeholder sentence three.';
+let batchMode: 'off' | 'prepare' | 'assemble' = 'off';
+let batchPrepared: BatchPreparedContext = {};
+let batchPrompts: BatchCapturedPrompt[] = [];
+let batchTexts: Record<string, string> = {};
+function resetBatchState(mode: unknown, prepared: unknown, texts: unknown) {
+  batchMode = mode === 'prepare' ? 'prepare' : mode === 'assemble' ? 'assemble' : 'off';
+  batchPrepared = (batchMode === 'assemble' && prepared && typeof prepared === 'object')
+    ? { ...(prepared as BatchPreparedContext) }
+    : {};
+  batchTexts = (batchMode === 'assemble' && texts && typeof texts === 'object')
+    ? { ...(texts as Record<string, string>) }
+    : {};
+  batchPrompts = [];
+}
 
 // Shared regex: any heading matching these tokens is treated as a per-year /
 // per-project earnings section and is EXEMPT from the total-net-worth
@@ -424,6 +465,9 @@ interface GenerateRequest {
   customTopImageUrl?: string; // Custom top image for infolist template
   jokePrompt?: string; // For joke type - looped joke generation prompt
   useResearch?: boolean; // When true, run Searlo Google-scrape research + bio cascade for lesser-known subjects. Default false.
+  batchMode?: 'prepare' | 'assemble'; // Mistral batch mode phase (see resetBatchState)
+  batchPrepared?: BatchPreparedContext; // Research/bio/image context captured during 'prepare'
+  batchTexts?: Record<string, string>; // Writer texts returned by the Mistral batch job
   jobId?: string; // Optional bulk_generation_jobs.id — when present, real-time progress lines are written back to current_activity.
 }
 
@@ -2281,6 +2325,12 @@ async function validateImageWithVision(imageUrl: string, subjectName: string): P
 // Combined image search: Google → Bing → DDG, with on-subject preference and
 // a soft fallback so we always return a URL if any source produced one.
 async function searchFeaturedImage(topic: string, subjectName?: string): Promise<string> {
+  if (batchMode === 'assemble' && batchPrepared.image) {
+    (searchFeaturedImage as any)._lastAlternates = Array.isArray(batchPrepared.image.alternates) ? batchPrepared.image.alternates : [];
+    (searchFeaturedImage as any)._lastImageDiag = batchPrepared.image.diag || null;
+    console.log('Batch assemble: reusing cached featured image:', batchPrepared.image.url || 'none');
+    return batchPrepared.image.url || '';
+  }
   // Per-topic image diagnostics — persisted on the post so a run can be
   // explained afterwards instead of only reporting "no result".
   const diag: {
@@ -2987,6 +3037,10 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
 
 // YouTube search via HTML scraping — returns an iframe embed for the top relevant result
 async function searchYouTube(query: string): Promise<string> {
+  if (batchMode === 'assemble' && typeof batchPrepared.youtube === 'string') {
+    console.log('Batch assemble: reusing cached YouTube block');
+    return batchPrepared.youtube;
+  }
   try {
     const searchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}`;
     console.log(`Searching YouTube (scrape) for: "${query}"`);
@@ -3485,6 +3539,28 @@ async function callOpenAI(model: string, messages: any[], temperature: number, s
 const AI_CALL_TIMEOUT_MS = 45000;
 
 async function generateWithAI(prompt: string, strictUserPrompt: boolean = false, modelOverride?: string, systemPrompt?: string, jsonMode: boolean = false, label: string = "other"): Promise<string> {
+  // Batch mode: the three writer calls are either captured (prepare) or served
+  // from the batch output (assemble). Every other AI call still runs live.
+  if (batchMode !== 'off' && BATCH_WRITER_LABELS.has(label)) {
+    if (batchMode === 'prepare') {
+      batchPrompts.push({
+        label,
+        prompt,
+        strictUserPrompt,
+        systemPrompt: systemPrompt || null,
+        jsonMode,
+        model: modelOverride || currentModel || null,
+      });
+      console.log(`Batch prepare: captured writer prompt "${label}" (${prompt.length} chars)`);
+      return BATCH_PLACEHOLDER;
+    }
+    const supplied = batchTexts[label];
+    if (typeof supplied === 'string' && supplied.trim()) {
+      console.log(`Batch assemble: using batch text for "${label}" (${supplied.length} chars)`);
+      return supplied;
+    }
+    console.warn(`Batch assemble: no batch text for "${label}" — falling back to a live call`);
+  }
   const messages = systemPrompt
     ? [{ role: "system", content: systemPrompt }, { role: "user", content: prompt }]
     : [{ role: "user", content: prompt }];
@@ -4325,6 +4401,8 @@ serve(async (req) => {
     resetSearloCaches();
 
     const request: GenerateRequest = await req.json();
+    resetBatchState(request.batchMode, request.batchPrepared, request.batchTexts);
+    if (batchMode !== 'off') console.log(`Batch mode: ${batchMode}`);
     const { topic, keywords, itemCount, tone, includeImages, includeAffiliateLinks, templateType, contentPrompt, amazonAffiliateTag } = request;
     resetProgress(request.jobId || null, topic || null);
     progress(`Starting generation (template: ${templateType || 'listicle'}, provider: ${request.aiProvider || 'mistral'})`);
@@ -5578,6 +5656,10 @@ Answer concisely and factually, based strictly on the evidence above.`;
       // and return a formatted RESEARCH SOURCES block. Used to ground the main article
       // call for lesser-known subjects. Returns '' if Searlo unavailable or all fetches fail.
       async function gatherArticleResearch(subject: string): Promise<string> {
+        if (batchMode === 'assemble' && typeof batchPrepared.research === 'string') {
+          console.log('Batch assemble: reusing cached research block');
+          return batchPrepared.research;
+        }
         if (!useResearch) {
           console.log('Research: useResearch=false, skipping Searlo research gather');
           return '';
@@ -5791,6 +5873,9 @@ Answer concisely and factually, based strictly on the evidence above.`;
       // Focused net-worth lookup: clean topic-based Searlo queries + on-subject filter + median.
 
       async function extractNetWorthFromTopic(topicName: string): Promise<string> {
+        if (batchMode === 'assemble' && typeof batchPrepared.headingFigure === 'string') {
+          return batchPrepared.headingFigure;
+        }
         if (!useResearch) return '';
         const t = topicName.trim();
         if (!t) return '';
@@ -6117,6 +6202,16 @@ TASK:
         console.log('Heading figure extracted:', headingFigure, 'unknown=', isUnknownNetWorth);
       }
 
+      // Batch mode: the net-worth figure is decided once, during 'prepare'.
+      if (batchMode === 'prepare') {
+        batchPrepared.headingFigure = headingFigure;
+        batchPrepared.isUnknownNetWorth = isUnknownNetWorth;
+      } else if (batchMode === 'assemble' && typeof batchPrepared.headingFigure === 'string') {
+        headingFigure = batchPrepared.headingFigure;
+        isUnknownNetWorth = !!batchPrepared.isUnknownNetWorth;
+        console.log('Batch assemble: reusing cached heading figure:', headingFigure, 'unknown=', isUnknownNetWorth);
+      }
+
       // ========== PHASE 2: Run remaining calls with injected figure ==========
       // Extract clean subject name from topic for {{NAME}} placeholder
       // e.g. "Tom Cruise Net Worth 2025" -> "Tom Cruise"
@@ -6301,7 +6396,10 @@ TASK:
           .replace(/\b(net\s*worth|biography|bio|age|height|weight|wiki|salary|income|career|lifestyle)\b/gi, '')
           .replace(/\s+/g, ' ')
           .trim() || topic;
-        const researchPromise = gatherArticleResearch(researchSubject);
+        const researchPromise = gatherArticleResearch(researchSubject).then((r) => {
+          if (batchMode === 'prepare') batchPrepared.research = r;
+          return r;
+        });
         const timeoutPromise = new Promise<string>((resolve) => setTimeout(() => {
           console.log('Research: 28s budget exceeded, proceeding without');
           resolve('');
@@ -8402,6 +8500,10 @@ TASK:
       // ========== Cascade runner ==========
 
       async function runBioCascade(name: string): Promise<{ data: Record<string, string>; sources: Record<string, string>; sufficient: boolean; diag: Record<string, unknown> }> {
+        if (batchMode === 'assemble' && batchPrepared.bioCascade) {
+          console.log('Batch assemble: reusing cached bio cascade result');
+          return { ...batchPrepared.bioCascade, sufficient: true };
+        }
         const sources: Record<string, string> = {};
         const merged: Record<string, string> = {};
         for (const k of Object.keys(bioFieldReasons)) delete bioFieldReasons[k];
@@ -9101,6 +9203,16 @@ Return JSON only.`;
       const googleKpData = bioCascadeResult.data;
       const bioCascadeSources = bioCascadeResult.sources;
       const bioCascadeDiag = bioCascadeResult.diag || null;
+
+      if (batchMode === 'prepare') {
+        batchPrepared.bioCascade = bioCascadeResult;
+        batchPrepared.youtube = typeof youtubeContent === 'string' ? youtubeContent : '';
+        batchPrepared.image = {
+          url: rawArticleImageUrl || '',
+          alternates: Array.isArray((searchFeaturedImage as any)._lastAlternates) ? (searchFeaturedImage as any)._lastAlternates.slice(0, 6) : [],
+          diag: (searchFeaturedImage as any)._lastImageDiag || null,
+        };
+      }
 
       // Spouse/partner now comes exclusively from the general bio cascade
       // (Wikidata P26 -> P451 -> Wikipedia infobox -> validated snippets).
@@ -10944,6 +11056,10 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       // (P1477 birth name) AND Searlo all failed. Also enforce Latin script —
       // if every upstream source only produced a non-Latin name (e.g. CJK),
       // render the topic-derived English name instead of foreign characters.
+      if (batchMode === 'assemble' && batchPrepared.bioFinal) {
+        Object.assign(bioData, batchPrepared.bioFinal);
+        console.log('Batch assemble: restored cached bio facts');
+      }
       const fullNameVal = (() => {
         const fn = (bioData.fullName || '').trim();
         if (fn && !/^unknown$/i.test(fn) && !containsNonLatin(fn)) return titleCaseGlance(fn);
@@ -10953,6 +11069,27 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         return titleCaseGlance(glanceName); // last-resort fallback
       })();
 
+      // ===== Batch mode boundary =====
+      // Everything above is the paid research work; everything below is pure
+      // assembly of the HTML. In 'prepare' we stop here and hand the captured
+      // context + writer prompts back to the caller; in 'assemble' we restore
+      // the bio facts exactly as they were resolved during 'prepare'.
+      if (batchMode === 'prepare') {
+        batchPrepared.bioFinal = { ...bioData };
+        batchPrepared.searloCalls = searloApiCalls;
+        console.log(`Batch prepare complete: ${batchPrompts.length} writer prompt(s), ${searloApiCalls} Searlo credit(s)`);
+        return new Response(
+          JSON.stringify({
+            success: true,
+            mode: 'prepare',
+            prepared: batchPrepared,
+            prompts: batchPrompts,
+            usage: tokenUsage,
+            searloCalls: searloApiCalls,
+          }),
+          { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        );
+      }
 
       const glanceRowsRaw: { label: string; value: string }[] = [
         { label: 'Net Worth',     value: formatNetWorth(headingFigure || 'Unknown') },

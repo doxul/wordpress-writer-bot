@@ -8786,6 +8786,8 @@ Return JSON only.`;
                 const proseWords = /\b(both|highly|political|activists?|professors?|teachers?|was|were|became|raised|known|famous|prominent|popular)\b/i;
                 const isInvalid = (k: string, v: string): boolean => {
                   if (!v) return true;
+                  // Canonical pipeline-formatted values are always valid.
+                  if ((k === 'spouse' || k === 'children' || k === 'parents') && isCanonicalFamilyValue(k as 'spouse' | 'children' | 'parents', v)) return false;
                   if (/\bunknown\b/i.test(v)) return true;
                   if ((k === 'parents' || k === 'spouse') && (proseWords.test(v) || !/^[\p{L}]/u.test(v))) return true;
                   if ((k === 'parents' || k === 'spouse') && (looksLikeStatusPhraseOuter(v) || !looksLikePersonName(v))) return true;
@@ -8804,6 +8806,13 @@ Return JSON only.`;
                   if (typeof nv !== 'string') continue;
                   const newV = nv.trim();
                   const oldV = (merged[k] || '').trim();
+                  // Never downgrade a canonical structured value to the AI's plainer form.
+                  if ((k === 'spouse' || k === 'children' || k === 'parents')
+                      && isCanonicalFamilyValue(k as 'spouse' | 'children' | 'parents', oldV)
+                      && !isCanonicalFamilyValue(k as 'spouse' | 'children' | 'parents', newV)) {
+                    console.log(`Bio refine: kept canonical ${k}="${oldV}", ignored "${newV}"`);
+                    continue;
+                  }
                   // If Mistral returns "Unknown" but old value is invalid garbage, clear the field.
                   if (!newV || /^unknown$/i.test(newV)) {
                     if (oldV && isInvalid(k, oldV)) {
@@ -8813,6 +8822,7 @@ Return JSON only.`;
                     continue;
                   }
                   if (isInvalid(k, newV)) continue;
+
                   if (!oldV) {
                     upgrades[k] = newV;
                   } else if (isInvalid(k, oldV)) {

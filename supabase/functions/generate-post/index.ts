@@ -8287,7 +8287,9 @@ TASK:
       async function runBioCascade(name: string): Promise<{ data: Record<string, string>; sources: Record<string, string>; sufficient: boolean; diag: Record<string, unknown> }> {
         const sources: Record<string, string> = {};
         const merged: Record<string, string> = {};
+        for (const k of Object.keys(bioFieldReasons)) delete bioFieldReasons[k];
         wdFamilyLookupFailed = false;
+
 
         // Remembered facts for this subject from previous runs. Used only as a
         // LAST-RESORT fallback so a transient lookup failure can't regress the

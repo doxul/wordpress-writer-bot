@@ -8513,11 +8513,15 @@ TASK:
           for (const k of BIO_CACHE_FIELDS) {
 
             const live = (merged[k] || '').trim();
-            if (!live && cachedFacts[k]) {
+            const unverifiedSubject = bioFieldReasons['entity'] === 'no_record'
+              && ['fullName', 'spouse', 'partner', 'children', 'parents'].includes(k)
+              && !/^(wikidata|wikipedia|imdb|famousbirthdays)/i.test(cachedFacts[k]?.source || '');
+            if (!live && cachedFacts[k] && !unverifiedSubject) {
               merged[k] = cachedFacts[k].value;
               sources[k] = `bio-cache(${cachedFacts[k].source})`;
               console.log(`Bio cache restore: ${k}="${cachedFacts[k].value}" subject="${name}"`);
             }
+
             (diag.fields as Record<string, unknown>)[k] = {
               value: merged[k] || '',
               source: sources[k] || (merged[k] ? 'unknown' : 'missing'),

@@ -496,7 +496,7 @@ export function BulkGenerator() {
                   <div>
                     <p className="font-medium">{getSiteName(job.site_id)}</p>
                     <p className="text-sm text-muted-foreground">
-                      Template: {getTemplateName(job.template_id)} • {job.auto_publish ? ((job as any).schedule_interval_minutes && (job as any).schedule_interval_minutes > 0 ? `Scheduled ${(job as any).schedule_interval_minutes}m apart` : (job.schedule_interval_hours && job.schedule_interval_hours > 0 ? `Scheduled ${job.schedule_interval_hours}h apart` : 'Auto-publish')) : 'Draft only'}
+                      Template: {getTemplateName(job.template_id)} • {job.auto_publish ? ((job as any).schedule_interval_minutes && (job as any).schedule_interval_minutes > 0 ? `Scheduled ${(job as any).schedule_interval_minutes}m apart` : (job.schedule_interval_hours && job.schedule_interval_hours > 0 ? `Scheduled ${job.schedule_interval_hours}h apart` : 'Auto-publish')) : 'Draft only'}{(job as any).schedule_start_at ? ` • from ${format(new Date((job as any).schedule_start_at), "d MMM yyyy 'at' HH:mm")}` : ''}
                     </p>
                   </div>
                   <div className="flex items-center gap-2">

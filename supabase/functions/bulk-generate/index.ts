@@ -1055,7 +1055,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           }
           
           if (scheduledDate && wpPostStatus === 'future') {
-            wpPostData.date = scheduledDate.toISOString();
+            wpPostData.date_gmt = scheduledDate.toISOString().replace(/\.\d{3}Z$/, '');
           }
           
           console.log(`Sending to WordPress API: ${wpApiUrl}`);

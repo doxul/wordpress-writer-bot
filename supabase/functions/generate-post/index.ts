@@ -7348,10 +7348,13 @@ TASK:
                         out.children = formatted;
                         console.log(`Bio: wikidata P40 children resolved subject="${name}" -> "${formatted}"`);
                       } else {
+                        noteBioReason('children', 'label_unresolved');
                         console.log(`Bio: wikidata children labels empty subject="${name}" ids=${refs.children.join(',')}`);
                       }
                     } else {
+                      noteBioReason('children', 'no_record');
                       console.log(`Bio: wikidata returned no P40 claims for subject="${name}"`);
+
                     }
 
                     if (refs.profession.length) { const v = join(refs.profession); if (v) out.profession = v; }

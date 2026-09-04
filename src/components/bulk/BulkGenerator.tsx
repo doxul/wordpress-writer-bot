@@ -316,6 +316,7 @@ export function BulkGenerator() {
           schedule_interval_hours: scheduleEnabled && scheduleIntervalUnit === 'hours' ? scheduleIntervalHours : 0,
           schedule_interval_minutes: scheduleEnabled && scheduleIntervalUnit === 'minutes' ? scheduleIntervalMinutes : 0,
           schedule_first_immediate: true,
+          schedule_start_at: scheduleEnabled ? (scheduleStartAt ? scheduleStartAt.toISOString() : null) : null,
           ai_provider: provider,
           ai_model: model,
           skip_duplicate_check: skipDuplicateCheck,

@@ -8480,7 +8480,9 @@ TASK:
             (diag.fields as Record<string, unknown>)[k] = {
               value: merged[k] || '',
               source: sources[k] || (merged[k] ? 'unknown' : 'missing'),
+              ...(merged[k] ? {} : bioFieldReasons[k] ? { reason: bioFieldReasons[k] } : { reason: 'no_record' }),
             };
+
           }
           await saveBioFacts(name, merged, sources);
           return { data: merged, sources, sufficient, diag };

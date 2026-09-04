@@ -6424,9 +6424,13 @@ TASK:
             // first result being unrelated (e.g. typo "Foo Bar" → page "Bar (film)").
             const lowerCand = cand.toLowerCase();
             const lowerOrig = bioSearchNameTitleCased.toLowerCase();
-            const origTokens = new Set(lowerOrig.split(/\s+/).filter(Boolean));
-            const candTokens = lowerCand.split(/\s+/);
-            const sharesToken = candTokens.some(t => origTokens.has(t));
+            const origTokens = lowerOrig.split(/\s+/).filter(Boolean);
+            const candTokens = lowerCand.split(/\s+/).filter(Boolean);
+            // Every token of the topic must be represented in the candidate
+            // (exact or prefix). Sharing only the surname is not enough: "DC Curry"
+            // used to normalize to the unrelated "Don Curry", and every later stage
+            // then researched the wrong person.
+            const sharesToken = origTokens.every(t => candTokens.some(c => c === t || c.startsWith(t) || t.startsWith(c)));
             // Accept both normal multi-word names and one-word public/stage names
             // (Shakira, Madonna, Zendaya). The previous multi-word-only guard
             // rejected Wikipedia's canonical "Shakira" result when the topic had
@@ -6435,6 +6439,7 @@ TASK:
               / /.test(cand) || /^[\p{L}][\p{L}\p{M}'’.-]{2,}$/u.test(cand)
             );
             if (looksPersonish && sharesToken && cand !== bioSearchNameTitleCased) {
+
               console.log(`Bio search: normalized subject "${bioSearchNameTitleCased}" → "${cand}" (via Wikipedia title search)`);
               bioSearchName = cand;
             }

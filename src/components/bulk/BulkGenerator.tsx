@@ -125,6 +125,16 @@ export function BulkGenerator() {
   const [topicsPage, setTopicsPage] = useState(0);
   const TOPICS_PER_PAGE = 10;
 
+  const scheduleStartAt = useMemo(() => {
+    if (!scheduleStartDate) return null;
+    const [h, m] = (scheduleStartTime || '00:00').split(':').map((v) => parseInt(v, 10) || 0);
+    const d = new Date(scheduleStartDate);
+    d.setHours(h, m, 0, 0);
+    return d;
+  }, [scheduleStartDate, scheduleStartTime]);
+
+
+
   const sites = wordpressConfig?.sites || [];
   const selectedSite = sites.find(s => s.id === selectedSiteId);
   const selectedTemplate = templates?.find(t => t.id === selectedTemplateId);

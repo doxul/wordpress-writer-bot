@@ -892,7 +892,7 @@ export function BulkGenerator() {
                         Schedule Posts
                       </Label>
                       <p className="text-xs text-muted-foreground mt-1">
-                        First post publishes now, rest scheduled
+                        {scheduleStartAt ? 'Starts on your chosen date, rest spaced by interval' : 'First post publishes now, rest scheduled'}
                       </p>
                     </div>
                     <Switch
@@ -903,6 +903,42 @@ export function BulkGenerator() {
 
                   {scheduleEnabled && (
                     <div className="space-y-2 pl-6 border-l-2 border-primary/30">
+                      <Label>Start date (optional)</Label>
+                      <div className="flex items-center gap-2">
+                        <Popover>
+                          <PopoverTrigger asChild>
+                            <Button
+                              variant="outline"
+                              className={cn('w-[190px] justify-start text-left font-normal', !scheduleStartDate && 'text-muted-foreground')}
+                            >
+                              <Calendar className="w-4 h-4 mr-2" />
+                              {scheduleStartDate ? format(scheduleStartDate, 'PPP') : <span>Publish immediately</span>}
+                            </Button>
+                          </PopoverTrigger>
+                          <PopoverContent className="w-auto p-0" align="start">
+                            <CalendarPicker
+                              mode="single"
+                              selected={scheduleStartDate}
+                              onSelect={setScheduleStartDate}
+                              disabled={(d) => d < new Date(new Date().setHours(0, 0, 0, 0))}
+                              initialFocus
+                              className={cn('p-3 pointer-events-auto')}
+                            />
+                          </PopoverContent>
+                        </Popover>
+                        <Input
+                          type="time"
+                          value={scheduleStartTime}
+                          onChange={(e) => setScheduleStartTime(e.target.value)}
+                          className="w-28 bg-input"
+                        />
+                        {scheduleStartDate && (
+                          <Button variant="ghost" size="sm" onClick={() => setScheduleStartDate(undefined)}>
+                            Clear
+                          </Button>
+                        )}
+                      </div>
+
                       <Label>Interval between posts</Label>
                       <div className="flex items-center gap-2">
                         {scheduleIntervalUnit === 'hours' ? (
@@ -935,12 +971,17 @@ export function BulkGenerator() {
                         </Select>
                       </div>
                       <p className="text-xs text-muted-foreground">
-                        {scheduleIntervalUnit === 'hours'
-                          ? `E.g. with ${selectedCount} posts at ${scheduleIntervalHours}h intervals, last post schedules ~${Math.round((selectedCount - 1) * scheduleIntervalHours)} hours from now`
-                          : `E.g. with ${selectedCount} posts at ${scheduleIntervalMinutes}-minute intervals, last post schedules ~${(selectedCount - 1) * scheduleIntervalMinutes} minutes from now`}
+                        {(() => {
+                          const intervalMinutes = scheduleIntervalUnit === 'hours' ? scheduleIntervalHours * 60 : scheduleIntervalMinutes;
+                          const base = scheduleStartAt ?? new Date();
+                          const last = new Date(base.getTime() + Math.max(0, selectedCount - 1) * intervalMinutes * 60 * 1000);
+                          const firstLabel = scheduleStartAt ? format(base, "d MMM yyyy 'at' HH:mm") : 'now';
+                          return `${selectedCount} posts — first goes live ${firstLabel}, last on ${format(last, "d MMM yyyy 'at' HH:mm")}`;
+                        })()}
                       </p>
                     </div>
                   )}
+
                 </>
               )}
             </div>

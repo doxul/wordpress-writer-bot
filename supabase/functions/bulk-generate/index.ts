@@ -977,26 +977,38 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           const intervalMs = scheduleIntervalMinutes > 0
             ? scheduleIntervalMinutes * 60 * 1000
             : scheduleIntervalHours * 60 * 60 * 1000;
-          const scheduleFirstImmediate = job.schedule_first_immediate ?? true;
-          
+          const rawStartAt = (job as any).schedule_start_at;
+          const startAtMs = rawStartAt ? new Date(rawStartAt).getTime() : NaN;
+          const hasStartAt = Number.isFinite(startAtMs);
+          // A explicit start date always schedules the first post too.
+          const scheduleFirstImmediate = hasStartAt ? false : (job.schedule_first_immediate ?? true);
+
           const isFirstPost = topicIndex === 0;
           const shouldSchedule = intervalMs > 0 && (!isFirstPost || !scheduleFirstImmediate);
-          
+
           let scheduledDate: Date | null = null;
           let wpPostStatus = 'publish';
           const isSkipTopic = !!(topic as any).is_skip;
-          
+
           if (isSkipTopic) {
             wpPostStatus = 'private';
             console.log(`Skip topic "${topic.name}" — publishing as PRIVATE on WordPress.`);
           } else if (shouldSchedule) {
-            const offsetMs = isFirstPost ? 0 : topicIndex * intervalMs;
-            scheduledDate = new Date(Date.now() + offsetMs);
-            wpPostStatus = 'future';
-            console.log(`Scheduling post for: ${scheduledDate.toISOString()} (${Math.round(offsetMs / 60000)} minutes from now)`);
+            const baseMs = hasStartAt ? startAtMs : Date.now();
+            const offsetMs = (hasStartAt || !isFirstPost) ? topicIndex * intervalMs : 0;
+            const candidate = new Date(baseMs + offsetMs);
+            if (candidate.getTime() <= Date.now() + 60_000) {
+              // Computed slot already passed — publish now instead of scheduling in the past.
+              console.log(`Computed schedule ${candidate.toISOString()} is in the past — publishing immediately.`);
+            } else {
+              scheduledDate = candidate;
+              wpPostStatus = 'future';
+              console.log(`Scheduling post for: ${scheduledDate.toISOString()} (${Math.round((scheduledDate.getTime() - Date.now()) / 60000)} minutes from now)`);
+            }
           } else {
             console.log(`Publishing post immediately to WordPress: ${siteInfo.site_url}`);
           }
+
           
           let wpUrl = siteInfo.site_url.trim();
           if (!wpUrl.startsWith('http://') && !wpUrl.startsWith('https://')) {

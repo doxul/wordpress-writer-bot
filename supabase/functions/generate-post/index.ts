@@ -8815,7 +8815,11 @@ TASK:
               pv = filteredP;
               merged.parents = pv;
             }
-            if (pv && !pvCanonical && (proseWordsScrub.test(pv) || /\bunknown\b/i.test(pv) || !/^[\p{L}]/u.test(pv) || looksLikeStatusPhraseOuter(pv) || !looksLikePersonName(pv))) {
+            // A single-token parents value ("YouTube", "Wikipedia") is never a real
+            // parent name — a parents row needs at least a first and last name.
+            const pvTooShort = !!pv && !/[\s&]/.test(pv);
+            if (pv && !pvCanonical && (pvTooShort || proseWordsScrub.test(pv) || /\bunknown\b/i.test(pv) || !/^[\p{L}]/u.test(pv) || looksLikeStatusPhraseOuter(pv) || !looksLikePersonName(pv))) {
+
               console.log(`Bio: rejected non-name parents value="${pv}" subject="${name}" (step5)`);
               merged.parents = ''; cleared.push('parents'); noteBioReason('parents', 'rejected_by_validator');
             } else if (!pv && merged.parents === '') {

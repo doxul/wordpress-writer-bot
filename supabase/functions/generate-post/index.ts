@@ -1,7 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-const BUILD_TAG = 'v2026-09-05-canonical-family-values-entity-verify-passd';
+const BUILD_TAG = 'v2026-09-05-date-normalize-free-family-probe-cache-guard';
 
 // Shared regex: any heading matching these tokens is treated as a per-year /
 // per-project earnings section and is EXEMPT from the total-net-worth
@@ -65,18 +65,21 @@ function coerceChildrenStringToDisplay(raw: string): string {
   if (!v) return '';
   if (isFormattedChildrenString(v)) return v;
   if (/^unknown$/i.test(v)) return '';
-  // "3 (incl. A, B)" legacy form → keep count, drop names we cannot label safely.
-  const legacyM = v.match(/^(\d+)\s*\(\s*incl\.?\s*([^)]+)\)\s*$/i);
+  // "3 (incl. A, B)" / "3 (A, B)" / "3 including A, B" forms → keep count + names.
+  const legacyM = v.match(/^(\d+)\s*(?:\(\s*(?:incl\.?|including)?\s*([^)]+)\)|\s*(?:incl\.?|including)\s+(.+))\s*$/i);
   if (legacyM) {
     const count = parseInt(legacyM[1], 10);
-    const names = legacyM[2].split(/\s*,\s*|\s+and\s+/i).map(s => s.trim()).filter(Boolean);
-    const entries = names.slice(0, count).map(n => ({ name: n, gender: 'Child' as ChildGender }));
+    const namesRaw = (legacyM[2] || legacyM[3] || '');
+    const names = namesRaw.split(/\s*,\s*|\s+and\s+|\s*&\s*/i).map(s => s.trim()).filter(Boolean);
+    const looksNameLegacy = (s: string) => /^[A-Z][A-Za-z'’\-]+(?:\s+[A-Z][A-Za-z'’\-\.]+)*$/.test(s);
+    const entries = names.filter(looksNameLegacy).slice(0, Math.max(count, 1)).map(n => ({ name: n, gender: 'Child' as ChildGender }));
     const formatted = formatChildrenDisplay(entries);
-    if (formatted && entries.length === count) return formatted;
     if (formatted) return formatted;
+    if (count > 0) return String(count);
   }
   // Pure integer "2" → no names to render; let caller fall back.
   if (/^\d+$/.test(v)) return '';
+
   // Comma / "and" separated name list
   const tokens = v.split(/\s*,\s*|\s+and\s+|\s*&\s*/i).map(s => s.trim()).filter(Boolean);
   // Filter out obvious non-names (single word, lowercase, status phrases)
@@ -250,7 +253,28 @@ function bioCacheRest(): { url: string; key: string } | null {
   return { url, key };
 }
 
+// Junk guard for the facts cache: a single short all-lowercase fragment (e.g.
+// "an", "the", "his wife") is a scrape artifact, never a real value. Never read
+// or write these — a poisoned cache row otherwise regresses every future run.
+function isJunkBioFact(field: string, value: string): boolean {
+  const v = String(value || '').trim();
+  if (!v) return true;
+  if (field === 'children' && /^[1-9]\d*$/.test(v)) return false;
+  if (v.length < 3) return true;
+
+  const NAME_FIELDS = ['fullName', 'spouse', 'partner', 'children', 'parents', 'birthPlace', 'nationality'];
+  if (!NAME_FIELDS.includes(field)) return false;
+  if (field === 'children' && /^\d/.test(v)) return false;
+  // Must contain at least one capitalised word (a person/place name).
+  if (!/[A-Z][a-z]{1,}/.test(v)) return true;
+  const words = v.split(/\s+/).filter(Boolean);
+  if (words.length === 1 && v.length < 4) return true;
+  if (/^(?:his|her|the|and|an|a|of|is|was|with|to|not|none|n\/a|null|undefined)$/i.test(v)) return true;
+  return false;
+}
+
 async function loadBioFacts(name: string): Promise<Record<string, { value: string; source: string }>> {
+
   const cfg = bioCacheRest();
   const out: Record<string, { value: string; source: string }> = {};
   if (!cfg) return out;
@@ -264,7 +288,15 @@ async function loadBioFacts(name: string): Promise<Record<string, { value: strin
     const rows = await r.json();
     if (Array.isArray(rows)) {
       for (const row of rows) {
-        if (row?.field && row?.value) out[row.field] = { value: String(row.value), source: String(row.source || 'cache') };
+        if (row?.field && row?.value) {
+          const fv = String(row.value);
+          if (isJunkBioFact(String(row.field), fv)) {
+            console.log(`bio_facts load: ignored junk cached ${row.field}="${fv}"`);
+            continue;
+          }
+          out[row.field] = { value: fv, source: String(row.source || 'cache') };
+        }
+
       }
     }
     console.log(`bio_facts load: subject="${name}" cachedFields=[${Object.keys(out).join(',')}]`);
@@ -282,7 +314,13 @@ async function saveBioFacts(name: string, data: Record<string, string>, sources:
   const rows = BIO_CACHE_FIELDS
     .filter(f => {
       const v = (data[f] || '').trim();
-      return !!v && !/^unknown$/i.test(v);
+      if (!v || /^unknown$/i.test(v)) return false;
+      if (isJunkBioFact(f, v)) {
+        console.log(`bio_facts save: skipped junk ${f}="${v}"`);
+        return false;
+      }
+      return true;
+
     })
     .map(f => ({
       subject_key: key,
@@ -8308,7 +8346,61 @@ TASK:
         }
       }
 
+      // ========== Free targeted family probe (no paid credits) ==========
+      // The generic name-only free scrapes miss recent marriages/births because
+      // the family words never appear in a bare-name SERP. This runs explicit
+      // family queries against Bing + DuckDuckGo HTML and reuses the existing
+      // snippet extractor (with its subject-proximity + anti-hallucination rules).
+      async function fetchFreeFamilyProbe(name: string, missing: string[]): Promise<Record<string, string> | null> {
+        const queries: string[] = [];
+        if (missing.includes('spouse')) queries.push(`"${name}" husband wife spouse married`);
+        if (missing.includes('children')) queries.push(`"${name}" children son daughter`);
+        if (missing.includes('parents')) queries.push(`"${name}" parents father mother`);
+        if (!queries.length) return null;
+        const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36';
+        const toText = (html: string) => html
+          .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+          .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+          .replace(/<[^>]+>/g, ' ')
+          .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;/g, "'")
+          .replace(/\s+/g, ' ')
+          .slice(0, 20000);
+        const grab = async (url: string): Promise<string> => {
+          try {
+            const resp = await timedFetch(url, 8000, {
+              'User-Agent': UA,
+              'Accept': 'text/html,application/xhtml+xml',
+              'Accept-Language': 'en-US,en;q=0.9',
+            });
+            if (!resp || !resp.ok) return '';
+            const html = await resp.text();
+            return html && html.length > 500 ? toText(html) : '';
+          } catch { return ''; }
+        };
+        const urls: string[] = [];
+        for (const q of queries) {
+          urls.push(`https://www.bing.com/search?q=${encodeURIComponent(q)}&setlang=en-US&cc=US`);
+          urls.push(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(q)}`);
+        }
+        const texts = (await Promise.allSettled(urls.map(grab)))
+          .map(r => (r.status === 'fulfilled' ? r.value : ''))
+          .filter(Boolean);
+        if (!texts.length) {
+          console.log(`[${name}] free family probe: no usable results`);
+          return null;
+        }
+        const items = texts.map(t => ({ title: '', snippet: t }));
+        const extracted = extractSearloSnippets({ __items: items }, name) || {};
+        const out: Record<string, string> = {};
+        for (const k of ['spouse', 'partner', 'children', 'parents']) {
+          if (missing.includes(k === 'partner' ? 'spouse' : k) && extracted[k]) out[k] = extracted[k];
+        }
+        console.log(`[${name}] free family probe: queries=${queries.length} pages=${texts.length} filled=[${Object.keys(out).join(',')}]`);
+        return Object.keys(out).length ? out : null;
+      }
+
       // ========== Cascade runner ==========
+
       async function runBioCascade(name: string): Promise<{ data: Record<string, string>; sources: Record<string, string>; sufficient: boolean; diag: Record<string, unknown> }> {
         const sources: Record<string, string> = {};
         const merged: Record<string, string> = {};
@@ -8600,7 +8692,21 @@ TASK:
           console.log(`[${name}] wikidata retry: parents=${hasVal('parents')} children=${hasVal('children')} spouse=${hasVal('spouse')} failed=${wdFamilyLookupFailed}`);
         }
 
+        // Free targeted family probe — runs whenever a family row is still empty,
+        // even when the structured entity was found. Costs no paid credits.
+        {
+          const stillMissingFamily = FAMILY_FIELDS.filter(k => !hasVal(k) && !(k === 'spouse' && hasVal('partner')));
+          if (stillMissingFamily.length) {
+            const fam = await fetchFreeFamilyProbe(name, stillMissingFamily);
+            if (fam) merge(fam, 'free-family-probe');
+            for (const k of stillMissingFamily) {
+              if (!hasVal(k) && !(k === 'spouse' && hasVal('partner'))) noteBioReason(k, 'no_record');
+            }
+          }
+        }
+
         // Re-check sufficiency before paying for Searlo
+
         const coreOk2 = !!merged.birthDate && !!merged.birthPlace && (!!merged.spouse || !!merged.partner);
         const socialsCount2 = ['instagram','facebook','twitter','youtube','tiktok'].filter(k => merged[k]).length;
         if (coreOk2 && socialsCount2 >= 2 && familySettled()) {
@@ -9349,13 +9455,20 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
           (bioData as Record<string, string>)[k] = cleaned;
         }
         // Reject status-phrases / non-name values for spouse and parents.
+        // Values THIS pipeline formatted (partner lists with year spans /
+        // "(Never Married)", "Name (Father) & Name (Mother)") are exempt — the
+        // free-text tests only apply to raw web/AI text.
         if ((k === 'spouse' || k === 'parents')) {
           const v = (bioData as Record<string, string>)[k];
-          if (v && !/^unknown$/i.test(v) && (looksLikeStatusPhraseOuter(v) || !looksLikePersonName(v))) {
+          if (v && !/^unknown$/i.test(v) && isCanonicalFamilyValue(k, v)) {
+            // canonical, keep as-is
+          } else if (v && !/^unknown$/i.test(v) && (looksLikeStatusPhraseOuter(v) || !looksLikePersonName(v))) {
             console.log(`Bio: rejected non-name ${k} value="${v}" subject="${bioSearchName}" (final)`);
+            noteBioReason(k, 'rejected_by_validator');
             (bioData as Record<string, string>)[k] = 'Unknown';
           }
         }
+
       }
       bioData.instagram = sanitizeBioField(bioData.instagram);
       bioData.facebook = sanitizeBioField(bioData.facebook);
@@ -9680,11 +9793,14 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
               continue;
             }
             (bioData as Record<string, string>)[k] = cleaned;
-            if ((k === 'spouse' || k === 'parents') && (looksLikeStatusPhraseOuter(cleaned) || !looksLikePersonName(cleaned))) {
+            if ((k === 'spouse' || k === 'parents') && !isCanonicalFamilyValue(k, cleaned)
+                && (looksLikeStatusPhraseOuter(cleaned) || !looksLikePersonName(cleaned))) {
               console.log(`Bio: rejected non-name ${k} value="${cleaned}" subject="${bioSearchName}" (post-body-mine)`);
+              noteBioReason(k, 'rejected_by_validator');
               (bioData as Record<string, string>)[k] = 'Unknown';
               continue;
             }
+
             const collide = crossContaminates(k, cleaned, bioData as Record<string, string>);
             if (collide) {
               console.log(`Bio: rejected ${k} value="${cleaned}" reason=cross-contam:${collide} subject="${bioSearchName}" (post-body-mine)`);
@@ -9779,8 +9895,9 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
             // (Suri Cruise, Charles Chan, Aryan Khan). The full-name self-match
             // is still handled by isSelfName/filterSelfFromList earlier in the
             // pipeline, which requires multi-token overlap.
-            if (field !== 'children' && !looksLikePersonName(val)) {
+            if (field !== 'children' && !isCanonicalFamilyValue(field, val) && !looksLikePersonName(val)) {
               console.log(`Bio final backstop: rejected ${field}="${val}" — not a person name`);
+              noteBioReason(field, 'rejected_by_validator');
               (bioData as Record<string, string>)[field] = 'Unknown';
               continue;
             }
@@ -9794,25 +9911,29 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
           const k = order[i];
           const cur = ((bioData as Record<string, string>)[k] || '').trim();
           if (!cur || /^unknown$/i.test(cur)) continue;
-          // Strip self
-          if (!(k === 'children' && /^\d+$/.test(cur))) {
+          const curCanonical = isCanonicalFamilyValue(k, cur);
+          // Strip self (canonical, pipeline-formatted values are left untouched)
+          if (!curCanonical && !(k === 'children' && /^\d+$/.test(cur))) {
             const cleaned = filterSelfFromList(cur, bioSearchName);
             if (!cleaned || isSelfName(cleaned, bioSearchName)) {
               console.log(`Bio final: rejected self-as-${k} value="${cur}" subject="${bioSearchName}"`);
+              noteBioReason(k, 'rejected_by_validator');
               (bioData as Record<string, string>)[k] = 'Unknown';
               continue;
             }
             (bioData as Record<string, string>)[k] = cleaned;
           }
-          // For spouse + parents, must look like a person name
+          // For spouse + parents, must look like a person name (canonical exempt)
           if ((k === 'spouse' || k === 'parents')) {
             const v = (bioData as Record<string, string>)[k];
-            if (looksLikeStatusPhraseOuter(v) || !looksLikePersonName(v)) {
+            if (!isCanonicalFamilyValue(k, v) && (looksLikeStatusPhraseOuter(v) || !looksLikePersonName(v))) {
               console.log(`Bio final: rejected non-name ${k}="${v}" subject="${bioSearchName}"`);
+              noteBioReason(k, 'rejected_by_validator');
               (bioData as Record<string, string>)[k] = 'Unknown';
               continue;
             }
           }
+
           // Cross-role: clear THIS field if it overlaps with a higher-priority role already set.
           const v = (bioData as Record<string, string>)[k];
           if (!v || /^unknown$/i.test(v)) continue;
@@ -10194,18 +10315,57 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       };
 
       // Strict birthDate validator — reject location-like values that leaked in
-      // from the cascade (e.g. "Los Angeles, California"). Allow only date-shaped
-      // values: "Month D, YYYY", "Month YYYY", or 4-digit year.
+      // from the cascade (e.g. "Los Angeles, California"). Valid date shapes are
+      // NORMALISED first: day-first ("2 February 1977", "2 Feb 1977") and ISO
+      // ("1977-02-02") become "February 2, 1977" so the age line still renders.
       {
+        const MONTHS_FULL = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+        const monthFromName = (s: string): number => {
+          const t = s.toLowerCase().slice(0, 3);
+          return MONTHS_FULL.findIndex(m => m.toLowerCase().slice(0, 3) === t);
+        };
+        const normalizeBirthDate = (raw: string): string => {
+          const v = raw.trim().replace(/\s+/g, ' ').replace(/^(?:born\s+)/i, '');
+          // Day-first: "2 February 1977" / "2 Feb 1977" / "2nd February 1977"
+          let m = v.match(/^(\d{1,2})(?:st|nd|rd|th)?\s+([A-Za-z]{3,9})\.?\,?\s+(\d{4})$/);
+          if (m) {
+            const mi = monthFromName(m[2]);
+            if (mi >= 0) return `${MONTHS_FULL[mi]} ${parseInt(m[1], 10)}, ${m[3]}`;
+          }
+          // Month-first without comma: "February 2 1977"
+          m = v.match(/^([A-Za-z]{3,9})\.?\s+(\d{1,2})(?:st|nd|rd|th)?\,?\s+(\d{4})$/);
+          if (m) {
+            const mi = monthFromName(m[1]);
+            if (mi >= 0) return `${MONTHS_FULL[mi]} ${parseInt(m[2], 10)}, ${m[3]}`;
+          }
+          // ISO: "1977-02-02"
+          m = v.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+          if (m) {
+            const mi = parseInt(m[2], 10) - 1;
+            if (mi >= 0 && mi < 12) return `${MONTHS_FULL[mi]} ${parseInt(m[3], 10)}, ${m[1]}`;
+          }
+          // Month-only: "February 1977"
+          m = v.match(/^([A-Za-z]{3,9})\.?\s+(\d{4})$/);
+          if (m) {
+            const mi = monthFromName(m[1]);
+            if (mi >= 0) return `${MONTHS_FULL[mi]} ${m[2]}`;
+          }
+          return v;
+        };
         const bd = (bioData.birthDate || '').trim();
         if (bd && !/^unknown$/i.test(bd)) {
-          const dateOk = /^(?:(?:January|February|March|April|May|June|July|August|September|October|November|December)\s+(?:\d{1,2},\s*)?\d{4}|\d{4})$/i.test(bd);
+          const normalized = normalizeBirthDate(bd);
+          if (normalized !== bd) console.log(`Bio final: normalized birthDate "${bd}" → "${normalized}"`);
+          const dateOk = /^(?:(?:January|February|March|April|May|June|July|August|September|October|November|December)\s+(?:\d{1,2},\s*)?\d{4}|\d{4})$/i.test(normalized);
           if (!dateOk) {
             console.log(`Bio final: rejected non-date birthDate="${bd}"`);
             bioData.birthDate = 'Unknown';
+          } else {
+            bioData.birthDate = normalized;
           }
         }
       }
+
 
       // Normalize children: numeric 0 / "no children" / "none" → Unknown.
       {

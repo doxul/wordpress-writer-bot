@@ -8682,46 +8682,54 @@ TASK:
             const proseWordsScrub = /\b(both|highly|political|activists?|professors?|teachers?|was|were|became|raised|known|famous|prominent|popular)\b/i;
             const cleared: string[] = [];
             const sv = (merged.spouse || '').trim();
+            // Values this pipeline formatted itself (partner lists with date
+            // ranges, "N - Name (Son)", "X (Father) & Y (Mother)") are canonical
+            // and must bypass the free-text validators below.
+            const svCanonical = isCanonicalFamilyValue('spouse', sv);
             if (sv && isSelfName(sv, name)) {
               console.log(`Bio: rejected self-as-spouse value="${sv}" subject="${name}" (step5)`);
-              merged.spouse = ''; cleared.push('spouse');
-            } else if (sv && (looksLikeStatusPhraseOuter(sv) || !looksLikePersonName(sv))) {
+              merged.spouse = ''; cleared.push('spouse'); noteBioReason('spouse', 'rejected_by_validator');
+            } else if (sv && !svCanonical && (looksLikeStatusPhraseOuter(sv) || !looksLikePersonName(sv))) {
               console.log(`Bio: rejected non-name spouse value="${sv}" subject="${name}" (step5)`);
-              merged.spouse = ''; cleared.push('spouse');
-            } else if (sv && (/^(husband|wife|spouse|partner|boyfriend|girlfriend|ex|fiance|fiancee)$/i.test(sv) || !/[\p{L}]/u.test(sv) || /\bunknown\b/i.test(sv))) {
-              merged.spouse = ''; cleared.push('spouse');
+              merged.spouse = ''; cleared.push('spouse'); noteBioReason('spouse', 'rejected_by_validator');
+            } else if (sv && !svCanonical && (/^(husband|wife|spouse|partner|boyfriend|girlfriend|ex|fiance|fiancee)$/i.test(sv) || !/[\p{L}]/u.test(sv) || /\bunknown\b/i.test(sv))) {
+              merged.spouse = ''; cleared.push('spouse'); noteBioReason('spouse', 'rejected_by_validator');
             }
             let cv = (merged.children || '').trim();
-            if (cv && !/^\d+$/.test(cv)) {
+            const cvCanonical = isCanonicalFamilyValue('children', cv);
+            if (cv && !cvCanonical && !/^\d+$/.test(cv)) {
               const filtered = filterSelfFromList(cv, name);
               if (filtered !== cv) console.log(`Bio: stripped self from children "${cv}" -> "${filtered}" subject="${name}" (step5)`);
               cv = filtered;
               merged.children = cv;
             }
-            if (cv) {
+            if (cv && !cvCanonical) {
               const okPureInt = /^\d+$/.test(cv);
               const okIntNames = /^\d+\s*\([A-Z][^)]+\)$/.test(cv);
               const okIntIncl = /^\d+\s*,?\s*including\s+[A-Z]/i.test(cv);
               const okNameList = /^[A-Z][A-Za-z'’\-]+(?:(?:,\s*|\s+and\s+)[A-Z][A-Za-z'’\-]+){0,5}$/.test(cv);
               if (!(okPureInt || okIntNames || okIntIncl || okNameList) || /\bunknown\b/i.test(cv)) {
-                merged.children = ''; cleared.push('children');
+                console.log(`Bio: rejected children value="${cv}" subject="${name}" (step5)`);
+                merged.children = ''; cleared.push('children'); noteBioReason('children', 'rejected_by_validator');
               }
             } else if (merged.children !== undefined && merged.children === '') {
               cleared.push('children');
             }
             let pv = (merged.parents || '').trim();
-            if (pv) {
+            const pvCanonical = isCanonicalFamilyValue('parents', pv);
+            if (pv && !pvCanonical) {
               const filteredP = filterSelfFromList(pv, name);
               if (filteredP !== pv) console.log(`Bio: stripped self from parents "${pv}" -> "${filteredP}" subject="${name}" (step5)`);
               pv = filteredP;
               merged.parents = pv;
             }
-            if (pv && (proseWordsScrub.test(pv) || /\bunknown\b/i.test(pv) || !/^[\p{L}]/u.test(pv) || looksLikeStatusPhraseOuter(pv) || !looksLikePersonName(pv))) {
-              if (pv && (looksLikeStatusPhraseOuter(pv) || !looksLikePersonName(pv))) console.log(`Bio: rejected non-name parents value="${pv}" subject="${name}" (step5)`);
-              merged.parents = ''; cleared.push('parents');
+            if (pv && !pvCanonical && (proseWordsScrub.test(pv) || /\bunknown\b/i.test(pv) || !/^[\p{L}]/u.test(pv) || looksLikeStatusPhraseOuter(pv) || !looksLikePersonName(pv))) {
+              console.log(`Bio: rejected non-name parents value="${pv}" subject="${name}" (step5)`);
+              merged.parents = ''; cleared.push('parents'); noteBioReason('parents', 'rejected_by_validator');
             } else if (!pv && merged.parents === '') {
               cleared.push('parents');
             }
+
             if (cleared.length) console.log('Bio scrub: cleared', cleared.join(','));
           }
 

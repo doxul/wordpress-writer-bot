@@ -9167,7 +9167,7 @@ Return JSON only.`;
       const splitProsePer3Sentences = (html: string): string => {
         if (!html) return html;
         try {
-          const blocks = html.split(/\n\s*\n/);
+          const blocks = html.replace(/(<\/h[1-6]>)\s*(?=\S)/gi, '$1\n\n').split(/\n\s*\n/);
           const out: string[] = [];
           for (const raw of blocks) {
             const block = raw.trim();

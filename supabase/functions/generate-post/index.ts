@@ -7297,7 +7297,11 @@ TASK:
                           out.spouse = formatted;
                           console.log(`Bio: used wikidata P451 partner subject="${name}" -> "${out.spouse}"`);
                         }
+                      } else {
+                        noteBioReason('spouse', 'label_unresolved');
+                        console.log(`Bio: wikidata partner labels unresolved subject="${name}" ids=${partnerships.map(p => p.id).join(',')}`);
                       }
+
                     }
                     // Parents: resolve P22 (father) + P25 (mother) separately so
                     // each gets a labeled "(Father)" / "(Mother)" tag in the output.

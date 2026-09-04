@@ -172,6 +172,7 @@ export type Database = {
           ai_model: string | null
           ai_provider: string | null
           auto_publish: boolean
+          batch_phase: string | null
           completed_posts: Json
           completion_tokens: number
           created_at: string
@@ -192,6 +193,7 @@ export type Database = {
           total_count: number
           total_tokens: number
           updated_at: string
+          use_batch: boolean
           use_research: boolean
           user_id: string
         }
@@ -200,6 +202,7 @@ export type Database = {
           ai_model?: string | null
           ai_provider?: string | null
           auto_publish?: boolean
+          batch_phase?: string | null
           completed_posts?: Json
           completion_tokens?: number
           created_at?: string
@@ -220,6 +223,7 @@ export type Database = {
           total_count?: number
           total_tokens?: number
           updated_at?: string
+          use_batch?: boolean
           use_research?: boolean
           user_id: string
         }
@@ -228,6 +232,7 @@ export type Database = {
           ai_model?: string | null
           ai_provider?: string | null
           auto_publish?: boolean
+          batch_phase?: string | null
           completed_posts?: Json
           completion_tokens?: number
           created_at?: string
@@ -248,6 +253,7 @@ export type Database = {
           total_count?: number
           total_tokens?: number
           updated_at?: string
+          use_batch?: boolean
           use_research?: boolean
           user_id?: string
         }
@@ -401,6 +407,128 @@ export type Database = {
           user_id?: string
         }
         Relationships: []
+      }
+      mistral_batch_jobs: {
+        Row: {
+          bulk_job_id: string
+          created_at: string
+          error: string | null
+          id: string
+          mistral_batch_id: string | null
+          mistral_file_id: string | null
+          model: string | null
+          request_count: number
+          returned_count: number
+          status: string
+          updated_at: string
+          user_id: string
+          window_start: number
+        }
+        Insert: {
+          bulk_job_id: string
+          created_at?: string
+          error?: string | null
+          id?: string
+          mistral_batch_id?: string | null
+          mistral_file_id?: string | null
+          model?: string | null
+          request_count?: number
+          returned_count?: number
+          status?: string
+          updated_at?: string
+          user_id: string
+          window_start?: number
+        }
+        Update: {
+          bulk_job_id?: string
+          created_at?: string
+          error?: string | null
+          id?: string
+          mistral_batch_id?: string | null
+          mistral_file_id?: string | null
+          model?: string | null
+          request_count?: number
+          returned_count?: number
+          status?: string
+          updated_at?: string
+          user_id?: string
+          window_start?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "mistral_batch_jobs_bulk_job_id_fkey"
+            columns: ["bulk_job_id"]
+            isOneToOne: false
+            referencedRelation: "bulk_generation_jobs"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      mistral_batch_topics: {
+        Row: {
+          batch_job_id: string
+          bulk_job_id: string
+          created_at: string
+          error: string | null
+          id: string
+          prepare_searlo_calls: number
+          prepared: Json | null
+          prompts: Json
+          results: Json
+          status: string
+          topic_index: number
+          topic_keywords: string[]
+          topic_name: string
+          updated_at: string
+        }
+        Insert: {
+          batch_job_id: string
+          bulk_job_id: string
+          created_at?: string
+          error?: string | null
+          id?: string
+          prepare_searlo_calls?: number
+          prepared?: Json | null
+          prompts?: Json
+          results?: Json
+          status?: string
+          topic_index?: number
+          topic_keywords?: string[]
+          topic_name: string
+          updated_at?: string
+        }
+        Update: {
+          batch_job_id?: string
+          bulk_job_id?: string
+          created_at?: string
+          error?: string | null
+          id?: string
+          prepare_searlo_calls?: number
+          prepared?: Json | null
+          prompts?: Json
+          results?: Json
+          status?: string
+          topic_index?: number
+          topic_keywords?: string[]
+          topic_name?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "mistral_batch_topics_batch_job_id_fkey"
+            columns: ["batch_job_id"]
+            isOneToOne: false
+            referencedRelation: "mistral_batch_jobs"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "mistral_batch_topics_bulk_job_id_fkey"
+            columns: ["bulk_job_id"]
+            isOneToOne: false
+            referencedRelation: "bulk_generation_jobs"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       posts: {
         Row: {

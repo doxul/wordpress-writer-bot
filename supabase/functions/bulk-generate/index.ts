@@ -107,6 +107,88 @@ const RATE_LIMIT_COOLDOWN = 60000;
 // Number of topics to check for duplicates in one burst (decoupled from generation batch size)
 const DUPLICATE_CHECK_BATCH_SIZE = 25;
 
+// ===== Mistral batch mode (50% pricing) =====
+// Poll budget per invocation — leaves headroom under MAX_EXECUTION_TIME so we can
+// persist state and self-continue instead of being killed mid-poll.
+const BATCH_POLL_INTERVAL = 15000;
+const BATCH_POLL_BUDGET = 95000;
+// Topics per Mistral batch job (one window = one uploaded .jsonl + one batch job)
+const BATCH_WINDOW_SIZE = 25;
+const MISTRAL_API = 'https://api.mistral.ai/v1';
+
+function mistralHeaders(): Record<string, string> {
+  const key = Deno.env.get('MISTRAL_API_KEY');
+  if (!key) throw new Error('MISTRAL_API_KEY is not configured');
+  return { Authorization: `Bearer ${key}` };
+}
+
+async function mistralUploadBatchFile(jsonl: string, filename: string): Promise<string> {
+  const form = new FormData();
+  form.append('purpose', 'batch');
+  form.append('file', new Blob([jsonl], { type: 'application/jsonl' }), filename);
+  const res = await fetch(`${MISTRAL_API}/files`, { method: 'POST', headers: mistralHeaders(), body: form });
+  if (!res.ok) throw new Error(`Mistral file upload failed ${res.status}: ${(await res.text()).slice(0, 300)}`);
+  const data = await res.json();
+  if (!data?.id) throw new Error('Mistral file upload returned no id');
+  return data.id as string;
+}
+
+async function mistralCreateBatchJob(fileId: string, model: string, metadata: Record<string, string>): Promise<string> {
+  const res = await fetch(`${MISTRAL_API}/batch/jobs`, {
+    method: 'POST',
+    headers: { ...mistralHeaders(), 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      input_files: [fileId],
+      model,
+      endpoint: '/v1/chat/completions',
+      timeout_hours: 24,
+      metadata,
+    }),
+  });
+  if (!res.ok) throw new Error(`Mistral batch create failed ${res.status}: ${(await res.text()).slice(0, 300)}`);
+  const data = await res.json();
+  if (!data?.id) throw new Error('Mistral batch create returned no id');
+  return data.id as string;
+}
+
+async function mistralGetBatchJob(batchId: string): Promise<any> {
+  const res = await fetch(`${MISTRAL_API}/batch/jobs/${batchId}`, { headers: mistralHeaders() });
+  if (!res.ok) throw new Error(`Mistral batch fetch failed ${res.status}: ${(await res.text()).slice(0, 300)}`);
+  return await res.json();
+}
+
+async function mistralDownloadFile(fileId: string): Promise<string> {
+  const res = await fetch(`${MISTRAL_API}/files/${fileId}/content`, { headers: mistralHeaders() });
+  if (!res.ok) throw new Error(`Mistral file download failed ${res.status}: ${(await res.text()).slice(0, 300)}`);
+  return await res.text();
+}
+
+// Parse a batch output .jsonl into { custom_id: { text, prompt_tokens, completion_tokens } }
+function parseBatchOutput(jsonl: string): Record<string, { text: string; promptTokens: number; completionTokens: number; error?: string }> {
+  const out: Record<string, { text: string; promptTokens: number; completionTokens: number; error?: string }> = {};
+  for (const line of jsonl.split('\n')) {
+    const t = line.trim();
+    if (!t) continue;
+    try {
+      const row = JSON.parse(t);
+      const id = row?.custom_id;
+      if (!id) continue;
+      const body = row?.response?.body ?? row?.response ?? {};
+      const text = body?.choices?.[0]?.message?.content ?? '';
+      const usage = body?.usage || {};
+      out[id] = {
+        text: typeof text === 'string' ? text : '',
+        promptTokens: Number(usage.prompt_tokens) || 0,
+        completionTokens: Number(usage.completion_tokens) || 0,
+        error: row?.error ? String(row.error).slice(0, 300) : (body?.error ? String(body.error?.message || body.error).slice(0, 300) : undefined),
+      };
+    } catch (_e) {
+      console.warn('Unparseable batch output line');
+    }
+  }
+  return out;
+}
+
 // Helper: detect AI Gateway rate-limit errors from error message strings
 function isRateLimitError(msg: string | undefined | null): boolean {
   if (!msg) return false;
@@ -643,7 +725,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
   let topicsProcessedThisRun = 0;
   
   // Helper function to process a single topic
-  async function processSingleTopic(topicIndex: number, topic: TopicItem): Promise<{ success: boolean; result?: any; error?: string }> {
+  async function processSingleTopic(topicIndex: number, topic: TopicItem, extraBody: Record<string, unknown> = {}): Promise<{ success: boolean; result?: any; error?: string }> {
     console.log(`Processing topic ${topicIndex + 1}/${topics.length}: ${topic.name}`);
     console.log(`Template type: ${template.type}, has content_prompt: ${!!template.content_prompt}`);
     
@@ -705,6 +787,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
                 openaiApiKeys,
                 useResearch: (job as any).use_research === true,
                 jobId: jobId,
+                ...extraBody,
               }),
               signal: controller.signal,
             });
@@ -1370,6 +1453,304 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
     return { wpUrl, wpCredentials, normalize, slugify };
   };
 
+
+  // ===== Mistral batch mode =====
+  // Phase A: run the paid research/bio/image work live per topic (generate-post
+  // mode 'prepare') and store the three writer prompts.
+  // Phase B: upload one .jsonl + create one Mistral batch job (50% pricing).
+  // Phase C: poll; if the poll budget runs out, persist and self-continue.
+  // Phase D: feed the returned texts back into generate-post mode 'assemble'
+  //          and publish through the normal save/publish path.
+  const useBatch = (job as any).use_batch === true && (job.ai_provider || 'mistral') === 'mistral';
+  const batchModel = job.ai_model || 'mistral-large-2512';
+
+  type BatchWindowResult =
+    | { kind: 'results'; results: Array<{ topic: TopicItem; topicIndex: number; success: boolean; completedPost?: any; failedPost?: any }> }
+    | { kind: 'continue' };
+
+  async function setBatchPhase(phase: string | null) {
+    try {
+      await supabase.from('bulk_generation_jobs').update({ batch_phase: phase }).eq('id', jobId);
+    } catch (e) {
+      console.warn('setBatchPhase failed:', e);
+    }
+  }
+
+  async function runBatchWindow(genBatch: TopicItem[], baseIndex: number, indexFor: (t: TopicItem, i: number) => number): Promise<BatchWindowResult> {
+    const names = genBatch.map((t) => t.name);
+
+    // --- find a resumable batch row for exactly this window ---
+    let batchRow: any = null;
+    const { data: openRows } = await supabase
+      .from('mistral_batch_jobs')
+      .select('*')
+      .eq('bulk_job_id', jobId)
+      .not('status', 'in', '("assembled","failed")')
+      .order('created_at', { ascending: false })
+      .limit(1);
+    if (Array.isArray(openRows) && openRows.length > 0) {
+      const candidate = openRows[0];
+      const { data: candTopics } = await supabase
+        .from('mistral_batch_topics')
+        .select('topic_name')
+        .eq('batch_job_id', candidate.id);
+      const candNames = new Set((candTopics || []).map((r: any) => r.topic_name));
+      const sameWindow = candNames.size === new Set(names).size && names.every((n) => candNames.has(n));
+      if (sameWindow) {
+        batchRow = candidate;
+        console.log(`Batch: resuming batch job ${candidate.id} (status=${candidate.status})`);
+      } else {
+        console.log(`Batch: abandoning stale batch job ${candidate.id} (different window)`);
+        await supabase.from('mistral_batch_jobs').update({ status: 'failed', error: 'Superseded by a new window' }).eq('id', candidate.id);
+      }
+    }
+
+    if (!batchRow) {
+      const { data: created, error: createErr } = await supabase
+        .from('mistral_batch_jobs')
+        .insert({
+          user_id: job.user_id,
+          bulk_job_id: jobId,
+          window_start: baseIndex,
+          status: 'preparing',
+          model: batchModel,
+          request_count: 0,
+        })
+        .select()
+        .single();
+      if (createErr || !created) throw new Error(`Could not create batch job row: ${createErr?.message || 'unknown'}`);
+      batchRow = created;
+      await supabase.from('mistral_batch_topics').insert(
+        genBatch.map((t, i) => ({
+          batch_job_id: batchRow.id,
+          bulk_job_id: jobId,
+          topic_index: indexFor(t, i),
+          topic_name: t.name,
+          topic_keywords: t.keywords || [],
+          status: 'preparing',
+        }))
+      );
+    }
+
+    const loadTopicRows = async () => {
+      const { data } = await supabase
+        .from('mistral_batch_topics')
+        .select('*')
+        .eq('batch_job_id', batchRow.id)
+        .order('topic_index', { ascending: true });
+      return data || [];
+    };
+
+    // ---------- PHASE A: prepare ----------
+    if (batchRow.status === 'preparing') {
+      let rows = await loadTopicRows();
+      const pending = rows.filter((r: any) => r.status === 'preparing');
+      console.log(`Batch phase A: preparing ${pending.length}/${rows.length} topic(s)`);
+      await setBatchPhase('preparing');
+      for (let i = 0; i < pending.length; i += PARALLEL_BATCH_SIZE) {
+        const slice = pending.slice(i, i + PARALLEL_BATCH_SIZE);
+        await setActivity(`Batch mode — researching: ${slice.map((r: any) => r.topic_name).join(', ')}`);
+        await Promise.all(
+          slice.map((row: any, idx: number) =>
+            new Promise<void>((resolve) => {
+              setTimeout(async () => {
+                const topic: TopicItem = { name: row.topic_name, keywords: row.topic_keywords || [] };
+                const res = await processSingleTopic(row.topic_index, topic, { batchMode: 'prepare' });
+                if (res.success && res.result?.prepared && Array.isArray(res.result?.prompts) && res.result.prompts.length > 0) {
+                  await supabase
+                    .from('mistral_batch_topics')
+                    .update({
+                      status: 'prepared',
+                      prepared: res.result.prepared,
+                      prompts: res.result.prompts,
+                      prepare_searlo_calls: Number(res.result.searloCalls) || 0,
+                      error: null,
+                    })
+                    .eq('id', row.id);
+                } else {
+                  await supabase
+                    .from('mistral_batch_topics')
+                    .update({ status: 'failed', error: (res.error || 'Prepare returned no prompts').slice(0, 500) })
+                    .eq('id', row.id);
+                }
+                resolve();
+              }, idx * INTER_TOPIC_DELAY);
+            })
+          )
+        );
+        if (Date.now() - startTime > MAX_EXECUTION_TIME) {
+          console.log('Batch phase A: time budget reached, self-continuing');
+          return { kind: 'continue' };
+        }
+      }
+
+      rows = await loadTopicRows();
+      const prepared = rows.filter((r: any) => r.status === 'prepared');
+      if (prepared.length === 0) {
+        await supabase.from('mistral_batch_jobs').update({ status: 'failed', error: 'No topics could be prepared' }).eq('id', batchRow.id);
+        return {
+          kind: 'results',
+          results: rows.map((r: any) => ({
+            topic: { name: r.topic_name, keywords: r.topic_keywords || [] } as TopicItem,
+            topicIndex: r.topic_index,
+            success: false,
+            failedPost: { topic: r.topic_name, error: r.error || 'Batch prepare failed' },
+          })),
+        };
+      }
+
+      // ---------- PHASE B: upload + submit ----------
+      await setBatchPhase('submitting');
+      await setActivity(`Batch mode — submitting ${prepared.length} topic(s) to Mistral batch API`);
+      const lines: string[] = [];
+      for (const r of prepared) {
+        for (const pr of (r.prompts || [])) {
+          const messages = pr.systemPrompt
+            ? [{ role: 'system', content: pr.systemPrompt }, { role: 'user', content: pr.prompt }]
+            : [{ role: 'user', content: pr.prompt }];
+          lines.push(JSON.stringify({
+            custom_id: `${r.id}::${pr.label}`,
+            body: {
+              model: pr.model || batchModel,
+              messages,
+              temperature: pr.strictUserPrompt ? 0.3 : 0.7,
+              ...(pr.jsonMode ? { response_format: { type: 'json_object' }, max_tokens: 8000 } : {}),
+            },
+          }));
+        }
+      }
+      const fileId = await mistralUploadBatchFile(lines.join('\n') + '\n', `bulk-${jobId}-${batchRow.id}.jsonl`);
+      const mistralBatchId = await mistralCreateBatchJob(fileId, batchModel, { bulk_job_id: jobId, batch_row: batchRow.id });
+      console.log(`Batch phase B: uploaded ${lines.length} request(s), Mistral batch ${mistralBatchId}`);
+      const { data: updated } = await supabase
+        .from('mistral_batch_jobs')
+        .update({ status: 'submitted', mistral_file_id: fileId, mistral_batch_id: mistralBatchId, request_count: lines.length })
+        .eq('id', batchRow.id)
+        .select()
+        .single();
+      batchRow = updated || { ...batchRow, status: 'submitted', mistral_batch_id: mistralBatchId, request_count: lines.length };
+      await supabase.from('mistral_batch_topics').update({ status: 'submitted' }).eq('batch_job_id', batchRow.id).eq('status', 'prepared');
+    }
+
+    // ---------- PHASE C: poll ----------
+    if (batchRow.status === 'submitted' || batchRow.status === 'running') {
+      await setBatchPhase('waiting');
+      const pollStart = Date.now();
+      while (true) {
+        const info = await mistralGetBatchJob(batchRow.mistral_batch_id);
+        const st = String(info?.status || '').toUpperCase();
+        const done = Number(info?.succeeded_requests ?? 0) + Number(info?.failed_requests ?? 0);
+        await supabase
+          .from('mistral_batch_jobs')
+          .update({ status: st === 'SUCCESS' ? 'returned' : 'running', returned_count: done })
+          .eq('id', batchRow.id);
+        await setActivity(`Batch mode — waiting on Mistral batch (${st}, ${done}/${batchRow.request_count} done)`);
+        console.log(`Batch phase C: status=${st} ${done}/${batchRow.request_count}`);
+
+        if (st === 'SUCCESS' || st === 'FAILED' || st === 'CANCELLED' || st === 'TIMEOUT_EXCEEDED') {
+          if (st !== 'SUCCESS' && !info?.output_file) {
+            await supabase.from('mistral_batch_jobs').update({ status: 'failed', error: `Mistral batch ${st}` }).eq('id', batchRow.id);
+            const rows = await loadTopicRows();
+            return {
+              kind: 'results',
+              results: rows.map((r: any) => ({
+                topic: { name: r.topic_name, keywords: r.topic_keywords || [] } as TopicItem,
+                topicIndex: r.topic_index,
+                success: false,
+                failedPost: { topic: r.topic_name, error: `Mistral batch ${st}` },
+              })),
+            };
+          }
+          const outputFileId = info?.output_file;
+          const jsonl = await mistralDownloadFile(outputFileId);
+          const parsed = parseBatchOutput(jsonl);
+          const rows = await loadTopicRows();
+          for (const r of rows) {
+            const texts: Record<string, any> = {};
+            for (const pr of (r.prompts || [])) {
+              const hit = parsed[`${r.id}::${pr.label}`];
+              if (hit) texts[pr.label] = hit;
+            }
+            await supabase.from('mistral_batch_topics').update({ results: texts, status: Object.keys(texts).length ? 'returned' : 'failed', error: Object.keys(texts).length ? null : 'No batch output returned' }).eq('id', r.id);
+          }
+          const { data: upd } = await supabase
+            .from('mistral_batch_jobs')
+            .update({ status: 'awaiting_assembly' })
+            .eq('id', batchRow.id)
+            .select()
+            .single();
+          batchRow = upd || { ...batchRow, status: 'awaiting_assembly' };
+          break;
+        }
+
+        if (Date.now() - pollStart > BATCH_POLL_BUDGET || Date.now() - startTime > MAX_EXECUTION_TIME) {
+          console.log('Batch phase C: poll budget reached, self-continuing');
+          return { kind: 'continue' };
+        }
+        await new Promise((r) => setTimeout(r, BATCH_POLL_INTERVAL));
+      }
+    }
+
+    // ---------- PHASE D: assemble + publish ----------
+    await setBatchPhase('assembling');
+    const rows = await loadTopicRows();
+    const results: Array<{ topic: TopicItem; topicIndex: number; success: boolean; completedPost?: any; failedPost?: any }> = [];
+    for (const r of rows) {
+      const topic: TopicItem = { name: r.topic_name, keywords: r.topic_keywords || [] };
+      if (r.status === 'failed' || !r.prepared) {
+        results.push({ topic, topicIndex: r.topic_index, success: false, failedPost: { topic: r.topic_name, error: r.error || 'Batch topic failed' } });
+        continue;
+      }
+      const resultTexts = r.results || {};
+      const batchTexts: Record<string, string> = {};
+      let bPrompt = 0;
+      let bCompletion = 0;
+      const byLabel: Record<string, any> = {};
+      for (const [label, v] of Object.entries<any>(resultTexts)) {
+        if (v && typeof v.text === 'string' && v.text.trim()) {
+          batchTexts[label] = v.text;
+          bPrompt += Number(v.promptTokens) || 0;
+          bCompletion += Number(v.completionTokens) || 0;
+          byLabel[label] = { prompt_tokens: Number(v.promptTokens) || 0, completion_tokens: Number(v.completionTokens) || 0, calls: 1, batch: true };
+        }
+      }
+      if (Object.keys(batchTexts).length === 0) {
+        await supabase.from('mistral_batch_topics').update({ status: 'failed', error: 'Batch output empty' }).eq('id', r.id);
+        results.push({ topic, topicIndex: r.topic_index, success: false, failedPost: { topic: r.topic_name, error: 'Batch output empty' } });
+        continue;
+      }
+
+      await setActivity(`Batch mode — assembling & publishing: ${r.topic_name}`);
+      const gen = await processSingleTopic(r.topic_index, topic, {
+        batchMode: 'assemble',
+        batchPrepared: r.prepared,
+        batchTexts,
+      });
+      if (!gen.success || !gen.result) {
+        await supabase.from('mistral_batch_topics').update({ status: 'failed', error: (gen.error || 'Assemble failed').slice(0, 500) }).eq('id', r.id);
+        results.push({ topic, topicIndex: r.topic_index, success: false, failedPost: { topic: r.topic_name, error: gen.error || 'Assemble failed' } });
+        continue;
+      }
+      // Fold the batch (half-price) writer tokens + the prepare-phase Searlo credits
+      // into the usage recorded on the post.
+      const gr = gen.result;
+      gr.usage = gr.usage || {};
+      gr.usage.prompt_tokens = (Number(gr.usage.prompt_tokens) || 0) + bPrompt;
+      gr.usage.completion_tokens = (Number(gr.usage.completion_tokens) || 0) + bCompletion;
+      gr.usage.calls = (Number(gr.usage.calls) || 0) + Object.keys(byLabel).length;
+      gr.usage.by_label = { ...(gr.usage.by_label || {}), ...byLabel };
+      gr.usage.batch = true;
+      gr.searloCalls = (Number(gr.searloCalls) || 0) + (Number(r.prepare_searlo_calls) || 0);
+
+      const saved = await saveAndPublishPost(r.topic_index, topic, gr);
+      await supabase.from('mistral_batch_topics').update({ status: 'assembled' }).eq('id', r.id);
+      results.push({ topic, topicIndex: r.topic_index, ...saved });
+    }
+    await supabase.from('mistral_batch_jobs').update({ status: 'assembled' }).eq('id', batchRow.id);
+    await setBatchPhase(null);
+    return { kind: 'results', results };
+  }
+
   const dupHelpers = getDupCheckHelpers();
   const shouldCheckDuplicates = job.site_id && siteInfo && !job.skip_duplicate_check && dupHelpers;
 
@@ -1646,7 +2027,9 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
 
     // === PHASE 2: GENERATE non-duplicate topics in batches of PARALLEL_BATCH_SIZE ===
     // Joke posts now finish in ~10s (round-1 early exit + 45s per-call timeout) — safe to run 2 in parallel.
-    const effectiveBatchSize = template.type === 'joke' ? 4 : PARALLEL_BATCH_SIZE;
+    const effectiveBatchSize = useBatch
+      ? Math.max(1, Math.min(BATCH_WINDOW_SIZE, nonDuplicateTopics.length))
+      : (template.type === 'joke' ? 4 : PARALLEL_BATCH_SIZE);
     const effectiveInterBatchDelay = template.type === 'joke' ? 500 : INTER_BATCH_DELAY;
     for (let genStart = 0; genStart < nonDuplicateTopics.length; genStart += effectiveBatchSize) {
       // Check time again before each generation batch
@@ -1701,6 +2084,50 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       let batchHadRateLimit = false;
       
       // Pipeline: generate + save/publish in one parallel pass per topic
+      let saveResults: Array<{ topic: TopicItem; topicIndex: number; success: boolean; completedPost?: any; failedPost?: any }>;
+      if (useBatch) {
+        let windowResult: BatchWindowResult;
+        try {
+          windowResult = await runBatchWindow(
+            genBatch,
+            scanIndex + genStart,
+            (topic, idx) => {
+              const originalIdx = topics.findIndex((t) => t.name === topic.name);
+              return originalIdx >= 0 ? originalIdx : scanIndex + genStart + idx;
+            }
+          );
+        } catch (batchErr) {
+          const msg = batchErr instanceof Error ? batchErr.message : 'Batch mode failed';
+          console.error('Batch mode error:', msg);
+          windowResult = {
+            kind: 'results',
+            results: genBatch.map((topic, idx) => ({
+              topic,
+              topicIndex: scanIndex + genStart + idx,
+              success: false,
+              failedPost: { topic: topic.name, error: msg },
+            })),
+          };
+        }
+        if (windowResult.kind === 'continue') {
+          const saveIndex = Math.max(scanIndex, lastCompletedIndex + 1);
+          console.log(`Batch mode: pausing this invocation, saving current_index=${saveIndex} and self-continuing`);
+          await supabase
+            .from('bulk_generation_jobs')
+            .update({
+              status: 'pending',
+              current_index: saveIndex,
+              completed_posts: completedPosts,
+              failed_posts: failedPosts,
+            })
+            .eq('id', jobId)
+            .eq('status', 'running');
+          await new Promise((resolve) => setTimeout(resolve, 100));
+          await selfContinue(jobId, supabaseUrl, anonKey);
+          return;
+        }
+        saveResults = windowResult.results;
+      } else {
       const pipelinePromises = genBatch.map((topic, idx) => {
         const originalIdx = topics.findIndex(t => t.name === topic.name);
         const topicIndex = scanIndex + genStart + idx;
@@ -1721,7 +2148,8 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           }, delay);
         });
       });
-      const saveResults = await Promise.all(pipelinePromises);
+      saveResults = await Promise.all(pipelinePromises);
+      }
       
       for (const saveResult of saveResults) {
         if (saveResult.completedPost) {

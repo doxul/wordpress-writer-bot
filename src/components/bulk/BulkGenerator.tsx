@@ -79,6 +79,8 @@ interface BulkJob {
   schedule_interval_hours?: number;
   schedule_first_immediate?: boolean;
   current_activity?: string | null;
+  use_batch?: boolean;
+  batch_phase?: string | null;
 }
 
 const STUCK_THRESHOLD_MS = 15 * 60 * 1000; // 15 minutes
@@ -107,6 +109,7 @@ export function BulkGenerator() {
   const [autoPublish, setAutoPublish] = useState(true);
   const [skipDuplicateCheck, setSkipDuplicateCheck] = useState(false);
   const [useResearch, setUseResearch] = useState(false);
+  const [useBatch, setUseBatch] = useState(false);
   const [scheduleEnabled, setScheduleEnabled] = useState(false);
   const [scheduleIntervalHours, setScheduleIntervalHours] = useState(4);
   const [scheduleIntervalUnit, setScheduleIntervalUnit] = useState<'minutes' | 'hours'>('hours');
@@ -311,6 +314,7 @@ export function BulkGenerator() {
           ai_model: model,
           skip_duplicate_check: skipDuplicateCheck,
           use_research: useResearch,
+          use_batch: useBatch,
         })
         .select()
         .single();
@@ -819,6 +823,20 @@ export function BulkGenerator() {
                 <Switch
                   checked={useResearch}
                   onCheckedChange={setUseResearch}
+                />
+              </div>
+
+              <div className="flex items-center justify-between">
+                <div>
+                  <Label>Batch mode (50% cheaper, slower)</Label>
+                  <p className="text-xs text-muted-foreground mt-1">
+                    Sends the writing work to Mistral's batch queue at half price. Research, images and layout are unchanged — posts just take longer to appear (usually minutes, up to 24h). Mistral only.
+                  </p>
+                </div>
+                <Switch
+                  checked={useBatch}
+                  onCheckedChange={setUseBatch}
+                  disabled={provider !== 'mistral'}
                 />
               </div>
 

@@ -8497,12 +8497,29 @@ TASK:
               merged.birthPlace = bp;
             }
           }
-          // No verified structured entity for this subject → drop family facts that
-          // came from AI/paid text sources, which are prone to matching a namesake.
-          if (bioFieldReasons['entity'] === 'no_record') {
-            for (const k of ['fullName', 'spouse', 'partner', 'children', 'parents']) {
+          // Namesake protection: when no structured entity backs this subject, an
+          // AI-supplied full name whose given name contradicts the topic (e.g.
+          // "DC Curry" -> "Donald Lamont Curry", the boxer) means the family facts
+          // belong to someone else. Drop them rather than publish a wrong name.
+          const nameTokens = (s: string) => String(s || '').toLowerCase().normalize('NFKD')
+            .replace(/[\u0300-\u036f]/g, '').replace(/[^a-z\s]/g, ' ').split(/\s+/).filter(Boolean);
+          const fullNameConflicts = (): boolean => {
+            const fnSrc = sources['fullName'] || '';
+            if (!merged.fullName || /^(wikidata|wikipedia|imdb|famousbirthdays)/i.test(fnSrc)) return false;
+            const topic = nameTokens(name);
+            const full = nameTokens(merged.fullName);
+            if (!topic.length || !full.length) return false;
+            return topic.some(t => !full.some(f => f === t || f.startsWith(t) || t.startsWith(f)));
+          };
+          const entityReason = bioFieldReasons['entity'];
+          const subjectUnverified = entityReason === 'no_record'
+            || (entityReason === 'no_wikidata' && fullNameConflicts());
+          const GUARDED_FIELDS = ['fullName', 'spouse', 'partner', 'children', 'parents'];
+          const structuredSrc = /^(wikidata|wikipedia|imdb|famousbirthdays)/i;
+          if (subjectUnverified) {
+            for (const k of GUARDED_FIELDS) {
               const src = sources[k] || '';
-              if (merged[k] && !/^(wikidata|wikipedia|imdb|famousbirthdays)/i.test(src)) {
+              if (merged[k] && !structuredSrc.test(src)) {
                 console.log(`Bio: dropped unverified ${k}="${merged[k]}" (source=${src}) for "${name}" — no verified entity`);
                 merged[k] = '';
                 delete sources[k];
@@ -8515,14 +8532,15 @@ TASK:
           for (const k of BIO_CACHE_FIELDS) {
 
             const live = (merged[k] || '').trim();
-            const unverifiedSubject = bioFieldReasons['entity'] === 'no_record'
-              && ['fullName', 'spouse', 'partner', 'children', 'parents'].includes(k)
-              && !/^(wikidata|wikipedia|imdb|famousbirthdays)/i.test(cachedFacts[k]?.source || '');
+            const unverifiedSubject = subjectUnverified
+              && GUARDED_FIELDS.includes(k)
+              && !structuredSrc.test(cachedFacts[k]?.source || '');
             if (!live && cachedFacts[k] && !unverifiedSubject) {
               merged[k] = cachedFacts[k].value;
               sources[k] = `bio-cache(${cachedFacts[k].source})`;
               console.log(`Bio cache restore: ${k}="${cachedFacts[k].value}" subject="${name}"`);
             }
+
 
             (diag.fields as Record<string, unknown>)[k] = {
               value: merged[k] || '',

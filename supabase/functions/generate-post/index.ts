@@ -11035,9 +11035,23 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
             }
             return out;
           };
+          // Plain prose arrives from the AI without <p> tags. Emit each blank-line
+          // separated run as its own wp:paragraph (so margins/1em spacing apply);
+          // anything containing block markup stays verbatim in wp:html.
+          const pushRaw = (text: string) => {
+            for (const piece of text.split(/\n\s*\n/)) {
+              const p = piece.trim();
+              if (!p) continue;
+              if (/<(p|div|table|tr|td|ul|ol|li|h[1-6]|iframe|figure|img|blockquote|link|style|script|svg)\b/i.test(p)) {
+                blocks.push(wpHtmlArt(p));
+              } else {
+                blocks.push(wpParagraphArt(p.replace(/\n+/g, ' '), withExtras(withColor(''))));
+              }
+            }
+          };
           while ((m = re.exec(html))) {
             const before = html.slice(lastIndex, m.index).trim();
-            if (before) blocks.push(wpHtmlArt(before));
+            if (before) pushRaw(before);
             if (m[1]) {
               const level = parseInt(m[1].slice(1), 10);
               const attrs = m[2] || '';
@@ -11056,8 +11070,9 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
             lastIndex = m.index + m[0].length;
           }
           const tail = html.slice(lastIndex).trim();
-          if (tail) blocks.push(wpHtmlArt(tail));
+          if (tail) pushRaw(tail);
           return blocks.join('\n\n');
+
         };
 
         const parts: string[] = [];

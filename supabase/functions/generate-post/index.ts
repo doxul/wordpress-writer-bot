@@ -9167,8 +9167,53 @@ Return JSON only.`;
       const splitProsePer3Sentences = (html: string): string => {
         if (!html) return html;
         try {
-          const sentenceParts = (text: string): string[] =>
-            text.match(/[^.!?]+(?:[.!?]+["')\]]?|$)\s*/g)?.map(s => s.trim()).filter(Boolean) || [];
+          // Abbreviation-aware sentence scanner: a period only ends a sentence
+          // when the preceding token is not a known abbreviation/initial AND the
+          // next non-space character starts a new sentence.
+          const ABBREVIATIONS = new Set([
+            'mr', 'mrs', 'ms', 'dr', 'prof', 'sr', 'jr', 'st', 'rev', 'hon',
+            'gen', 'sgt', 'lt', 'col', 'capt', 'gov', 'sen', 'rep', 'pres',
+            'eg', 'ie', 'etc', 'vs', 'approx', 'no', 'est', 'inc', 'ltd', 'co',
+            'corp', 'dept', 'univ', 'ave', 'blvd', 'rd', 'ft', 'lbs', 'al',
+            'jan', 'feb', 'mar', 'apr', 'jun', 'jul', 'aug', 'sept', 'sep',
+            'oct', 'nov', 'dec', 'mon', 'tue', 'tues', 'wed', 'thu', 'thur',
+            'thurs', 'fri', 'sat', 'sun', 'u.s', 'u.k', 'a.m', 'p.m', 'ph.d',
+          ]);
+          const sentenceParts = (text: string): string[] => {
+            const parts: string[] = [];
+            let start = 0;
+            for (let i = 0; i < text.length; i++) {
+              const ch = text[i];
+              if (ch !== '.' && ch !== '!' && ch !== '?') continue;
+              // consume run of terminators plus an optional closing quote/bracket
+              let end = i;
+              while (end + 1 < text.length && '.!?'.includes(text[end + 1])) end++;
+              if (end + 1 < text.length && '"\')]”’'.includes(text[end + 1])) end++;
+
+              if (ch === '.') {
+                const before = text.slice(start, i);
+                const token = (before.match(/([A-Za-z][A-Za-z.]*)$/)?.[1] || '').toLowerCase().replace(/\.$/, '');
+                // single-letter initial ("J. K. Rowling") or known abbreviation
+                if (token.length === 1 || ABBREVIATIONS.has(token)) { i = end; continue; }
+              }
+
+              const rest = text.slice(end + 1);
+              const nextChar = rest.replace(/^\s+/, '')[0];
+              const hadSpace = /^\s/.test(rest) || rest.length === 0;
+              if (rest.trim().length > 0 && (!hadSpace || !nextChar || !/[A-Z0-9"'“‘(]/.test(nextChar))) {
+                i = end;
+                continue;
+              }
+
+              const piece = text.slice(start, end + 1).trim();
+              if (piece) parts.push(piece);
+              start = end + 1;
+              i = end;
+            }
+            const tail = text.slice(start).trim();
+            if (tail) parts.push(tail);
+            return parts;
+          };
           const blocks = html.replace(/(<\/h[1-6]>)\s*(?=\S)/gi, '$1\n\n').split(/\n\s*\n/);
           const out: string[] = [];
           for (const raw of blocks) {

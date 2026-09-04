@@ -9173,7 +9173,7 @@ Return JSON only.`;
           const ABBREVIATIONS = new Set([
             'mr', 'mrs', 'ms', 'dr', 'prof', 'sr', 'jr', 'st', 'rev', 'hon',
             'gen', 'sgt', 'lt', 'col', 'capt', 'gov', 'sen', 'rep', 'pres',
-            'eg', 'ie', 'etc', 'vs', 'approx', 'no', 'est', 'inc', 'ltd', 'co',
+            'eg', 'ie', 'etc', 'vs', 'approx', 'est', 'inc', 'ltd', 'co',
             'corp', 'dept', 'univ', 'ave', 'blvd', 'rd', 'ft', 'lbs', 'al',
             'jan', 'feb', 'mar', 'apr', 'jun', 'jul', 'aug', 'sept', 'sep',
             'oct', 'nov', 'dec', 'mon', 'tue', 'tues', 'wed', 'thu', 'thur',

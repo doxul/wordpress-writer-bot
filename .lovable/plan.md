@@ -57,6 +57,12 @@ A `402`/`403` from Mistral pauses the job and surfaces the error; `429`/`5xx` ba
 
 **Cost reporting**: the existing per-call token breakdown records the three writer calls with a `batch: true` flag so the cost report can show the discounted half-rate separately from live calls.
 
-## Verification
+## Verification (first live test)
 
-Run the same 11 topics twice — once live, once in batch mode — and compare: post HTML byte-identical apart from the AI's own wording, WordPress scheduled times correct, and a before/after table of input tokens, output tokens and USD showing the 50% saving on the writer calls.
+Straight after building it: run the current 13 CineNetWorth topics as one bulk job with the batch switch **on**, publishing directly to WordPress rather than scheduling. Then confirm and report back:
+
+- Mistral's own batch job record shows the run went through the batch route (job id, request count, completed count) — proof the discounted rate applied, not the live rate.
+- The three writer calls are logged at the half rate in the cost breakdown, with a token and USD comparison against the last live 11-topic run.
+- All 13 posts published on WordPress with the correct layout: featured image, At A Glance box, six headings, 2–3 sentence paragraphs with 1em spacing, no orphan lines.
+- Zero failures; any topic that fails is reported with its reason.
+

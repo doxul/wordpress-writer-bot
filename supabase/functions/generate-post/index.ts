@@ -7038,7 +7038,6 @@ TASK:
             console.log(`Bio: wikidata entity ${qid} ("${verified.label}" — ${verified.description || 'no description'}) for "${name}"`);
           } else if (hits.length) {
 
-          } else if (hits.length) {
             noteBioReason('entity', 'no_record');
             console.log(`Bio: wikidata entity rejected as mismatch for "${name}" (top="${hits[0]?.label}") — falling back to infobox/free sources`);
           }

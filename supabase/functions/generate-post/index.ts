@@ -157,6 +157,28 @@ function formatPartnersDisplay(
   return `${joined} (Never Married)`;
 }
 
+// Canonical-form recognisers. Values THIS pipeline formatted must never be
+// deleted by the free-text validators further down (that self-inflicted
+// mismatch is what blanked Shakira's children and partner rows).
+function isFormattedPartnersString(s: string): boolean {
+  if (!s) return false;
+  const v = s.trim();
+  return /\((?:m\.\s*)?\d{4}\s*[–-]\s*(?:\d{4}|present)\)/i.test(v) || /\(Never Married\)\s*$/i.test(v);
+}
+function isCanonicalFamilyValue(kind: 'spouse' | 'children' | 'parents', v: string): boolean {
+  const s = (v || '').trim();
+  if (!s) return false;
+  if (kind === 'children') return isFormattedChildrenString(s);
+  if (kind === 'parents') return isFormattedParentsString(s);
+  return isFormattedPartnersString(s);
+}
+
+// Per-field reasons for an empty At-a-Glance row, surfaced in posts.bio_diag.
+const bioFieldReasons: Record<string, string> = {};
+function noteBioReason(field: string, reason: string) { bioFieldReasons[field] = reason; }
+
+
+
 
 
 

@@ -185,6 +185,7 @@ export type Database = {
           schedule_first_immediate: boolean | null
           schedule_interval_hours: number | null
           schedule_interval_minutes: number
+          schedule_start_at: string | null
           site_id: string | null
           skip_duplicate_check: boolean
           status: string
@@ -215,6 +216,7 @@ export type Database = {
           schedule_first_immediate?: boolean | null
           schedule_interval_hours?: number | null
           schedule_interval_minutes?: number
+          schedule_start_at?: string | null
           site_id?: string | null
           skip_duplicate_check?: boolean
           status?: string
@@ -245,6 +247,7 @@ export type Database = {
           schedule_first_immediate?: boolean | null
           schedule_interval_hours?: number | null
           schedule_interval_minutes?: number
+          schedule_start_at?: string | null
           site_id?: string | null
           skip_duplicate_check?: boolean
           status?: string

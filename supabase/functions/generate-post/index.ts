@@ -8531,7 +8531,10 @@ TASK:
                 noteBioReason(k, 'unverified_subject');
               }
             }
+            // Keep a usable display name: the public topic name is always correct.
+            if (!merged.fullName) { merged.fullName = name; sources.fullName = 'topic-name'; }
           }
+
           const diag: Record<string, unknown> = { stage, wdFamilyLookupFailed, fields: {} as Record<string, unknown> };
 
           for (const k of BIO_CACHE_FIELDS) {

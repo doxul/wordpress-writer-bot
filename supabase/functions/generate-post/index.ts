@@ -9227,7 +9227,7 @@ Return JSON only.`;
             const sentences = sentenceParts(block);
             if (!sentences || sentences.length < 4) { out.push(block); continue; }
             for (let i = 0; i < sentences.length; i += 3) {
-              const chunk = sentences.slice(i, i + 3).join('').trim();
+              const chunk = sentences.slice(i, i + 3).join(' ').trim();
               if (chunk) out.push(chunk);
             }
           }

@@ -1,7 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-const BUILD_TAG = 'v2026-09-05-plain-prose-as-wp-paragraph-1em';
+const BUILD_TAG = 'v2026-09-05-balance-one-sentence-paragraphs';
 
 // Shared regex: any heading matching these tokens is treated as a per-year /
 // per-project earnings section and is EXEMPT from the total-net-worth
@@ -9167,6 +9167,8 @@ Return JSON only.`;
       const splitProsePer3Sentences = (html: string): string => {
         if (!html) return html;
         try {
+          const sentenceParts = (text: string): string[] =>
+            text.match(/[^.!?]+(?:[.!?]+["')\]]?|$)\s*/g)?.map(s => s.trim()).filter(Boolean) || [];
           const blocks = html.replace(/(<\/h[1-6]>)\s*(?=\S)/gi, '$1\n\n').split(/\n\s*\n/);
           const out: string[] = [];
           for (const raw of blocks) {
@@ -9177,11 +9179,42 @@ Return JSON only.`;
               out.push(block);
               continue;
             }
-            const sentences = block.match(/[^.!?]+[.!?]+["')\]]?\s*/g);
+            const sentences = sentenceParts(block);
             if (!sentences || sentences.length < 4) { out.push(block); continue; }
             for (let i = 0; i < sentences.length; i += 3) {
               const chunk = sentences.slice(i, i + 3).join('').trim();
               if (chunk) out.push(chunk);
+            }
+          }
+
+          // Avoid visually short, one-line orphan paragraphs without changing any
+          // wording. Balance only neighboring plain-prose chunks and never cross
+          // a heading or protected markup boundary.
+          for (let i = 0; i < out.length; i++) {
+            if (/<[^>]+>/.test(out[i])) continue;
+            const current = sentenceParts(out[i]);
+            if (current.length !== 1) continue;
+
+            const next = i + 1 < out.length && !/<[^>]+>/.test(out[i + 1])
+              ? sentenceParts(out[i + 1]) : [];
+            if (next.length > 0 && next.length <= 2) {
+              out[i] = [...current, ...next].join(' ');
+              out.splice(i + 1, 1);
+              continue;
+            }
+
+            const previous = i > 0 && !/<[^>]+>/.test(out[i - 1])
+              ? sentenceParts(out[i - 1]) : [];
+            if (previous.length > 0 && previous.length <= 2) {
+              out[i - 1] = [...previous, ...current].join(' ');
+              out.splice(i, 1);
+              i--;
+            } else if (previous.length === 3) {
+              const moved = previous.pop();
+              if (moved) {
+                out[i - 1] = previous.join(' ');
+                out[i] = [moved, ...current].join(' ');
+              }
             }
           }
           return out.join('\n\n');

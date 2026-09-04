@@ -9161,6 +9161,41 @@ Return JSON only.`;
       let introSectionContent = introCallIndex >= 0 ? cleanAIContent(aiResults[introCallIndex] || '') : '';
       let section2Content = section2CallIndex >= 0 ? cleanAIContent(aiResults[section2CallIndex] || '') : '';
 
+      // Formatting-only: split long prose paragraphs into chunks of 3 sentences so
+      // each becomes its own <p> (1em spacing applied at block emission). Headings,
+      // lists, tables, media and any other markup blocks are left untouched.
+      const splitProsePer3Sentences = (html: string): string => {
+        if (!html) return html;
+        try {
+          const blocks = html.split(/\n\s*\n/);
+          const out: string[] = [];
+          for (const raw of blocks) {
+            const block = raw.trim();
+            if (!block) continue;
+            if (/^<(h[1-6]|ul|ol|li|table|tr|td|iframe|div|figure|img|blockquote|link|style|script)\b/i.test(block)
+                || /<(ul|ol|li|table|tr|td|h[1-6]|iframe|div|figure)\b/i.test(block)) {
+              out.push(block);
+              continue;
+            }
+            const sentences = block.match(/[^.!?]+[.!?]+["')\]]?\s*/g);
+            if (!sentences || sentences.length < 4) { out.push(block); continue; }
+            for (let i = 0; i < sentences.length; i += 3) {
+              const chunk = sentences.slice(i, i + 3).join('').trim();
+              if (chunk) out.push(chunk);
+            }
+          }
+          return out.join('\n\n');
+        } catch (e) {
+          console.log('splitProsePer3Sentences error:', e instanceof Error ? e.message : e);
+          return html;
+        }
+      };
+
+      introSectionContent = splitProsePer3Sentences(introSectionContent);
+      section2Content = splitProsePer3Sentences(section2Content);
+      articleContent = splitProsePer3Sentences(articleContent);
+
+
       // Step A: Build Searlo bio queries ONLY for fields the cascade couldn't fill.
       const has = (k: string) => {
         const v = (googleKpData as Record<string, string>)?.[k];

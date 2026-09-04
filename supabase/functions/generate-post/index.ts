@@ -8847,11 +8847,21 @@ Return JSON only.`;
                   }
                   return false;
                 };
+                const entityMismatch = bioFieldReasons['entity'] === 'no_record';
                 for (const k of refineKeys) {
                   const nv = parsedR?.[k];
                   if (typeof nv !== 'string') continue;
                   const newV = nv.trim();
                   const oldV = (merged[k] || '').trim();
+                  // When no structured entity could be verified for this subject, the
+                  // AI has nothing to anchor family facts to (e.g. "DC Curry" the
+                  // comedian vs "Donald Curry" the boxer). Leave them undisclosed.
+                  if (entityMismatch && (k === 'spouse' || k === 'children' || k === 'parents' || k === 'fullName')) {
+                    console.log(`Bio refine: skipped ${k} — no verified entity for "${name}"`);
+                    noteBioReason(k, 'unverified_subject');
+                    continue;
+                  }
+
                   // Never downgrade a canonical structured value to the AI's plainer form.
                   if ((k === 'spouse' || k === 'children' || k === 'parents')
                       && isCanonicalFamilyValue(k as 'spouse' | 'children' | 'parents', oldV)

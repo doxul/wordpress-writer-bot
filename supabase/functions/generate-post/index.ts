@@ -7037,10 +7037,12 @@ TASK:
             qid = verified.id || null;
             console.log(`Bio: wikidata entity ${qid} ("${verified.label}" — ${verified.description || 'no description'}) for "${name}"`);
           } else if (hits.length) {
-
             noteBioReason('entity', 'no_record');
             console.log(`Bio: wikidata entity rejected as mismatch for "${name}" (top="${hits[0]?.label}") — falling back to infobox/free sources`);
+          } else {
+            noteBioReason('entity', 'no_wikidata');
           }
+
           if (!qid) console.log(`Bio: wikidata entity search found no verified match for "${name}"`);
         }
 

@@ -6994,14 +6994,31 @@ TASK:
 
         const out: Record<string, string> = {};
 
-        // Stage 1: Wikidata entity lookup
+        // Stage 1: Wikidata entity lookup — verified against the topic name so we
+        // never inherit a different person's (empty) family data, which is what
+        // happened when "DC Curry" matched the entity labelled "Don Curry".
         let qid: string | null = null;
         {
-          const sUrl = `https://www.wikidata.org/w/api.php?action=wbsearchentities&search=${encodeURIComponent(name)}&language=en&format=json&limit=1&origin=*`;
+          const sUrl = `https://www.wikidata.org/w/api.php?action=wbsearchentities&search=${encodeURIComponent(name)}&language=en&format=json&limit=5&origin=*`;
           const sData = await wikiJson(sUrl, 8000, 3, 'wd-search');
-          qid = sData?.search?.[0]?.id || null;
-          if (!qid) console.log(`Bio: wikidata entity search found nothing for "${name}"`);
+          const hits: any[] = Array.isArray(sData?.search) ? sData.search : [];
+          const norm = (s: string) => String(s || '').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+          const topicTokens = norm(name).split(' ').filter(t => t.length >= 2);
+          const matches = (h: any): boolean => {
+            const hay = norm([h?.label, h?.match?.text, ...(Array.isArray(h?.aliases) ? h.aliases : [])].filter(Boolean).join(' '));
+            const hayTokens = new Set(hay.split(' ').filter(Boolean));
+            return topicTokens.every(t => hayTokens.has(t));
+          };
+          const verified = hits.find(matches);
+          if (verified) {
+            qid = verified.id || null;
+          } else if (hits.length) {
+            noteBioReason('entity', 'no_record');
+            console.log(`Bio: wikidata entity rejected as mismatch for "${name}" (top="${hits[0]?.label}") — falling back to infobox/free sources`);
+          }
+          if (!qid) console.log(`Bio: wikidata entity search found no verified match for "${name}"`);
         }
+
 
         if (qid) {
           try {

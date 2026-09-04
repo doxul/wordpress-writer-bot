@@ -7016,9 +7016,28 @@ TASK:
             const hayTokens = new Set(hay.split(' ').filter(Boolean));
             return topicTokens.every(t => hayTokens.has(t));
           };
-          const verified = hits.find(matches);
-          if (verified) {
+          // Among name-matching hits, prefer the one that is actually a person:
+          // "Rihanna" also matches the entity for the female given name, which
+          // carries no family claims at all.
+          const NON_PERSON = /(given name|surname|family name|disambiguation|song|album|single|film|movie|tv series|episode|track|video game|band|character|genus|village|city|company|book)/i;
+          const PERSON_HINT = /(born\s+\d{3,4}|actor|actress|singer|rapper|comedian|musician|player|politician|model|director|producer|writer|businessperson|entrepreneur|athlete|dancer|presenter|american|british|indian|canadian)/i;
+          const scoreHit = (h: any): number => {
+            const desc = String(h?.description || '');
+            let s = 0;
+            if (PERSON_HINT.test(desc)) s += 3;
+            if (NON_PERSON.test(desc)) s -= 5;
+            if (!desc) s -= 1;
+            return s;
+          };
+          const candidates = hits.filter(matches);
+          const verified = candidates.length
+            ? [...candidates].sort((a, b) => scoreHit(b) - scoreHit(a))[0]
+            : null;
+          if (verified && scoreHit(verified) > -5) {
             qid = verified.id || null;
+            console.log(`Bio: wikidata entity ${qid} ("${verified.label}" — ${verified.description || 'no description'}) for "${name}"`);
+          } else if (hits.length) {
+
           } else if (hits.length) {
             noteBioReason('entity', 'no_record');
             console.log(`Bio: wikidata entity rejected as mismatch for "${name}" (top="${hits[0]?.label}") — falling back to infobox/free sources`);

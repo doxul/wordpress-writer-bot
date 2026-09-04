@@ -2074,11 +2074,16 @@ let LAST_VISION_ERROR = '';
 // weserv disallows crawlers, so every check returned HTTP 400.
 async function fetchImageAsDataUrl(imageUrl: string): Promise<string | null> {
   const stripped = imageUrl.replace(/^https?:\/\//i, '');
+  // Two rounds over proxy + direct: a single transient failure used to abort the
+  // vision check entirely and report "could not download image bytes".
   const urls = [
+    `https://images.weserv.nl/?url=${encodeURIComponent(stripped)}&w=1024&we&output=jpg&q=80`,
+    imageUrl,
     `https://images.weserv.nl/?url=${encodeURIComponent(stripped)}&w=1024&we&output=jpg&q=80`,
     imageUrl,
   ];
   for (const u of urls) {
+
     try {
       const ctl = new AbortController();
       const timer = setTimeout(() => ctl.abort(), 12000);

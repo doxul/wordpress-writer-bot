@@ -8495,7 +8495,21 @@ TASK:
               merged.birthPlace = bp;
             }
           }
+          // No verified structured entity for this subject → drop family facts that
+          // came from AI/paid text sources, which are prone to matching a namesake.
+          if (bioFieldReasons['entity'] === 'no_record') {
+            for (const k of ['fullName', 'spouse', 'partner', 'children', 'parents']) {
+              const src = sources[k] || '';
+              if (merged[k] && !/^(wikidata|wikipedia|imdb|famousbirthdays)/i.test(src)) {
+                console.log(`Bio: dropped unverified ${k}="${merged[k]}" (source=${src}) for "${name}" — no verified entity`);
+                merged[k] = '';
+                delete sources[k];
+                noteBioReason(k, 'unverified_subject');
+              }
+            }
+          }
           const diag: Record<string, unknown> = { stage, wdFamilyLookupFailed, fields: {} as Record<string, unknown> };
+
           for (const k of BIO_CACHE_FIELDS) {
 
             const live = (merged[k] || '').trim();

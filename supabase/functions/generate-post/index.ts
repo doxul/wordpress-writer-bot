@@ -1,7 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-const BUILD_TAG = 'v2026-09-05-name-fix-hyphen-case';
+const BUILD_TAG = 'v2026-09-05-facts-model-selector';
 
 // ===== Mistral batch mode (50% pricing) =====
 // 'prepare'  : run all research/bio/image work live, capture the three writer
@@ -461,6 +461,7 @@ interface GenerateRequest {
   amazonAffiliateTag?: string; // Site-specific Amazon affiliate tag
   aiProvider?: string; // 'mistral' | 'claude' | 'deepseek' | 'openai' | ...
   aiModel?: string;
+  factsModel?: string; // Model for the four fact-extraction helper calls. Defaults to mistral-large-2512.
   openaiApiKeys?: string[]; // List of OpenAI keys to rotate through (used when aiProvider === 'openai')
   customTopImageUrl?: string; // Custom top image for infolist template
   jokePrompt?: string; // For joke type - looped joke generation prompt
@@ -4790,6 +4791,8 @@ serve(async (req) => {
     // Set the AI provider/model for this request
     currentProvider = request.aiProvider || "mistral";
     currentModel = request.aiModel || "mistral-large-2512";
+    resetFactsModel(request.factsModel);
+    console.log(`Facts model: ${currentFactsModel}`);
     currentTemplateType = (request.templateType || '').toString().trim().toLowerCase();
     openaiKeys = Array.isArray(request.openaiApiKeys) ? request.openaiApiKeys.filter((k) => typeof k === 'string' && k.trim().length > 0) : [];
     openaiKeyIndex = 0;
@@ -12449,7 +12452,8 @@ ${productBlocks.join('\n')}`;
       const cached = t.cached_prompt_tokens || 0;
       const total = t.prompt_tokens || 0;
       const pct = total > 0 ? Math.round((cached / total) * 100) : 0;
-      console.log(`Request summary: model=${currentModel} calls=${t.calls} prompt=${total} cached=${cached} (${pct}%) completion=${t.completion_tokens} searlo=${searloApiCalls}`);
+      const modelBreakdown = Object.entries(t.models || {}).map(([m, n]) => `${m}x${n}`).join(' ');
+      console.log(`Request summary: model=${currentModel} models=[${modelBreakdown}] facts_model=${currentFactsModel} calls=${t.calls} prompt=${total} cached=${cached} (${pct}%) completion=${t.completion_tokens} searlo=${searloApiCalls}`);
     } catch {}
   }
 });

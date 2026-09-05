@@ -29,6 +29,7 @@ function priceFor(model: string | null | undefined): Price {
   if (PRICES[key]) return PRICES[key];
   // Fuzzy fallbacks
   if (key.startsWith('ministral-3b')) return PRICES['ministral-3b-latest'];
+  if (key.startsWith('ministral-8b')) return PRICES['ministral-8b-latest'];
   if (key.startsWith('mistral-large')) return PRICES['mistral-large-2512'];
   if (key.startsWith('claude-sonnet')) return PRICES['claude-sonnet-4-20250514'];
   if (key.startsWith('gpt-5-mini')) return PRICES['gpt-5-mini'];

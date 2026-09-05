@@ -1,7 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-const BUILD_TAG = 'v2026-09-05-scrub-preserves-paragraphs';
+const BUILD_TAG = 'v2026-09-05-canonical-name-fix';
 
 // ===== Mistral batch mode (50% pricing) =====
 // 'prepare'  : run all research/bio/image work live, capture the three writer
@@ -4046,6 +4046,155 @@ function pickSearloItemsModule(j: any): Array<{ title: string; link: string; sni
   })).filter(r => r.link || r.snippet || r.title);
 }
 
+// ===== Canonical subject-name resolution (free, Wikipedia only) =====
+// Fixes spelling typos in the subject's name before anything else runs
+// ("Laurent and Arry Bourgeois" -> "Laurent and Larry Bourgeois").
+// Conservative by design: same word count, same order, each word identical or a
+// 1-2 char variant. Anything else is rejected and the topic stays as typed.
+function damerauLevenshtein(a: string, b: string): number {
+  const m = a.length, n = b.length;
+  if (!m) return n;
+  if (!n) return m;
+  const d: number[][] = Array.from({ length: m + 1 }, () => new Array(n + 1).fill(0));
+  for (let i = 0; i <= m; i++) d[i][0] = i;
+  for (let j = 0; j <= n; j++) d[0][j] = j;
+  for (let i = 1; i <= m; i++) {
+    for (let j = 1; j <= n; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + cost);
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
+        d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + cost);
+      }
+    }
+  }
+  return d[m][n];
+}
+
+async function resolveCanonicalSubjectName(rawName: string): Promise<string | null> {
+  const name = (rawName || '').trim();
+  const srcWords = name.split(/\s+/).filter(Boolean);
+  if (srcWords.length < 2) return null;
+  const UA = 'CineNetWorthBot/1.0 (research; contact: editor@cinenetworth.com)';
+  const deadline = Date.now() + 9000;
+  const getJson = async (url: string): Promise<any | null> => {
+    const left = deadline - Date.now();
+    if (left <= 300) return null;
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), Math.min(left, 4000));
+    try {
+      const r = await fetch(url, { signal: ctl.signal, headers: { 'User-Agent': UA, 'Accept': 'application/json' } });
+      if (!r.ok) return null;
+      return await r.json();
+    } catch { return null; } finally { clearTimeout(timer); }
+  };
+  const CONNECTORS = new Set(['and', '&', 'the', 'of', 'de', 'van', 'von', 'da']);
+  const norm = (w: string) => w.toLowerCase().replace(/[^a-z]/g, '');
+  const isConnector = (w: string) => CONNECTORS.has(w.toLowerCase().replace(/[^a-z&]/g, ''));
+  const closeVariant = (a: string, b: string): boolean => {
+    if (!a || !b || a === b) return false;
+    if (Math.abs(a.length - b.length) > 2) return false;
+    const dist = damerauLevenshtein(a, b);
+    const limit = Math.min(2, Math.max(1, Math.floor(Math.max(a.length, b.length) * 0.4)));
+    return dist > 0 && dist <= limit;
+  };
+
+  try {
+    const significant = srcWords.filter((w) => !isConnector(w) && norm(w).length > 1);
+    if (significant.length < 2) return null;
+
+    // Build free search attempts: the full name, then the name with one word
+    // dropped (the dropped word is usually the misspelled one, which poisons search).
+    const attempts: string[] = [name];
+    if (significant.length >= 2) {
+      for (const drop of significant) {
+        attempts.push(significant.filter((w) => w !== drop).join(' '));
+      }
+    }
+
+    let extract = '';
+    let pageTitle = '';
+    let fetched = 0;
+    for (const q of attempts) {
+      if (Date.now() > deadline - 800 || fetched >= 6) break;
+      const sJson = await getJson(
+        `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(q)}&srlimit=3&format=json&origin=*`,
+      );
+      const hits: Array<{ title: string }> = sJson?.query?.search || [];
+      for (const hit of hits.slice(0, 2)) {
+        const cand = (hit.title || '').trim();
+        if (!cand || /^(list of|index of)/i.test(cand)) continue;
+        if (fetched >= 6 || Date.now() > deadline - 800) break;
+        const eJson = await getJson(
+          `https://en.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1&exintro=1&redirects=1&titles=${encodeURIComponent(cand)}&format=json&origin=*`,
+        );
+        fetched++;
+        const ex: string = (Object.values(eJson?.query?.pages || {})[0] as any)?.extract || '';
+        if (!ex || ex.length < 120) continue;
+        const looksLikePerson = /\b(born|is an?|was an?|are|were)\b/i.test(ex.slice(0, 700))
+          && /(actor|actress|singer|rapper|model|director|producer|writer|athlete|player|comedian|dancer|entrepreneur|businessman|businesswoman|youtuber|influencer|presenter|host|musician|songwriter|politician|chef|duo|twins?|siblings?|brothers?|sisters?)/i.test(ex.slice(0, 1400));
+        if (!looksLikePerson) continue;
+        // The page must clearly cover this subject: every correctly spelled
+        // significant word has to appear in the lead.
+        const exWordsAll = ex.slice(0, 1200).split(/[^A-Za-z'’-]+/).filter(Boolean);
+        const exNorm = new Set(exWordsAll.map(norm));
+        const matched = significant.filter((w) => exNorm.has(norm(w))).length;
+        if (matched < significant.length - 1 || matched < 1) continue;
+        extract = ex.slice(0, 1200);
+        pageTitle = cand;
+        break;
+      }
+      if (extract) break;
+    }
+    if (!extract) { console.log(`Name fix: no usable Wikipedia page for "${name}"`); return null; }
+
+    // Correct each word that is absent from the lead but has a very close
+    // capitalised counterpart there. Connectors are never touched.
+    const leadSeq = extract.split(/[^A-Za-z'’-]+/).filter(Boolean);
+    const leadNormSeq = leadSeq.map(norm);
+    const leadNorm = new Set(leadNormSeq);
+    const out = [...srcWords];
+    let changes = 0;
+    for (let i = 0; i < out.length; i++) {
+      const w = out[i];
+      if (isConnector(w)) continue;
+      const n = norm(w);
+      if (!n || leadNorm.has(n)) continue;
+      // Nearest other significant word of the name — the replacement must sit
+      // next to it in the lead, otherwise it is a coincidental similar word.
+      const neighbours = significant.filter((s) => norm(s) !== n && leadNorm.has(norm(s))).map(norm);
+      let best: string | null = null;
+      let bestDist = 99;
+      for (let k = 0; k < leadSeq.length; k++) {
+        const lw = leadSeq[k];
+        if (lw.length < 2 || !/^[A-Z]/.test(lw)) continue;
+        const ln = leadNormSeq[k];
+        if (!closeVariant(n, ln)) continue;
+        const near = leadNormSeq
+          .slice(Math.max(0, k - 3), k + 4)
+          .some((t, idx) => idx !== Math.min(3, k) && neighbours.includes(t));
+        if (!near) continue;
+        const d = damerauLevenshtein(n, ln);
+        if (d < bestDist) { bestDist = d; best = lw; }
+      }
+      if (best) {
+        console.log(`Name fix: word "${w}" → "${best}" (from "${pageTitle}")`);
+        out[i] = best;
+        changes++;
+      }
+    }
+
+    if (!changes) { console.log(`Name fix: "${name}" needs no correction (page "${pageTitle}")`); return null; }
+    const fixed = out.join(' ');
+    console.log(`Name fix: "${name}" → "${fixed}" (accepted via "${pageTitle}")`);
+    return fixed;
+  } catch (e) {
+    console.log('Name fix: failed:', (e as Error)?.message || e);
+    return null;
+  }
+}
+
+
+
 function jokeTextLooksValid(s: string): boolean {
   const t = s.trim();
   if (t.length < 12 || t.length > 600) return false;
@@ -4403,7 +4552,8 @@ serve(async (req) => {
     const request: GenerateRequest = await req.json();
     resetBatchState(request.batchMode, request.batchPrepared, request.batchTexts);
     if (batchMode !== 'off') console.log(`Batch mode: ${batchMode}`);
-    const { topic, keywords, itemCount, tone, includeImages, includeAffiliateLinks, templateType, contentPrompt, amazonAffiliateTag } = request;
+    let { topic } = request;
+    const { keywords, itemCount, tone, includeImages, includeAffiliateLinks, templateType, contentPrompt, amazonAffiliateTag } = request;
     resetProgress(request.jobId || null, topic || null);
     progress(`Starting generation (template: ${templateType || 'listicle'}, provider: ${request.aiProvider || 'mistral'})`);
     
@@ -4419,6 +4569,29 @@ serve(async (req) => {
     // templates still respect the explicit request flag.
     const useResearch = request.useResearch === true || currentTemplateType === 'article';
     console.log(`Research mode: ${useResearch ? 'ON (Searlo Google scrape)' : 'OFF (AI only)'} (templateType=${currentTemplateType || 'none'})`);
+
+    // ===== Name-typo correction (research mode only, free Wikipedia lookup) =====
+    // Corrects misspelled subject names in the topic before the title, research
+    // queries, family lookups and image search derive from it.
+    let nameCorrection: { from: string; to: string } | null = null;
+    if (useResearch && topic) {
+      const seoTail = /\b(net\s*worth|networth|biography|bio|wiki|wikipedia|age|height|weight|salary|income|career|lifestyle|family|wife|husband|spouse|children|parents|facts|profile)\b.*$/i;
+      const m = topic.match(seoTail);
+      const namePart = (m ? topic.slice(0, m.index) : topic).replace(/\s+/g, ' ').trim();
+      const tail = m ? topic.slice(m.index as number) : '';
+      if (namePart && namePart.split(/\s+/).length >= 2) {
+        const canonical = await resolveCanonicalSubjectName(namePart);
+        if (canonical && canonical.toLowerCase() !== namePart.toLowerCase()) {
+          const fixed = `${canonical}${tail ? ' ' + tail : ''}`.replace(/\s+/g, ' ').trim();
+          console.log(`Name fix applied: topic "${topic}" → "${fixed}"`);
+          nameCorrection = { from: topic, to: fixed };
+          topic = fixed;
+          resetProgress(request.jobId || null, topic);
+          progress(`Corrected subject name to "${canonical}"`);
+        }
+      }
+    }
+
     
     // Use provided prompts or fall back to sensible defaults
     const introPrompt = request.introPrompt?.trim() || 
@@ -12068,6 +12241,7 @@ ${productBlocks.join('\n')}`;
       JSON.stringify({
         success: true,
         title: stripAsterisks(title),
+        nameCorrection,
         content: finalContent,
         excerpt,
         featuredImageUrl: null,

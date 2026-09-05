@@ -6307,10 +6307,16 @@ TASK:
               }
             }
           }
+          // P21 sex/gender — fast QID map, no extra label lookup needed.
+          const genderId = firstId('P21');
+          if (genderId === 'Q6581072' || genderId === 'Q1052281') facts.gender = 'Female';
+          else if (genderId === 'Q6581097' || genderId === 'Q2449503') facts.gender = 'Male';
+
           const bpId = firstId('P19');
           const natIds = allIds('P27', 2);
           const profIds = allIds('P106', 3);
-          const refIds = Array.from(new Set([bpId, ...natIds, ...profIds].filter(Boolean) as string[]));
+          const workIds = allIds('P800', 3);
+          const refIds = Array.from(new Set([bpId, ...natIds, ...profIds, ...workIds].filter(Boolean) as string[]));
           if (refIds.length) {
             const labelsUrl = `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${refIds.join('|')}&props=labels&languages=en&format=json&origin=*`;
             const lJson = await jget(labelsUrl);
@@ -6335,6 +6341,10 @@ TASK:
             const profLabels = profIds.map(labelOf).filter(Boolean) as string[];
             if (profLabels.length) {
               facts.profession = profLabels.map(s => s.toLowerCase()).join(', ');
+            }
+            const workLabels = workIds.map(labelOf).filter(Boolean) as string[];
+            if (workLabels.length) {
+              facts.knownFor = workLabels.join(', ');
             }
           }
         } catch (e) {

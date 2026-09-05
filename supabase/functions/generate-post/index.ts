@@ -2968,7 +2968,13 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
     if (/(text|logo|watermark|caption|handle|credit|branding|typography)/.test(r)) return 'minor_text';
     return 'other';
   };
+  // Free gate first: a photo the article cannot render is never worth paying to
+  // judge. Returns false without touching the AI when delivery fails.
   const checkVision = async (url: string): Promise<VisionVerdict> => {
+    if (!(await passesDelivery(url))) {
+      diag.vision_skipped_undeliverable++;
+      return { ok: false, reason: 'not-deliverable (skipped vision)' };
+    }
     diag.vision_checks++;
     const v = await validateImageWithVision(url, visionSubject2);
     if (v.unavailable) {
@@ -2984,7 +2990,7 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
   };
 
   const visionChecked = new Set<string>();
-  // Walk a ranked list, vision-validate and delivery-gate; returns the winner.
+  // Walk a ranked list, delivery-gate then vision-validate; returns the winner.
   const trySelectFromRanked = async (ranked: string[], budget: number): Promise<string | null> => {
     let used = 0;
     for (const candidate of ranked) {
@@ -2993,16 +2999,20 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
         console.log(`Vision: budget exhausted (${budget}), refusing unchecked remaining candidates`);
         break;
       }
-      used++;
       visionChecked.add(candidate);
+      if (!(await passesDelivery(candidate))) {
+        diag.vision_skipped_undeliverable++;
+        continue; // free rejection — does not consume the vision budget
+      }
+      used++;
       const verdict = await checkVision(candidate);
       if (verdict.ok) {
-        if (!(await passesDelivery(candidate))) continue;
         console.log(`Vision OK (${verdict.reason}) for: ${candidate.substring(0, 80)}`);
         return candidate;
       }
       console.log(`Vision ${verdict.unavailable ? 'UNAVAILABLE' : 'REJECT'} (${verdict.reason}) for: ${candidate.substring(0, 80)}`);
     }
+
     return null;
   };
 

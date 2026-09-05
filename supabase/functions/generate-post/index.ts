@@ -1,7 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-const BUILD_TAG = 'v2026-09-05-wikipedia-research-source';
+const BUILD_TAG = 'v2026-09-05-scrub-preserves-paragraphs';
 
 // ===== Mistral batch mode (50% pricing) =====
 // 'prepare'  : run all research/bio/image work live, capture the three writer
@@ -10148,8 +10148,10 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         const scrubSources = (t: string): string => {
           if (!t) return t;
           let out = t.replace(SOURCE_SENTENCE_RE, '');
-          out = out.replace(/\s*\(?\b(?:source|sources|via)\s*:\s*[^)<.\n]{0,60}\)?/gi, '');
-          return out.replace(/\s{2,}/g, ' ').replace(/\s+([.,;])/g, '$1');
+          out = out.replace(/[ \t]*\(?\b(?:source|sources|via)\s*:\s*[^)<.\n]{0,60}\)?/gi, '');
+          // Collapse only intra-line runs of spaces/tabs — line breaks and blank-line
+          // paragraph boundaries created by the 3-sentence split must survive.
+          return out.replace(/[ \t]{2,}/g, ' ').replace(/[ \t]+([.,;])/g, '$1');
         };
         const beforeScrub = `${articleContent}${introSectionContent}${section2Content}`;
         articleContent = scrubSources(articleContent);
@@ -10159,6 +10161,13 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
           console.log('Source-mention scrub: removed source-citing sentence(s)');
         }
       }
+
+      // Idempotent guard: if any post-processing step above flattened the prose
+      // back into single long runs, re-apply the 3-sentence split so the 1em
+      // paragraph spacing can never be silently lost.
+      articleContent = splitProsePer3Sentences(articleContent);
+      introSectionContent = splitProsePer3Sentences(introSectionContent);
+      section2Content = splitProsePer3Sentences(section2Content);
 
 
 

@@ -2423,7 +2423,10 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
   }
   // Per-topic image diagnostics — persisted on the post so a run can be
   // explained afterwards instead of only reporting "no result".
+  VISION_CACHE_HITS = 0;
+  VISION_ESCALATIONS = 0;
   const diag: {
+
     subject: string;
     candidates_seen: number;
     passed_filters: number;

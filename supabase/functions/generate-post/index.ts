@@ -4072,9 +4072,10 @@ function damerauLevenshtein(a: string, b: string): number {
 
 async function resolveCanonicalSubjectName(rawName: string): Promise<string | null> {
   const name = (rawName || '').trim();
-  if (!name || name.split(/\s+/).length < 2) return null;
+  const srcWords = name.split(/\s+/).filter(Boolean);
+  if (srcWords.length < 2) return null;
   const UA = 'CineNetWorthBot/1.0 (research; contact: editor@cinenetworth.com)';
-  const deadline = Date.now() + 5000;
+  const deadline = Date.now() + 7000;
   const getJson = async (url: string): Promise<any | null> => {
     const left = deadline - Date.now();
     if (left <= 300) return null;
@@ -4086,54 +4087,101 @@ async function resolveCanonicalSubjectName(rawName: string): Promise<string | nu
       return await r.json();
     } catch { return null; } finally { clearTimeout(timer); }
   };
+  const CONNECTORS = new Set(['and', '&', 'the', 'of', 'de', 'van', 'von', 'da']);
+  const norm = (w: string) => w.toLowerCase().replace(/[^a-z]/g, '');
+  const isConnector = (w: string) => CONNECTORS.has(w.toLowerCase().replace(/[^a-z&]/g, ''));
+  const closeVariant = (a: string, b: string): boolean => {
+    if (!a || !b || a === b) return false;
+    if (Math.abs(a.length - b.length) > 2) return false;
+    const dist = damerauLevenshtein(a, b);
+    const limit = Math.min(2, Math.max(1, Math.floor(Math.max(a.length, b.length) * 0.4)));
+    return dist > 0 && dist <= limit;
+  };
+
   try {
-    const sJson = await getJson(
-      `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(name)}&srlimit=3&format=json&origin=*`,
-    );
-    const hits: Array<{ title: string }> = sJson?.query?.search || [];
-    if (!hits.length) { console.log(`Name fix: no Wikipedia hit for "${name}"`); return null; }
+    const significant = srcWords.filter((w) => !isConnector(w) && norm(w).length > 1);
+    if (significant.length < 2) return null;
 
-    const words = (s: string) => s.trim().split(/\s+/).filter(Boolean);
-    const src = words(name);
-    const norm = (w: string) => w.toLowerCase().replace(/[^a-z]/g, '');
-
-    for (const hit of hits) {
-      const cand = (hit.title || '').trim();
-      if (!cand) continue;
-      if (/[(),:]/.test(cand)) { continue; }                       // disambiguation / list pages
-      const cw = words(cand);
-      if (cw.length !== src.length) continue;                      // no added/removed people or words
-      let changed = false, ok = true;
-      for (let i = 0; i < cw.length; i++) {
-        const a = norm(src[i]), b = norm(cw[i]);
-        if (a === b) continue;
-        const dist = damerauLevenshtein(a, b);
-        const limit = Math.min(2, Math.max(1, Math.floor(Math.max(a.length, b.length) * 0.4)));
-        if (dist === 0 || dist > limit) { ok = false; break; }
-        changed = true;
+    // Build free search attempts: the full name, then the name with one word
+    // dropped (the dropped word is usually the misspelled one, which poisons search).
+    const attempts: string[] = [name];
+    if (significant.length >= 2) {
+      for (const drop of significant) {
+        attempts.push(significant.filter((w) => w !== drop).join(' '));
       }
-      if (!ok) continue;
-      if (!changed) { console.log(`Name fix: "${name}" already canonical`); return null; }
-
-      // Person check on the candidate page before accepting the correction.
-      const eJson = await getJson(
-        `https://en.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1&exintro=1&redirects=1&titles=${encodeURIComponent(cand)}&format=json&origin=*`,
-      );
-      const extract: string = (Object.values(eJson?.query?.pages || {})[0] as any)?.extract || '';
-      const looksLikePerson = /\b(born|is an?|was an?|are|were)\b/i.test(extract.slice(0, 700))
-        && /(actor|actress|singer|rapper|model|director|producer|writer|athlete|player|comedian|dancer|entrepreneur|businessman|businesswoman|youtuber|influencer|presenter|host|musician|songwriter|politician|chef|duo|twins?)/i.test(extract.slice(0, 1200));
-      if (!looksLikePerson) { console.log(`Name fix: rejected "${cand}" (not a person page)`); continue; }
-
-      console.log(`Name fix: "${name}" → "${cand}" (accepted)`);
-      return cand;
     }
-    console.log(`Name fix: rejected all candidates for "${name}" ("${hits.map((h) => h.title).join('", "')}")`);
-    return null;
+
+    let extract = '';
+    let pageTitle = '';
+    let fetched = 0;
+    for (const q of attempts) {
+      if (Date.now() > deadline - 800 || fetched >= 3) break;
+      const sJson = await getJson(
+        `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(q)}&srlimit=3&format=json&origin=*`,
+      );
+      const hits: Array<{ title: string }> = sJson?.query?.search || [];
+      for (const hit of hits.slice(0, 2)) {
+        const cand = (hit.title || '').trim();
+        if (!cand || /^(list of|index of)/i.test(cand)) continue;
+        if (fetched >= 3 || Date.now() > deadline - 800) break;
+        const eJson = await getJson(
+          `https://en.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1&exintro=1&redirects=1&titles=${encodeURIComponent(cand)}&format=json&origin=*`,
+        );
+        fetched++;
+        const ex: string = (Object.values(eJson?.query?.pages || {})[0] as any)?.extract || '';
+        if (!ex || ex.length < 120) continue;
+        const looksLikePerson = /\b(born|is an?|was an?|are|were)\b/i.test(ex.slice(0, 700))
+          && /(actor|actress|singer|rapper|model|director|producer|writer|athlete|player|comedian|dancer|entrepreneur|businessman|businesswoman|youtuber|influencer|presenter|host|musician|songwriter|politician|chef|duo|twins?|siblings?|brothers?|sisters?)/i.test(ex.slice(0, 1400));
+        if (!looksLikePerson) continue;
+        // The page must clearly cover this subject: every correctly spelled
+        // significant word has to appear in the lead.
+        const exWordsAll = ex.slice(0, 1200).split(/[^A-Za-z'’-]+/).filter(Boolean);
+        const exNorm = new Set(exWordsAll.map(norm));
+        const matched = significant.filter((w) => exNorm.has(norm(w))).length;
+        if (matched < significant.length - 1 || matched < 1) continue;
+        extract = ex.slice(0, 1200);
+        pageTitle = cand;
+        break;
+      }
+      if (extract) break;
+    }
+    if (!extract) { console.log(`Name fix: no usable Wikipedia page for "${name}"`); return null; }
+
+    // Correct each word that is absent from the lead but has a very close
+    // capitalised counterpart there. Connectors are never touched.
+    const leadWords = extract.split(/[^A-Za-z'’-]+/).filter((w) => w.length > 1 && /^[A-Z]/.test(w));
+    const leadNorm = new Set(extract.split(/[^A-Za-z'’-]+/).map(norm));
+    const out = [...srcWords];
+    let changes = 0;
+    for (let i = 0; i < out.length; i++) {
+      const w = out[i];
+      if (isConnector(w)) continue;
+      const n = norm(w);
+      if (!n || leadNorm.has(n)) continue;
+      let best: string | null = null;
+      let bestDist = 99;
+      for (const lw of leadWords) {
+        const ln = norm(lw);
+        if (!closeVariant(n, ln)) continue;
+        const d = damerauLevenshtein(n, ln);
+        if (d < bestDist) { bestDist = d; best = lw; }
+      }
+      if (best) {
+        console.log(`Name fix: word "${w}" → "${best}" (from "${pageTitle}")`);
+        out[i] = best;
+        changes++;
+      }
+    }
+    if (!changes) { console.log(`Name fix: "${name}" needs no correction (page "${pageTitle}")`); return null; }
+    const fixed = out.join(' ');
+    console.log(`Name fix: "${name}" → "${fixed}" (accepted via "${pageTitle}")`);
+    return fixed;
   } catch (e) {
     console.log('Name fix: failed:', (e as Error)?.message || e);
     return null;
   }
 }
+
 
 
 function jokeTextLooksValid(s: string): boolean {

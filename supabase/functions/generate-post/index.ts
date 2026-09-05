@@ -12182,6 +12182,7 @@ ${productBlocks.join('\n')}`;
       JSON.stringify({
         success: true,
         title: stripAsterisks(title),
+        nameCorrection,
         content: finalContent,
         excerpt,
         featuredImageUrl: null,

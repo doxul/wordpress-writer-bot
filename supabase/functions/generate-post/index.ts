@@ -1,7 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-const BUILD_TAG = 'v2026-09-05-faq-heading-formatter';
+const BUILD_TAG = 'v2026-09-05-gender-facts-pronoun-repair';
 
 // ===== Mistral batch mode (50% pricing) =====
 // 'prepare'  : run all research/bio/image work live, capture the three writer
@@ -6248,8 +6248,8 @@ TASK:
       // Pulls birthPlace/birthDate/nationality/profession BEFORE the article/intro/section2
       // AI calls fire, so the body cannot drift from the "At a Glance" table.
       // Self-contained (no dependency on later bio-cascade helpers) and capped at ~6s.
-      async function fetchFastFacts(name: string): Promise<{ birthPlace?: string; birthDate?: string; nationality?: string; profession?: string }> {
-        const facts: { birthPlace?: string; birthDate?: string; nationality?: string; profession?: string } = {};
+      async function fetchFastFacts(name: string): Promise<{ birthPlace?: string; birthDate?: string; nationality?: string; profession?: string; gender?: string; knownFor?: string }> {
+        const facts: { birthPlace?: string; birthDate?: string; nationality?: string; profession?: string; gender?: string; knownFor?: string } = {};
         const ctrl = new AbortController();
         const overall = setTimeout(() => ctrl.abort(), 6000);
         const ua = 'Mozilla/5.0 (compatible; CineNetWorthBot/1.0)';
@@ -6307,10 +6307,16 @@ TASK:
               }
             }
           }
+          // P21 sex/gender — fast QID map, no extra label lookup needed.
+          const genderId = firstId('P21');
+          if (genderId === 'Q6581072' || genderId === 'Q1052281') facts.gender = 'Female';
+          else if (genderId === 'Q6581097' || genderId === 'Q2449503') facts.gender = 'Male';
+
           const bpId = firstId('P19');
           const natIds = allIds('P27', 2);
           const profIds = allIds('P106', 3);
-          const refIds = Array.from(new Set([bpId, ...natIds, ...profIds].filter(Boolean) as string[]));
+          const workIds = allIds('P800', 3);
+          const refIds = Array.from(new Set([bpId, ...natIds, ...profIds, ...workIds].filter(Boolean) as string[]));
           if (refIds.length) {
             const labelsUrl = `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${refIds.join('|')}&props=labels&languages=en&format=json&origin=*`;
             const lJson = await jget(labelsUrl);
@@ -6336,6 +6342,10 @@ TASK:
             if (profLabels.length) {
               facts.profession = profLabels.map(s => s.toLowerCase()).join(', ');
             }
+            const workLabels = workIds.map(labelOf).filter(Boolean) as string[];
+            if (workLabels.length) {
+              facts.knownFor = workLabels.join(', ');
+            }
           }
         } catch (e) {
           console.log('fetchFastFacts error:', e instanceof Error ? e.message : e);
@@ -6349,7 +6359,7 @@ TASK:
       const fastFacts = await Promise.race([
         fetchFastFacts(subjectName),
         new Promise<Record<string, string>>((resolve) => setTimeout(() => resolve({}), 6500)),
-      ]) as { birthPlace?: string; birthDate?: string; nationality?: string; profession?: string };
+      ]) as { birthPlace?: string; birthDate?: string; nationality?: string; profession?: string; gender?: string; knownFor?: string };
       console.log(`Fast facts (${Date.now() - factsStart}ms):`, JSON.stringify(fastFacts));
 
       const factLines: string[] = [];
@@ -6357,10 +6367,18 @@ TASK:
       if (fastFacts.birthDate)  factLines.push(`- Date of birth: ${fastFacts.birthDate}`);
       if (fastFacts.nationality) factLines.push(`- Nationality: ${fastFacts.nationality}`);
       if (fastFacts.profession) factLines.push(`- Profession: ${fastFacts.profession}`);
+      if (fastFacts.gender) factLines.push(`- Gender: ${fastFacts.gender}`);
+      if (fastFacts.knownFor) factLines.push(`- Known for: ${fastFacts.knownFor}`);
+      const pronounRule = fastFacts.gender === 'Female'
+        ? `\nPRONOUNS: ${subjectName} is female. Use "she", "her", "hers", "herself" for the subject throughout. Never use "he", "his", "him" for the subject.`
+        : fastFacts.gender === 'Male'
+          ? `\nPRONOUNS: ${subjectName} is male. Use "he", "his", "him", "himself" for the subject throughout. Never use "she", "her", "hers" for the subject.`
+          : '';
+      const noInventionRule = `\nNO INVENTION: Do not invent schooling, universities, hardship or "worked multiple jobs" stories, family details, specific film/TV credits, awards, brand deals, properties, or vehicles. If such a detail is not in the facts above or the research sources, either omit it or state plainly that it is not publicly documented.`;
       const strictFactsBlock = factLines.length
-        ? `\n\nSTRICT FACTS — use these exact values throughout the article. Do not invent or contradict them:\n${factLines.join('\n')}\nIf a fact is not listed above, do not invent one — write around it.`
-        : '';
-      if (strictFactsBlock) console.log(`Facts injected into prompts: ${factLines.length} field(s)`);
+        ? `\n\nSTRICT FACTS — use these exact values throughout the article. Do not invent or contradict them:\n${factLines.join('\n')}\nIf a fact is not listed above, do not invent one — write around it.${pronounRule}${noInventionRule}`
+        : `\n\n${noInventionRule.trim()}`;
+      if (strictFactsBlock) console.log(`Facts injected into prompts: ${factLines.length} field(s), gender=${fastFacts.gender || 'unknown'}`);
 
       // Inject the heading figure into content and section2 prompts for consistency
       let filledArticlePrompt = articlePrompt
@@ -9905,7 +9923,51 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         console.log(`Post-processing: normalized net worth figures to ${headingFigure}; skipped ${a.skipped + b.skipped + c.skipped} earnings/salary section(s)`);
       }
 
-      
+      // ===== Pronoun repair =====
+      // The writer sometimes defaults to "he/his" when the subject's gender was not
+      // resolved before the writing call. Wikidata/bio-cascade gender is authoritative,
+      // so swap the wrong-gender pronouns — but ONLY when they clearly dominate, so a
+      // sentence about a spouse/parent of the other gender is never mangled.
+      const enforcePronouns = (text: string, gender: string): string => {
+        if (!text) return text;
+        const g = (gender || '').trim().toLowerCase();
+        if (g !== 'female' && g !== 'male') return text;
+        const plain = text.replace(/<[^>]*>/g, ' ');
+        const count = (re: RegExp) => (plain.match(re) || []).length;
+        const maleN = count(/\b(he|his|him|himself)\b/gi);
+        const femaleN = count(/\b(she|her|hers|herself)\b/gi);
+        const wrong = g === 'female' ? maleN : femaleN;
+        const right = g === 'female' ? femaleN : maleN;
+        if (wrong < 2 || wrong < right * 3) return text;
+        const swapWord = (w: string): string => {
+          const lower = w.toLowerCase();
+          const map: Record<string, string> = g === 'female'
+            ? { he: 'she', his: 'her', him: 'her', himself: 'herself' }
+            : { she: 'he', her: 'his', hers: 'his', herself: 'himself' };
+          const out = map[lower] || w;
+          if (w === w.toUpperCase() && w.length > 1) return out.toUpperCase();
+          if (w[0] === w[0].toUpperCase()) return out.charAt(0).toUpperCase() + out.slice(1);
+          return out;
+        };
+        const re = g === 'female' ? /\b(he|his|him|himself)\b/gi : /\b(she|her|hers|herself)\b/gi;
+        // Never touch text inside HTML tags/attributes.
+        return text.replace(/(<[^>]*>)|([^<]+)/g, (m, tag, txt) => (tag ? tag : (txt as string).replace(re, (w: string) => swapWord(w))));
+      };
+      {
+        const knownGender = (bioData?.gender && /^(male|female)$/i.test(bioData.gender.trim()))
+          ? bioData.gender.trim()
+          : (fastFacts.gender || '');
+        if (knownGender) {
+          const before = `${articleContent}${introSectionContent}${section2Content}`;
+          articleContent = enforcePronouns(articleContent, knownGender);
+          introSectionContent = enforcePronouns(introSectionContent, knownGender);
+          section2Content = enforcePronouns(section2Content, knownGender);
+          const changed = before !== `${articleContent}${introSectionContent}${section2Content}`;
+          console.log(`Pronoun repair: gender=${knownGender}, changed=${changed}`);
+        }
+      }
+
+
       // Assemble full article
       let fullContent = '';
       // Captured sections for Gutenberg block emission (article template only).

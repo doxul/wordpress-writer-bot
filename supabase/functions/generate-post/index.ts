@@ -1,7 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-const BUILD_TAG = 'v2026-09-05-mistral-batch-prepare-assemble';
+const BUILD_TAG = 'v2026-09-05-faq-heading-formatter';
 
 // ===== Mistral batch mode (50% pricing) =====
 // 'prepare'  : run all research/bio/image work live, capture the three writer
@@ -9381,8 +9381,59 @@ Return JSON only.`;
         }
       };
 
+      // Formatting-only FAQ repair: the writer often returns FAQ questions as plain
+      // numbered prose ("1. How much is X worth? X is worth $Y."). Turn every
+      // question into its own <h3> heading and keep the answer as prose paragraphs.
+      // No wording is changed and nothing is dropped; unrecognised text passes through.
+      const formatFaqProse = (text: string): string => {
+        if (!text) return text;
+        try {
+          const NUM_RE = /^\s*(?:\*\*\s*)?(?:Q\s*[.:]?\s*)?(\d{1,2})\s*[.):]\s*/i;
+          const out: string[] = [];
+          let answer: string[] = [];
+          const flush = () => {
+            const a = answer.join(' ').trim();
+            if (a) out.push(a);
+            answer = [];
+          };
+          const lines = text.split(/\r?\n/);
+          let sawQuestion = false;
+          for (const rawLine of lines) {
+            const line = rawLine.trim();
+            if (!line) continue;
+            // Existing markup (headings, tables, media) passes through untouched.
+            if (/^<(h[1-6]|ul|ol|li|table|tr|td|div|figure|img|iframe|blockquote|link|style|script)\b/i.test(line)) {
+              flush();
+              out.push(line);
+              continue;
+            }
+            const numbered = NUM_RE.test(line);
+            const stripped = line.replace(NUM_RE, '').replace(/\*\*/g, '').trim();
+            const qMark = stripped.indexOf('?');
+            const isQuestion = qMark > 0 && (numbered || stripped.endsWith('?') || qMark < 160);
+            if (!isQuestion) {
+              answer.push(line.replace(/\*\*/g, '').trim());
+              continue;
+            }
+            flush();
+            const question = stripped.slice(0, qMark + 1).trim();
+            const rest = stripped.slice(qMark + 1).trim();
+            out.push(`<h3 style="color: #1a202c; margin: 28px 0 10px 0;">${question}</h3>`);
+            if (rest) answer.push(rest);
+            sawQuestion = true;
+          }
+          flush();
+          if (!sawQuestion) return text;
+          return out.join('\n\n');
+        } catch (e) {
+          console.log('formatFaqProse error:', e instanceof Error ? e.message : e);
+          return text;
+        }
+      };
+
       introSectionContent = splitProsePer3Sentences(introSectionContent);
-      section2Content = splitProsePer3Sentences(section2Content);
+      section2Content = splitProsePer3Sentences(formatFaqProse(section2Content));
+
       articleContent = splitProsePer3Sentences(articleContent);
 
 

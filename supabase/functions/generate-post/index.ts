@@ -4493,7 +4493,8 @@ serve(async (req) => {
     const request: GenerateRequest = await req.json();
     resetBatchState(request.batchMode, request.batchPrepared, request.batchTexts);
     if (batchMode !== 'off') console.log(`Batch mode: ${batchMode}`);
-    const { topic, keywords, itemCount, tone, includeImages, includeAffiliateLinks, templateType, contentPrompt, amazonAffiliateTag } = request;
+    let { topic } = request;
+    const { keywords, itemCount, tone, includeImages, includeAffiliateLinks, templateType, contentPrompt, amazonAffiliateTag } = request;
     resetProgress(request.jobId || null, topic || null);
     progress(`Starting generation (template: ${templateType || 'listicle'}, provider: ${request.aiProvider || 'mistral'})`);
     

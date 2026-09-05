@@ -4510,6 +4510,29 @@ serve(async (req) => {
     // templates still respect the explicit request flag.
     const useResearch = request.useResearch === true || currentTemplateType === 'article';
     console.log(`Research mode: ${useResearch ? 'ON (Searlo Google scrape)' : 'OFF (AI only)'} (templateType=${currentTemplateType || 'none'})`);
+
+    // ===== Name-typo correction (research mode only, free Wikipedia lookup) =====
+    // Corrects misspelled subject names in the topic before the title, research
+    // queries, family lookups and image search derive from it.
+    let nameCorrection: { from: string; to: string } | null = null;
+    if (useResearch && topic) {
+      const seoTail = /\b(net\s*worth|networth|biography|bio|wiki|wikipedia|age|height|weight|salary|income|career|lifestyle|family|wife|husband|spouse|children|parents|facts|profile)\b.*$/i;
+      const m = topic.match(seoTail);
+      const namePart = (m ? topic.slice(0, m.index) : topic).replace(/\s+/g, ' ').trim();
+      const tail = m ? topic.slice(m.index as number) : '';
+      if (namePart && namePart.split(/\s+/).length >= 2) {
+        const canonical = await resolveCanonicalSubjectName(namePart);
+        if (canonical && canonical.toLowerCase() !== namePart.toLowerCase()) {
+          const fixed = `${canonical}${tail ? ' ' + tail : ''}`.replace(/\s+/g, ' ').trim();
+          console.log(`Name fix applied: topic "${topic}" → "${fixed}"`);
+          nameCorrection = { from: topic, to: fixed };
+          topic = fixed;
+          resetProgress(request.jobId || null, topic);
+          progress(`Corrected subject name to "${canonical}"`);
+        }
+      }
+    }
+
     
     // Use provided prompts or fall back to sensible defaults
     const introPrompt = request.introPrompt?.trim() || 

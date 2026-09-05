@@ -5800,10 +5800,15 @@ Answer concisely and factually, based strictly on the evidence above.`;
           console.log('Research: useResearch=false, skipping Searlo research gather');
           return '';
         }
+        // Free, unmetered: start the Wikipedia lookup immediately and let it run in
+        // parallel with the Searlo queries + page scrapes below.
+        const wikiPromise = fetchWikipediaResearch(subject).catch(() => null);
         const apiKey = Deno.env.get('SEARLO_API_KEY');
         if (!apiKey) {
-          console.log('Research: SEARLO_API_KEY not set, skipping');
-          return '';
+          console.log('Research: SEARLO_API_KEY not set, using Wikipedia only');
+          const wikiOnly = await wikiPromise;
+          if (!wikiOnly) return '';
+          return buildResearchSourcesBlock([`[1] ${wikiOnly.url} (HIGHEST TRUST — encyclopedic)\n${wikiOnly.text}`]);
         }
         const t0 = Date.now();
         try {
@@ -5817,11 +5822,16 @@ Answer concisely and factually, based strictly on the evidence above.`;
               return !skipHosts.test(h);
             } catch { return false; }
           });
-          const hasWiki = nonSocialCached.some(u => /(^|\.)wikipedia\.org$/i.test((() => { try { return new URL(u).hostname; } catch { return ''; } })()));
+          const cachedWiki = nonSocialCached.some(u => /(^|\.)wikipedia\.org$/i.test((() => { try { return new URL(u).hostname; } catch { return ''; } })()));
+          // The Wikipedia article is fetched directly (free), so when it resolves we
+          // never need to spend a Searlo credit on the "wiki age born" query.
+          const directWiki = await wikiPromise;
+          const hasWiki = cachedWiki || !!directWiki;
           const skipQ1 = nonSocialCached.length >= 3;
           const queries: string[] = [];
           if (!skipQ1) queries.push(`"${subject}" net worth biography career`);
           if (!hasWiki) queries.push(`"${subject}" wiki age born`);
+          if (directWiki) console.log('Research: direct Wikipedia article found, skipping the "wiki age born" Searlo query (≈1 credit saved)');
           if (skipQ1) console.log(`Research: reusing ${nonSocialCached.length} cached cascade citations, skipping broad query`);
           // Run sequentially with a small gap to avoid hammering Searlo rate-limits.
           const results: Array<{ citations: string[] }> = [];

@@ -1,7 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-const BUILD_TAG = 'v2026-09-05-canonical-name-fix';
+const BUILD_TAG = 'v2026-09-05-cheap-vision-cache';
 
 // ===== Mistral batch mode (50% pricing) =====
 // 'prepare'  : run all research/bio/image work live, capture the three writer
@@ -2145,10 +2145,20 @@ async function probeImage(candidate: ImageCandidate): Promise<ImageProbe | null>
 // Returns { ok, reason, unavailable } — `unavailable: true` means the check
 // could not run (no key, HTTP error, timeout) and must NOT be treated as a
 // rejection of the image itself.
-type VisionVerdict = { ok: boolean; reason: string; unavailable?: boolean };
+type VisionVerdict = { ok: boolean; reason: string; unavailable?: boolean; cached?: boolean };
 
 // Last gateway error text seen by the vision checker (persisted in diagnostics).
 let LAST_VISION_ERROR = '';
+
+// Cheap model does the first pass; the stronger one is only consulted when the
+// cheap one rejects on identity or cannot answer — rejections are where a wrong
+// verdict costs photo quality, passes are re-checked by the name guard below.
+const VISION_MODEL_CHEAP = 'google/gemini-3.1-flash-lite';
+const VISION_MODEL_STRONG = 'google/gemini-3-flash-preview';
+// Per-invocation counters surfaced in image_diag.
+let VISION_CACHE_HITS = 0;
+let VISION_ESCALATIONS = 0;
+
 
 // Fetch the image bytes ourselves (through the weserv proxy, which works fine
 // server-side) and inline them as a base64 data URL. Passing a proxy URL to the
@@ -2156,14 +2166,16 @@ let LAST_VISION_ERROR = '';
 // weserv disallows crawlers, so every check returned HTTP 400.
 async function fetchImageAsDataUrl(imageUrl: string): Promise<string | null> {
   const stripped = imageUrl.replace(/^https?:\/\//i, '');
-  // Two rounds over proxy + direct: a single transient failure used to abort the
-  // vision check entirely and report "could not download image bytes".
+  // 640px is plenty for every question the checker asks (orientation, sharpness,
+  // watermarks, identity) and costs a fraction of the image tokens a 1024px
+  // upload did. Real resolution is measured for free from the search result.
   const urls = [
-    `https://images.weserv.nl/?url=${encodeURIComponent(stripped)}&w=1024&we&output=jpg&q=80`,
+    `https://images.weserv.nl/?url=${encodeURIComponent(stripped)}&w=640&we&output=jpg&q=70`,
     imageUrl,
-    `https://images.weserv.nl/?url=${encodeURIComponent(stripped)}&w=1024&we&output=jpg&q=80`,
+    `https://images.weserv.nl/?url=${encodeURIComponent(stripped)}&w=640&we&output=jpg&q=70`,
     imageUrl,
   ];
+
   for (const u of urls) {
 
     try {
@@ -2232,7 +2244,7 @@ async function checkImageDelivery(src: string): Promise<'proxy' | 'direct' | nul
 
 
 
-async function visionAttempt(imageUrl: string, subjectName: string): Promise<VisionVerdict> {
+async function visionAttempt(imageUrl: string, subjectName: string, model: string = VISION_MODEL_CHEAP): Promise<VisionVerdict> {
   const apiKey = Deno.env.get('LOVABLE_API_KEY');
   if (!apiKey) return { ok: false, reason: 'vision-unavailable: no LOVABLE_API_KEY', unavailable: true };
   if (!imageUrl) return { ok: false, reason: 'no-url' };
@@ -2254,7 +2266,7 @@ async function visionAttempt(imageUrl: string, subjectName: string): Promise<Vis
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        model: 'google/gemini-3-flash-preview',
+        model,
         messages: [
           {
             role: 'system',
@@ -2312,14 +2324,92 @@ async function visionAttempt(imageUrl: string, subjectName: string): Promise<Vis
   }
 }
 
-// Wrapper: retries once when the checker itself was unavailable, so a transient
-// gateway hiccup never silently discards every candidate for a topic.
-async function validateImageWithVision(imageUrl: string, subjectName: string): Promise<VisionVerdict> {
-  const first = await visionAttempt(imageUrl, subjectName);
-  if (!first.unavailable) return first;
-  console.log(`Vision retrying after unavailable (${first.reason})`);
-  return await visionAttempt(imageUrl, subjectName);
+// ===== Persistent verdict cache (public.image_vision_verdicts) =====
+// The same photo URL comes back for reruns, force-regenerations and repeated
+// subjects. A remembered verdict costs nothing, so never pay for it twice.
+async function visionCacheKey(imageUrl: string, subjectName: string): Promise<string> {
+  const norm = `${bioSubjectKey(subjectName)}|${String(imageUrl || '').trim().toLowerCase()}`;
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(norm));
+  return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
 }
+
+async function loadVisionVerdict(cacheKey: string): Promise<VisionVerdict | null> {
+  const cfg = bioCacheRest();
+  if (!cfg) return null;
+  try {
+    const r = await fetch(
+      `${cfg.url}/rest/v1/image_vision_verdicts?cache_key=eq.${encodeURIComponent(cacheKey)}&select=ok,reason&limit=1`,
+      { headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` } },
+    );
+    if (!r.ok) return null;
+    const rows = await r.json();
+    const row = Array.isArray(rows) ? rows[0] : null;
+    if (!row || typeof row.ok !== 'boolean') return null;
+    return { ok: row.ok, reason: `${row.reason || (row.ok ? 'pass' : 'rejected')} [cached]`, cached: true };
+  } catch { return null; }
+}
+
+async function saveVisionVerdict(cacheKey: string, imageUrl: string, subjectName: string, v: VisionVerdict, model: string): Promise<void> {
+  const cfg = bioCacheRest();
+  if (!cfg) return;
+  try {
+    await fetch(`${cfg.url}/rest/v1/image_vision_verdicts?on_conflict=cache_key`, {
+      method: 'POST',
+      headers: {
+        apikey: cfg.key,
+        Authorization: `Bearer ${cfg.key}`,
+        'Content-Type': 'application/json',
+        Prefer: 'resolution=merge-duplicates,return=minimal',
+      },
+      body: JSON.stringify({
+        cache_key: cacheKey,
+        subject_key: bioSubjectKey(subjectName),
+        image_url: String(imageUrl).slice(0, 2000),
+        ok: v.ok,
+        reason: String(v.reason || '').slice(0, 300),
+        model,
+      }),
+    });
+  } catch { /* cache write is best-effort */ }
+}
+
+// Wrapper: serves a remembered verdict for free, otherwise asks the cheap model,
+// retries once when the checker itself was unavailable (so a transient gateway
+// hiccup never silently discards every candidate), and escalates to the stronger
+// model when the cheap one rejects on identity or cannot be understood.
+async function validateImageWithVision(imageUrl: string, subjectName: string): Promise<VisionVerdict> {
+  const cacheKey = imageUrl ? await visionCacheKey(imageUrl, subjectName).catch(() => '') : '';
+  if (cacheKey) {
+    const hit = await loadVisionVerdict(cacheKey);
+    if (hit) {
+      VISION_CACHE_HITS++;
+      console.log(`Vision cache hit (${hit.ok ? 'ok' : 'reject'}) for: ${imageUrl.substring(0, 80)}`);
+      return hit;
+    }
+  }
+
+  let model = VISION_MODEL_CHEAP;
+  let verdict = await visionAttempt(imageUrl, subjectName, model);
+  if (verdict.unavailable) {
+    console.log(`Vision retrying after unavailable (${verdict.reason})`);
+    verdict = await visionAttempt(imageUrl, subjectName, model);
+  }
+  // Escalate: identity rejections and unreadable answers get a second opinion
+  // from the stronger model before a candidate is discarded.
+  const identityReject = !verdict.ok && !verdict.unavailable
+    && /(different person|wrong person|not the subject|someone else|unrelated person|looks like)/i.test(verdict.reason || '');
+  if (verdict.unavailable || identityReject) {
+    VISION_ESCALATIONS++;
+    model = VISION_MODEL_STRONG;
+    console.log(`Vision escalating to ${model} (${verdict.reason})`);
+    const strong = await visionAttempt(imageUrl, subjectName, model);
+    if (!strong.unavailable) verdict = strong;
+  }
+
+  if (cacheKey && !verdict.unavailable) await saveVisionVerdict(cacheKey, imageUrl, subjectName, verdict, model);
+  return verdict;
+}
+
 
 
 // Combined image search: Google → Bing → DDG, with on-subject preference and
@@ -2333,7 +2423,10 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
   }
   // Per-topic image diagnostics — persisted on the post so a run can be
   // explained afterwards instead of only reporting "no result".
+  VISION_CACHE_HITS = 0;
+  VISION_ESCALATIONS = 0;
   const diag: {
+
     subject: string;
     candidates_seen: number;
     passed_filters: number;
@@ -2341,6 +2434,9 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
     off_subject: number;
     vision_checks: number;
     vision_unavailable: number;
+    vision_cached: number;
+    vision_escalated: number;
+    vision_skipped_undeliverable: number;
     vision_rejects: string[];
     render_rejects: string[];
     chosen_tier: string;
@@ -2353,23 +2449,35 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
     vision_error?: string;
   } = {
     subject: '', candidates_seen: 0, passed_filters: 0, hard_rejects: 0, off_subject: 0,
-    vision_checks: 0, vision_unavailable: 0, vision_rejects: [], render_rejects: [], chosen_tier: 'none',
+    vision_checks: 0, vision_unavailable: 0, vision_cached: 0, vision_escalated: 0,
+    vision_skipped_undeliverable: 0,
+    vision_rejects: [], render_rejects: [], chosen_tier: 'none',
     chosen_url: '', chosen_dims: '', chosen_delivery: '', pass_d_ran: false,
     reject_kinds: { minor_text: 0, hard_text: 0, orientation: 0, wrong_person: 0, other: 0 },
   };
   // Delivery gate: the winner must be loadable the way the article renders it.
   // people.com (403 to weserv) and hosts that 302 make the proxy return a JSON
   // error, which showed up as a broken featured image on the live post.
+  // Runs BEFORE the paid vision check (and memoized), so a photo that can never
+  // be displayed is discarded for free instead of being judged first.
   let chosenDelivery: 'proxy' | 'direct' | null = null;
+  const deliveryCache = new Map<string, 'proxy' | 'direct' | null>();
   const passesDelivery = async (url: string): Promise<boolean> => {
-    const d = await checkImageDelivery(url);
-    if (!d) {
-      if (diag.render_rejects.length < 6) diag.render_rejects.push(`${url.substring(0, 70)} :: not loadable via proxy or direct`);
-      console.log(`Delivery REJECT (proxy+direct both failed): ${url.substring(0, 80)}`);
-      return false;
+    let d: 'proxy' | 'direct' | null;
+    if (deliveryCache.has(url)) {
+      d = deliveryCache.get(url) ?? null;
+    } else {
+      d = await checkImageDelivery(url);
+      deliveryCache.set(url, d);
+      if (!d) {
+        if (diag.render_rejects.length < 6) diag.render_rejects.push(`${url.substring(0, 70)} :: not loadable via proxy or direct`);
+        console.log(`Delivery REJECT (proxy+direct both failed): ${url.substring(0, 80)}`);
+      } else if (d === 'direct') {
+        console.log(`Delivery: proxy refused host, will hot-link directly: ${url.substring(0, 80)}`);
+      }
     }
+    if (!d) return false;
     chosenDelivery = d;
-    if (d === 'direct') console.log(`Delivery: proxy refused host, will hot-link directly: ${url.substring(0, 80)}`);
     return true;
   };
   const finishDiag = (tier: string, url: string): string => {
@@ -2377,14 +2485,18 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
     diag.chosen_url = url || '';
     const m = candidateMeta.get(url);
     diag.chosen_dims = m?.width && m?.height ? `${m.width}x${m.height}` : '';
-    diag.chosen_delivery = url ? (chosenDelivery || '') : '';
+    const delivery = (url ? (deliveryCache.get(url) || chosenDelivery) : '') || '';
+    diag.chosen_delivery = delivery;
+    diag.vision_cached = VISION_CACHE_HITS;
+    diag.vision_escalated = VISION_ESCALATIONS;
     if (diag.vision_unavailable > 0 && LAST_VISION_ERROR) diag.vision_error = LAST_VISION_ERROR.slice(0, 200);
     (searchFeaturedImage as any)._lastImageDiag = diag;
-    (searchFeaturedImage as any)._lastDelivery = url ? (chosenDelivery || '') : '';
+    (searchFeaturedImage as any)._lastDelivery = delivery;
 
     console.log(`Image diag: ${JSON.stringify(diag).slice(0, 700)}`);
     return url;
   };
+
 
   const normalizeImageSubject = (value: string): string => {
     let clean = stripTopicSuffixes(value || '').replace(/\s+/g, ' ').trim();
@@ -2856,7 +2968,13 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
     if (/(text|logo|watermark|caption|handle|credit|branding|typography)/.test(r)) return 'minor_text';
     return 'other';
   };
+  // Free gate first: a photo the article cannot render is never worth paying to
+  // judge. Returns false without touching the AI when delivery fails.
   const checkVision = async (url: string): Promise<VisionVerdict> => {
+    if (!(await passesDelivery(url))) {
+      diag.vision_skipped_undeliverable++;
+      return { ok: false, reason: 'not-deliverable (skipped vision)' };
+    }
     diag.vision_checks++;
     const v = await validateImageWithVision(url, visionSubject2);
     if (v.unavailable) {
@@ -2872,7 +2990,7 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
   };
 
   const visionChecked = new Set<string>();
-  // Walk a ranked list, vision-validate and delivery-gate; returns the winner.
+  // Walk a ranked list, delivery-gate then vision-validate; returns the winner.
   const trySelectFromRanked = async (ranked: string[], budget: number): Promise<string | null> => {
     let used = 0;
     for (const candidate of ranked) {
@@ -2881,16 +2999,20 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
         console.log(`Vision: budget exhausted (${budget}), refusing unchecked remaining candidates`);
         break;
       }
-      used++;
       visionChecked.add(candidate);
+      if (!(await passesDelivery(candidate))) {
+        diag.vision_skipped_undeliverable++;
+        continue; // free rejection — does not consume the vision budget
+      }
+      used++;
       const verdict = await checkVision(candidate);
       if (verdict.ok) {
-        if (!(await passesDelivery(candidate))) continue;
         console.log(`Vision OK (${verdict.reason}) for: ${candidate.substring(0, 80)}`);
         return candidate;
       }
       console.log(`Vision ${verdict.unavailable ? 'UNAVAILABLE' : 'REJECT'} (${verdict.reason}) for: ${candidate.substring(0, 80)}`);
     }
+
     return null;
   };
 

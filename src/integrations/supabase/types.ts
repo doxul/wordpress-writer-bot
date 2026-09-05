@@ -411,6 +411,39 @@ export type Database = {
         }
         Relationships: []
       }
+      image_vision_verdicts: {
+        Row: {
+          cache_key: string
+          created_at: string
+          id: string
+          image_url: string
+          model: string | null
+          ok: boolean
+          reason: string | null
+          subject_key: string
+        }
+        Insert: {
+          cache_key: string
+          created_at?: string
+          id?: string
+          image_url: string
+          model?: string | null
+          ok: boolean
+          reason?: string | null
+          subject_key: string
+        }
+        Update: {
+          cache_key?: string
+          created_at?: string
+          id?: string
+          image_url?: string
+          model?: string | null
+          ok?: boolean
+          reason?: string | null
+          subject_key?: string
+        }
+        Relationships: []
+      }
       mistral_batch_jobs: {
         Row: {
           bulk_job_id: string

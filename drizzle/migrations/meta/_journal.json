@@ -36,6 +36,13 @@
       "when": 1788535370549,
       "tag": "0004_add_schedule_start_at",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1788606309331,
+      "tag": "0005_create_image_vision_verdicts_cache",
+      "breakpoints": true
     }
   ]
 }

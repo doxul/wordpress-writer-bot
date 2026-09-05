@@ -14,7 +14,6 @@ const mistralModels = [
   { value: 'mistral-large-2512', label: 'Mistral Large 3 v25.12 (Most Capable)' },
   { value: 'mistral-large-latest', label: 'Mistral Large (Latest)' },
   { value: 'mistral-small-latest', label: 'Mistral Small (Fast & Efficient)' },
-  { value: 'mistral-small-latest', label: 'Mistral Small (Fast & Efficient)' },
   { value: 'codestral-latest', label: 'Codestral (Code Focused)' },
   { value: 'ministral-3b-latest', label: 'Ministral 3B (Latest)' },
   { value: 'ministral-8b-latest', label: 'Ministral 3 8B v25.12' },

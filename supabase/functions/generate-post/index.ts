@@ -2266,7 +2266,7 @@ async function visionAttempt(imageUrl: string, subjectName: string, model: strin
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        model: 'google/gemini-3-flash-preview',
+        model,
         messages: [
           {
             role: 'system',

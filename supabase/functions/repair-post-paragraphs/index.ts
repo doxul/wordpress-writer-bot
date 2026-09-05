@@ -160,8 +160,12 @@ serve(async (req) => {
             headers: { 'Authorization': `Basic ${site.creds}`, 'Content-Type': 'application/json' },
             body: JSON.stringify({ content }),
           });
-          wpStatus = `HTTP ${resp.status}`;
-          if (!resp.ok) wpStatus += `: ${(await resp.text()).slice(0, 200)}`;
+          if (resp.ok) {
+            const j = await resp.json().catch(() => ({}));
+            wpStatus = `HTTP ${resp.status} ${(j as any)?.link || ''} (${(j as any)?.status || ''})`;
+          } else {
+            wpStatus = `HTTP ${resp.status}: ${(await resp.text()).slice(0, 200)}`;
+          }
         }
       }
       results.push({ id: post.id, title: post.title, added, wp: wpStatus });

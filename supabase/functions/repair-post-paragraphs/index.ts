@@ -15,6 +15,9 @@ const ABBREVIATIONS = new Set([
   'jan', 'feb', 'mar', 'apr', 'jun', 'jul', 'aug', 'sept', 'sep',
   'oct', 'nov', 'dec', 'mon', 'tue', 'tues', 'wed', 'thu', 'thur',
   'thurs', 'fri', 'sat', 'sun', 'u.s', 'u.k', 'a.m', 'p.m', 'ph.d',
+  // abbreviations that typically precede a number ("Vol. 53", "No. 7")
+  'vol', 'vols', 'no', 'nos', 'pp', 'ch', 'chap', 'fig', 'figs',
+  'sec', 'secs', 'art', 'para', 'ed', 'eds', 'ver', 'ep', 'eps',
 ]);
 
 function sentenceParts(text: string): string[] {
@@ -34,7 +37,9 @@ function sentenceParts(text: string): string[] {
     const rest = text.slice(end + 1);
     const nextChar = rest.replace(/^\s+/, '')[0];
     const hadSpace = /^\s/.test(rest) || rest.length === 0;
-    if (rest.trim().length > 0 && (!hadSpace || !nextChar || !/[A-Z0-9"'“‘(]/.test(nextChar))) {
+    // A digit never opens a new sentence: "Vol. 53", "$1. 5 million", "p. 14".
+    if (rest.trim().length > 0 && (!hadSpace || !nextChar || !/[A-Z"'“‘(]/.test(nextChar))) {
+
       i = end;
       continue;
     }

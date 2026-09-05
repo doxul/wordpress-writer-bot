@@ -1,7 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-const BUILD_TAG = 'v2026-09-05-no-digit-sentence-break';
+const BUILD_TAG = 'v2026-09-05-namefix-cache';
 
 // ===== Mistral batch mode (50% pricing) =====
 // 'prepare'  : run all research/bio/image work live, capture the three writer
@@ -4275,17 +4275,19 @@ function damerauLevenshtein(a: string, b: string): number {
   return d[m][n];
 }
 
-async function resolveCanonicalNameVariant(rawName: string): Promise<string | null> {
+type NameFixCtx = { deadline: number; fetched: number; maxFetch: number; seen: Set<string> };
+
+async function resolveCanonicalNameVariant(rawName: string, ctx: NameFixCtx): Promise<string | null> {
   const name = (rawName || '').trim();
   const srcWords = name.split(/\s+/).filter(Boolean);
   if (srcWords.length < 2) return null;
   const UA = 'CineNetWorthBot/1.0 (research; contact: editor@cinenetworth.com)';
-  const deadline = Date.now() + 6000;
   const getJson = async (url: string): Promise<any | null> => {
-    const left = deadline - Date.now();
-    if (left <= 300) return null;
+    const left = ctx.deadline - Date.now();
+    if (left <= 400 || ctx.fetched >= ctx.maxFetch) return null;
+    ctx.fetched++;
     const ctl = new AbortController();
-    const timer = setTimeout(() => ctl.abort(), Math.min(left, 4000));
+    const timer = setTimeout(() => ctl.abort(), Math.min(left, 5000));
     try {
       const r = await fetch(url, { signal: ctl.signal, headers: { 'User-Agent': UA, 'Accept': 'application/json' } });
       if (!r.ok) return null;
@@ -4307,33 +4309,46 @@ async function resolveCanonicalNameVariant(rawName: string): Promise<string | nu
     const significant = srcWords.filter((w) => !isConnector(w) && norm(w).length > 1);
     if (significant.length < 2) return null;
 
-    // Build free search attempts: the full name, then the name with one word
-    // dropped (the dropped word is usually the misspelled one, which poisons search).
-    const attempts: string[] = [name];
-    if (significant.length >= 2) {
-      for (const drop of significant) {
-        attempts.push(significant.filter((w) => w !== drop).join(' '));
-      }
+    // Build free search attempts. Dropping one significant word first is the
+    // highest-yield query (the dropped word is usually the misspelled one, and
+    // it poisons the full-name search), so those run before the full name.
+    const attempts: string[] = [];
+    for (const drop of significant) {
+      if (significant.length < 2) break;
+      attempts.push(significant.filter((w) => w !== drop).join(' '));
     }
+    attempts.push(name);
 
     let extract = '';
     let pageTitle = '';
-    let fetched = 0;
     for (const q of attempts) {
-      if (Date.now() > deadline - 800 || fetched >= 6) break;
+      if (Date.now() > ctx.deadline - 900 || ctx.fetched >= ctx.maxFetch) break;
+      const qk = q.toLowerCase();
+      if (ctx.seen.has(qk)) continue;
+      ctx.seen.add(qk);
       const sJson = await getJson(
         `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(q)}&srlimit=3&format=json&origin=*`,
       );
       const hits: Array<{ title: string }> = sJson?.query?.search || [];
-      for (const hit of hits.slice(0, 2)) {
-        const cand = (hit.title || '').trim();
-        if (!cand || /^(list of|index of)/i.test(cand)) continue;
-        if (fetched >= 6 || Date.now() > deadline - 800) break;
-        const eJson = await getJson(
-          `https://en.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1&exintro=1&redirects=1&titles=${encodeURIComponent(cand)}&format=json&origin=*`,
-        );
-        fetched++;
-        const ex: string = (Object.values(eJson?.query?.pages || {})[0] as any)?.extract || '';
+      const cands = hits
+        .map((h) => (h.title || '').trim())
+        .filter((t) => t && !/^(list of|index of)/i.test(t))
+        .slice(0, 3);
+      if (!cands.length) continue;
+      // One batched extracts call for every candidate of this query (cheap: a
+      // single HTTP round-trip instead of one per title).
+      const eJson = await getJson(
+        `https://en.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1&exintro=1&redirects=1&titles=${encodeURIComponent(cands.join('|'))}&format=json&origin=*`,
+      );
+      const pages: any[] = Object.values(eJson?.query?.pages || {});
+      const byTitle = new Map<string, string>();
+      for (const p of pages) {
+        const t = String(p?.title || '').trim();
+        const ex = String(p?.extract || '');
+        if (t) byTitle.set(t.toLowerCase(), ex);
+      }
+      for (const cand of cands) {
+        const ex = byTitle.get(cand.toLowerCase()) || '';
         if (!ex || ex.length < 120) continue;
         const looksLikePerson = /\b(born|is an?|was an?|are|were)\b/i.test(ex.slice(0, 700))
           && /(actor|actress|singer|rapper|model|director|producer|writer|athlete|player|comedian|dancer|entrepreneur|businessman|businesswoman|youtuber|influencer|presenter|host|musician|songwriter|politician|chef|duo|twins?|siblings?|brothers?|sisters?)/i.test(ex.slice(0, 1400));
@@ -4350,7 +4365,12 @@ async function resolveCanonicalNameVariant(rawName: string): Promise<string | nu
       }
       if (extract) break;
     }
-    if (!extract) { console.log(`Name fix: no usable Wikipedia page for "${name}"`); return null; }
+    if (!extract) {
+      const outOfTime = Date.now() > ctx.deadline - 900;
+      console.log(`Name fix: no usable Wikipedia page for "${name}" (fetches=${ctx.fetched}/${ctx.maxFetch}${outOfTime ? ', TIME BUDGET EXHAUSTED' : ''})`);
+      return null;
+    }
+
 
     // Correct each word that is absent from the lead but has a very close
     // capitalised counterpart there. Connectors are never touched.
@@ -4409,20 +4429,85 @@ async function resolveCanonicalNameVariant(rawName: string): Promise<string | nu
   }
 }
 
-// Tries the name as typed, then with hyphens split into separate words, so a
-// topic like "laurent and arry-bourgeois" can still be matched.
+// Persistent cache for name resolution, so a repeat topic never depends on the
+// encyclopedia being reachable within the time budget. Stored in bio_facts with
+// a versioned source, so improving the rules invalidates old rows.
+const NAME_FIX_SOURCE = 'namefix-v2';
+
+async function loadNameFix(rawName: string): Promise<string | null | undefined> {
+  const cfg = bioCacheRest();
+  if (!cfg) return undefined;
+  const key = `namefix:${bioSubjectKey(rawName)}`;
+  try {
+    const r = await fetch(
+      `${cfg.url}/rest/v1/bio_facts?subject_key=eq.${encodeURIComponent(key)}&field=eq.canonical_name&source=eq.${NAME_FIX_SOURCE}&select=value`,
+      { headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` } },
+    );
+    if (!r.ok) return undefined;
+    const rows = await r.json();
+    const v = Array.isArray(rows) && rows[0]?.value ? String(rows[0].value) : '';
+    if (!v) return undefined;
+    return v === '=' ? null : v;
+  } catch { return undefined; }
+}
+
+async function saveNameFix(rawName: string, fixed: string | null): Promise<void> {
+  const cfg = bioCacheRest();
+  if (!cfg) return;
+  const key = `namefix:${bioSubjectKey(rawName)}`;
+  try {
+    await fetch(`${cfg.url}/rest/v1/bio_facts?on_conflict=subject_key,field`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        apikey: cfg.key,
+        Authorization: `Bearer ${cfg.key}`,
+        Prefer: 'resolution=merge-duplicates,return=minimal',
+      },
+      body: JSON.stringify([{
+        subject_key: key,
+        subject_name: rawName,
+        field: 'canonical_name',
+        value: fixed || '=',
+        source: NAME_FIX_SOURCE,
+        updated_at: new Date().toISOString(),
+      }]),
+    });
+  } catch { /* cache write is best-effort */ }
+}
+
+// Tries the name with hyphens split into separate words first (the highest-yield
+// form), then exactly as typed, sharing one time/fetch budget across both.
 async function resolveCanonicalSubjectName(rawName: string): Promise<string | null> {
   const name = (rawName || '').trim();
   if (!name) return null;
-  const variants = [name];
+  const cached = await loadNameFix(name);
+  if (cached !== undefined) {
+    console.log(`Name fix: cache hit for "${name}" → ${cached ? `"${cached}"` : 'no correction needed'}`);
+    return cached;
+  }
+  const variants: string[] = [];
   const dehyphen = name.replace(/[-\u2013\u2014]+/g, ' ').replace(/\s+/g, ' ').trim();
   if (dehyphen.toLowerCase() !== name.toLowerCase()) variants.push(dehyphen);
+  variants.push(name);
+  const started = Date.now();
+  const ctx: NameFixCtx = { deadline: started + 16000, fetched: 0, maxFetch: 10, seen: new Set() };
+  let result: string | null = null;
   for (const v of variants) {
-    const fixed = await resolveCanonicalNameVariant(v);
-    if (fixed && fixed.toLowerCase() !== name.toLowerCase()) return fixed;
+    const fixed = await resolveCanonicalNameVariant(v, ctx);
+    if (fixed && fixed.toLowerCase() !== name.toLowerCase()) { result = fixed; break; }
+    if (Date.now() > ctx.deadline - 900 || ctx.fetched >= ctx.maxFetch) break;
   }
-  return null;
+  const elapsed = Date.now() - started;
+  if (!result) {
+    console.log(`Name fix: NO CORRECTION for "${name}" (fetches=${ctx.fetched}, ${elapsed}ms${Date.now() > ctx.deadline - 900 ? ' — RAN OUT OF TIME, name left as typed' : ''})`);
+  } else {
+    console.log(`Name fix: resolved "${name}" → "${result}" (fetches=${ctx.fetched}, ${elapsed}ms)`);
+  }
+  await saveNameFix(name, result);
+  return result;
 }
+
 
 
 
@@ -5396,6 +5481,7 @@ serve(async (req) => {
       return new Response(
         JSON.stringify({
           success: true,
+          nameCorrection,
           title,
           content,
           excerpt,
@@ -5490,6 +5576,7 @@ serve(async (req) => {
 
       return new Response(JSON.stringify({
         success: true,
+        nameCorrection,
         title,
         content,
         excerpt,
@@ -5834,6 +5921,7 @@ Requirements:
       return new Response(
         JSON.stringify({
           success: true,
+          nameCorrection,
           title,
           content,
           excerpt,
@@ -12086,6 +12174,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       return new Response(
         JSON.stringify({
           success: true,
+          nameCorrection,
           title,
           content,
           excerpt,

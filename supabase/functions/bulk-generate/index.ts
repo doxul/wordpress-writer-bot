@@ -879,6 +879,15 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       if (modelCounts) {
         console.log(`Models used for "${generateResult.title}": ${Object.entries(modelCounts).map(([m, n]) => `${m}x${n}`).join(' ')}`);
       }
+      const nc = generateResult?.nameCorrection;
+      if (nc?.from && nc?.to) {
+        console.log(`Name correction applied: "${nc.from}" → "${nc.to}"`);
+      } else if ((generateResult.title || '').toLowerCase() !== (topic.name || '').toLowerCase()) {
+        console.log(`Title differs from topic without a name correction: topic="${topic.name}" title="${generateResult.title}"`);
+      } else {
+        console.log(`Name check: no correction for "${topic.name}" (published as typed)`);
+      }
+
 
       const insertPayload = {
         user_id: job.user_id,

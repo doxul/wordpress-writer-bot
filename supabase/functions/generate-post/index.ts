@@ -9531,24 +9531,14 @@ TASK:
             const sys = `You extract biographical facts about a public figure. Reply with ONLY a JSON object. Use ONLY what the provided snippets explicitly state about THIS subject. Do NOT use training-memory or guesses for ANY field, especially spouse, children, or parents — hallucinating family is the #1 failure mode. If a snippet mentions a name but does not clearly tie it to this subject as their spouse/child/parent, return "Unknown" for that field. CRITICAL: "spouse", "children", and "parents" must NEVER equal or contain the subject's own name. If the only candidate is the subject themselves, return "Unknown". CRITICAL: "spouse", "parents", and "children" must be PROPER-NOUN PERSON NAMES ONLY. NEVER return status descriptions like "Legally Married to Another", "Separated", "Currently Single", "Undisclosed", "Reportedly Married", "Not Disclosed", "Private", or generic words. If snippets are about a different person with a similar name, return "Unknown" for everything. When in doubt, return "Unknown".`;
             const usr = `Subject: ${name}\n\nMissing fields: ${stillMissingBio.join(', ')}\n\nReturn JSON with exactly these keys (only the missing ones above):\n- fullName: legal/full name (snippets only)\n- birthDate: "Month DD, YYYY" (snippets only)\n- birthPlace: "City, Region/Country" (snippets only)\n- nationality: demonym (e.g. "American", "British"). If snippets state a country/region/state, infer the demonym. Use "Unknown" only if no country/region is mentioned.\n- height: "X'Y\\" (Z cm)" (snippets only)\n- profession: short comma list, lowercase (snippets only)\n- spouse: ONLY if the snippets explicitly identify a spouse of THIS subject by name. Otherwise "Unknown". No training memory.\n- children: ONLY if the snippets explicitly identify children of THIS subject (number or names). Otherwise "Unknown". No training memory.\n- parents: ONLY if the snippets explicitly identify a parent of THIS subject by name. Otherwise "Unknown". No training memory.\n- gender: "Male" or "Female" (snippets or obvious from context)\n\nSnippets:\n${blob}`;
             try {
-              const ctrl = new AbortController();
-              const to = setTimeout(() => ctrl.abort(), 12000);
-              const r = await fetch('https://api.mistral.ai/v1/chat/completions', {
-                method: 'POST',
-                signal: ctrl.signal,
-                headers: { 'Authorization': `Bearer ${MISTRAL_API_KEY}`, 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  model: 'mistral-large-2512',
-                  messages: [{ role: 'system', content: sys }, { role: 'user', content: usr }],
-                  response_format: { type: 'json_object' },
-                }),
+              const parsed = await factsJsonCall({
+                label: 'bio-extract',
+                apiKey: MISTRAL_API_KEY,
+                system: sys,
+                user: usr,
+                timeoutMs: 12000,
               });
-              clearTimeout(to);
-              if (r.ok) {
-                const j = await r.json();
-                recordUsage(j, 'openai-like', 'bio-extract');
-                const content = j?.choices?.[0]?.message?.content || '{}';
-                const parsed = JSON.parse(content);
+              if (parsed) {
                 const cleaned: Record<string, string> = {};
                 for (const k of stillMissingBio) {
                   const v = parsed?.[k];
@@ -9558,12 +9548,10 @@ TASK:
                 }
                 if (Object.keys(cleaned).length > 0) {
                   merge(cleaned, 'searlo-mistral');
-                  console.log('Bio fill (mistral-large-2512):', Object.keys(cleaned).join(','));
+                  console.log('Bio fill:', Object.keys(cleaned).join(','));
                 } else {
-                  console.log('Bio fill (mistral-large-2512): no new fields extracted');
+                  console.log('Bio fill: no new fields extracted');
                 }
-              } else {
-                console.log('Bio fill (mistral) status', r.status);
               }
             } catch (e) {
               console.log('Bio fill (mistral) error:', e instanceof Error ? e.message : e);
@@ -9660,24 +9648,14 @@ Return JSON with these EXACT keys, refined to the format below.
 - parents: "Father Full Name, Mother Full Name" if widely known, else "Unknown". Never return prose like "both were activists".
 
 Return JSON only.`;
-              const ctrlR = new AbortController();
-              const toR = setTimeout(() => ctrlR.abort(), 12000);
-              const rR = await fetch('https://api.mistral.ai/v1/chat/completions', {
-                method: 'POST',
-                signal: ctrlR.signal,
-                headers: { 'Authorization': `Bearer ${MISTRAL_API_KEY}`, 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  model: 'mistral-large-2512',
-                  messages: [{ role: 'system', content: sysR }, { role: 'user', content: usrR }],
-                  response_format: { type: 'json_object' },
-                }),
-              });
-              clearTimeout(toR);
-              if (rR.ok) {
-                const jR = await rR.json();
-                recordUsage(jR, 'openai-like', 'bio-refine');
-                const contentR = jR?.choices?.[0]?.message?.content || '{}';
-                const parsedR = JSON.parse(contentR);
+              const parsedR = (await factsJsonCall({
+                label: 'bio-refine',
+                apiKey: MISTRAL_API_KEY,
+                system: sysR,
+                user: usrR,
+                timeoutMs: 12000,
+              })) || {};
+              {
                 const upgrades: Record<string, string> = {};
                 const refineKeys = ['fullName','birthPlace','height','spouse','children','parents'];
                 const proseWords = /\b(both|highly|political|activists?|professors?|teachers?|was|were|became|raised|known|famous|prominent|popular)\b/i;
@@ -9755,12 +9733,10 @@ Return JSON only.`;
                     merged[k] = v;
                     sources[k] = 'searlo-mistral-refine';
                   }
-                  console.log('Bio refinement (mistral-large-2512) upgraded:', Object.keys(upgrades).join(','));
+                  console.log('Bio refinement upgraded:', Object.keys(upgrades).join(','));
                 } else {
-                  console.log('Bio refinement (mistral-large-2512): no upgrades applied');
+                  console.log('Bio refinement: no upgrades applied');
                 }
-              } else {
-                console.log('Bio refinement (mistral) status', rR.status);
               }
             } catch (e) {
               console.log('Bio refinement (mistral) error:', e instanceof Error ? e.message : e);
@@ -10689,26 +10665,14 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
           const filledByMistral: string[] = [];
           if (stillMissingBody.length > 0 && MISTRAL_BODY_KEY) {
             try {
-              const ctrl = new AbortController();
-              const to = setTimeout(() => ctrl.abort(), 8000);
-              const r = await fetch('https://api.mistral.ai/v1/chat/completions', {
-                method: 'POST',
-                signal: ctrl.signal,
-                headers: { 'Authorization': `Bearer ${MISTRAL_BODY_KEY}`, 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  model: 'mistral-large-2512',
-                  messages: [
-                    { role: 'system', content: `Extract biographical facts about the subject using ONLY the article text provided. Reply with ONLY a JSON object. Do not invent. Use "Unknown" if the article text does not state the fact. CRITICAL: "spouse", "children", and "parents" must NEVER equal or contain the subject's own name. "parents" must be the subject's mother/father, NEVER their spouse, partner, or child. "children" must be the subject's son/daughter, NEVER their spouse or parent. If the only candidate is the subject themselves, or if the article does not explicitly identify a parent's name (e.g. "son of X", "born to X and Y"), return "Unknown".` },
-                    { role: 'user', content: `Subject: ${bioSearchName}\n\nReturn JSON with exactly these keys: ${stillMissingBody.join(', ')}.\n\nARTICLE:\n${bodyText}` },
-                  ],
-                  response_format: { type: 'json_object' },
-                }),
+              const parsed = await factsJsonCall({
+                label: 'body-mine',
+                apiKey: MISTRAL_BODY_KEY,
+                timeoutMs: 8000,
+                system: `Extract biographical facts about the subject using ONLY the article text provided. Reply with ONLY a JSON object. Do not invent. Use "Unknown" if the article text does not state the fact. CRITICAL: "spouse", "children", and "parents" must NEVER equal or contain the subject's own name. "parents" must be the subject's mother/father, NEVER their spouse, partner, or child. "children" must be the subject's son/daughter, NEVER their spouse or parent. If the only candidate is the subject themselves, or if the article does not explicitly identify a parent's name (e.g. "son of X", "born to X and Y"), return "Unknown".`,
+                user: `Subject: ${bioSearchName}\n\nReturn JSON with exactly these keys: ${stillMissingBody.join(', ')}.\n\nARTICLE:\n${bodyText}`,
               });
-              clearTimeout(to);
-              if (r.ok) {
-                const j = await r.json();
-                recordUsage(j, 'openai-like', 'body-mine');
-                const parsed = JSON.parse(j?.choices?.[0]?.message?.content || '{}');
+              if (parsed) {
                 for (const k of stillMissingBody) {
                   let v = parsed?.[k];
                   if (typeof v === 'string' && v.trim() && !/^unknown$/i.test(v.trim())) {
@@ -10770,26 +10734,15 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         const MISTRAL_ALIAS_KEY = Deno.env.get('MISTRAL_API_KEY');
         const spouseRaw = ((bioData as Record<string, string>).spouse || '').trim();
         if (MISTRAL_ALIAS_KEY && spouseRaw && !/^unknown$/i.test(spouseRaw) && looksLikePersonName(spouseRaw)) {
-          const ctrl = new AbortController();
-          const to = setTimeout(() => ctrl.abort(), 6000);
-          const r = await fetch('https://api.mistral.ai/v1/chat/completions', {
-            method: 'POST',
-            signal: ctrl.signal,
-            headers: { 'Authorization': `Bearer ${MISTRAL_ALIAS_KEY}`, 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              model: 'mistral-large-2512',
-              messages: [
-                { role: 'system', content: `You normalize person names. If the given name is the LEGAL/birth name of a public figure who is much better known by a stage/public name (e.g. "Kentrell DeSean Gaulden" -> "Kevin Gates", "Sean Combs" -> "Diddy" only if Diddy is more common), return the public name. Otherwise return the input unchanged. Reply with ONLY JSON: {"publicName":"...","isAlias":true|false}` },
-                { role: 'user', content: `Name: ${spouseRaw}\nContext: spouse of ${bioSearchName}` },
-              ],
-              response_format: { type: 'json_object' },
-            }),
-          });
-          clearTimeout(to);
-          if (r.ok) {
-            const j = await r.json();
-            recordUsage(j, 'openai-like', 'bio-alias');
-            const parsed = JSON.parse(j?.choices?.[0]?.message?.content || '{}');
+          const parsed = (await factsJsonCall({
+            label: 'bio-alias',
+            apiKey: MISTRAL_ALIAS_KEY,
+            timeoutMs: 6000,
+            system: `You normalize person names. If the given name is the LEGAL/birth name of a public figure who is much better known by a stage/public name (e.g. "Kentrell DeSean Gaulden" -> "Kevin Gates", "Sean Combs" -> "Diddy" only if Diddy is more common), return the public name. Otherwise return the input unchanged. Reply with ONLY JSON: {"publicName":"...","isAlias":true|false}`,
+            user: `Name: ${spouseRaw}\nContext: spouse of ${bioSearchName}`,
+            usable: (p: any) => typeof p?.publicName === 'string' && p.publicName.trim().length > 0,
+          })) || {};
+          {
             const publicName = typeof parsed?.publicName === 'string' ? parsed.publicName.trim() : '';
             const isAlias = parsed?.isAlias === true;
             if (publicName && isAlias && publicName.toLowerCase() !== spouseRaw.toLowerCase() && looksLikePersonName(publicName)) {
@@ -10799,8 +10752,6 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
             } else {
               familyAliases.spouse.push(spouseRaw);
             }
-          } else {
-            familyAliases.spouse.push(spouseRaw);
           }
         } else if (spouseRaw) {
           familyAliases.spouse.push(spouseRaw);

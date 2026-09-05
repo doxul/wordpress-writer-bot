@@ -4429,20 +4429,85 @@ async function resolveCanonicalNameVariant(rawName: string, ctx: NameFixCtx): Pr
   }
 }
 
-// Tries the name as typed, then with hyphens split into separate words, so a
-// topic like "laurent and arry-bourgeois" can still be matched.
+// Persistent cache for name resolution, so a repeat topic never depends on the
+// encyclopedia being reachable within the time budget. Stored in bio_facts with
+// a versioned source, so improving the rules invalidates old rows.
+const NAME_FIX_SOURCE = 'namefix-v2';
+
+async function loadNameFix(rawName: string): Promise<string | null | undefined> {
+  const cfg = bioCacheRest();
+  if (!cfg) return undefined;
+  const key = `namefix:${bioSubjectKey(rawName)}`;
+  try {
+    const r = await fetch(
+      `${cfg.url}/rest/v1/bio_facts?subject_key=eq.${encodeURIComponent(key)}&field=eq.canonical_name&source=eq.${NAME_FIX_SOURCE}&select=value`,
+      { headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` } },
+    );
+    if (!r.ok) return undefined;
+    const rows = await r.json();
+    const v = Array.isArray(rows) && rows[0]?.value ? String(rows[0].value) : '';
+    if (!v) return undefined;
+    return v === '=' ? null : v;
+  } catch { return undefined; }
+}
+
+async function saveNameFix(rawName: string, fixed: string | null): Promise<void> {
+  const cfg = bioCacheRest();
+  if (!cfg) return;
+  const key = `namefix:${bioSubjectKey(rawName)}`;
+  try {
+    await fetch(`${cfg.url}/rest/v1/bio_facts?on_conflict=subject_key,field`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        apikey: cfg.key,
+        Authorization: `Bearer ${cfg.key}`,
+        Prefer: 'resolution=merge-duplicates,return=minimal',
+      },
+      body: JSON.stringify([{
+        subject_key: key,
+        subject_name: rawName,
+        field: 'canonical_name',
+        value: fixed || '=',
+        source: NAME_FIX_SOURCE,
+        updated_at: new Date().toISOString(),
+      }]),
+    });
+  } catch { /* cache write is best-effort */ }
+}
+
+// Tries the name with hyphens split into separate words first (the highest-yield
+// form), then exactly as typed, sharing one time/fetch budget across both.
 async function resolveCanonicalSubjectName(rawName: string): Promise<string | null> {
   const name = (rawName || '').trim();
   if (!name) return null;
-  const variants = [name];
+  const cached = await loadNameFix(name);
+  if (cached !== undefined) {
+    console.log(`Name fix: cache hit for "${name}" → ${cached ? `"${cached}"` : 'no correction needed'}`);
+    return cached;
+  }
+  const variants: string[] = [];
   const dehyphen = name.replace(/[-\u2013\u2014]+/g, ' ').replace(/\s+/g, ' ').trim();
   if (dehyphen.toLowerCase() !== name.toLowerCase()) variants.push(dehyphen);
+  variants.push(name);
+  const started = Date.now();
+  const ctx: NameFixCtx = { deadline: started + 16000, fetched: 0, maxFetch: 10, seen: new Set() };
+  let result: string | null = null;
   for (const v of variants) {
-    const fixed = await resolveCanonicalNameVariant(v);
-    if (fixed && fixed.toLowerCase() !== name.toLowerCase()) return fixed;
+    const fixed = await resolveCanonicalNameVariant(v, ctx);
+    if (fixed && fixed.toLowerCase() !== name.toLowerCase()) { result = fixed; break; }
+    if (Date.now() > ctx.deadline - 900 || ctx.fetched >= ctx.maxFetch) break;
   }
-  return null;
+  const elapsed = Date.now() - started;
+  if (!result) {
+    console.log(`Name fix: NO CORRECTION for "${name}" (fetches=${ctx.fetched}, ${elapsed}ms${Date.now() > ctx.deadline - 900 ? ' — RAN OUT OF TIME, name left as typed' : ''})`);
+  } else {
+    console.log(`Name fix: resolved "${name}" → "${result}" (fetches=${ctx.fetched}, ${elapsed}ms)`);
+  }
+  await saveNameFix(name, result);
+  return result;
 }
+
 
 
 

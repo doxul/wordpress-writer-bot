@@ -1,7 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-const BUILD_TAG = 'v2026-09-05-namefix-cache';
+const BUILD_TAG = 'v2026-09-05-networth-sentence-scope';
 
 // ===== Mistral batch mode (50% pricing) =====
 // 'prepare'  : run all research/bio/image work live, capture the three writer
@@ -12147,10 +12147,20 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
               // Leave earnings/salary section body untouched.
               rebuilt += part;
             } else {
-              let chunk = part.replace(rangeRe, headingFigure).replace(figRe, headingFigure);
+              // SENTENCE-SCOPED: only rewrite a dollar figure when the sentence it
+              // sits in is actually about the subject's total net worth. House
+              // prices, settlements, investments and donations keep their own
+              // real figures.
+              const NETWORTH_SENTENCE_RE = /(net\s*worth|networth|total wealth|overall wealth|estimated fortune|his fortune|her fortune|their fortune)/i;
+              let chunk = part.replace(/[^.!?]*[.!?]+|[^.!?]+$/g, (seg) => {
+                const plain = seg.replace(/<[^>]*>/g, ' ');
+                if (!NETWORTH_SENTENCE_RE.test(plain)) return seg;
+                return seg.replace(rangeRe, headingFigure).replace(figRe, headingFigure);
+              });
               chunk = chunk.split('\n').map(dedupeWorthRange).join('\n');
               rebuilt += chunk;
             }
+
           }
           content = rebuilt;
           console.log(`Final HTML sanitizer: normalized net-worth figures to ${headingFigure}; skipped ${skipped} earnings/salary section(s)`);

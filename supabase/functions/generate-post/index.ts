@@ -5658,7 +5658,7 @@ Answer concisely and factually, based strictly on the evidence above.`;
       // compact filmography list, or null when no matching person page exists.
       const WIKI_UA = 'CineNetWorthBot/1.0 (research; contact: editor@cinenetworth.com)';
       const WIKI_BLOCK_CAP = 3500;
-      async function wikiJson(url: string, timeoutMs = 8000, retries = 2): Promise<any | null> {
+      async function wikiApiJson(url: string, timeoutMs = 8000, retries = 2): Promise<any | null> {
         for (let attempt = 0; attempt <= retries; attempt++) {
           const ctl = new AbortController();
           const timer = setTimeout(() => ctl.abort(), timeoutMs);
@@ -5689,7 +5689,7 @@ Answer concisely and factually, based strictly on the evidence above.`;
         const t0 = Date.now();
         try {
           // 1) Resolve the page title (redirect-safe via the search API).
-          const sJson = await wikiJson(
+          const sJson = await wikiApiJson(
             `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(name)}&srlimit=3&format=json&origin=*`,
           );
           const hits: Array<{ title: string; snippet?: string }> = sJson?.query?.search || [];

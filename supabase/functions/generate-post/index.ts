@@ -6248,8 +6248,8 @@ TASK:
       // Pulls birthPlace/birthDate/nationality/profession BEFORE the article/intro/section2
       // AI calls fire, so the body cannot drift from the "At a Glance" table.
       // Self-contained (no dependency on later bio-cascade helpers) and capped at ~6s.
-      async function fetchFastFacts(name: string): Promise<{ birthPlace?: string; birthDate?: string; nationality?: string; profession?: string }> {
-        const facts: { birthPlace?: string; birthDate?: string; nationality?: string; profession?: string } = {};
+      async function fetchFastFacts(name: string): Promise<{ birthPlace?: string; birthDate?: string; nationality?: string; profession?: string; gender?: string; knownFor?: string }> {
+        const facts: { birthPlace?: string; birthDate?: string; nationality?: string; profession?: string; gender?: string; knownFor?: string } = {};
         const ctrl = new AbortController();
         const overall = setTimeout(() => ctrl.abort(), 6000);
         const ua = 'Mozilla/5.0 (compatible; CineNetWorthBot/1.0)';

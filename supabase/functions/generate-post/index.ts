@@ -5974,15 +5974,22 @@ Answer concisely and factually, based strictly on the evidence above.`;
             return ok;
           });
           console.log(`Research: on-subject filter kept ${good.length}/${allGood.length} pages for "${subject}"`);
-          if (good.length === 0) {
+          if (good.length === 0 && !directWiki) {
             console.log(`Research: 0 on-subject pages, returning empty research block (${Date.now() - t0}ms)`);
             return '';
           }
           let total = 0;
           const blocks: string[] = [];
+          // Wikipedia always takes slot [1] with a larger share of the same TOTAL_CAP;
+          // the weakest scraped page falls off if space runs out. Block size unchanged.
+          if (directWiki) {
+            const wikiPiece = `[1] ${directWiki.url} (HIGHEST TRUST — encyclopedic)\n${directWiki.text}`;
+            blocks.push(wikiPiece);
+            total += wikiPiece.length;
+          }
           for (let i = 0; i < good.length; i++) {
             const distilled = distillPageText(good[i].text, subject);
-            const piece = `[${i + 1}] ${good[i].url}\n${distilled}`;
+            const piece = `[${blocks.length + 1}] ${good[i].url}\n${distilled}`;
             if (total + piece.length > TOTAL_CAP) {
               const remaining = TOTAL_CAP - total;
               if (remaining > 400) blocks.push(piece.slice(0, remaining));
@@ -5991,21 +5998,8 @@ Answer concisely and factually, based strictly on the evidence above.`;
             blocks.push(piece);
             total += piece.length;
           }
-          console.log(`Research: injected ${blocks.length} pages, ${total}ch total (${Date.now() - t0}ms)`);
-          // Emitted as a SUFFIX (appended after the instruction prompt) so the stable
-          // template + rules text forms an identical leading prefix across posts and
-          // becomes eligible for Mistral prefix caching.
-          return [
-            '',
-            '',
-            '---',
-            'WEB RESEARCH — use the following as your factual ground truth for the task above.',
-            'Prefer facts that appear in multiple sources. If a fact is missing, omit it rather than invent.',
-            'Do NOT quote the sources verbatim and do NOT mention them.',
-            '',
-            'RESEARCH SOURCES:',
-            blocks.join('\n\n'),
-          ].join('\n');
+          console.log(`Research: injected ${blocks.length} sources${directWiki ? ' (incl. Wikipedia)' : ''}, ${total}ch total (${Date.now() - t0}ms)`);
+          return buildResearchSourcesBlock(blocks);
         } catch (err) {
           console.error('Research: gather failed:', err);
           return '';

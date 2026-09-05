@@ -1,7 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-const BUILD_TAG = 'v2026-09-05-gender-facts-pronoun-repair';
+const BUILD_TAG = 'v2026-09-05-wikipedia-research-source';
 
 // ===== Mistral batch mode (50% pricing) =====
 // 'prepare'  : run all research/bio/image work live, capture the three writer
@@ -5652,6 +5652,162 @@ Answer concisely and factually, based strictly on the evidence above.`;
         }
       }
 
+      // ===== FREE research source: the subject's own Wikipedia article =====
+      // Uses only the Wikimedia APIs (no Searlo credit, no AI call). Returns a
+      // distilled block (lead + Early life + Personal life + Career) plus a
+      // compact filmography list, or null when no matching person page exists.
+      const WIKI_UA = 'CineNetWorthBot/1.0 (research; contact: editor@cinenetworth.com)';
+      const WIKI_BLOCK_CAP = 3500;
+      async function wikiApiJson(url: string, timeoutMs = 8000, retries = 2): Promise<any | null> {
+        for (let attempt = 0; attempt <= retries; attempt++) {
+          const ctl = new AbortController();
+          const timer = setTimeout(() => ctl.abort(), timeoutMs);
+          try {
+            const r = await fetch(url, {
+              signal: ctl.signal,
+              headers: { 'User-Agent': WIKI_UA, 'Accept': 'application/json' },
+            });
+            clearTimeout(timer);
+            if (r.status === 429 || r.status >= 500) throw new Error(`HTTP ${r.status}`);
+            if (!r.ok) return null;
+            return await r.json();
+          } catch (e) {
+            clearTimeout(timer);
+            if (attempt === retries) {
+              console.log(`Wiki research: request failed (${(e as Error)?.message}) ${url.slice(0, 110)}`);
+              return null;
+            }
+            await new Promise((res) => setTimeout(res, 400 * (attempt + 1)));
+          }
+        }
+        return null;
+      }
+
+      async function fetchWikipediaResearch(subject: string): Promise<{ url: string; text: string } | null> {
+        const name = subject.trim();
+        if (!name) return null;
+        const t0 = Date.now();
+        try {
+          // 1) Resolve the page title (redirect-safe via the search API).
+          const sJson = await wikiApiJson(
+            `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(name)}&srlimit=3&format=json&origin=*`,
+          );
+          const hits: Array<{ title: string; snippet?: string }> = sJson?.query?.search || [];
+          if (!hits.length) {
+            console.log(`Wiki research: no page found for "${name}"`);
+            return null;
+          }
+          const nameTokens = name.toLowerCase().split(/\s+/).filter((t) => t.length > 2);
+          const titleMatches = (title: string) => {
+            const lt = title.toLowerCase();
+            return nameTokens.length === 0 ? false : nameTokens.every((t) => lt.includes(t));
+          };
+          const chosen = hits.find((h) => titleMatches(h.title)) || null;
+          if (!chosen) {
+            console.log(`Wiki research: top hits ("${hits.map((h) => h.title).join('", "')}") do not match "${name}", skipping`);
+            return null;
+          }
+          const title = chosen.title;
+
+          // 2) Full plaintext extract (free, tables excluded) + filmography HTML.
+          const [eJson, pJson] = await Promise.all([
+            wikiApiJson(
+              `https://en.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1&exsectionformat=wiki&redirects=1&titles=${encodeURIComponent(title)}&format=json&origin=*`,
+              8000,
+              2,
+            ),
+            wikiApiJson(
+              `https://en.wikipedia.org/w/api.php?action=parse&page=${encodeURIComponent(title)}&prop=text&format=json&origin=*`,
+              8000,
+              1,
+            ),
+          ]);
+          const pagesObj = eJson?.query?.pages || {};
+          const extract: string = (Object.values(pagesObj)[0] as any)?.extract || '';
+          if (!extract || extract.length < 200) {
+            console.log(`Wiki research: empty/short extract for "${title}"`);
+            return null;
+          }
+
+          // Person check: the article must read like a biography of this person.
+          const head = extract.slice(0, 600).toLowerCase();
+          const looksLikePerson = /\b(born|is an?|was an?)\b/.test(head)
+            && /(actor|actress|singer|rapper|model|director|producer|writer|athlete|player|comedian|dancer|entrepreneur|businessman|businesswoman|youtuber|influencer|presenter|host|musician|songwriter|politician|chef)/i.test(extract.slice(0, 900));
+          if (!looksLikePerson) {
+            console.log(`Wiki research: "${title}" does not look like a person page, skipping`);
+            return null;
+          }
+
+          // 3) Keep the lead plus the sections that carry usable ground truth.
+          const WANTED = /^(early life|early life and (education|career)|life and career|personal life|relationships?|family|marriage|career|acting career|music career|education|philanthropy)\b/i;
+          const sections = extract.split(/\n(?==+\s?[^=]+\s?=+\s*\n)/);
+          const lead = (sections.shift() || '').trim();
+          const keptSections: string[] = [];
+          for (const sec of sections) {
+            const m = sec.match(/^=+\s?([^=]+?)\s?=+\s*\n/);
+            if (!m) continue;
+            const heading = m[1].trim();
+            if (!WANTED.test(heading)) continue;
+            const body = sec.slice(m[0].length).replace(/\n{2,}/g, '\n').replace(/[ \t]+/g, ' ').trim();
+            if (body.length < 60) continue;
+            keptSections.push(`${heading}: ${body.slice(0, 1400)}`);
+          }
+
+          // 4) Filmography / discography rows from the rendered HTML tables & lists.
+          const credits: string[] = [];
+          const html: string = pJson?.parse?.text?.['*'] || '';
+          if (html) {
+            const scoped = html.length > 400_000 ? html.slice(0, 400_000) : html;
+            const rows = scoped.match(/<tr[\s\S]{0,1500}?<\/tr>/gi) || [];
+            for (const row of rows) {
+              const cells = (row.match(/<t[dh][\s\S]*?<\/t[dh]>/gi) || []).map((c) =>
+                c.replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim(),
+              ).filter(Boolean);
+              if (cells.length < 2) continue;
+              const year = cells.find((c) => /^(19|20)\d{2}(–|-|—)?((19|20)\d{2})?$/.test(c));
+              if (!year) continue;
+              const rest = cells.filter((c) => c !== year && c.length > 1 && c.length < 90);
+              if (!rest.length) continue;
+              const line = `${rest[0]} (${year})${rest[1] ? ` — ${rest[1]}` : ''}`;
+              if (!credits.includes(line)) credits.push(line);
+              if (credits.length >= 15) break;
+            }
+          }
+
+          const parts: string[] = [lead.replace(/\n{2,}/g, '\n').trim()];
+          if (keptSections.length) parts.push(keptSections.join('\n'));
+          if (credits.length) parts.push(`Credits: ${credits.join('; ')}`);
+          let text = parts.filter(Boolean).join('\n');
+          if (text.length > WIKI_BLOCK_CAP) text = text.slice(0, WIKI_BLOCK_CAP);
+          const url = `https://en.wikipedia.org/wiki/${encodeURIComponent(title.replace(/\s+/g, '_'))}`;
+          console.log(`Wiki research: "${title}" → ${text.length}ch, ${keptSections.length} sections, ${credits.length} credits (${Date.now() - t0}ms)`);
+          return { url, text };
+        } catch (e) {
+          console.log('Wiki research: failed:', (e as Error)?.message || e);
+          return null;
+        }
+      }
+
+      // Shared wrapper for the RESEARCH SOURCES block. Emitted as a SUFFIX (appended
+      // after the instruction prompt) so the stable template + rules text forms an
+      // identical leading prefix across posts and stays eligible for Mistral caching.
+      function buildResearchSourcesBlock(blocks: string[]): string {
+        if (!blocks.length) return '';
+        return [
+          '',
+          '',
+          '---',
+          'WEB RESEARCH — use the following as your factual ground truth for the task above.',
+          'Prefer facts that appear in multiple sources; when sources conflict, trust the encyclopedic source.',
+          'Use the specific names, places, schools, family members and titles given below instead of vague wording.',
+          'If a fact is missing, omit it rather than invent.',
+          'Do NOT quote the sources verbatim and do NOT mention them.',
+          '',
+          'RESEARCH SOURCES:',
+          blocks.join('\n\n'),
+        ].join('\n');
+      }
+
       // Helper: Gather top Searlo results for the topic, scrape each page's main text,
       // and return a formatted RESEARCH SOURCES block. Used to ground the main article
       // call for lesser-known subjects. Returns '' if Searlo unavailable or all fetches fail.
@@ -5664,10 +5820,15 @@ Answer concisely and factually, based strictly on the evidence above.`;
           console.log('Research: useResearch=false, skipping Searlo research gather');
           return '';
         }
+        // Free, unmetered: start the Wikipedia lookup immediately and let it run in
+        // parallel with the Searlo queries + page scrapes below.
+        const wikiPromise = fetchWikipediaResearch(subject).catch(() => null);
         const apiKey = Deno.env.get('SEARLO_API_KEY');
         if (!apiKey) {
-          console.log('Research: SEARLO_API_KEY not set, skipping');
-          return '';
+          console.log('Research: SEARLO_API_KEY not set, using Wikipedia only');
+          const wikiOnly = await wikiPromise;
+          if (!wikiOnly) return '';
+          return buildResearchSourcesBlock([`[1] ${wikiOnly.url} (HIGHEST TRUST — encyclopedic)\n${wikiOnly.text}`]);
         }
         const t0 = Date.now();
         try {
@@ -5681,11 +5842,16 @@ Answer concisely and factually, based strictly on the evidence above.`;
               return !skipHosts.test(h);
             } catch { return false; }
           });
-          const hasWiki = nonSocialCached.some(u => /(^|\.)wikipedia\.org$/i.test((() => { try { return new URL(u).hostname; } catch { return ''; } })()));
+          const cachedWiki = nonSocialCached.some(u => /(^|\.)wikipedia\.org$/i.test((() => { try { return new URL(u).hostname; } catch { return ''; } })()));
+          // The Wikipedia article is fetched directly (free), so when it resolves we
+          // never need to spend a Searlo credit on the "wiki age born" query.
+          const directWiki = await wikiPromise;
+          const hasWiki = cachedWiki || !!directWiki;
           const skipQ1 = nonSocialCached.length >= 3;
           const queries: string[] = [];
           if (!skipQ1) queries.push(`"${subject}" net worth biography career`);
           if (!hasWiki) queries.push(`"${subject}" wiki age born`);
+          if (directWiki) console.log('Research: direct Wikipedia article found, skipping the "wiki age born" Searlo query (≈1 credit saved)');
           if (skipQ1) console.log(`Research: reusing ${nonSocialCached.length} cached cascade citations, skipping broad query`);
           // Run sequentially with a small gap to avoid hammering Searlo rate-limits.
           const results: Array<{ citations: string[] }> = [];
@@ -5707,22 +5873,34 @@ Answer concisely and factually, based strictly on the evidence above.`;
           const seen = new Set<string>();
           const urls: string[] = [];
           let filtered = 0;
+          // Cap scraped pages at 4 when Wikipedia already occupies slot [1] so the
+          // combined block never exceeds today's size.
+          const maxScraped = directWiki ? 4 : 5;
           for (const r of results) {
             for (const link of (r.citations || [])) {
               try {
                 const u = new URL(link);
                 const host = u.hostname.replace(/^www\./, '');
                 if (skipHosts.test(host)) { filtered++; continue; }
+                // Already have the encyclopedic article — don't scrape it twice.
+                if (directWiki && /(^|\.)wikipedia\.org$/i.test(host)) { filtered++; continue; }
                 if (seen.has(u.href)) continue;
                 seen.add(u.href);
                 urls.push(u.href);
-                if (urls.length >= 5) break;
+                if (urls.length >= maxScraped) break;
               } catch { /* ignore bad URL */ }
             }
-            if (urls.length >= 5) break;
+            if (urls.length >= maxScraped) break;
           }
           console.log(`Research: ${urls.length} unique URLs (${filtered} filtered by host) for "${subject}"`);
-          if (urls.length === 0) return '';
+          if (urls.length === 0) {
+            if (directWiki) {
+              console.log('Research: no scraped pages, using Wikipedia only');
+              return buildResearchSourcesBlock([`[1] ${directWiki.url} (HIGHEST TRUST — encyclopedic)\n${directWiki.text}`]);
+            }
+            return '';
+          }
+
 
           // Token-cost reduction: page text used to be cut at 3500 chars by POSITION,
           // which on celebrity sites means nav labels, category lists and cookie text
@@ -5828,15 +6006,22 @@ Answer concisely and factually, based strictly on the evidence above.`;
             return ok;
           });
           console.log(`Research: on-subject filter kept ${good.length}/${allGood.length} pages for "${subject}"`);
-          if (good.length === 0) {
+          if (good.length === 0 && !directWiki) {
             console.log(`Research: 0 on-subject pages, returning empty research block (${Date.now() - t0}ms)`);
             return '';
           }
           let total = 0;
           const blocks: string[] = [];
+          // Wikipedia always takes slot [1] with a larger share of the same TOTAL_CAP;
+          // the weakest scraped page falls off if space runs out. Block size unchanged.
+          if (directWiki) {
+            const wikiPiece = `[1] ${directWiki.url} (HIGHEST TRUST — encyclopedic)\n${directWiki.text}`;
+            blocks.push(wikiPiece);
+            total += wikiPiece.length;
+          }
           for (let i = 0; i < good.length; i++) {
             const distilled = distillPageText(good[i].text, subject);
-            const piece = `[${i + 1}] ${good[i].url}\n${distilled}`;
+            const piece = `[${blocks.length + 1}] ${good[i].url}\n${distilled}`;
             if (total + piece.length > TOTAL_CAP) {
               const remaining = TOTAL_CAP - total;
               if (remaining > 400) blocks.push(piece.slice(0, remaining));
@@ -5845,21 +6030,8 @@ Answer concisely and factually, based strictly on the evidence above.`;
             blocks.push(piece);
             total += piece.length;
           }
-          console.log(`Research: injected ${blocks.length} pages, ${total}ch total (${Date.now() - t0}ms)`);
-          // Emitted as a SUFFIX (appended after the instruction prompt) so the stable
-          // template + rules text forms an identical leading prefix across posts and
-          // becomes eligible for Mistral prefix caching.
-          return [
-            '',
-            '',
-            '---',
-            'WEB RESEARCH — use the following as your factual ground truth for the task above.',
-            'Prefer facts that appear in multiple sources. If a fact is missing, omit it rather than invent.',
-            'Do NOT quote the sources verbatim and do NOT mention them.',
-            '',
-            'RESEARCH SOURCES:',
-            blocks.join('\n\n'),
-          ].join('\n');
+          console.log(`Research: injected ${blocks.length} sources${directWiki ? ' (incl. Wikipedia)' : ''}, ${total}ch total (${Date.now() - t0}ms)`);
+          return buildResearchSourcesBlock(blocks);
         } catch (err) {
           console.error('Research: gather failed:', err);
           return '';
@@ -9966,6 +10138,29 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
           console.log(`Pronoun repair: gender=${knownGender}, changed=${changed}`);
         }
       }
+
+      // ===== Source-mention scrub =====
+      // The research block explicitly forbids naming sources, but writers occasionally
+      // slip in "according to Wikipedia" / "sources like her Wikipedia page". Drop those
+      // sentences (or the citation clause) so the prose stays editorial.
+      {
+        const SOURCE_SENTENCE_RE = /[^.!?]*\b(?:according to|per|sources? (?:like|such as|including)|as (?:noted|reported|listed) (?:on|by|in))\b[^.!?]*\b(wikipedia|imdb|celebritynetworth|famousbirthdays|wikidata|web sources?|online sources?|search results?)\b[^.!?]*[.!?]\s*/gi;
+        const scrubSources = (t: string): string => {
+          if (!t) return t;
+          let out = t.replace(SOURCE_SENTENCE_RE, '');
+          out = out.replace(/\s*\(?\b(?:source|sources|via)\s*:\s*[^)<.\n]{0,60}\)?/gi, '');
+          return out.replace(/\s{2,}/g, ' ').replace(/\s+([.,;])/g, '$1');
+        };
+        const beforeScrub = `${articleContent}${introSectionContent}${section2Content}`;
+        articleContent = scrubSources(articleContent);
+        introSectionContent = scrubSources(introSectionContent);
+        section2Content = scrubSources(section2Content);
+        if (beforeScrub !== `${articleContent}${introSectionContent}${section2Content}`) {
+          console.log('Source-mention scrub: removed source-citing sentence(s)');
+        }
+      }
+
+
 
 
       // Assemble full article

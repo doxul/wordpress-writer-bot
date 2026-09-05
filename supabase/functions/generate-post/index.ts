@@ -2156,14 +2156,16 @@ let LAST_VISION_ERROR = '';
 // weserv disallows crawlers, so every check returned HTTP 400.
 async function fetchImageAsDataUrl(imageUrl: string): Promise<string | null> {
   const stripped = imageUrl.replace(/^https?:\/\//i, '');
-  // Two rounds over proxy + direct: a single transient failure used to abort the
-  // vision check entirely and report "could not download image bytes".
+  // 640px is plenty for every question the checker asks (orientation, sharpness,
+  // watermarks, identity) and costs a fraction of the image tokens a 1024px
+  // upload did. Real resolution is measured for free from the search result.
   const urls = [
-    `https://images.weserv.nl/?url=${encodeURIComponent(stripped)}&w=1024&we&output=jpg&q=80`,
+    `https://images.weserv.nl/?url=${encodeURIComponent(stripped)}&w=640&we&output=jpg&q=70`,
     imageUrl,
-    `https://images.weserv.nl/?url=${encodeURIComponent(stripped)}&w=1024&we&output=jpg&q=80`,
+    `https://images.weserv.nl/?url=${encodeURIComponent(stripped)}&w=640&we&output=jpg&q=70`,
     imageUrl,
   ];
+
   for (const u of urls) {
 
     try {

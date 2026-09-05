@@ -17,18 +17,19 @@ These are small calls (roughly 100–900 words of input each), which is why the 
 
 **Ministral 3B:** there is exactly one place in the whole project that calls 3B — picking Amazon product IDs for gift-guide/listicle posts. That path does not run for net-worth articles, and no 3B call appears in the retained logs for this run. So the 3B spend on your Mistral account is not coming from these 11 posts; it is most likely from an earlier listicle run. Log retention is short, so I can confirm this only for the recent window.
 
-## Proposed change
+## Proposed change (items 2, 3 and 4 only)
 
-Make the four helper steps stop ignoring your selection, while keeping accuracy:
+The four fact steps keep using Mistral Large by default — nothing about accuracy changes unless you choose otherwise.
 
-1. Route all four through the same model selection as the rest of the post, so 8B means 8B everywhere.
-2. Keep one safety valve for facts: if the small model returns nothing usable for the bio fill or refinement step, retry that single call once on Mistral Large. This keeps the accuracy of names, dates and family intact but only pays for Large when the cheap model actually fails.
-3. Log the model on every one of these calls and record it in each post's saved usage, so a run report shows exactly which models were used and how much each cost — no more guessing from the dashboard.
-4. Optional, tell me if you want it: a small "Facts model" selector next to the AI model picker, defaulting to "same as content model", so you can deliberately keep Large for fact extraction if you prefer.
+1. **Facts model selector.** A "Facts model" dropdown next to the AI model picker in the Bulk Generate tab and the single-post form, defaulting to "Mistral Large (recommended)" so today's behaviour is unchanged. Choosing a cheaper model routes all four fact steps to it.
+2. **Safety valve.** Whenever a fact step runs on a cheaper model than Large and comes back empty or unusable, that single call is retried once on Mistral Large. So accuracy of names, dates and family holds even on the cheap setting, and Large is paid for only when the cheap pass fails.
+3. **Model reporting.** Every fact call logs the model it used, and the model is stored per step in the post's saved usage, so a run report shows exactly which models were used and at what cost — no more guessing from the Mistral dashboard.
 
 ## Technical notes
 
-- File: `supabase/functions/generate-post/index.ts`. Hard-coded `model: 'mistral-large-2512'` at the bio-fill, bio-refine, body-mine and spouse-alias calls (around lines 9459, 9588, 10617, 10698) becomes the effective request model, with a single Large retry for the two bio steps.
-- Model names are added to the per-label `token_usage` JSON already stored on `posts`, and to the "Request summary" log line.
-- No prompt or template changes; the locked templates stay untouched.
-- Bump `BUILD_TAG`, redeploy `generate-post`, then verify on one lesser-known topic that the logs show only the selected model (plus a Large retry only if the cheap pass fails).
+- `supabase/functions/generate-post/index.ts`: the four hard-coded `model: 'mistral-large-2512'` calls (bio-fill ~L9459, bio-refine ~L9588, body-mine ~L10617, spouse-alias ~L10698) read a new `factsModel` request field, falling back to `mistral-large-2512` when absent. Each gets a one-shot Large retry when the returned JSON is empty/unusable and the facts model was not already Large.
+- New nullable `facts_model` column on `bulk_generation_jobs` (migration with grants unchanged), passed through `bulk-generate` into each `generate-post` call; single generations pass it directly.
+- Front end: `BulkGenerator.tsx` and `GenerateForm.tsx` get the dropdown (Mistral Large, Ministral 8B, Ministral 3B, Mistral Small) plus the store field; `src/types/index.ts` extended.
+- `recordUsage` gains the model name per label, so `posts.token_usage` becomes `{ label: { model, calls, prompt_tokens, ... } }`; the "Request summary" log line lists each distinct model with its call count. `AllPosts.tsx` shows the models used for a post.
+- Bump `BUILD_TAG`, redeploy `generate-post` and `bulk-generate`, then verify on one lesser-known topic: default run logs Large for the fact steps, a run with Ministral 8B selected logs 8B plus any Large retries.
+

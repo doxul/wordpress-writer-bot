@@ -2324,14 +2324,92 @@ async function visionAttempt(imageUrl: string, subjectName: string, model: strin
   }
 }
 
-// Wrapper: retries once when the checker itself was unavailable, so a transient
-// gateway hiccup never silently discards every candidate for a topic.
-async function validateImageWithVision(imageUrl: string, subjectName: string): Promise<VisionVerdict> {
-  const first = await visionAttempt(imageUrl, subjectName);
-  if (!first.unavailable) return first;
-  console.log(`Vision retrying after unavailable (${first.reason})`);
-  return await visionAttempt(imageUrl, subjectName);
+// ===== Persistent verdict cache (public.image_vision_verdicts) =====
+// The same photo URL comes back for reruns, force-regenerations and repeated
+// subjects. A remembered verdict costs nothing, so never pay for it twice.
+async function visionCacheKey(imageUrl: string, subjectName: string): Promise<string> {
+  const norm = `${bioSubjectKey(subjectName)}|${String(imageUrl || '').trim().toLowerCase()}`;
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(norm));
+  return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
 }
+
+async function loadVisionVerdict(cacheKey: string): Promise<VisionVerdict | null> {
+  const cfg = bioCacheRest();
+  if (!cfg) return null;
+  try {
+    const r = await fetch(
+      `${cfg.url}/rest/v1/image_vision_verdicts?cache_key=eq.${encodeURIComponent(cacheKey)}&select=ok,reason&limit=1`,
+      { headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` } },
+    );
+    if (!r.ok) return null;
+    const rows = await r.json();
+    const row = Array.isArray(rows) ? rows[0] : null;
+    if (!row || typeof row.ok !== 'boolean') return null;
+    return { ok: row.ok, reason: `${row.reason || (row.ok ? 'pass' : 'rejected')} [cached]`, cached: true };
+  } catch { return null; }
+}
+
+async function saveVisionVerdict(cacheKey: string, imageUrl: string, subjectName: string, v: VisionVerdict, model: string): Promise<void> {
+  const cfg = bioCacheRest();
+  if (!cfg) return;
+  try {
+    await fetch(`${cfg.url}/rest/v1/image_vision_verdicts?on_conflict=cache_key`, {
+      method: 'POST',
+      headers: {
+        apikey: cfg.key,
+        Authorization: `Bearer ${cfg.key}`,
+        'Content-Type': 'application/json',
+        Prefer: 'resolution=merge-duplicates,return=minimal',
+      },
+      body: JSON.stringify({
+        cache_key: cacheKey,
+        subject_key: bioSubjectKey(subjectName),
+        image_url: String(imageUrl).slice(0, 2000),
+        ok: v.ok,
+        reason: String(v.reason || '').slice(0, 300),
+        model,
+      }),
+    });
+  } catch { /* cache write is best-effort */ }
+}
+
+// Wrapper: serves a remembered verdict for free, otherwise asks the cheap model,
+// retries once when the checker itself was unavailable (so a transient gateway
+// hiccup never silently discards every candidate), and escalates to the stronger
+// model when the cheap one rejects on identity or cannot be understood.
+async function validateImageWithVision(imageUrl: string, subjectName: string): Promise<VisionVerdict> {
+  const cacheKey = imageUrl ? await visionCacheKey(imageUrl, subjectName).catch(() => '') : '';
+  if (cacheKey) {
+    const hit = await loadVisionVerdict(cacheKey);
+    if (hit) {
+      VISION_CACHE_HITS++;
+      console.log(`Vision cache hit (${hit.ok ? 'ok' : 'reject'}) for: ${imageUrl.substring(0, 80)}`);
+      return hit;
+    }
+  }
+
+  let model = VISION_MODEL_CHEAP;
+  let verdict = await visionAttempt(imageUrl, subjectName, model);
+  if (verdict.unavailable) {
+    console.log(`Vision retrying after unavailable (${verdict.reason})`);
+    verdict = await visionAttempt(imageUrl, subjectName, model);
+  }
+  // Escalate: identity rejections and unreadable answers get a second opinion
+  // from the stronger model before a candidate is discarded.
+  const identityReject = !verdict.ok && !verdict.unavailable
+    && /(different person|wrong person|not the subject|someone else|unrelated person|looks like)/i.test(verdict.reason || '');
+  if (verdict.unavailable || identityReject) {
+    VISION_ESCALATIONS++;
+    model = VISION_MODEL_STRONG;
+    console.log(`Vision escalating to ${model} (${verdict.reason})`);
+    const strong = await visionAttempt(imageUrl, subjectName, model);
+    if (!strong.unavailable) verdict = strong;
+  }
+
+  if (cacheKey && !verdict.unavailable) await saveVisionVerdict(cacheKey, imageUrl, subjectName, verdict, model);
+  return verdict;
+}
+
 
 
 // Combined image search: Google → Bing → DDG, with on-subject preference and

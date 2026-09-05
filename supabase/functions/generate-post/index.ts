@@ -5788,6 +5788,26 @@ Answer concisely and factually, based strictly on the evidence above.`;
         }
       }
 
+      // Shared wrapper for the RESEARCH SOURCES block. Emitted as a SUFFIX (appended
+      // after the instruction prompt) so the stable template + rules text forms an
+      // identical leading prefix across posts and stays eligible for Mistral caching.
+      function buildResearchSourcesBlock(blocks: string[]): string {
+        if (!blocks.length) return '';
+        return [
+          '',
+          '',
+          '---',
+          'WEB RESEARCH — use the following as your factual ground truth for the task above.',
+          'Prefer facts that appear in multiple sources; when sources conflict, trust the encyclopedic source.',
+          'Use the specific names, places, schools, family members and titles given below instead of vague wording.',
+          'If a fact is missing, omit it rather than invent.',
+          'Do NOT quote the sources verbatim and do NOT mention them.',
+          '',
+          'RESEARCH SOURCES:',
+          blocks.join('\n\n'),
+        ].join('\n');
+      }
+
       // Helper: Gather top Searlo results for the topic, scrape each page's main text,
       // and return a formatted RESEARCH SOURCES block. Used to ground the main article
       // call for lesser-known subjects. Returns '' if Searlo unavailable or all fetches fail.

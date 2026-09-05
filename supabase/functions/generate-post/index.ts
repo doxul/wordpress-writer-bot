@@ -3269,11 +3269,13 @@ function resetFactsModel(model?: string | null) {
 // bulk-generator can persist exact spend per post and per job.
 // `by_label` breaks the same numbers down per call site (bio-extract, bio-refine,
 // article, glance, body-mine, ...) so cost work can target the real hot spots.
-type LabelUsage = { prompt_tokens: number; completion_tokens: number; cached_prompt_tokens: number; calls: number };
-let tokenUsage: LabelUsage & { by_label: Record<string, LabelUsage> } =
-  { prompt_tokens: 0, completion_tokens: 0, cached_prompt_tokens: 0, calls: 0, by_label: {} };
+// `models` counts calls per model id inside a label, so a run report can show
+// exactly which model served each step (and any Large retries).
+type LabelUsage = { prompt_tokens: number; completion_tokens: number; cached_prompt_tokens: number; calls: number; models?: Record<string, number> };
+let tokenUsage: LabelUsage & { by_label: Record<string, LabelUsage>; models: Record<string, number> } =
+  { prompt_tokens: 0, completion_tokens: 0, cached_prompt_tokens: 0, calls: 0, by_label: {}, models: {} };
 function resetTokenUsage() {
-  tokenUsage = { prompt_tokens: 0, completion_tokens: 0, cached_prompt_tokens: 0, calls: 0, by_label: {} };
+  tokenUsage = { prompt_tokens: 0, completion_tokens: 0, cached_prompt_tokens: 0, calls: 0, by_label: {}, models: {} };
 }
 // Per-request Searlo /search/web HTTP call counter (= 1 credit per call).
 // Counts every HTTP attempt — retries count too, since each is billed.

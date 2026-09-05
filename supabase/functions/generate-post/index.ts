@@ -4149,8 +4149,9 @@ async function resolveCanonicalSubjectName(rawName: string): Promise<string | nu
 
     // Correct each word that is absent from the lead but has a very close
     // capitalised counterpart there. Connectors are never touched.
-    const leadWords = extract.split(/[^A-Za-z'’-]+/).filter((w) => w.length > 1 && /^[A-Z]/.test(w));
-    const leadNorm = new Set(extract.split(/[^A-Za-z'’-]+/).map(norm));
+    const leadSeq = extract.split(/[^A-Za-z'’-]+/).filter(Boolean);
+    const leadNormSeq = leadSeq.map(norm);
+    const leadNorm = new Set(leadNormSeq);
     const out = [...srcWords];
     let changes = 0;
     for (let i = 0; i < out.length; i++) {
@@ -4158,11 +4159,20 @@ async function resolveCanonicalSubjectName(rawName: string): Promise<string | nu
       if (isConnector(w)) continue;
       const n = norm(w);
       if (!n || leadNorm.has(n)) continue;
+      // Nearest other significant word of the name — the replacement must sit
+      // next to it in the lead, otherwise it is a coincidental similar word.
+      const neighbours = significant.filter((s) => norm(s) !== n && leadNorm.has(norm(s))).map(norm);
       let best: string | null = null;
       let bestDist = 99;
-      for (const lw of leadWords) {
-        const ln = norm(lw);
+      for (let k = 0; k < leadSeq.length; k++) {
+        const lw = leadSeq[k];
+        if (lw.length < 2 || !/^[A-Z]/.test(lw)) continue;
+        const ln = leadNormSeq[k];
         if (!closeVariant(n, ln)) continue;
+        const near = leadNormSeq
+          .slice(Math.max(0, k - 3), k + 4)
+          .some((t, idx) => idx !== Math.min(3, k) && neighbours.includes(t));
+        if (!near) continue;
         const d = damerauLevenshtein(n, ln);
         if (d < bestDist) { bestDist = d; best = lw; }
       }
@@ -4172,6 +4182,7 @@ async function resolveCanonicalSubjectName(rawName: string): Promise<string | nu
         changes++;
       }
     }
+
     if (!changes) { console.log(`Name fix: "${name}" needs no correction (page "${pageTitle}")`); return null; }
     const fixed = out.join(' ');
     console.log(`Name fix: "${name}" → "${fixed}" (accepted via "${pageTitle}")`);

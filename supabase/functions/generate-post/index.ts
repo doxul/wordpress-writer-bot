@@ -4075,7 +4075,7 @@ async function resolveCanonicalSubjectName(rawName: string): Promise<string | nu
   const srcWords = name.split(/\s+/).filter(Boolean);
   if (srcWords.length < 2) return null;
   const UA = 'CineNetWorthBot/1.0 (research; contact: editor@cinenetworth.com)';
-  const deadline = Date.now() + 7000;
+  const deadline = Date.now() + 9000;
   const getJson = async (url: string): Promise<any | null> => {
     const left = deadline - Date.now();
     if (left <= 300) return null;
@@ -4115,7 +4115,7 @@ async function resolveCanonicalSubjectName(rawName: string): Promise<string | nu
     let pageTitle = '';
     let fetched = 0;
     for (const q of attempts) {
-      if (Date.now() > deadline - 800 || fetched >= 3) break;
+      if (Date.now() > deadline - 800 || fetched >= 6) break;
       const sJson = await getJson(
         `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(q)}&srlimit=3&format=json&origin=*`,
       );
@@ -4123,7 +4123,7 @@ async function resolveCanonicalSubjectName(rawName: string): Promise<string | nu
       for (const hit of hits.slice(0, 2)) {
         const cand = (hit.title || '').trim();
         if (!cand || /^(list of|index of)/i.test(cand)) continue;
-        if (fetched >= 3 || Date.now() > deadline - 800) break;
+        if (fetched >= 6 || Date.now() > deadline - 800) break;
         const eJson = await getJson(
           `https://en.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1&exintro=1&redirects=1&titles=${encodeURIComponent(cand)}&format=json&origin=*`,
         );

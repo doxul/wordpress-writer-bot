@@ -110,6 +110,7 @@ export function BulkGenerator() {
     provider === 'openai' ? aiSettings.defaultOpenAIModel :
     aiSettings.defaultClaudeModel
   );
+  const [factsModel, setFactsModel] = useState<string>('mistral-large-2512');
   const [autoPublish, setAutoPublish] = useState(true);
   const [skipDuplicateCheck, setSkipDuplicateCheck] = useState(false);
   const [useResearch, setUseResearch] = useState(false);
@@ -329,6 +330,7 @@ export function BulkGenerator() {
           schedule_start_at: scheduleEnabled ? (scheduleStartAt ? scheduleStartAt.toISOString() : null) : null,
           ai_provider: provider,
           ai_model: model,
+          facts_model: factsModel,
           skip_duplicate_check: skipDuplicateCheck,
           use_research: useResearch,
           use_batch: useBatch,
@@ -825,6 +827,24 @@ export function BulkGenerator() {
                       {m.label}
                     </SelectItem>
                   ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="space-y-2">
+              <Label>Facts model</Label>
+              <p className="text-xs text-muted-foreground">
+                Used only for the fact-checking steps (birth date, birth place, height, family). If a cheaper model comes back empty, that one call is retried on Mistral Large automatically.
+              </p>
+              <Select value={factsModel} onValueChange={setFactsModel}>
+                <SelectTrigger className="bg-input">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="mistral-large-2512">Mistral Large (recommended)</SelectItem>
+                  <SelectItem value="mistral-small-latest">Mistral Small</SelectItem>
+                  <SelectItem value="ministral-8b-latest">Ministral 8B</SelectItem>
+                  <SelectItem value="ministral-3b-latest">Ministral 3B</SelectItem>
                 </SelectContent>
               </Select>
             </div>

@@ -179,6 +179,7 @@ export type Database = {
           current_activity: string | null
           current_index: number
           error: string | null
+          facts_model: string | null
           failed_posts: Json
           id: string
           prompt_tokens: number
@@ -210,6 +211,7 @@ export type Database = {
           current_activity?: string | null
           current_index?: number
           error?: string | null
+          facts_model?: string | null
           failed_posts?: Json
           id?: string
           prompt_tokens?: number
@@ -241,6 +243,7 @@ export type Database = {
           current_activity?: string | null
           current_index?: number
           error?: string | null
+          facts_model?: string | null
           failed_posts?: Json
           id?: string
           prompt_tokens?: number

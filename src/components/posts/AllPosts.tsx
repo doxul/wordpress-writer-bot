@@ -235,6 +235,22 @@ export function AllPosts() {
                             <Badge variant="outline" title="Searlo /search/web credits used to generate this post">
                               Searlo: {post.searloCalls ?? 0}
                             </Badge>
+                            {(() => {
+                              const models = (post.tokenUsage as any)?._models as Record<string, number> | undefined;
+                              if (!models || Object.keys(models).length === 0) return null;
+                              const label = Object.entries(models)
+                                .sort((a, b) => b[1] - a[1])
+                                .map(([m, n]) => `${m} x${n}`)
+                                .join(', ');
+                              return (
+                                <>
+                                  <span>•</span>
+                                  <Badge variant="outline" title={`AI models used: ${label}`}>
+                                    Models: {label}
+                                  </Badge>
+                                </>
+                              );
+                            })()}
                           </div>
                         </div>
                         <div className="flex gap-1">

@@ -43,6 +43,13 @@
       "when": 1788606309331,
       "tag": "0005_create_image_vision_verdicts_cache",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1788618151961,
+      "tag": "0006_add_facts_model_to_bulk_generation_jobs",
+      "breakpoints": true
     }
   ]
 }

@@ -1,7 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-const BUILD_TAG = 'v2026-09-05-name-fix-hyphen-case';
+const BUILD_TAG = 'v2026-09-05-facts-model-selector';
 
 // ===== Mistral batch mode (50% pricing) =====
 // 'prepare'  : run all research/bio/image work live, capture the three writer
@@ -461,6 +461,7 @@ interface GenerateRequest {
   amazonAffiliateTag?: string; // Site-specific Amazon affiliate tag
   aiProvider?: string; // 'mistral' | 'claude' | 'deepseek' | 'openai' | ...
   aiModel?: string;
+  factsModel?: string; // Model for the four fact-extraction helper calls. Defaults to mistral-large-2512.
   openaiApiKeys?: string[]; // List of OpenAI keys to rotate through (used when aiProvider === 'openai')
   customTopImageUrl?: string; // Custom top image for infolist template
   jokePrompt?: string; // For joke type - looped joke generation prompt
@@ -3255,16 +3256,27 @@ let currentProvider = "mistral";
 let currentModel = "mistral-large-2512";
 let currentTemplateType: string = '';
 
+// Model used by the four fact-extraction helper calls (bio fill, bio refinement,
+// body mine, spouse alias). Defaults to Mistral Large; the request can point it at
+// a cheaper model, in which case an unusable answer is retried once on Large.
+const FACTS_MODEL_FALLBACK = 'mistral-large-2512';
+let currentFactsModel = FACTS_MODEL_FALLBACK;
+function resetFactsModel(model?: string | null) {
+  currentFactsModel = (model && String(model).trim()) || FACTS_MODEL_FALLBACK;
+}
+
 // Per-request token usage accumulator. Reset at the start of every serve() request.
 // Captures real prompt/completion token counts from each AI provider response so the
 // bulk-generator can persist exact spend per post and per job.
 // `by_label` breaks the same numbers down per call site (bio-extract, bio-refine,
 // article, glance, body-mine, ...) so cost work can target the real hot spots.
-type LabelUsage = { prompt_tokens: number; completion_tokens: number; cached_prompt_tokens: number; calls: number };
-let tokenUsage: LabelUsage & { by_label: Record<string, LabelUsage> } =
-  { prompt_tokens: 0, completion_tokens: 0, cached_prompt_tokens: 0, calls: 0, by_label: {} };
+// `models` counts calls per model id inside a label, so a run report can show
+// exactly which model served each step (and any Large retries).
+type LabelUsage = { prompt_tokens: number; completion_tokens: number; cached_prompt_tokens: number; calls: number; models?: Record<string, number> };
+let tokenUsage: LabelUsage & { by_label: Record<string, LabelUsage>; models: Record<string, number> } =
+  { prompt_tokens: 0, completion_tokens: 0, cached_prompt_tokens: 0, calls: 0, by_label: {}, models: {} };
 function resetTokenUsage() {
-  tokenUsage = { prompt_tokens: 0, completion_tokens: 0, cached_prompt_tokens: 0, calls: 0, by_label: {} };
+  tokenUsage = { prompt_tokens: 0, completion_tokens: 0, cached_prompt_tokens: 0, calls: 0, by_label: {}, models: {} };
 }
 // Per-request Searlo /search/web HTTP call counter (= 1 credit per call).
 // Counts every HTTP attempt — retries count too, since each is billed.
@@ -3300,7 +3312,7 @@ function pushCachedCitations(urls: string[] | undefined | null) {
     }
   }
 }
-function recordUsage(data: any, provider: 'openai-like' | 'claude' | 'gemini', label: string = 'other') {
+function recordUsage(data: any, provider: 'openai-like' | 'claude' | 'gemini', label: string = 'other', model?: string | null) {
   try {
     let p = 0, c = 0, cached = 0;
     if (provider === 'claude') {
@@ -3327,13 +3339,84 @@ function recordUsage(data: any, provider: 'openai-like' | 'claude' | 'gemini', l
 
     const key = label || 'other';
     const slot = tokenUsage.by_label[key] ||
-      (tokenUsage.by_label[key] = { prompt_tokens: 0, completion_tokens: 0, cached_prompt_tokens: 0, calls: 0 });
+      (tokenUsage.by_label[key] = { prompt_tokens: 0, completion_tokens: 0, cached_prompt_tokens: 0, calls: 0, models: {} });
     slot.prompt_tokens += p;
     slot.completion_tokens += c;
     slot.cached_prompt_tokens += cached;
     slot.calls += 1;
-    console.log(`AI usage [${key}]: prompt=${p} cached=${cached} completion=${c}`);
+    const usedModel = (model || (data?.model as string) || currentModel || 'unknown').toString();
+    if (!slot.models) slot.models = {};
+    slot.models[usedModel] = (slot.models[usedModel] || 0) + 1;
+    tokenUsage.models[usedModel] = (tokenUsage.models[usedModel] || 0) + 1;
+    console.log(`AI usage [${key}]: model=${usedModel} prompt=${p} cached=${cached} completion=${c}`);
   } catch { /* never let metrics break generation */ }
+}
+
+// One Mistral JSON fact call on the configured facts model. When that model is not
+// Mistral Large and the answer is empty/unusable, the same call is retried once on
+// Large — accuracy of names, dates and family is preserved, Large is only paid for
+// when the cheaper model actually fails.
+async function factsJsonCall(opts: {
+  label: string;
+  apiKey: string;
+  system: string;
+  user: string;
+  timeoutMs?: number;
+  usable?: (parsed: any) => boolean;
+}): Promise<any | null> {
+  const { label, apiKey, system, user, timeoutMs = 12000, usable } = opts;
+  const defaultUsable = (parsed: any): boolean => {
+    if (!parsed || typeof parsed !== 'object') return false;
+    return Object.values(parsed).some(v => typeof v === 'string' && v.trim() && !/^unknown$/i.test(v.trim()));
+  };
+  const isUsable = usable || defaultUsable;
+
+  const attempt = async (model: string): Promise<any | null> => {
+    const ctrl = new AbortController();
+    const to = setTimeout(() => ctrl.abort(), timeoutMs);
+    try {
+      const r = await fetch('https://api.mistral.ai/v1/chat/completions', {
+        method: 'POST',
+        signal: ctrl.signal,
+        headers: { 'Authorization': `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model,
+          messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
+          response_format: { type: 'json_object' },
+        }),
+      });
+      if (!r.ok) {
+        console.log(`Facts call [${label}] on ${model}: HTTP ${r.status}`);
+        return null;
+      }
+      const j = await r.json();
+      recordUsage(j, 'openai-like', label, model);
+      try {
+        return JSON.parse(j?.choices?.[0]?.message?.content || '{}');
+      } catch {
+        console.log(`Facts call [${label}] on ${model}: unparsable JSON`);
+        return null;
+      }
+    } catch (e) {
+      console.log(`Facts call [${label}] on ${model} error:`, e instanceof Error ? e.message : e);
+      return null;
+    } finally {
+      clearTimeout(to);
+    }
+  };
+
+  const primary = currentFactsModel || FACTS_MODEL_FALLBACK;
+  const first = await attempt(primary);
+  if (first && isUsable(first)) {
+    console.log(`Facts call [${label}]: served by ${primary}`);
+    return first;
+  }
+  if (primary !== FACTS_MODEL_FALLBACK) {
+    console.log(`Facts call [${label}]: ${primary} returned nothing usable — retrying once on ${FACTS_MODEL_FALLBACK}`);
+    const retry = await attempt(FACTS_MODEL_FALLBACK);
+    if (retry) return retry;
+  }
+  return first;
 }
 
 // OpenAI multi-key rotation state (set per request)
@@ -4708,6 +4791,8 @@ serve(async (req) => {
     // Set the AI provider/model for this request
     currentProvider = request.aiProvider || "mistral";
     currentModel = request.aiModel || "mistral-large-2512";
+    resetFactsModel(request.factsModel);
+    console.log(`Facts model: ${currentFactsModel}`);
     currentTemplateType = (request.templateType || '').toString().trim().toLowerCase();
     openaiKeys = Array.isArray(request.openaiApiKeys) ? request.openaiApiKeys.filter((k) => typeof k === 'string' && k.trim().length > 0) : [];
     openaiKeyIndex = 0;
@@ -9449,24 +9534,14 @@ TASK:
             const sys = `You extract biographical facts about a public figure. Reply with ONLY a JSON object. Use ONLY what the provided snippets explicitly state about THIS subject. Do NOT use training-memory or guesses for ANY field, especially spouse, children, or parents — hallucinating family is the #1 failure mode. If a snippet mentions a name but does not clearly tie it to this subject as their spouse/child/parent, return "Unknown" for that field. CRITICAL: "spouse", "children", and "parents" must NEVER equal or contain the subject's own name. If the only candidate is the subject themselves, return "Unknown". CRITICAL: "spouse", "parents", and "children" must be PROPER-NOUN PERSON NAMES ONLY. NEVER return status descriptions like "Legally Married to Another", "Separated", "Currently Single", "Undisclosed", "Reportedly Married", "Not Disclosed", "Private", or generic words. If snippets are about a different person with a similar name, return "Unknown" for everything. When in doubt, return "Unknown".`;
             const usr = `Subject: ${name}\n\nMissing fields: ${stillMissingBio.join(', ')}\n\nReturn JSON with exactly these keys (only the missing ones above):\n- fullName: legal/full name (snippets only)\n- birthDate: "Month DD, YYYY" (snippets only)\n- birthPlace: "City, Region/Country" (snippets only)\n- nationality: demonym (e.g. "American", "British"). If snippets state a country/region/state, infer the demonym. Use "Unknown" only if no country/region is mentioned.\n- height: "X'Y\\" (Z cm)" (snippets only)\n- profession: short comma list, lowercase (snippets only)\n- spouse: ONLY if the snippets explicitly identify a spouse of THIS subject by name. Otherwise "Unknown". No training memory.\n- children: ONLY if the snippets explicitly identify children of THIS subject (number or names). Otherwise "Unknown". No training memory.\n- parents: ONLY if the snippets explicitly identify a parent of THIS subject by name. Otherwise "Unknown". No training memory.\n- gender: "Male" or "Female" (snippets or obvious from context)\n\nSnippets:\n${blob}`;
             try {
-              const ctrl = new AbortController();
-              const to = setTimeout(() => ctrl.abort(), 12000);
-              const r = await fetch('https://api.mistral.ai/v1/chat/completions', {
-                method: 'POST',
-                signal: ctrl.signal,
-                headers: { 'Authorization': `Bearer ${MISTRAL_API_KEY}`, 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  model: 'mistral-large-2512',
-                  messages: [{ role: 'system', content: sys }, { role: 'user', content: usr }],
-                  response_format: { type: 'json_object' },
-                }),
+              const parsed = await factsJsonCall({
+                label: 'bio-extract',
+                apiKey: MISTRAL_API_KEY,
+                system: sys,
+                user: usr,
+                timeoutMs: 12000,
               });
-              clearTimeout(to);
-              if (r.ok) {
-                const j = await r.json();
-                recordUsage(j, 'openai-like', 'bio-extract');
-                const content = j?.choices?.[0]?.message?.content || '{}';
-                const parsed = JSON.parse(content);
+              if (parsed) {
                 const cleaned: Record<string, string> = {};
                 for (const k of stillMissingBio) {
                   const v = parsed?.[k];
@@ -9476,12 +9551,10 @@ TASK:
                 }
                 if (Object.keys(cleaned).length > 0) {
                   merge(cleaned, 'searlo-mistral');
-                  console.log('Bio fill (mistral-large-2512):', Object.keys(cleaned).join(','));
+                  console.log('Bio fill:', Object.keys(cleaned).join(','));
                 } else {
-                  console.log('Bio fill (mistral-large-2512): no new fields extracted');
+                  console.log('Bio fill: no new fields extracted');
                 }
-              } else {
-                console.log('Bio fill (mistral) status', r.status);
               }
             } catch (e) {
               console.log('Bio fill (mistral) error:', e instanceof Error ? e.message : e);
@@ -9578,24 +9651,14 @@ Return JSON with these EXACT keys, refined to the format below.
 - parents: "Father Full Name, Mother Full Name" if widely known, else "Unknown". Never return prose like "both were activists".
 
 Return JSON only.`;
-              const ctrlR = new AbortController();
-              const toR = setTimeout(() => ctrlR.abort(), 12000);
-              const rR = await fetch('https://api.mistral.ai/v1/chat/completions', {
-                method: 'POST',
-                signal: ctrlR.signal,
-                headers: { 'Authorization': `Bearer ${MISTRAL_API_KEY}`, 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  model: 'mistral-large-2512',
-                  messages: [{ role: 'system', content: sysR }, { role: 'user', content: usrR }],
-                  response_format: { type: 'json_object' },
-                }),
-              });
-              clearTimeout(toR);
-              if (rR.ok) {
-                const jR = await rR.json();
-                recordUsage(jR, 'openai-like', 'bio-refine');
-                const contentR = jR?.choices?.[0]?.message?.content || '{}';
-                const parsedR = JSON.parse(contentR);
+              const parsedR = (await factsJsonCall({
+                label: 'bio-refine',
+                apiKey: MISTRAL_API_KEY,
+                system: sysR,
+                user: usrR,
+                timeoutMs: 12000,
+              })) || {};
+              {
                 const upgrades: Record<string, string> = {};
                 const refineKeys = ['fullName','birthPlace','height','spouse','children','parents'];
                 const proseWords = /\b(both|highly|political|activists?|professors?|teachers?|was|were|became|raised|known|famous|prominent|popular)\b/i;
@@ -9673,12 +9736,10 @@ Return JSON only.`;
                     merged[k] = v;
                     sources[k] = 'searlo-mistral-refine';
                   }
-                  console.log('Bio refinement (mistral-large-2512) upgraded:', Object.keys(upgrades).join(','));
+                  console.log('Bio refinement upgraded:', Object.keys(upgrades).join(','));
                 } else {
-                  console.log('Bio refinement (mistral-large-2512): no upgrades applied');
+                  console.log('Bio refinement: no upgrades applied');
                 }
-              } else {
-                console.log('Bio refinement (mistral) status', rR.status);
               }
             } catch (e) {
               console.log('Bio refinement (mistral) error:', e instanceof Error ? e.message : e);
@@ -10607,26 +10668,14 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
           const filledByMistral: string[] = [];
           if (stillMissingBody.length > 0 && MISTRAL_BODY_KEY) {
             try {
-              const ctrl = new AbortController();
-              const to = setTimeout(() => ctrl.abort(), 8000);
-              const r = await fetch('https://api.mistral.ai/v1/chat/completions', {
-                method: 'POST',
-                signal: ctrl.signal,
-                headers: { 'Authorization': `Bearer ${MISTRAL_BODY_KEY}`, 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  model: 'mistral-large-2512',
-                  messages: [
-                    { role: 'system', content: `Extract biographical facts about the subject using ONLY the article text provided. Reply with ONLY a JSON object. Do not invent. Use "Unknown" if the article text does not state the fact. CRITICAL: "spouse", "children", and "parents" must NEVER equal or contain the subject's own name. "parents" must be the subject's mother/father, NEVER their spouse, partner, or child. "children" must be the subject's son/daughter, NEVER their spouse or parent. If the only candidate is the subject themselves, or if the article does not explicitly identify a parent's name (e.g. "son of X", "born to X and Y"), return "Unknown".` },
-                    { role: 'user', content: `Subject: ${bioSearchName}\n\nReturn JSON with exactly these keys: ${stillMissingBody.join(', ')}.\n\nARTICLE:\n${bodyText}` },
-                  ],
-                  response_format: { type: 'json_object' },
-                }),
+              const parsed = await factsJsonCall({
+                label: 'body-mine',
+                apiKey: MISTRAL_BODY_KEY,
+                timeoutMs: 8000,
+                system: `Extract biographical facts about the subject using ONLY the article text provided. Reply with ONLY a JSON object. Do not invent. Use "Unknown" if the article text does not state the fact. CRITICAL: "spouse", "children", and "parents" must NEVER equal or contain the subject's own name. "parents" must be the subject's mother/father, NEVER their spouse, partner, or child. "children" must be the subject's son/daughter, NEVER their spouse or parent. If the only candidate is the subject themselves, or if the article does not explicitly identify a parent's name (e.g. "son of X", "born to X and Y"), return "Unknown".`,
+                user: `Subject: ${bioSearchName}\n\nReturn JSON with exactly these keys: ${stillMissingBody.join(', ')}.\n\nARTICLE:\n${bodyText}`,
               });
-              clearTimeout(to);
-              if (r.ok) {
-                const j = await r.json();
-                recordUsage(j, 'openai-like', 'body-mine');
-                const parsed = JSON.parse(j?.choices?.[0]?.message?.content || '{}');
+              if (parsed) {
                 for (const k of stillMissingBody) {
                   let v = parsed?.[k];
                   if (typeof v === 'string' && v.trim() && !/^unknown$/i.test(v.trim())) {
@@ -10688,26 +10737,15 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         const MISTRAL_ALIAS_KEY = Deno.env.get('MISTRAL_API_KEY');
         const spouseRaw = ((bioData as Record<string, string>).spouse || '').trim();
         if (MISTRAL_ALIAS_KEY && spouseRaw && !/^unknown$/i.test(spouseRaw) && looksLikePersonName(spouseRaw)) {
-          const ctrl = new AbortController();
-          const to = setTimeout(() => ctrl.abort(), 6000);
-          const r = await fetch('https://api.mistral.ai/v1/chat/completions', {
-            method: 'POST',
-            signal: ctrl.signal,
-            headers: { 'Authorization': `Bearer ${MISTRAL_ALIAS_KEY}`, 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              model: 'mistral-large-2512',
-              messages: [
-                { role: 'system', content: `You normalize person names. If the given name is the LEGAL/birth name of a public figure who is much better known by a stage/public name (e.g. "Kentrell DeSean Gaulden" -> "Kevin Gates", "Sean Combs" -> "Diddy" only if Diddy is more common), return the public name. Otherwise return the input unchanged. Reply with ONLY JSON: {"publicName":"...","isAlias":true|false}` },
-                { role: 'user', content: `Name: ${spouseRaw}\nContext: spouse of ${bioSearchName}` },
-              ],
-              response_format: { type: 'json_object' },
-            }),
-          });
-          clearTimeout(to);
-          if (r.ok) {
-            const j = await r.json();
-            recordUsage(j, 'openai-like', 'bio-alias');
-            const parsed = JSON.parse(j?.choices?.[0]?.message?.content || '{}');
+          const parsed = (await factsJsonCall({
+            label: 'bio-alias',
+            apiKey: MISTRAL_ALIAS_KEY,
+            timeoutMs: 6000,
+            system: `You normalize person names. If the given name is the LEGAL/birth name of a public figure who is much better known by a stage/public name (e.g. "Kentrell DeSean Gaulden" -> "Kevin Gates", "Sean Combs" -> "Diddy" only if Diddy is more common), return the public name. Otherwise return the input unchanged. Reply with ONLY JSON: {"publicName":"...","isAlias":true|false}`,
+            user: `Name: ${spouseRaw}\nContext: spouse of ${bioSearchName}`,
+            usable: (p: any) => typeof p?.publicName === 'string' && p.publicName.trim().length > 0,
+          })) || {};
+          {
             const publicName = typeof parsed?.publicName === 'string' ? parsed.publicName.trim() : '';
             const isAlias = parsed?.isAlias === true;
             if (publicName && isAlias && publicName.toLowerCase() !== spouseRaw.toLowerCase() && looksLikePersonName(publicName)) {
@@ -10717,8 +10755,6 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
             } else {
               familyAliases.spouse.push(spouseRaw);
             }
-          } else {
-            familyAliases.spouse.push(spouseRaw);
           }
         } else if (spouseRaw) {
           familyAliases.spouse.push(spouseRaw);
@@ -12416,7 +12452,8 @@ ${productBlocks.join('\n')}`;
       const cached = t.cached_prompt_tokens || 0;
       const total = t.prompt_tokens || 0;
       const pct = total > 0 ? Math.round((cached / total) * 100) : 0;
-      console.log(`Request summary: model=${currentModel} calls=${t.calls} prompt=${total} cached=${cached} (${pct}%) completion=${t.completion_tokens} searlo=${searloApiCalls}`);
+      const modelBreakdown = Object.entries(t.models || {}).map(([m, n]) => `${m}x${n}`).join(' ');
+      console.log(`Request summary: model=${currentModel} models=[${modelBreakdown}] facts_model=${currentFactsModel} calls=${t.calls} prompt=${total} cached=${cached} (${pct}%) completion=${t.completion_tokens} searlo=${searloApiCalls}`);
     } catch {}
   }
 });

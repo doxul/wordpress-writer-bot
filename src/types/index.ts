@@ -46,6 +46,7 @@ export interface GeneratedPost {
   error?: string;
   siteId?: string;
   searloCalls?: number;
+  tokenUsage?: Record<string, any> | null;
 }
 
 export interface WordPressSite {

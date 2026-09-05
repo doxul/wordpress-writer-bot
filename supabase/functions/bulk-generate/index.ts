@@ -784,6 +784,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
                 jokePrompt: (template as any).joke_prompt || '',
                 aiProvider: job.ai_provider || 'mistral',
                 aiModel: job.ai_model || 'mistral-large-2512',
+                factsModel: (job as any).facts_model || 'mistral-large-2512',
                 openaiApiKeys,
                 useResearch: (job as any).use_research === true,
                 jobId: jobId,
@@ -871,6 +872,13 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       const callCount = Number(usage.calls) || 0;
       const searloCalls = Number(generateResult?.searloCalls) || 0;
       const byLabel = (usage.by_label && typeof usage.by_label === 'object') ? usage.by_label : null;
+      // Per-model call counts (writer model + facts model + any Large retries), stored
+      // under `_models` so the posts list can show exactly which models ran.
+      const modelCounts = (usage.models && typeof usage.models === 'object') ? usage.models : null;
+      const usagePayload = (byLabel || modelCounts) ? { ...(byLabel || {}), _models: modelCounts } : null;
+      if (modelCounts) {
+        console.log(`Models used for "${generateResult.title}": ${Object.entries(modelCounts).map(([m, n]) => `${m}x${n}`).join(' ')}`);
+      }
 
       const insertPayload = {
         user_id: job.user_id,
@@ -888,7 +896,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         completion_tokens: completionTokens,
         cached_prompt_tokens: cachedPromptTokens,
         searlo_calls: searloCalls,
-        token_usage: byLabel,
+        token_usage: usagePayload,
         image_diag: generateResult.featuredImageDiag || null,
         bio_diag: generateResult.bioDiag || null,
 

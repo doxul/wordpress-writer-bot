@@ -20,6 +20,7 @@ export function GenerateForm() {
   const [selectedSiteId, setSelectedSiteId] = useState<string>(wordpressConfig?.defaultSiteId || '');
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>(templates?.[0]?.id || '');
   const [itemCount, setItemCount] = useState('10');
+  const [factsModel, setFactsModel] = useState<string>('mistral-large-2512');
 
   const selectedTemplate = templates?.find(t => t.id === selectedTemplateId);
   const selectedSite = wordpressConfig?.sites?.find(s => s.id === selectedSiteId);
@@ -148,6 +149,7 @@ export function GenerateForm() {
           aiModel: aiSettings.defaultProvider === 'mistral' ? aiSettings.defaultMistralModel :
                    aiSettings.defaultProvider === 'deepseek' ? aiSettings.defaultDeepSeekModel :
                    aiSettings.defaultClaudeModel,
+          factsModel,
         },
       });
 
@@ -286,6 +288,23 @@ export function GenerateForm() {
               <div className="space-y-2">
                 <Label htmlFor="itemCount">Number of Amazon Products (max 10)</Label>
                 <Input id="itemCount" type="number" min="1" max="10" value={itemCount} onChange={(e) => setItemCount(e.target.value)} className="bg-input" />
+              </div>
+              <div className="space-y-2">
+                <Label>Facts model</Label>
+                <p className="text-xs text-muted-foreground">
+                  Used only for the fact-checking steps (birth date, birth place, height, family). A cheaper model that comes back empty is retried once on Mistral Large.
+                </p>
+                <Select value={factsModel} onValueChange={setFactsModel}>
+                  <SelectTrigger className="bg-input">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="mistral-large-2512">Mistral Large (recommended)</SelectItem>
+                    <SelectItem value="mistral-small-latest">Mistral Small</SelectItem>
+                    <SelectItem value="ministral-8b-latest">Ministral 8B</SelectItem>
+                    <SelectItem value="ministral-3b-latest">Ministral 3B</SelectItem>
+                  </SelectContent>
+                </Select>
               </div>
             </>
           )}

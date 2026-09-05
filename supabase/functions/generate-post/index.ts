@@ -5711,12 +5711,12 @@ Answer concisely and factually, based strictly on the evidence above.`;
 
           // 2) Full plaintext extract (free, tables excluded) + filmography HTML.
           const [eJson, pJson] = await Promise.all([
-            wikiJson(
+            wikiApiJson(
               `https://en.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1&exsectionformat=wiki&redirects=1&titles=${encodeURIComponent(title)}&format=json&origin=*`,
               8000,
               2,
             ),
-            wikiJson(
+            wikiApiJson(
               `https://en.wikipedia.org/w/api.php?action=parse&page=${encodeURIComponent(title)}&prop=text&format=json&origin=*`,
               8000,
               1,

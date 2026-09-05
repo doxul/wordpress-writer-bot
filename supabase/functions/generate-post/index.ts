@@ -9923,7 +9923,51 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         console.log(`Post-processing: normalized net worth figures to ${headingFigure}; skipped ${a.skipped + b.skipped + c.skipped} earnings/salary section(s)`);
       }
 
-      
+      // ===== Pronoun repair =====
+      // The writer sometimes defaults to "he/his" when the subject's gender was not
+      // resolved before the writing call. Wikidata/bio-cascade gender is authoritative,
+      // so swap the wrong-gender pronouns — but ONLY when they clearly dominate, so a
+      // sentence about a spouse/parent of the other gender is never mangled.
+      const enforcePronouns = (text: string, gender: string): string => {
+        if (!text) return text;
+        const g = (gender || '').trim().toLowerCase();
+        if (g !== 'female' && g !== 'male') return text;
+        const plain = text.replace(/<[^>]*>/g, ' ');
+        const count = (re: RegExp) => (plain.match(re) || []).length;
+        const maleN = count(/\b(he|his|him|himself)\b/gi);
+        const femaleN = count(/\b(she|her|hers|herself)\b/gi);
+        const wrong = g === 'female' ? maleN : femaleN;
+        const right = g === 'female' ? femaleN : maleN;
+        if (wrong < 2 || wrong < right * 3) return text;
+        const swapWord = (w: string): string => {
+          const lower = w.toLowerCase();
+          const map: Record<string, string> = g === 'female'
+            ? { he: 'she', his: 'her', him: 'her', himself: 'herself' }
+            : { she: 'he', her: 'his', hers: 'his', herself: 'himself' };
+          const out = map[lower] || w;
+          if (w === w.toUpperCase() && w.length > 1) return out.toUpperCase();
+          if (w[0] === w[0].toUpperCase()) return out.charAt(0).toUpperCase() + out.slice(1);
+          return out;
+        };
+        const re = g === 'female' ? /\b(he|his|him|himself)\b/gi : /\b(she|her|hers|herself)\b/gi;
+        // Never touch text inside HTML tags/attributes.
+        return text.replace(/(<[^>]*>)|([^<]+)/g, (m, tag, txt) => (tag ? tag : (txt as string).replace(re, (w: string) => swapWord(w))));
+      };
+      {
+        const knownGender = (bioData?.gender && /^(male|female)$/i.test(bioData.gender.trim()))
+          ? bioData.gender.trim()
+          : (fastFacts.gender || '');
+        if (knownGender) {
+          const before = `${articleContent}${introSectionContent}${section2Content}`;
+          articleContent = enforcePronouns(articleContent, knownGender);
+          introSectionContent = enforcePronouns(introSectionContent, knownGender);
+          section2Content = enforcePronouns(section2Content, knownGender);
+          const changed = before !== `${articleContent}${introSectionContent}${section2Content}`;
+          console.log(`Pronoun repair: gender=${knownGender}, changed=${changed}`);
+        }
+      }
+
+
       // Assemble full article
       let fullContent = '';
       // Captured sections for Gutenberg block emission (article template only).

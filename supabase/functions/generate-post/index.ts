@@ -5873,22 +5873,34 @@ Answer concisely and factually, based strictly on the evidence above.`;
           const seen = new Set<string>();
           const urls: string[] = [];
           let filtered = 0;
+          // Cap scraped pages at 4 when Wikipedia already occupies slot [1] so the
+          // combined block never exceeds today's size.
+          const maxScraped = directWiki ? 4 : 5;
           for (const r of results) {
             for (const link of (r.citations || [])) {
               try {
                 const u = new URL(link);
                 const host = u.hostname.replace(/^www\./, '');
                 if (skipHosts.test(host)) { filtered++; continue; }
+                // Already have the encyclopedic article — don't scrape it twice.
+                if (directWiki && /(^|\.)wikipedia\.org$/i.test(host)) { filtered++; continue; }
                 if (seen.has(u.href)) continue;
                 seen.add(u.href);
                 urls.push(u.href);
-                if (urls.length >= 5) break;
+                if (urls.length >= maxScraped) break;
               } catch { /* ignore bad URL */ }
             }
-            if (urls.length >= 5) break;
+            if (urls.length >= maxScraped) break;
           }
           console.log(`Research: ${urls.length} unique URLs (${filtered} filtered by host) for "${subject}"`);
-          if (urls.length === 0) return '';
+          if (urls.length === 0) {
+            if (directWiki) {
+              console.log('Research: no scraped pages, using Wikipedia only');
+              return buildResearchSourcesBlock([`[1] ${directWiki.url} (HIGHEST TRUST — encyclopedic)\n${directWiki.text}`]);
+            }
+            return '';
+          }
+
 
           // Token-cost reduction: page text used to be cut at 3500 chars by POSITION,
           // which on celebrity sites means nav labels, category lists and cookie text

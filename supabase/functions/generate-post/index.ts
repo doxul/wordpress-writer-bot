@@ -2431,6 +2431,9 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
     off_subject: number;
     vision_checks: number;
     vision_unavailable: number;
+    vision_cached: number;
+    vision_escalated: number;
+    vision_skipped_undeliverable: number;
     vision_rejects: string[];
     render_rejects: string[];
     chosen_tier: string;
@@ -2443,23 +2446,35 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
     vision_error?: string;
   } = {
     subject: '', candidates_seen: 0, passed_filters: 0, hard_rejects: 0, off_subject: 0,
-    vision_checks: 0, vision_unavailable: 0, vision_rejects: [], render_rejects: [], chosen_tier: 'none',
+    vision_checks: 0, vision_unavailable: 0, vision_cached: 0, vision_escalated: 0,
+    vision_skipped_undeliverable: 0,
+    vision_rejects: [], render_rejects: [], chosen_tier: 'none',
     chosen_url: '', chosen_dims: '', chosen_delivery: '', pass_d_ran: false,
     reject_kinds: { minor_text: 0, hard_text: 0, orientation: 0, wrong_person: 0, other: 0 },
   };
   // Delivery gate: the winner must be loadable the way the article renders it.
   // people.com (403 to weserv) and hosts that 302 make the proxy return a JSON
   // error, which showed up as a broken featured image on the live post.
+  // Runs BEFORE the paid vision check (and memoized), so a photo that can never
+  // be displayed is discarded for free instead of being judged first.
   let chosenDelivery: 'proxy' | 'direct' | null = null;
+  const deliveryCache = new Map<string, 'proxy' | 'direct' | null>();
   const passesDelivery = async (url: string): Promise<boolean> => {
-    const d = await checkImageDelivery(url);
-    if (!d) {
-      if (diag.render_rejects.length < 6) diag.render_rejects.push(`${url.substring(0, 70)} :: not loadable via proxy or direct`);
-      console.log(`Delivery REJECT (proxy+direct both failed): ${url.substring(0, 80)}`);
-      return false;
+    let d: 'proxy' | 'direct' | null;
+    if (deliveryCache.has(url)) {
+      d = deliveryCache.get(url) ?? null;
+    } else {
+      d = await checkImageDelivery(url);
+      deliveryCache.set(url, d);
+      if (!d) {
+        if (diag.render_rejects.length < 6) diag.render_rejects.push(`${url.substring(0, 70)} :: not loadable via proxy or direct`);
+        console.log(`Delivery REJECT (proxy+direct both failed): ${url.substring(0, 80)}`);
+      } else if (d === 'direct') {
+        console.log(`Delivery: proxy refused host, will hot-link directly: ${url.substring(0, 80)}`);
+      }
     }
+    if (!d) return false;
     chosenDelivery = d;
-    if (d === 'direct') console.log(`Delivery: proxy refused host, will hot-link directly: ${url.substring(0, 80)}`);
     return true;
   };
   const finishDiag = (tier: string, url: string): string => {
@@ -2467,14 +2482,18 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
     diag.chosen_url = url || '';
     const m = candidateMeta.get(url);
     diag.chosen_dims = m?.width && m?.height ? `${m.width}x${m.height}` : '';
-    diag.chosen_delivery = url ? (chosenDelivery || '') : '';
+    const delivery = (url ? (deliveryCache.get(url) || chosenDelivery) : '') || '';
+    diag.chosen_delivery = delivery;
+    diag.vision_cached = VISION_CACHE_HITS;
+    diag.vision_escalated = VISION_ESCALATIONS;
     if (diag.vision_unavailable > 0 && LAST_VISION_ERROR) diag.vision_error = LAST_VISION_ERROR.slice(0, 200);
     (searchFeaturedImage as any)._lastImageDiag = diag;
-    (searchFeaturedImage as any)._lastDelivery = url ? (chosenDelivery || '') : '';
+    (searchFeaturedImage as any)._lastDelivery = delivery;
 
     console.log(`Image diag: ${JSON.stringify(diag).slice(0, 700)}`);
     return url;
   };
+
 
   const normalizeImageSubject = (value: string): string => {
     let clean = stripTopicSuffixes(value || '').replace(/\s+/g, ' ').trim();

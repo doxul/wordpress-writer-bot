@@ -10522,19 +10522,19 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         const rangePattern = /\$[\d,.]+\s*(?:million|billion|thousand|k|m|b)?\s*(?:–|—|-|to)\s*\$?[\d,.]+\s*(?:million|billion|thousand|k|m|b)/gi;
         const singlePattern = /\$[\d,.]+\s*(?:million|billion|thousand)/gi;
 
+        const NETWORTH_SENTENCE_RE_PP = /(net\s*worth|networth|total wealth|overall wealth|estimated fortune|his fortune|her fortune|their fortune)/i;
         const normalizeLines = (html: string, correctFigure: string): string => {
-          const lines = html.split('\n');
-          return lines.map(line => {
-            const lineLC = line.toLowerCase();
-            if (lineLC.includes('net worth') || (lineLC.includes('estimated') && lineLC.includes('worth'))) {
-              let modified = line.replace(rangePattern, correctFigure);
-              modified = modified.replace(singlePattern, correctFigure);
-              modified = dedupeWorthRange(modified);
-              return modified;
-            }
-            return line;
-          }).join('\n');
+          // Sentence-scoped: only a sentence that is actually about total net worth
+          // gets its figure normalized. Other amounts (homes, settlements,
+          // investments, donations) are left exactly as written.
+          const out = html.replace(/[^.!?]*[.!?]+|[^.!?]+$/g, (seg) => {
+            const plain = seg.replace(/<[^>]*>/g, ' ');
+            if (!NETWORTH_SENTENCE_RE_PP.test(plain)) return seg;
+            return seg.replace(rangePattern, correctFigure).replace(singlePattern, correctFigure);
+          });
+          return out.split('\n').map(dedupeWorthRange).join('\n');
         };
+
 
         // Section-aware wrapper: split on h2/h3 headings; if a chunk's heading
         // is an earnings/salary/per-year section, leave it untouched. Otherwise

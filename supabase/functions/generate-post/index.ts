@@ -10148,8 +10148,10 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         const scrubSources = (t: string): string => {
           if (!t) return t;
           let out = t.replace(SOURCE_SENTENCE_RE, '');
-          out = out.replace(/\s*\(?\b(?:source|sources|via)\s*:\s*[^)<.\n]{0,60}\)?/gi, '');
-          return out.replace(/\s{2,}/g, ' ').replace(/\s+([.,;])/g, '$1');
+          out = out.replace(/[ \t]*\(?\b(?:source|sources|via)\s*:\s*[^)<.\n]{0,60}\)?/gi, '');
+          // Collapse only intra-line runs of spaces/tabs — line breaks and blank-line
+          // paragraph boundaries created by the 3-sentence split must survive.
+          return out.replace(/[ \t]{2,}/g, ' ').replace(/[ \t]+([.,;])/g, '$1');
         };
         const beforeScrub = `${articleContent}${introSectionContent}${section2Content}`;
         articleContent = scrubSources(articleContent);

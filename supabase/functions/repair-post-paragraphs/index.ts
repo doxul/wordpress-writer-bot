@@ -81,9 +81,52 @@ function chunkSentences(text: string): string[] {
 
 const PARA_RE = /<!--\s*wp:paragraph\s*-->\s*<p([^>]*)>([\s\S]*?)<\/p>\s*<!--\s*\/wp:paragraph\s*-->/g;
 
+/**
+ * Rejoin paragraphs that an earlier build split in the middle of a number
+ * ("...Vol." + "53, remains...", "...a $1." + "5 million Bentley...").
+ * Wording is never changed. FAQ list markers ("2. How did...") are left alone.
+ */
+function mergeWronglySplit(content: string): { content: string; merged: number } {
+  let merged = 0;
+  const blocks: { whole: string; attrs: string; inner: string; index: number; length: number }[] = [];
+  let m: RegExpExecArray | null;
+  const re = new RegExp(PARA_RE.source, 'g');
+  while ((m = re.exec(content))) {
+    blocks.push({ whole: m[0], attrs: m[1] || '', inner: m[2] || '', index: m.index, length: m[0].length });
+  }
+  // Walk backwards so earlier indices stay valid while splicing text.
+  for (let i = blocks.length - 1; i >= 1; i--) {
+    const prev = blocks[i - 1];
+    const cur = blocks[i];
+    // Only adjacent blocks (whitespace between them, nothing else).
+    const between = content.slice(prev.index + prev.length, cur.index);
+    if (between.trim() !== '') continue;
+    if (/<(div|table|figure|iframe|img|ul|ol|h[1-6]|style|script)\b/i.test(prev.inner + cur.inner)) continue;
+
+    const prevText = prev.inner.trim();
+    const curText = cur.inner.trim();
+    // Current block must continue a broken number, not be a numbered list item.
+    const digitStart = curText.match(/^(\d+)([^\d.)\]]|$)/);
+    if (!digitStart) continue;
+    if (!/\.$/.test(prevText)) continue;
+    const tailToken = prevText.slice(0, -1).match(/([A-Za-z][A-Za-z.]*|\d+)$/)?.[1] || '';
+    const isNumberTail = /^\d+$/.test(tailToken);
+    const isAbbrevTail = ABBREVIATIONS.has(tailToken.toLowerCase().replace(/\.$/, ''));
+    if (!isNumberTail && !isAbbrevTail) continue;
+
+    const joinedInner = isNumberTail ? `${prevText}${curText}` : `${prevText} ${curText}`;
+    const replacement = `<!-- wp:paragraph -->\n<p${prev.attrs}>${joinedInner}</p>\n<!-- /wp:paragraph -->`;
+    content = content.slice(0, prev.index) + replacement + content.slice(cur.index + cur.length);
+    merged++;
+  }
+  return { content, merged };
+}
+
 export function repairParagraphs(content: string): { content: string; added: number } {
   let added = 0;
-  const out = content.replace(PARA_RE, (whole, attrs: string, inner: string) => {
+  const mergedResult = mergeWronglySplit(content);
+  added += mergedResult.merged;
+  const out = mergedResult.content.replace(PARA_RE, (whole, attrs: string, inner: string) => {
     // Only plain prose paragraphs (no nested markup) are re-split.
     if (/<(div|table|figure|iframe|img|ul|ol|h[1-6]|style|script)\b/i.test(inner)) return whole;
     const chunks = chunkSentences(inner.trim());
@@ -94,6 +137,7 @@ export function repairParagraphs(content: string): { content: string; added: num
       .join('\n\n');
   });
   return { content: out, added };
+
 }
 
 serve(async (req) => {

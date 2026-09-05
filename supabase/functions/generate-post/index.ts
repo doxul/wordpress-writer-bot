@@ -3255,6 +3255,15 @@ let currentProvider = "mistral";
 let currentModel = "mistral-large-2512";
 let currentTemplateType: string = '';
 
+// Model used by the four fact-extraction helper calls (bio fill, bio refinement,
+// body mine, spouse alias). Defaults to Mistral Large; the request can point it at
+// a cheaper model, in which case an unusable answer is retried once on Large.
+const FACTS_MODEL_FALLBACK = 'mistral-large-2512';
+let currentFactsModel = FACTS_MODEL_FALLBACK;
+function resetFactsModel(model?: string | null) {
+  currentFactsModel = (model && String(model).trim()) || FACTS_MODEL_FALLBACK;
+}
+
 // Per-request token usage accumulator. Reset at the start of every serve() request.
 // Captures real prompt/completion token counts from each AI provider response so the
 // bulk-generator can persist exact spend per post and per job.

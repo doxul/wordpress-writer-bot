@@ -12,7 +12,6 @@ export type MistralModel =
   | 'mistral-large-2512'
   | 'mistral-large-latest'
   | 'mistral-small-latest'
-  | 'mistral-small-latest'
   | 'codestral-latest'
   | 'ministral-3b-latest'
   | 'ministral-8b-latest'

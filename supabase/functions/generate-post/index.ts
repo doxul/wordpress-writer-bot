@@ -6359,7 +6359,7 @@ TASK:
       const fastFacts = await Promise.race([
         fetchFastFacts(subjectName),
         new Promise<Record<string, string>>((resolve) => setTimeout(() => resolve({}), 6500)),
-      ]) as { birthPlace?: string; birthDate?: string; nationality?: string; profession?: string };
+      ]) as { birthPlace?: string; birthDate?: string; nationality?: string; profession?: string; gender?: string; knownFor?: string };
       console.log(`Fast facts (${Date.now() - factsStart}ms):`, JSON.stringify(fastFacts));
 
       const factLines: string[] = [];
@@ -6367,10 +6367,18 @@ TASK:
       if (fastFacts.birthDate)  factLines.push(`- Date of birth: ${fastFacts.birthDate}`);
       if (fastFacts.nationality) factLines.push(`- Nationality: ${fastFacts.nationality}`);
       if (fastFacts.profession) factLines.push(`- Profession: ${fastFacts.profession}`);
+      if (fastFacts.gender) factLines.push(`- Gender: ${fastFacts.gender}`);
+      if (fastFacts.knownFor) factLines.push(`- Known for: ${fastFacts.knownFor}`);
+      const pronounRule = fastFacts.gender === 'Female'
+        ? `\nPRONOUNS: ${subjectName} is female. Use "she", "her", "hers", "herself" for the subject throughout. Never use "he", "his", "him" for the subject.`
+        : fastFacts.gender === 'Male'
+          ? `\nPRONOUNS: ${subjectName} is male. Use "he", "his", "him", "himself" for the subject throughout. Never use "she", "her", "hers" for the subject.`
+          : '';
+      const noInventionRule = `\nNO INVENTION: Do not invent schooling, universities, hardship or "worked multiple jobs" stories, family details, specific film/TV credits, awards, brand deals, properties, or vehicles. If such a detail is not in the facts above or the research sources, either omit it or state plainly that it is not publicly documented.`;
       const strictFactsBlock = factLines.length
-        ? `\n\nSTRICT FACTS — use these exact values throughout the article. Do not invent or contradict them:\n${factLines.join('\n')}\nIf a fact is not listed above, do not invent one — write around it.`
-        : '';
-      if (strictFactsBlock) console.log(`Facts injected into prompts: ${factLines.length} field(s)`);
+        ? `\n\nSTRICT FACTS — use these exact values throughout the article. Do not invent or contradict them:\n${factLines.join('\n')}\nIf a fact is not listed above, do not invent one — write around it.${pronounRule}${noInventionRule}`
+        : `\n\n${noInventionRule.trim()}`;
+      if (strictFactsBlock) console.log(`Facts injected into prompts: ${factLines.length} field(s), gender=${fastFacts.gender || 'unknown'}`);
 
       // Inject the heading figure into content and section2 prompts for consistency
       let filledArticlePrompt = articlePrompt

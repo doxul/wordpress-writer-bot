@@ -2244,7 +2244,7 @@ async function checkImageDelivery(src: string): Promise<'proxy' | 'direct' | nul
 
 
 
-async function visionAttempt(imageUrl: string, subjectName: string): Promise<VisionVerdict> {
+async function visionAttempt(imageUrl: string, subjectName: string, model: string = VISION_MODEL_CHEAP): Promise<VisionVerdict> {
   const apiKey = Deno.env.get('LOVABLE_API_KEY');
   if (!apiKey) return { ok: false, reason: 'vision-unavailable: no LOVABLE_API_KEY', unavailable: true };
   if (!imageUrl) return { ok: false, reason: 'no-url' };

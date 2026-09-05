@@ -4046,6 +4046,96 @@ function pickSearloItemsModule(j: any): Array<{ title: string; link: string; sni
   })).filter(r => r.link || r.snippet || r.title);
 }
 
+// ===== Canonical subject-name resolution (free, Wikipedia only) =====
+// Fixes spelling typos in the subject's name before anything else runs
+// ("Laurent and Arry Bourgeois" -> "Laurent and Larry Bourgeois").
+// Conservative by design: same word count, same order, each word identical or a
+// 1-2 char variant. Anything else is rejected and the topic stays as typed.
+function damerauLevenshtein(a: string, b: string): number {
+  const m = a.length, n = b.length;
+  if (!m) return n;
+  if (!n) return m;
+  const d: number[][] = Array.from({ length: m + 1 }, () => new Array(n + 1).fill(0));
+  for (let i = 0; i <= m; i++) d[i][0] = i;
+  for (let j = 0; j <= n; j++) d[0][j] = j;
+  for (let i = 1; i <= m; i++) {
+    for (let j = 1; j <= n; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + cost);
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
+        d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + cost);
+      }
+    }
+  }
+  return d[m][n];
+}
+
+async function resolveCanonicalSubjectName(rawName: string): Promise<string | null> {
+  const name = (rawName || '').trim();
+  if (!name || name.split(/\s+/).length < 2) return null;
+  const UA = 'CineNetWorthBot/1.0 (research; contact: editor@cinenetworth.com)';
+  const deadline = Date.now() + 5000;
+  const getJson = async (url: string): Promise<any | null> => {
+    const left = deadline - Date.now();
+    if (left <= 300) return null;
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), Math.min(left, 4000));
+    try {
+      const r = await fetch(url, { signal: ctl.signal, headers: { 'User-Agent': UA, 'Accept': 'application/json' } });
+      if (!r.ok) return null;
+      return await r.json();
+    } catch { return null; } finally { clearTimeout(timer); }
+  };
+  try {
+    const sJson = await getJson(
+      `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(name)}&srlimit=3&format=json&origin=*`,
+    );
+    const hits: Array<{ title: string }> = sJson?.query?.search || [];
+    if (!hits.length) { console.log(`Name fix: no Wikipedia hit for "${name}"`); return null; }
+
+    const words = (s: string) => s.trim().split(/\s+/).filter(Boolean);
+    const src = words(name);
+    const norm = (w: string) => w.toLowerCase().replace(/[^a-z]/g, '');
+
+    for (const hit of hits) {
+      const cand = (hit.title || '').trim();
+      if (!cand) continue;
+      if (/[(),:]/.test(cand)) { continue; }                       // disambiguation / list pages
+      const cw = words(cand);
+      if (cw.length !== src.length) continue;                      // no added/removed people or words
+      let changed = false, ok = true;
+      for (let i = 0; i < cw.length; i++) {
+        const a = norm(src[i]), b = norm(cw[i]);
+        if (a === b) continue;
+        const dist = damerauLevenshtein(a, b);
+        const limit = Math.min(2, Math.max(1, Math.floor(Math.max(a.length, b.length) * 0.4)));
+        if (dist === 0 || dist > limit) { ok = false; break; }
+        changed = true;
+      }
+      if (!ok) continue;
+      if (!changed) { console.log(`Name fix: "${name}" already canonical`); return null; }
+
+      // Person check on the candidate page before accepting the correction.
+      const eJson = await getJson(
+        `https://en.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1&exintro=1&redirects=1&titles=${encodeURIComponent(cand)}&format=json&origin=*`,
+      );
+      const extract: string = (Object.values(eJson?.query?.pages || {})[0] as any)?.extract || '';
+      const looksLikePerson = /\b(born|is an?|was an?|are|were)\b/i.test(extract.slice(0, 700))
+        && /(actor|actress|singer|rapper|model|director|producer|writer|athlete|player|comedian|dancer|entrepreneur|businessman|businesswoman|youtuber|influencer|presenter|host|musician|songwriter|politician|chef|duo|twins?)/i.test(extract.slice(0, 1200));
+      if (!looksLikePerson) { console.log(`Name fix: rejected "${cand}" (not a person page)`); continue; }
+
+      console.log(`Name fix: "${name}" → "${cand}" (accepted)`);
+      return cand;
+    }
+    console.log(`Name fix: rejected all candidates for "${name}" ("${hits.map((h) => h.title).join('", "')}")`);
+    return null;
+  } catch (e) {
+    console.log('Name fix: failed:', (e as Error)?.message || e);
+    return null;
+  }
+}
+
+
 function jokeTextLooksValid(s: string): boolean {
   const t = s.trim();
   if (t.length < 12 || t.length > 600) return false;

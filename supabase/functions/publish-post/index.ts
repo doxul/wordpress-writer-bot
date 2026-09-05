@@ -253,13 +253,17 @@ serve(async (req) => {
       console.log('Adding tag IDs to post:', tagIds);
     }
 
-    // POST to WordPress
-    console.log(`Sending to WordPress API: ${wpApiUrl}`);
-    const wpResponse = await fetch(wpApiUrl, {
+    // POST to WordPress. When the post row already carries a WordPress id we
+    // update that post in place (same URL/slug) instead of creating a duplicate.
+    const existingWpId = Number((post as any).wordpress_post_id) || 0;
+    const targetUrl = existingWpId ? `${wpApiUrl}/${existingWpId}` : wpApiUrl;
+    console.log(`Sending to WordPress API: ${targetUrl}${existingWpId ? ' (update in place)' : ''}`);
+    const wpResponse = await fetch(targetUrl, {
       method: 'POST',
       headers: { 'Authorization': `Basic ${credentials}`, 'Content-Type': 'application/json' },
       body: JSON.stringify(wpPostData),
     });
+
     const wpResponseText = await wpResponse.text();
     if (!wpResponse.ok) {
       console.error('WordPress API error:', wpResponse.status, wpResponseText);

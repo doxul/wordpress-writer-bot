@@ -5481,6 +5481,7 @@ serve(async (req) => {
       return new Response(
         JSON.stringify({
           success: true,
+          nameCorrection,
           title,
           content,
           excerpt,
@@ -5575,6 +5576,7 @@ serve(async (req) => {
 
       return new Response(JSON.stringify({
         success: true,
+        nameCorrection,
         title,
         content,
         excerpt,
@@ -5919,6 +5921,7 @@ Requirements:
       return new Response(
         JSON.stringify({
           success: true,
+          nameCorrection,
           title,
           content,
           excerpt,
@@ -12171,6 +12174,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       return new Response(
         JSON.stringify({
           success: true,
+          nameCorrection,
           title,
           content,
           excerpt,

@@ -10162,6 +10162,13 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         }
       }
 
+      // Idempotent guard: if any post-processing step above flattened the prose
+      // back into single long runs, re-apply the 3-sentence split so the 1em
+      // paragraph spacing can never be silently lost.
+      articleContent = splitProsePer3Sentences(articleContent);
+      introSectionContent = splitProsePer3Sentences(introSectionContent);
+      section2Content = splitProsePer3Sentences(section2Content);
+
 
 
 

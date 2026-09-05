@@ -2145,10 +2145,20 @@ async function probeImage(candidate: ImageCandidate): Promise<ImageProbe | null>
 // Returns { ok, reason, unavailable } — `unavailable: true` means the check
 // could not run (no key, HTTP error, timeout) and must NOT be treated as a
 // rejection of the image itself.
-type VisionVerdict = { ok: boolean; reason: string; unavailable?: boolean };
+type VisionVerdict = { ok: boolean; reason: string; unavailable?: boolean; cached?: boolean };
 
 // Last gateway error text seen by the vision checker (persisted in diagnostics).
 let LAST_VISION_ERROR = '';
+
+// Cheap model does the first pass; the stronger one is only consulted when the
+// cheap one rejects on identity or cannot answer — rejections are where a wrong
+// verdict costs photo quality, passes are re-checked by the name guard below.
+const VISION_MODEL_CHEAP = 'google/gemini-3.1-flash-lite';
+const VISION_MODEL_STRONG = 'google/gemini-3-flash-preview';
+// Per-invocation counters surfaced in image_diag.
+let VISION_CACHE_HITS = 0;
+let VISION_ESCALATIONS = 0;
+
 
 // Fetch the image bytes ourselves (through the weserv proxy, which works fine
 // server-side) and inline them as a base64 data URL. Passing a proxy URL to the

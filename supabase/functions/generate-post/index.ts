@@ -3311,7 +3311,7 @@ function pushCachedCitations(urls: string[] | undefined | null) {
     }
   }
 }
-function recordUsage(data: any, provider: 'openai-like' | 'claude' | 'gemini', label: string = 'other') {
+function recordUsage(data: any, provider: 'openai-like' | 'claude' | 'gemini', label: string = 'other', model?: string | null) {
   try {
     let p = 0, c = 0, cached = 0;
     if (provider === 'claude') {
@@ -3338,13 +3338,84 @@ function recordUsage(data: any, provider: 'openai-like' | 'claude' | 'gemini', l
 
     const key = label || 'other';
     const slot = tokenUsage.by_label[key] ||
-      (tokenUsage.by_label[key] = { prompt_tokens: 0, completion_tokens: 0, cached_prompt_tokens: 0, calls: 0 });
+      (tokenUsage.by_label[key] = { prompt_tokens: 0, completion_tokens: 0, cached_prompt_tokens: 0, calls: 0, models: {} });
     slot.prompt_tokens += p;
     slot.completion_tokens += c;
     slot.cached_prompt_tokens += cached;
     slot.calls += 1;
-    console.log(`AI usage [${key}]: prompt=${p} cached=${cached} completion=${c}`);
+    const usedModel = (model || (data?.model as string) || currentModel || 'unknown').toString();
+    if (!slot.models) slot.models = {};
+    slot.models[usedModel] = (slot.models[usedModel] || 0) + 1;
+    tokenUsage.models[usedModel] = (tokenUsage.models[usedModel] || 0) + 1;
+    console.log(`AI usage [${key}]: model=${usedModel} prompt=${p} cached=${cached} completion=${c}`);
   } catch { /* never let metrics break generation */ }
+}
+
+// One Mistral JSON fact call on the configured facts model. When that model is not
+// Mistral Large and the answer is empty/unusable, the same call is retried once on
+// Large — accuracy of names, dates and family is preserved, Large is only paid for
+// when the cheaper model actually fails.
+async function factsJsonCall(opts: {
+  label: string;
+  apiKey: string;
+  system: string;
+  user: string;
+  timeoutMs?: number;
+  usable?: (parsed: any) => boolean;
+}): Promise<any | null> {
+  const { label, apiKey, system, user, timeoutMs = 12000, usable } = opts;
+  const defaultUsable = (parsed: any): boolean => {
+    if (!parsed || typeof parsed !== 'object') return false;
+    return Object.values(parsed).some(v => typeof v === 'string' && v.trim() && !/^unknown$/i.test(v.trim()));
+  };
+  const isUsable = usable || defaultUsable;
+
+  const attempt = async (model: string): Promise<any | null> => {
+    const ctrl = new AbortController();
+    const to = setTimeout(() => ctrl.abort(), timeoutMs);
+    try {
+      const r = await fetch('https://api.mistral.ai/v1/chat/completions', {
+        method: 'POST',
+        signal: ctrl.signal,
+        headers: { 'Authorization': `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model,
+          messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
+          response_format: { type: 'json_object' },
+        }),
+      });
+      if (!r.ok) {
+        console.log(`Facts call [${label}] on ${model}: HTTP ${r.status}`);
+        return null;
+      }
+      const j = await r.json();
+      recordUsage(j, 'openai-like', label, model);
+      try {
+        return JSON.parse(j?.choices?.[0]?.message?.content || '{}');
+      } catch {
+        console.log(`Facts call [${label}] on ${model}: unparsable JSON`);
+        return null;
+      }
+    } catch (e) {
+      console.log(`Facts call [${label}] on ${model} error:`, e instanceof Error ? e.message : e);
+      return null;
+    } finally {
+      clearTimeout(to);
+    }
+  };
+
+  const primary = currentFactsModel || FACTS_MODEL_FALLBACK;
+  const first = await attempt(primary);
+  if (first && isUsable(first)) {
+    console.log(`Facts call [${label}]: served by ${primary}`);
+    return first;
+  }
+  if (primary !== FACTS_MODEL_FALLBACK) {
+    console.log(`Facts call [${label}]: ${primary} returned nothing usable — retrying once on ${FACTS_MODEL_FALLBACK}`);
+    const retry = await attempt(FACTS_MODEL_FALLBACK);
+    if (retry) return retry;
+  }
+  return first;
 }
 
 // OpenAI multi-key rotation state (set per request)

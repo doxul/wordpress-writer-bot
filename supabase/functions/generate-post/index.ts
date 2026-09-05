@@ -1,7 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-const BUILD_TAG = 'v2026-09-05-cheap-vision-cache';
+const BUILD_TAG = 'v2026-09-05-name-fix-hyphen-case';
 
 // ===== Mistral batch mode (50% pricing) =====
 // 'prepare'  : run all research/bio/image work live, capture the three writer
@@ -4192,12 +4192,12 @@ function damerauLevenshtein(a: string, b: string): number {
   return d[m][n];
 }
 
-async function resolveCanonicalSubjectName(rawName: string): Promise<string | null> {
+async function resolveCanonicalNameVariant(rawName: string): Promise<string | null> {
   const name = (rawName || '').trim();
   const srcWords = name.split(/\s+/).filter(Boolean);
   if (srcWords.length < 2) return null;
   const UA = 'CineNetWorthBot/1.0 (research; contact: editor@cinenetworth.com)';
-  const deadline = Date.now() + 9000;
+  const deadline = Date.now() + 6000;
   const getJson = async (url: string): Promise<any | null> => {
     const left = deadline - Date.now();
     if (left <= 300) return null;
@@ -4306,6 +4306,17 @@ async function resolveCanonicalSubjectName(rawName: string): Promise<string | nu
     }
 
     if (!changes) { console.log(`Name fix: "${name}" needs no correction (page "${pageTitle}")`); return null; }
+
+    // Match the lead's capitalisation for the words we kept, so a lowercase
+    // topic comes out properly cased ("laurent and Larry bourgeois" -> "Laurent and Larry Bourgeois").
+    for (let i = 0; i < out.length; i++) {
+      if (isConnector(out[i])) continue;
+      const n = norm(out[i]);
+      if (!n) continue;
+      const k = leadNormSeq.findIndex((t, idx) => t === n && /^[A-Z]/.test(leadSeq[idx]));
+      if (k >= 0) out[i] = leadSeq[k];
+    }
+
     const fixed = out.join(' ');
     console.log(`Name fix: "${name}" → "${fixed}" (accepted via "${pageTitle}")`);
     return fixed;
@@ -4313,6 +4324,21 @@ async function resolveCanonicalSubjectName(rawName: string): Promise<string | nu
     console.log('Name fix: failed:', (e as Error)?.message || e);
     return null;
   }
+}
+
+// Tries the name as typed, then with hyphens split into separate words, so a
+// topic like "laurent and arry-bourgeois" can still be matched.
+async function resolveCanonicalSubjectName(rawName: string): Promise<string | null> {
+  const name = (rawName || '').trim();
+  if (!name) return null;
+  const variants = [name];
+  const dehyphen = name.replace(/[-\u2013\u2014]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (dehyphen.toLowerCase() !== name.toLowerCase()) variants.push(dehyphen);
+  for (const v of variants) {
+    const fixed = await resolveCanonicalNameVariant(v);
+    if (fixed && fixed.toLowerCase() !== name.toLowerCase()) return fixed;
+  }
+  return null;
 }
 
 

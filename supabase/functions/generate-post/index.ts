@@ -10139,6 +10139,29 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         }
       }
 
+      // ===== Source-mention scrub =====
+      // The research block explicitly forbids naming sources, but writers occasionally
+      // slip in "according to Wikipedia" / "sources like her Wikipedia page". Drop those
+      // sentences (or the citation clause) so the prose stays editorial.
+      {
+        const SOURCE_SENTENCE_RE = /[^.!?]*\b(?:according to|per|sources? (?:like|such as|including)|as (?:noted|reported|listed) (?:on|by|in))\b[^.!?]*\b(wikipedia|imdb|celebritynetworth|famousbirthdays|wikidata|web sources?|online sources?|search results?)\b[^.!?]*[.!?]\s*/gi;
+        const scrubSources = (t: string): string => {
+          if (!t) return t;
+          let out = t.replace(SOURCE_SENTENCE_RE, '');
+          out = out.replace(/\s*\(?\b(?:source|sources|via)\s*:\s*[^)<.\n]{0,60}\)?/gi, '');
+          return out.replace(/\s{2,}/g, ' ').replace(/\s+([.,;])/g, '$1');
+        };
+        const beforeScrub = `${articleContent}${introSectionContent}${section2Content}`;
+        articleContent = scrubSources(articleContent);
+        introSectionContent = scrubSources(introSectionContent);
+        section2Content = scrubSources(section2Content);
+        if (beforeScrub !== `${articleContent}${introSectionContent}${section2Content}`) {
+          console.log('Source-mention scrub: removed source-citing sentence(s)');
+        }
+      }
+
+
+
 
       // Assemble full article
       let fullContent = '';

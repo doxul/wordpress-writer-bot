@@ -10624,6 +10624,9 @@ TASK:
             const j2 = await fetchSearloWeb(siteQuery, { timeoutMs: 12000, retries: 1 });
             if (j2) {
               collectSnippets(j2, 'socials');
+              // Share the harvested links so the later social scrape doesn't pay
+              // for the same search again.
+              putSocialLinks(name, pickSearloItems(j2).map(i => i.link).filter(Boolean));
               const so = extractSearloSocials(j2);
               if (so) {
                 merge(so, 'searlo-socials');

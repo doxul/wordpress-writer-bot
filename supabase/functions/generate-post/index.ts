@@ -6979,7 +6979,10 @@ TASK:
 
 
       let isUnknownNetWorth = false;
-      if (headingPrompt) {
+      if (subjectClass.isFictional) {
+        console.log(`PHASE 1 skipped: "${classifyName}" is a fictional character — no net-worth lookup, no heading figure.`);
+      }
+      if (headingPrompt && !subjectClass.isFictional) {
         const filledHeading = headingPrompt
           .replace(/\{\{TOPIC\}\}/g, topic)
           .replace(/\{topic\}/g, topic);

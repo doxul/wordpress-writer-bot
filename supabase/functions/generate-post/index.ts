@@ -11418,7 +11418,64 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
 
       // PRIMARY SOURCE: Searlo (structured Google search) → outbound social profile links.
       // Falls back to raw Google HTML scrape if Searlo returns nothing.
+      //
+      // FICTIONAL SUBJECTS: a character has no accounts, so searching the character
+      // name returns strangers' handles (that is how "x.com/popmov_yt" ended up on
+      // an Enid Sinclair post). Instead we take the official accounts of the actor
+      // who plays them, or — for cartoons/animation, or when the actor has none —
+      // the official accounts of the show/franchise. Free Wikidata first, free
+      // scrape second, paid search only as a last resort and never on the
+      // character's own name.
       try {
+        if (subjectClass.isFictional) {
+          // Never keep handles harvested for the character itself.
+          (['instagram','facebook','twitter','youtube','tiktok'] as const).forEach((k) => { bioData[k] = 'Unknown'; });
+
+          const free = await fictionalProfileLinks(subjectClass);
+          const ownerName = (free.ownerName || '').trim();
+          const ownerKind = free.ownerKind || (subjectClass.portrayedBy ? 'actor' : 'show');
+          profilesWebsite = free.website || '';
+          (['instagram','facebook','twitter','youtube','tiktok'] as const).forEach((k) => {
+            if (free[k]) bioData[k] = free[k]!;
+          });
+          let fictionalCount = (['instagram','facebook','twitter','youtube','tiktok'] as const).filter(k => bioData[k] && bioData[k] !== 'Unknown').length;
+
+          // Free scrape, then paid search — both on the OWNER's name only.
+          if (fictionalCount === 0 && ownerName && useResearch) {
+            const scraped = await searchGoogleSocialProfiles(ownerName).catch(() => ({} as Record<string, string>));
+            (['instagram','facebook','twitter','youtube','tiktok'] as const).forEach((k) => {
+              const v = (scraped as Record<string, string>)[k];
+              if (v && handleMatchesOwner(v, ownerName)) {
+                bioData[k] = v;
+                console.log(`Fictional profiles: free scrape ${k} = ${v} (owner ${ownerName})`);
+              } else if (v) {
+                console.log(`Fictional profiles: dropped ${k} = ${v} — does not match owner "${ownerName}"`);
+              }
+            });
+            fictionalCount = (['instagram','facebook','twitter','youtube','tiktok'] as const).filter(k => bioData[k] && bioData[k] !== 'Unknown').length;
+          }
+          if (fictionalCount === 0 && ownerName && useResearch && !searloCreditsExhausted) {
+            const paid = await searchSocialsViaSearlo(ownerName).catch(() => ({} as Record<string, string>));
+            (['instagram','facebook','twitter','youtube','tiktok'] as const).forEach((k) => {
+              const v = (paid as Record<string, string>)[k];
+              if (v && handleMatchesOwner(v, ownerName)) {
+                bioData[k] = v;
+                console.log(`Fictional profiles: paid search ${k} = ${v} (owner ${ownerName})`);
+              } else if (v) {
+                console.log(`Fictional profiles: dropped paid ${k} = ${v} — does not match owner "${ownerName}"`);
+              }
+            });
+            fictionalCount = (['instagram','facebook','twitter','youtube','tiktok'] as const).filter(k => bioData[k] && bioData[k] !== 'Unknown').length;
+          }
+
+          if (fictionalCount > 0 || profilesWebsite) {
+            profilesOwnerNote = ownerKind === 'actor'
+              ? `${ownerName} — the actor who plays ${classifyName}`
+              : `Official ${ownerName} accounts`;
+          }
+          console.log(`Fictional profiles: final count=${fictionalCount} owner="${ownerName}" kind=${ownerKind} site=${profilesWebsite || '—'}`);
+          throw new Error('__SKIP_SOCIALS__');
+        }
         if (!useResearch) {
           console.log('Socials: useResearch=false, skipping Searlo + Google social scrape');
           throw new Error('__SKIP_SOCIALS__');

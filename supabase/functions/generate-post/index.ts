@@ -1689,6 +1689,7 @@ async function searchSocialsViaSearlo(name: string): Promise<{
         signal: ctl.signal,
       });
       if (!resp.ok) {
+        if (resp.status === 402) markSearloCreditsExhausted('socials');
         console.log(`Searlo socials: HTTP ${resp.status} for "${query}"`);
         return [];
       }
@@ -6319,6 +6320,7 @@ Requirements:
           const resp = await fetch(url, { signal: ctl.signal, headers: { 'x-api-key': apiKey, 'Accept': 'application/json' } });
           clearTimeout(timer);
           if (!resp.ok) {
+            if (resp.status === 402) markSearloCreditsExhausted('search/web');
             console.error(`Searlo search failed: ${resp.status} for "${query.substring(0, 80)}"`);
             return { snippets: '', citations: [] };
           }
@@ -8919,6 +8921,7 @@ TASK:
                 attempt++;
                 continue;
               }
+              if (resp.status === 402) markSearloCreditsExhausted('bio-cascade');
               console.log(`Searlo: status=${resp.status} for query="${query}"`);
               if (resp.status >= 500) { attempt++; continue; }
               return null;

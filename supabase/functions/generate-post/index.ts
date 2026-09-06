@@ -3733,15 +3733,21 @@ async function factsJsonCall(opts: {
     }
   };
 
-  const primary = currentFactsModel || FACTS_MODEL_FALLBACK;
+  const fallback = factsFallbackModel();
+  const primary = currentFactsModel || fallback;
   const first = await attempt(primary);
   if (first && isUsable(first)) {
     console.log(`Facts call [${label}]: served by ${primary}`);
     return first;
   }
-  if (primary !== FACTS_MODEL_FALLBACK) {
-    console.log(`Facts call [${label}]: ${primary} returned nothing usable — retrying once on ${FACTS_MODEL_FALLBACK}`);
-    const retry = await attempt(FACTS_MODEL_FALLBACK);
+  if (primary === fallback && /^glm-/i.test(primary)) {
+    // Z.ai run: stay on the same vendor and escalate reasoning effort once.
+    console.log(`Facts call [${label}]: ${primary} returned nothing usable — retrying once on ${primary} at high effort`);
+    const retry = await attempt(primary, 'high');
+    if (retry) return retry;
+  } else if (primary !== fallback) {
+    console.log(`Facts call [${label}]: ${primary} returned nothing usable — retrying once on ${fallback}`);
+    const retry = await attempt(fallback);
     if (retry) return retry;
   }
   return first;

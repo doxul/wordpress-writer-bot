@@ -4543,6 +4543,31 @@ const FICTIONAL_QIDS = new Set([
   'Q22988604', // group of fictional characters
 ]);
 
+// Wikidata "instance of" (P31) classes that are WORKS of fiction, not people.
+// If a person-style query resolves to one of these AND the page title equals the
+// queried name, the subject is that work's title character (e.g. "John Wick").
+const WORK_QIDS = new Set([
+  'Q11424',    // film
+  'Q24856',    // film series
+  'Q5398426',  // television series
+  'Q581714',   // animated series
+  'Q1107',     // anime
+  'Q7889',     // video game
+  'Q7058673',  // video game series
+  'Q7725634',  // literary work
+  'Q8261',     // novel
+  'Q277759',   // book series
+  'Q1004',     // comics
+  'Q1760610',  // comic book series
+  'Q8274',     // manga
+  'Q25379',    // play
+  'Q2743',     // musical
+  'Q196600',   // media franchise
+  'Q1667921',  // novel series
+  'Q506240',   // television film
+  'Q15416',    // television program
+]);
+
 const FICTIONAL_TEXT_RE = /\b(fictional (?:character|human|person|figure)|is a character (?:in|from|of)|main character (?:in|of)|title character|protagonist (?:in|of)|anime character|cartoon character|comic(?:s|-book)? character|video game character)\b/i;
 
 const MEDIUM_RE = /\b(television series|tv series|animated series|animated (?:film|movie)|sitcom|web series|miniseries|film|movie|novel|book series|play|musical|comic book|comics|manga|anime|video game|cartoon|franchise|soap opera)\b/i;

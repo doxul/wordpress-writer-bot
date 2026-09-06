@@ -2349,7 +2349,11 @@ async function checkImageDelivery(src: string): Promise<'proxy' | 'direct' | nul
 
 async function visionAttempt(imageUrl: string, subjectName: string, model: string = VISION_MODEL_CHEAP): Promise<VisionVerdict> {
   const apiKey = Deno.env.get('LOVABLE_API_KEY');
-  if (!apiKey) return { ok: false, reason: 'vision-unavailable: no LOVABLE_API_KEY', unavailable: true };
+  const zaiKey = Deno.env.get('ZAI_API_KEY');
+  // When the run is on Z.ai, the photo check rides the same multimodal model as the
+  // writing (covered by the usage bundle). Any Z.ai failure falls back to Lovable AI.
+  const useZaiFirst = currentProvider === 'zai' && !!zaiKey;
+  if (!apiKey && !useZaiFirst) return { ok: false, reason: 'vision-unavailable: no LOVABLE_API_KEY', unavailable: true };
   if (!imageUrl) return { ok: false, reason: 'no-url' };
   try {
     const dataUrl = await fetchImageAsDataUrl(imageUrl);
@@ -2360,17 +2364,7 @@ async function visionAttempt(imageUrl: string, subjectName: string, model: strin
 
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), 15000);
-    const resp = await fetch('https://ai.gateway.lovable.dev/v1/chat/completions', {
-      method: 'POST',
-      signal: ctl.signal,
-      headers: {
-        'Lovable-API-Key': apiKey,
-        'X-Lovable-AIG-SDK': 'edge-function-fetch',
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        model,
-        messages: [
+    const visionMessages = [
           {
             role: 'system',
             content: FICTIONAL_IMAGE_CTX
@@ -2389,10 +2383,44 @@ async function visionAttempt(imageUrl: string, subjectName: string, model: strin
               { type: 'image_url', image_url: { url: dataUrl } },
             ],
           },
-        ],
-        response_format: { type: 'json_object' },
-      }),
-    });
+        ];
+
+    let resp: Response | null = null;
+    if (useZaiFirst) {
+      try {
+        const zr = await zaiFetchWithRetry(
+          { model: ZAI_VISION_MODEL, messages: visionMessages, response_format: { type: 'json_object' } },
+          zaiKey!,
+          ctl.signal,
+          2,
+        );
+        if (zr.ok) resp = zr;
+        else {
+          const t = await zr.text().catch(() => '');
+          console.log(`Vision (Z.ai) http ${zr.status}: ${t.slice(0, 160)} — falling back to Lovable AI`);
+        }
+      } catch (e) {
+        console.log(`Vision (Z.ai) failed, falling back: ${e instanceof Error ? e.message : e}`);
+      }
+    }
+
+    if (!resp) {
+      if (!apiKey) {
+        clearTimeout(timer);
+        LAST_VISION_ERROR = 'z.ai vision failed and no LOVABLE_API_KEY for fallback';
+        return { ok: false, reason: 'vision-unavailable: no fallback key', unavailable: true };
+      }
+      resp = await fetch('https://ai.gateway.lovable.dev/v1/chat/completions', {
+        method: 'POST',
+        signal: ctl.signal,
+        headers: {
+          'Lovable-API-Key': apiKey,
+          'X-Lovable-AIG-SDK': 'edge-function-fetch',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ model, messages: visionMessages, response_format: { type: 'json_object' } }),
+      });
+    }
     clearTimeout(timer);
     if (!resp.ok) {
       const txt = await resp.text().catch(() => '');

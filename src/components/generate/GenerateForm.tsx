@@ -303,6 +303,7 @@ export function GenerateForm() {
                     <SelectItem value="mistral-small-latest">Mistral Small</SelectItem>
                     <SelectItem value="ministral-8b-latest">Ministral 8B</SelectItem>
                     <SelectItem value="ministral-3b-latest">Ministral 3B</SelectItem>
+                    <SelectItem value="glm-4.7-flash">Z.ai GLM 4.7 Flash</SelectItem>
                   </SelectContent>
                 </Select>
               </div>

@@ -3300,8 +3300,18 @@ function resetTokenUsage() {
 // Per-request Searlo /search/web HTTP call counter (= 1 credit per call).
 // Counts every HTTP attempt — retries count too, since each is billed.
 let searloApiCalls = 0;
-function resetSearloApiCalls() { searloApiCalls = 0; }
+// Set when Searlo answers HTTP 402 (payment required / out of credits). Once
+// true, every paid lookup for this post is skipped — free sources only.
+let searloCreditsExhausted = false;
+function markSearloCreditsExhausted(where: string) {
+  if (!searloCreditsExhausted) {
+    searloCreditsExhausted = true;
+    console.log(`SEARCH CREDITS EXHAUSTED (HTTP 402 at ${where}) — paid search disabled for this post, using free sources only`);
+  }
+}
+function resetSearloApiCalls() { searloApiCalls = 0; searloCreditsExhausted = false; }
 function bumpSearloApiCall() { searloApiCalls++; progress(`Calling Searlo API (call #${searloApiCalls})`); }
+
 // Per-request cache of citation URLs collected from the bio cascade's Searlo calls.
 // Reused by gatherArticleResearch to skip a redundant Searlo query when we already
 // have enough non-social URLs to scrape. Reset alongside searloApiCalls.

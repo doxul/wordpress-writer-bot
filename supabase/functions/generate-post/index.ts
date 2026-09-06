@@ -6929,7 +6929,17 @@ Requirements:
           const url = `https://api.searlo.tech/api/v1/search/web?q=${encodeURIComponent(query)}&limit=${limit}&gl=us&safe=off`;
           bumpSearloApiCall();
 
-          const resp = await fetch(url, { signal: ctl.signal, headers: { 'x-api-key': apiKey, 'Accept': 'application/json' } });
+          let resp = await fetch(url, { signal: ctl.signal, headers: { 'x-api-key': apiKey, 'Accept': 'application/json' } });
+          // A 5xx/429 answer still costs the credit, so re-run the query once after
+          // the standard throttle gap instead of losing the field.
+          if (!resp.ok && (resp.status === 429 || resp.status >= 500) && searloBudgetLeft()) {
+            console.log(`Searlo: HTTP ${resp.status} for "${query.substring(0, 80)}" — retrying once`);
+            try { await resp.text(); } catch { /* drain */ }
+            await new Promise(r => setTimeout(r, 700));
+            bumpSearloApiCall();
+            resp = await fetch(url, { signal: ctl.signal, headers: { 'x-api-key': apiKey, 'Accept': 'application/json' } });
+            console.log(`Searlo: retry ${resp.ok ? 'succeeded' : `failed (HTTP ${resp.status})`} for "${query.substring(0, 80)}"`);
+          }
           clearTimeout(timer);
           if (!resp.ok) {
             if (resp.status === 402) markSearloCreditsExhausted('search/web');

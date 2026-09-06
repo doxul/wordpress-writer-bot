@@ -6307,10 +6307,15 @@ Requirements:
           console.log(`Searlo: cache hit (0 credits) for "${query.substring(0, 80)}"`);
           return cachedHit;
         }
+        if (searloCreditsExhausted) {
+          console.log(`Searlo: credits exhausted (HTTP 402 seen) — skipping "${query.substring(0, 80)}"`);
+          return { snippets: '', citations: [] };
+        }
         if (!searloBudgetLeft()) {
           console.log(`Searlo: per-post budget (${SEARLO_TOTAL_BUDGET}) reached, skipping "${query.substring(0, 80)}"`);
           return { snippets: '', citations: [] };
         }
+
         const ctl = new AbortController();
         const timer = setTimeout(() => ctl.abort(), 8000);
         try {

@@ -6978,8 +6978,71 @@ TASK:
         return out;
       };
 
+      // ===== Shared (memoised) research block =====
+      // The research gather is kicked off lazily and reused: the net-worth step
+      // may need it to read a figure out of the sources we already paid for, and
+      // the writer prompts need it right after. Never gathered twice.
+      let researchBlockPromise: Promise<string> | null = null;
+      const getResearchBlock = (): Promise<string> => {
+        if (!researchBlockPromise) {
+          const researchSubject = topic
+            .replace(/\b(net\s*worth|biography|bio|age|height|weight|wiki|salary|income|career|lifestyle)\b/gi, '')
+            .replace(/\s+/g, ' ')
+            .trim() || topic;
+          console.log('Research: handler reached for topic=', topic);
+          const p = gatherArticleResearch(researchSubject).then((r) => {
+            if (batchMode === 'prepare') batchPrepared.research = r;
+            return r;
+          });
+          const timeoutP = new Promise<string>((resolve) => setTimeout(() => {
+            console.log('Research: 28s budget exceeded, proceeding without');
+            resolve('');
+          }, 28000));
+          researchBlockPromise = Promise.race([p, timeoutP]);
+        }
+        return researchBlockPromise;
+      };
+
+      // Read a net-worth figure out of research text we already have (free).
+      // Only sentences that mention this subject (or are clearly about them) AND
+      // state a net worth are considered; the median candidate wins.
+      const extractNetWorthFromResearchText = (text: string, name: string): string => {
+        if (!text || !name) return '';
+        const nm = name.toLowerCase().trim();
+        const toks = nm.split(/\s+/).filter(t => t.length > 2);
+        const first = toks[0] || '';
+        const last = toks[toks.length - 1] || '';
+        const sentences = text.replace(/\s+/g, ' ').split(/(?<=[.!?])\s+/);
+        const AMT = /\$\s*([\d.,]+)\s*(billion|million|thousand|k|b|m)\b/gi;
+        const vals: Array<{ usd: number; raw: string }> = [];
+        for (const s of sentences) {
+          const low = s.toLowerCase();
+          if (!/net\s*worth|worth (?:an )?estimated|fortune (?:is|of)/.test(low)) continue;
+          const onSubject = low.includes(nm)
+            || (first && last && first !== last && low.includes(first) && low.includes(last));
+          if (!onSubject) continue;
+          AMT.lastIndex = 0;
+          let m: RegExpExecArray | null;
+          while ((m = AMT.exec(s)) !== null) {
+            const n = parseFloat(m[1].replace(/,/g, ''));
+            if (!isFinite(n) || n <= 0) continue;
+            const u = (m[2] || '').toLowerCase();
+            const mult = u.startsWith('b') ? 1e9 : u.startsWith('m') ? 1e6 : 1e3;
+            const usd = n * mult;
+            if (usd < 10_000) continue;
+            const unit = u.startsWith('b') ? 'Billion' : u.startsWith('m') ? 'Million' : 'Thousand';
+            vals.push({ usd, raw: `$${+n.toFixed(2)} ${unit}` });
+          }
+        }
+        if (vals.length === 0) return '';
+        vals.sort((a, b) => a.usd - b.usd);
+        const pick = vals[Math.floor((vals.length - 1) / 2)];
+        console.log(`Net worth from research text: ${pick.raw} (from ${vals.length} candidate${vals.length === 1 ? '' : 's'})`);
+        return pick.raw;
+      };
 
       let isUnknownNetWorth = false;
+      let netWorthSource = 'none';
       if (subjectClass.isFictional) {
         console.log(`PHASE 1 skipped: "${classifyName}" is a fictional character — no net-worth lookup, no heading figure.`);
       }

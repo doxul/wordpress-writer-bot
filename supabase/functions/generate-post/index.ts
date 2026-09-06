@@ -4344,9 +4344,9 @@ async function generateWithAIMessages(messages: Array<{ role: string; content: s
     if (currentProvider === "zai") {
       const apiKey = Deno.env.get("ZAI_API_KEY");
       if (!apiKey) throw new Error("ZAI_API_KEY is not configured");
-      progress(`Writing with Z.ai (${currentModel || "glm-5.3-flash"}) — waiting for streamed text`);
+      progress(`Writing with Z.ai (${currentModel || "glm-5.3-flash"}, reasoning high) — waiting for streamed text`);
       const r = await zaiFetchWithRetry(
-        { model: currentModel || "glm-5.3-flash", messages, temperature, stream: true, stream_options: { include_usage: true } }, apiKey, requestSignal);
+        { model: currentModel || "glm-5.3-flash", messages, temperature, stream: true, stream_options: { include_usage: true }, ...zaiTuning(label, false) }, apiKey, requestSignal);
       if (!r.ok) throw new Error(`Z.ai failed: ${await r.text()}`);
       return await readZaiStream(r, label);
     }

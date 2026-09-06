@@ -34,6 +34,7 @@ const claudeModels = [
 ];
 
 const zaiModels = [
+  { value: 'glm-5.3-flash', label: 'GLM 5.3 Flash (Recommended)' },
   { value: 'glm-4.7-flash', label: 'GLM 4.7 Flash (Fast & Cheap)' },
 ];
 
@@ -112,7 +113,7 @@ export function BulkGenerator() {
     provider === 'deepseek' ? aiSettings.defaultDeepSeekModel :
     provider === 'lovable-ai' ? 'google/gemini-3-flash-preview' :
     provider === 'openai' ? aiSettings.defaultOpenAIModel :
-    provider === 'zai' ? 'glm-4.7-flash' :
+    provider === 'zai' ? 'glm-5.3-flash' :
     aiSettings.defaultClaudeModel
   );
   const [factsModel, setFactsModel] = useState<string>('mistral-large-2512');
@@ -243,7 +244,7 @@ export function BulkGenerator() {
     else if (newProvider === 'deepseek') setModel(aiSettings.defaultDeepSeekModel);
     else if (newProvider === 'lovable-ai') setModel('google/gemini-3-flash-preview');
     else if (newProvider === 'openai') setModel(aiSettings.defaultOpenAIModel);
-    else if (newProvider === 'zai') setModel('glm-4.7-flash');
+    else if (newProvider === 'zai') setModel('glm-5.3-flash');
     else setModel(aiSettings.defaultClaudeModel);
   };
 
@@ -852,6 +853,7 @@ export function BulkGenerator() {
                   <SelectItem value="mistral-small-latest">Mistral Small</SelectItem>
                   <SelectItem value="ministral-8b-latest">Ministral 8B</SelectItem>
                   <SelectItem value="ministral-3b-latest">Ministral 3B</SelectItem>
+                    <SelectItem value="glm-5.3-flash">Z.ai GLM 5.3 Flash</SelectItem>
                     <SelectItem value="glm-4.7-flash">Z.ai GLM 4.7 Flash</SelectItem>
                 </SelectContent>
               </Select>

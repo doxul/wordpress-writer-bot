@@ -1,7 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-const BUILD_TAG = 'v2026-09-06-authoritative-spouse-precedence-v5';
+const BUILD_TAG = 'v2026-09-06-zai-glm53-writing-and-vision';
 
 // ===== Mistral batch mode (50% pricing) =====
 // 'prepare'  : run all research/bio/image work live, capture the three writer
@@ -2250,6 +2250,8 @@ let LAST_VISION_ERROR = '';
 // cheap one rejects on identity or cannot answer — rejections are where a wrong
 // verdict costs photo quality, passes are re-checked by the name guard below.
 const VISION_MODEL_CHEAP = 'google/gemini-3.1-flash-lite';
+// Multimodal Z.ai model used for photo checking when the run's provider is Z.ai.
+const ZAI_VISION_MODEL = 'glm-5.3-flash';
 const VISION_MODEL_STRONG = 'google/gemini-3-flash-preview';
 // Per-invocation counters surfaced in image_diag.
 let VISION_CACHE_HITS = 0;
@@ -2349,7 +2351,11 @@ async function checkImageDelivery(src: string): Promise<'proxy' | 'direct' | nul
 
 async function visionAttempt(imageUrl: string, subjectName: string, model: string = VISION_MODEL_CHEAP): Promise<VisionVerdict> {
   const apiKey = Deno.env.get('LOVABLE_API_KEY');
-  if (!apiKey) return { ok: false, reason: 'vision-unavailable: no LOVABLE_API_KEY', unavailable: true };
+  const zaiKey = Deno.env.get('ZAI_API_KEY');
+  // When the run is on Z.ai, the photo check rides the same multimodal model as the
+  // writing (covered by the usage bundle). Any Z.ai failure falls back to Lovable AI.
+  const useZaiFirst = currentProvider === 'zai' && !!zaiKey;
+  if (!apiKey && !useZaiFirst) return { ok: false, reason: 'vision-unavailable: no LOVABLE_API_KEY', unavailable: true };
   if (!imageUrl) return { ok: false, reason: 'no-url' };
   try {
     const dataUrl = await fetchImageAsDataUrl(imageUrl);
@@ -2360,17 +2366,7 @@ async function visionAttempt(imageUrl: string, subjectName: string, model: strin
 
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), 15000);
-    const resp = await fetch('https://ai.gateway.lovable.dev/v1/chat/completions', {
-      method: 'POST',
-      signal: ctl.signal,
-      headers: {
-        'Lovable-API-Key': apiKey,
-        'X-Lovable-AIG-SDK': 'edge-function-fetch',
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        model,
-        messages: [
+    const visionMessages = [
           {
             role: 'system',
             content: FICTIONAL_IMAGE_CTX
@@ -2389,10 +2385,44 @@ async function visionAttempt(imageUrl: string, subjectName: string, model: strin
               { type: 'image_url', image_url: { url: dataUrl } },
             ],
           },
-        ],
-        response_format: { type: 'json_object' },
-      }),
-    });
+        ];
+
+    let resp: Response | null = null;
+    if (useZaiFirst) {
+      try {
+        const zr = await zaiFetchWithRetry(
+          { model: ZAI_VISION_MODEL, messages: visionMessages, response_format: { type: 'json_object' } },
+          zaiKey!,
+          ctl.signal,
+          2,
+        );
+        if (zr.ok) resp = zr;
+        else {
+          const t = await zr.text().catch(() => '');
+          console.log(`Vision (Z.ai) http ${zr.status}: ${t.slice(0, 160)} — falling back to Lovable AI`);
+        }
+      } catch (e) {
+        console.log(`Vision (Z.ai) failed, falling back: ${e instanceof Error ? e.message : e}`);
+      }
+    }
+
+    if (!resp) {
+      if (!apiKey) {
+        clearTimeout(timer);
+        LAST_VISION_ERROR = 'z.ai vision failed and no LOVABLE_API_KEY for fallback';
+        return { ok: false, reason: 'vision-unavailable: no fallback key', unavailable: true };
+      }
+      resp = await fetch('https://ai.gateway.lovable.dev/v1/chat/completions', {
+        method: 'POST',
+        signal: ctl.signal,
+        headers: {
+          'Lovable-API-Key': apiKey,
+          'X-Lovable-AIG-SDK': 'edge-function-fetch',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ model, messages: visionMessages, response_format: { type: 'json_object' } }),
+      });
+    }
     clearTimeout(timer);
     if (!resp.ok) {
       const txt = await resp.text().catch(() => '');
@@ -3525,6 +3555,38 @@ function recordUsage(data: any, provider: 'openai-like' | 'claude' | 'gemini', l
 // Mistral Large and the answer is empty/unusable, the same call is retried once on
 // Large — accuracy of names, dates and family is preserved, Large is only paid for
 // when the cheaper model actually fails.
+// Z.ai chat endpoint with bounded retry. 429/5xx back off (honouring Retry-After
+// when present); 401/402 are terminal and returned as-is for the caller to surface.
+const ZAI_ENDPOINT = 'https://api.z.ai/api/paas/v4/chat/completions';
+async function zaiFetchWithRetry(
+  body: any,
+  apiKey: string,
+  signal?: AbortSignal,
+  maxAttempts = 4,
+): Promise<Response> {
+  let last: Response | null = null;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const r = await fetch(ZAI_ENDPOINT, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal,
+    });
+    if (r.ok) return r;
+    last = r;
+    const retryable = r.status === 429 || r.status >= 500;
+    if (!retryable || attempt === maxAttempts) return r;
+    const ra = Number(r.headers.get('retry-after') || 0);
+    const waitMs = ra > 0
+      ? Math.min(ra * 1000, 20000)
+      : Math.min(1500 * Math.pow(2, attempt - 1), 12000) + Math.floor(Math.random() * 500);
+    console.log(`Z.ai ${r.status} on attempt ${attempt}/${maxAttempts}, backing off ${waitMs}ms`);
+    try { await r.text(); } catch { /* drain */ }
+    await new Promise((res) => setTimeout(res, waitMs));
+  }
+  return last!;
+}
+
 async function factsJsonCall(opts: {
   label: string;
   apiKey: string;
@@ -3988,18 +4050,18 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
       const apiKey = Deno.env.get("ZAI_API_KEY");
       if (!apiKey) throw new Error("ZAI_API_KEY is not configured. Please add your Z.ai API key.");
 
-      const response = await fetch("https://api.z.ai/api/paas/v4/chat/completions", {
-        method: "POST",
-        headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ model: effectiveModel || "glm-4.7-flash", messages, temperature, ...(jsonMode ? { response_format: { type: 'json_object' }, max_tokens: 8000 } : {}) }),
-        signal: requestSignal,
-      });
+      const response = await zaiFetchWithRetry(
+        { model: effectiveModel || "glm-5.3-flash", messages, temperature, ...(jsonMode ? { response_format: { type: 'json_object' }, max_tokens: 8000 } : {}) },
+        apiKey,
+        requestSignal,
+      );
 
       if (!response.ok) {
         const errorText = await response.text();
         console.error("Z.ai error:", response.status, errorText);
         if (response.status === 429) throw new Error("Z.ai rate limits exceeded, please try again later.");
         if (response.status === 401) throw new Error("Invalid Z.ai API key.");
+        if (response.status === 402) throw new Error("Z.ai balance exhausted — top up or buy a usage bundle.");
         throw new Error(`Z.ai generation failed: ${errorText}`);
       }
 
@@ -4176,8 +4238,8 @@ async function generateWithAIMessages(messages: Array<{ role: string; content: s
     if (currentProvider === "zai") {
       const apiKey = Deno.env.get("ZAI_API_KEY");
       if (!apiKey) throw new Error("ZAI_API_KEY is not configured");
-      const r = await fetch("https://api.z.ai/api/paas/v4/chat/completions",
-        fetchOpts({ model: currentModel || "glm-4.7-flash", messages, temperature }, { Authorization: `Bearer ${apiKey}` }));
+      const r = await zaiFetchWithRetry(
+        { model: currentModel || "glm-5.3-flash", messages, temperature }, apiKey, requestSignal);
       if (!r.ok) throw new Error(`Z.ai failed: ${await r.text()}`);
       const dj = await r.json(); recordUsage(dj, 'openai-like', label);
       return dj.choices?.[0]?.message?.content || "";

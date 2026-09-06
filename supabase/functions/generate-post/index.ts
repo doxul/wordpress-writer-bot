@@ -10085,7 +10085,26 @@ TASK:
           let url = `https://www.famousbirthdays.com/people/${slug}.html`;
           let resp = await timedFetch(url, 8000);
 
-          // Fallback: locate canonical URL via Searlo
+          // Fallback 1 (FREE): FamousBirthdays' own search page returns the
+          // canonical /people/<slug>.html link without spending a credit.
+          if (!resp || resp.status === 404) {
+            try {
+              const sr = await timedFetch(`https://www.famousbirthdays.com/search?q=${encodeURIComponent(name)}`, 8000);
+              if (sr && sr.ok) {
+                const shtml = await sr.text();
+                const m = shtml.match(/famousbirthdays\.com\/people\/[a-z0-9\-]+\.html/i)
+                  || shtml.match(/href=["']\/people\/([a-z0-9\-]+)\.html["']/i);
+                const found = m ? (m[0].startsWith('famousbirthdays') ? `https://www.${m[0]}` : `https://www.famousbirthdays.com/people/${m[1]}.html`) : '';
+                if (found) {
+                  url = found;
+                  resp = await timedFetch(url, 8000);
+                  console.log(`[${name}] FamousBirthdays: resolved via free site search (0 credits)`);
+                }
+              }
+            } catch { /* ignore */ }
+          }
+
+          // Fallback 2 (PAID): locate canonical URL via Searlo
           if ((!resp || resp.status === 404) && SEARLO_API_KEY && searloCallCount < SEARLO_MAX_CALLS) {
             const j = await fetchSearloWeb(`"${name}" site:famousbirthdays.com`, { timeoutMs: 8000, retries: 0 });
             const items = (j as any)?.__items || pickSearloItems(j || {});

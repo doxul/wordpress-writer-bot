@@ -3447,11 +3447,28 @@ let currentTemplateType: string = '';
 
 // Model used by the four fact-extraction helper calls (bio fill, bio refinement,
 // body mine, spouse alias). Defaults to Mistral Large; the request can point it at
-// a cheaper model, in which case an unusable answer is retried once on Large.
+// a cheaper model, in which case an unusable answer is retried once on the
+// provider-native fallback.
 const FACTS_MODEL_FALLBACK = 'mistral-large-2512';
+const ZAI_FACTS_FALLBACK = 'glm-5.3-flash';
 let currentFactsModel = FACTS_MODEL_FALLBACK;
+// A Z.ai job must never cross over to Mistral for helper calls: keep both the
+// primary and the safety retry inside Z.ai (the retry escalates reasoning effort
+// instead of switching vendor).
+function factsFallbackModel(): string {
+  if (currentProvider === 'zai') {
+    return /^glm-/i.test(currentModel || '') ? currentModel : ZAI_FACTS_FALLBACK;
+  }
+  return FACTS_MODEL_FALLBACK;
+}
 function resetFactsModel(model?: string | null) {
-  currentFactsModel = (model && String(model).trim()) || FACTS_MODEL_FALLBACK;
+  const requested = (model && String(model).trim()) || '';
+  if (currentProvider === 'zai') {
+    // Ignore a Mistral (or other non-GLM) facts model on a Z.ai run.
+    currentFactsModel = /^glm-/i.test(requested) ? requested : factsFallbackModel();
+    return;
+  }
+  currentFactsModel = requested || FACTS_MODEL_FALLBACK;
 }
 
 // Per-request token usage accumulator. Reset at the start of every serve() request.

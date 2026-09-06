@@ -396,9 +396,20 @@ export function BulkJobHistory() {
           <h2 className="text-2xl font-bold text-foreground">Bulk Job History</h2>
           <p className="text-muted-foreground mt-1">Showing {jobs.length} most recent jobs</p>
         </div>
-        <Button variant="outline" size="sm" onClick={() => setLimit((l) => l + PAGE_SIZE)} disabled={jobs.length < limit}>
-          Load more
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => handleDownloadRejected(jobs, `rejected-topics-all-${format(new Date(), 'yyyy-MM-dd')}.csv`, 'rejected-all')}
+            disabled={actionLoading !== null}
+          >
+            {actionLoading === 'rejected-all' ? <Loader2 className="w-3 h-3 animate-spin mr-1" /> : <Download className="w-3 h-3 mr-1" />}
+            Export all rejected
+          </Button>
+          <Button variant="outline" size="sm" onClick={() => setLimit((l) => l + PAGE_SIZE)} disabled={jobs.length < limit}>
+            Load more
+          </Button>
+        </div>
       </div>
 
       <Card>

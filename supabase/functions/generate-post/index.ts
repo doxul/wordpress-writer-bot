@@ -5947,9 +5947,9 @@ async function handleRequest(req: Request): Promise<Response> {
     // templates still respect the explicit request flag.
     const useResearch = request.useResearch === true || currentTemplateType === 'article';
     console.log(`Research mode: ${useResearch ? 'ON (Searlo Google scrape)' : 'OFF (AI only)'} (templateType=${currentTemplateType || 'none'})`);
-    // One shared paid search per post; enable the pool and seed the subject.
+    // One shared paid search per post: enable the pool here; the subject is
+    // seeded below, after any free name correction, so we never buy a typo.
     setEvidenceEnabled(useResearch);
-    if (useResearch) setEvidenceSubject(String(topic || '').split(/\s+(?:net worth|biography)\b/i)[0]);
 
     // ===== Name-typo correction (research mode only, free Wikipedia lookup) =====
     // Corrects misspelled subject names in the topic before the title, research

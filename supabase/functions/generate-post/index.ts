@@ -11085,6 +11085,27 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       introSectionContent = splitProsePer3Sentences(introSectionContent);
       section2Content = splitProsePer3Sentences(section2Content);
 
+      // ===== Fictional characters: keep only the net-worth section =====
+      // Sections like Early Life, Career, Personal Life and Assets Owned are
+      // meaningless for someone who does not exist, so everything from the h2
+      // AFTER the net-worth heading onwards is dropped. Intro, the net-worth
+      // section, the YouTube video and the FAQs are untouched.
+      if (subjectClass.isFictional && articleContent) {
+        const headingRe = /<h2\b[^>]*>([\s\S]*?)<\/h2>/gi;
+        const found: Array<{ index: number; text: string }> = [];
+        let hm: RegExpExecArray | null;
+        while ((hm = headingRe.exec(articleContent))) {
+          found.push({ index: hm.index, text: hm[1].replace(/<[^>]+>/g, ' ').trim() });
+        }
+        const nwIdx = found.findIndex(h => /net\s*worth/i.test(h.text));
+        const cutFrom = nwIdx >= 0 ? found[nwIdx + 1]?.index : found[0]?.index;
+        if (typeof cutFrom === 'number') {
+          const dropped = found.slice(nwIdx >= 0 ? nwIdx + 1 : 0).map(h => h.text);
+          articleContent = articleContent.slice(0, cutFrom).trim();
+          console.log(`Fictional subject: dropped ${dropped.length} non-net-worth section(s): ${dropped.join(' | ')}`);
+        }
+      }
+
 
 
 

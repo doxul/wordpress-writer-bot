@@ -51,6 +51,57 @@ const statusConfig: Record<string, { label: string; className: string; icon: Rea
 
 const getStatusConfig = (s: string) => statusConfig[s] || statusConfig.pending;
 
+// ===== Rejected-topic export =====
+// Topics the quality gate refused to publish are stored inside a job's
+// `completed_posts` array with `rejected: true` and a human reason.
+type RejectedRow = { name: string; reason: string; date: string; template: string; site: string };
+
+function toCsv(rows: RejectedRow[]): string {
+  const esc = (v: string) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const head = ['Name', 'Reason', 'Date', 'Template', 'Site'];
+  return [head.join(','), ...rows.map(r => [r.name, r.reason, r.date, r.template, r.site].map(esc).join(','))].join('\r\n');
+}
+
+function downloadCsv(filename: string, rows: RejectedRow[]) {
+  const blob = new Blob([toCsv(rows)], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+async function fetchRejectedRows(jobs: JobSummary[]): Promise<RejectedRow[]> {
+  const ids = jobs.map(j => j.id);
+  if (ids.length === 0) return [];
+  const { data, error } = await supabase
+    .from('bulk_generation_jobs')
+    .select('id, completed_posts')
+    .in('id', ids);
+  if (error) throw error;
+  const meta = new Map(jobs.map(j => [j.id, j]));
+  const rows: RejectedRow[] = [];
+  (data || []).forEach((row: any) => {
+    const job = meta.get(row.id);
+    const posts = Array.isArray(row.completed_posts) ? row.completed_posts : [];
+    posts.forEach((p: any) => {
+      if (!p?.rejected) return;
+      rows.push({
+        name: String(p.topic || 'Unknown'),
+        reason: String(p.reason || 'Failed quality check'),
+        date: job?.created_at ? format(new Date(job.created_at), 'yyyy-MM-dd HH:mm') : '',
+        template: job?.template_name || '',
+        site: job?.site_name || '',
+      });
+    });
+  });
+  return rows;
+}
+
+
 // Client-side metric derivation used as a fallback when the summary view is
 // not yet available (DB returns "relation does not exist"). Operates on the
 // raw `completed_posts` / `failed_posts` arrays in the same way the server

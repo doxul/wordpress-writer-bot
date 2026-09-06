@@ -3549,7 +3549,208 @@ function putSocialLinks(name: string, links: string[]) {
 function getSocialLinks(name: string): string[] {
   return socialLinksCache.get(socialLinksKey(name)) || [];
 }
-function resetSearloCaches() { searloQueryCache.clear(); socialLinksCache.clear(); }
+function resetSearloCaches() { searloQueryCache.clear(); socialLinksCache.clear(); resetEvidencePool(); }
+
+// ---- Shared paid-search evidence pool ------------------------------------
+// ONE paid Searlo query per post. Every subsystem (net-worth figure, bio gaps,
+// socials, article research, data calls) reads from this pool instead of buying
+// its own search. A single second credit is allowed when the pool comes back
+// with nothing about the subject (wrong person / fictional-character junk), in
+// which case the pool is refetched once with a refined name.
+type EvidenceItem = { title: string; link: string; snippet: string };
+type EvidencePool = { json: any; items: EvidenceItem[]; query: string };
+let evidenceEnabled = false;
+let evidenceSubject = '';
+let evidencePool: EvidencePool | null = null;
+let evidenceInFlight: Promise<EvidencePool | null> | null = null;
+let evidenceRefined = false;
+let evidenceFailed = false;
+
+function resetEvidencePool() {
+  evidenceEnabled = false;
+  evidenceSubject = '';
+  evidencePool = null;
+  evidenceInFlight = null;
+  evidenceRefined = false;
+  evidenceFailed = false;
+}
+function setEvidenceEnabled(on: boolean) { evidenceEnabled = on; }
+function setEvidenceSubject(name: string | null | undefined) {
+  const n = (name || '').replace(/\s+/g, ' ').trim();
+  if (n && !evidenceSubject) {
+    evidenceSubject = n;
+    console.log(`Evidence pool: subject set to "${n}"`);
+  }
+}
+function evidenceQueryFor(name: string): string {
+  return `"${name}" net worth biography age born birthplace height spouse children parents official instagram twitter youtube`;
+}
+// Best-effort subject guess from a legacy query string (quoted phrase first,
+// otherwise the leading words with search operators stripped).
+function subjectHintFromQuery(query: string): string {
+  const q = (query || '').trim();
+  const quoted = q.match(/"([^"]{2,60})"/);
+  if (quoted) return quoted[1].trim();
+  const stripped = q
+    .replace(/\b(?:site|inurl|intitle):\S+/gi, ' ')
+    .replace(/\bOR\b/gi, ' ')
+    .replace(/[()]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return stripped.split(' ').slice(0, 4).join(' ');
+}
+const EVIDENCE_STOPWORDS = new Set([
+  'net','worth','biography','bio','wiki','wikipedia','official','account','profile','username',
+  'about','with','from','where','what','when','which','their','the','and','for','how','tall',
+  'site','feet','inches','real','full','name','date','birthday','career','2024','2025','2026',
+]);
+function evidenceKeywords(query: string): string[] {
+  const subjTokens = new Set(evidenceSubject.toLowerCase().split(/\s+/).filter(Boolean));
+  return Array.from(new Set(
+    (query || '')
+      .toLowerCase()
+      .replace(/\b(?:site|inurl|intitle):/g, ' ')
+      .split(/[^a-z0-9.]+/)
+      .filter(t => t.length >= 4 && !EVIDENCE_STOPWORDS.has(t) && !subjTokens.has(t))
+  )).slice(0, 12);
+}
+// Everything in the pool is returned; results matching the caller's intent are
+// ranked first so downstream extractors see the most relevant evidence up top.
+function evidenceItemsFor(query: string, limit = 20): EvidenceItem[] {
+  const items = evidencePool?.items || [];
+  if (items.length === 0) return [];
+  const kws = evidenceKeywords(query);
+  if (kws.length === 0) return items.slice(0, limit);
+  const scored = items.map((it, idx) => {
+    const hay = `${it.title} ${it.snippet} ${it.link}`.toLowerCase();
+    let score = 0;
+    for (const k of kws) if (hay.includes(k)) score++;
+    return { it, score, idx };
+  });
+  scored.sort((a, b) => (b.score - a.score) || (a.idx - b.idx));
+  return scored.map(s => s.it).slice(0, limit);
+}
+function parseEvidenceItems(j: any): EvidenceItem[] {
+  const candidates: any[] = [
+    j?.organic, j?.organic_results, j?.results, j?.items,
+    j?.data?.organic, j?.data?.results, j?.data?.items,
+    j?.web?.results, j?.web?.items, j?.search?.results,
+    Array.isArray(j) ? j : null,
+  ];
+  let raw: any[] = [];
+  for (const c of candidates) {
+    if (Array.isArray(c) && c.length > 0) { raw = c; break; }
+  }
+  return raw.map((r: any) => ({
+    title: String(r?.title || r?.name || r?.heading || ''),
+    link: String(r?.link || r?.url || r?.href || r?.displayed_link || ''),
+    snippet: String(r?.snippet || r?.description || r?.text || r?.excerpt || ''),
+  })).filter(r => r.link || r.snippet || r.title);
+}
+// Single raw Searlo purchase (budget-guarded). Retries once on 429/5xx.
+async function searloBuyQuery(query: string, limit = 20, timeoutMs = 12000): Promise<any | null> {
+  const apiKey = Deno.env.get('SEARLO_API_KEY');
+  if (!apiKey) return null;
+  if (searloCreditsExhausted) {
+    console.log('Evidence pool: credits exhausted (HTTP 402) — free sources only');
+    return null;
+  }
+  if (!searloBudgetLeft()) {
+    console.log(`Evidence pool: per-post budget (${SEARLO_TOTAL_BUDGET}) reached, no purchase`);
+    return null;
+  }
+  const url = `https://api.searlo.tech/api/v1/search/web?q=${encodeURIComponent(query)}&limit=${limit}&gl=us&safe=off`;
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), timeoutMs);
+  try {
+    bumpSearloApiCall();
+    let resp = await fetch(url, { signal: ctl.signal, headers: { 'x-api-key': apiKey, 'Accept': 'application/json' } });
+    if (!resp.ok && (resp.status === 429 || resp.status >= 500)) {
+      console.log(`Evidence pool: HTTP ${resp.status} — retrying once (no extra credit expected)`);
+      try { await resp.text(); } catch { /* drain */ }
+      await new Promise(r => setTimeout(r, 700));
+      bumpSearloApiCall();
+      resp = await fetch(url, { signal: ctl.signal, headers: { 'x-api-key': apiKey, 'Accept': 'application/json' } });
+    }
+    if (!resp.ok) {
+      if (resp.status === 402) markSearloCreditsExhausted('evidence-pool');
+      console.log(`Evidence pool: purchase failed HTTP ${resp.status}`);
+      return null;
+    }
+    return await resp.json();
+  } catch (e) {
+    console.log('Evidence pool: purchase error:', (e as Error)?.message || e);
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+// Lazily buy the one shared query. Concurrent callers share the same promise.
+async function ensureEvidencePool(subjectHint?: string): Promise<EvidencePool | null> {
+  if (!evidenceEnabled) return null;
+  if (evidencePool) return evidencePool;
+  if (evidenceFailed || searloCreditsExhausted) return null;
+  if (evidenceInFlight) return await evidenceInFlight;
+  setEvidenceSubject(subjectHint);
+  const subject = evidenceSubject || (subjectHint || '').trim();
+  if (!subject) return null;
+  const query = evidenceQueryFor(subject);
+  evidenceInFlight = (async () => {
+    console.log(`Evidence pool: buying the single paid query for "${subject}"`);
+    const j = await searloBuyQuery(query, 20);
+    if (!j) { evidenceFailed = true; return null; }
+    const items = parseEvidenceItems(j);
+    if (items.length === 0) {
+      console.log('Evidence pool: purchase returned 0 items');
+      evidenceFailed = true;
+      return null;
+    }
+    evidencePool = { json: j, items, query };
+    console.log(`Evidence pool: ${items.length} results cached — all later lookups read this pool (0 extra credits)`);
+    try { pushCachedCitations(items.map(i => i.link).filter(Boolean)); } catch { /* ignore */ }
+    return evidencePool;
+  })();
+  const out = await evidenceInFlight;
+  evidenceInFlight = null;
+  return out;
+}
+// Second (and final) credit: only when the pool holds nothing about the subject.
+async function refineEvidencePool(betterName: string, reason: string): Promise<EvidencePool | null> {
+  if (!evidenceEnabled || evidenceRefined || searloCreditsExhausted) return evidencePool;
+  const n = (betterName || '').replace(/\s+/g, ' ').trim();
+  if (!n) return evidencePool;
+  if (!searloBudgetLeft()) {
+    console.log('Evidence pool: refine skipped, budget spent');
+    return evidencePool;
+  }
+  evidenceRefined = true;
+  console.log(`Evidence pool: refining with "${n}" (reason: ${reason}) — 2nd and final credit`);
+  const j = await searloBuyQuery(evidenceQueryFor(n), 20);
+  if (!j) return evidencePool;
+  const items = parseEvidenceItems(j);
+  if (items.length === 0) return evidencePool;
+  const merged = [...(evidencePool?.items || [])];
+  for (const it of items) if (!merged.some(m => m.link && m.link === it.link)) merged.push(it);
+  evidencePool = { json: j, items: merged, query: evidenceQueryFor(n) };
+  evidenceFailed = false;
+  evidenceSubject = n;
+  console.log(`Evidence pool: refined to ${merged.length} results`);
+  try { pushCachedCitations(items.map(i => i.link).filter(Boolean)); } catch { /* ignore */ }
+  return evidencePool;
+}
+// True when nothing in the pool mentions this subject at all.
+function evidenceMentionsSubject(name: string): boolean {
+  const items = evidencePool?.items || [];
+  if (items.length === 0) return false;
+  const tokens = (name || '').toLowerCase().split(/\s+/).filter(t => t.length >= 3);
+  if (tokens.length === 0) return items.length > 0;
+  const first = tokens[0];
+  const last = tokens[tokens.length - 1];
+  return items.some(it => {
+    const hay = `${it.title} ${it.snippet}`.toLowerCase();
+    return hay.includes(first) && hay.includes(last);
+  });
+}
 
 function pushCachedCitations(urls: string[] | undefined | null) {
   if (!urls) return;

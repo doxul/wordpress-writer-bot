@@ -10458,6 +10458,7 @@ Return JSON only.`;
 
         bioCascadePromise,
       ]);
+      FICTIONAL_IMAGE_CTX = null; // per-request flag; never leak into the next topic
       const googleKpData = bioCascadeResult.data;
       const bioCascadeSources = bioCascadeResult.sources;
       const bioCascadeDiag = bioCascadeResult.diag || null;

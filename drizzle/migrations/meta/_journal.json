@@ -50,6 +50,13 @@
       "when": 1788618151961,
       "tag": "0006_add_facts_model_to_bulk_generation_jobs",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1788717545928,
+      "tag": "0007_allow_zai_provider",
+      "breakpoints": true
     }
   ]
 }

@@ -4,7 +4,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { TableHead, TableHeader, TableRow, TableCell, TableBody } from '@/components/ui/table';
-import { Clock, CheckCircle, XCircle, Loader2, Ban, RotateCcw, RefreshCw } from 'lucide-react';
+import { Clock, CheckCircle, XCircle, Loader2, Ban, RotateCcw, RefreshCw, Download } from 'lucide-react';
 import { format } from 'date-fns';
 import { toast } from '@/hooks/use-toast';
 import { estimateCost, formatTokens, formatCost } from '@/lib/costEstimator';
@@ -50,6 +50,57 @@ const statusConfig: Record<string, { label: string; className: string; icon: Rea
 };
 
 const getStatusConfig = (s: string) => statusConfig[s] || statusConfig.pending;
+
+// ===== Rejected-topic export =====
+// Topics the quality gate refused to publish are stored inside a job's
+// `completed_posts` array with `rejected: true` and a human reason.
+type RejectedRow = { name: string; reason: string; date: string; template: string; site: string };
+
+function toCsv(rows: RejectedRow[]): string {
+  const esc = (v: string) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const head = ['Name', 'Reason', 'Date', 'Template', 'Site'];
+  return [head.join(','), ...rows.map(r => [r.name, r.reason, r.date, r.template, r.site].map(esc).join(','))].join('\r\n');
+}
+
+function downloadCsv(filename: string, rows: RejectedRow[]) {
+  const blob = new Blob([toCsv(rows)], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+async function fetchRejectedRows(jobs: JobSummary[]): Promise<RejectedRow[]> {
+  const ids = jobs.map(j => j.id);
+  if (ids.length === 0) return [];
+  const { data, error } = await supabase
+    .from('bulk_generation_jobs')
+    .select('id, completed_posts')
+    .in('id', ids);
+  if (error) throw error;
+  const meta = new Map(jobs.map(j => [j.id, j]));
+  const rows: RejectedRow[] = [];
+  (data || []).forEach((row: any) => {
+    const job = meta.get(row.id);
+    const posts = Array.isArray(row.completed_posts) ? row.completed_posts : [];
+    posts.forEach((p: any) => {
+      if (!p?.rejected) return;
+      rows.push({
+        name: String(p.topic || 'Unknown'),
+        reason: String(p.reason || 'Failed quality check'),
+        date: job?.created_at ? format(new Date(job.created_at), 'yyyy-MM-dd HH:mm') : '',
+        template: job?.template_name || '',
+        site: job?.site_name || '',
+      });
+    });
+  });
+  return rows;
+}
+
 
 // Client-side metric derivation used as a fallback when the summary view is
 // not yet available (DB returns "relation does not exist"). Operates on the
@@ -211,6 +262,24 @@ export function BulkJobHistory() {
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ['bulk-jobs'] });
 
+  const handleDownloadRejected = async (scope: JobSummary[], filename: string, key: string) => {
+    setActionLoading(key);
+    try {
+      const rows = await fetchRejectedRows(scope);
+      if (rows.length === 0) {
+        toast({ title: 'Nothing to download', description: 'No rejected topics found.' });
+        return;
+      }
+      downloadCsv(filename, rows);
+      toast({ title: 'Download ready', description: `${rows.length} rejected topic(s) exported.` });
+    } catch (err) {
+      toast({ title: 'Download failed', description: err instanceof Error ? err.message : 'Unknown error', variant: 'destructive' });
+    } finally {
+      setActionLoading(null);
+    }
+  };
+
+
   const handleRestart = async (job: JobSummary) => {
     setActionLoading(`restart-${job.id}`);
     try {
@@ -327,9 +396,20 @@ export function BulkJobHistory() {
           <h2 className="text-2xl font-bold text-foreground">Bulk Job History</h2>
           <p className="text-muted-foreground mt-1">Showing {jobs.length} most recent jobs</p>
         </div>
-        <Button variant="outline" size="sm" onClick={() => setLimit((l) => l + PAGE_SIZE)} disabled={jobs.length < limit}>
-          Load more
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => handleDownloadRejected(jobs, `rejected-topics-all-${format(new Date(), 'yyyy-MM-dd')}.csv`, 'rejected-all')}
+            disabled={actionLoading !== null}
+          >
+            {actionLoading === 'rejected-all' ? <Loader2 className="w-3 h-3 animate-spin mr-1" /> : <Download className="w-3 h-3 mr-1" />}
+            Export all rejected
+          </Button>
+          <Button variant="outline" size="sm" onClick={() => setLimit((l) => l + PAGE_SIZE)} disabled={jobs.length < limit}>
+            Load more
+          </Button>
+        </div>
       </div>
 
       <Card>
@@ -410,6 +490,19 @@ export function BulkJobHistory() {
                     </TableCell>
                     <TableCell>
                       <div className="flex items-center gap-1">
+                        {job.skipped_count > 0 && (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => handleDownloadRejected([job], `rejected-topics-${format(new Date(job.created_at), 'yyyy-MM-dd-HHmm')}.csv`, `rejected-${job.id}`)}
+                            disabled={actionLoading !== null}
+                            className="text-xs"
+                            title="Download the topics this run refused to publish"
+                          >
+                            {actionLoading === `rejected-${job.id}` ? <Loader2 className="w-3 h-3 animate-spin" /> : <Download className="w-3 h-3" />}
+                            Rejected
+                          </Button>
+                        )}
                         {isCancelled && (
                           <Button variant="ghost" size="sm" onClick={() => handleRestart(job)} disabled={actionLoading !== null} className="text-xs">
                             {actionLoading === `restart-${job.id}` ? <Loader2 className="w-3 h-3 animate-spin" /> : <RotateCcw className="w-3 h-3" />}

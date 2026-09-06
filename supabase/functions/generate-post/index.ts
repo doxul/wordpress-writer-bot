@@ -1,7 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-const BUILD_TAG = 'v2026-09-05-networth-sentence-scope';
+const BUILD_TAG = 'v2026-09-06-fictional-detect-quality-gate';
 
 // ===== Mistral batch mode (50% pricing) =====
 // 'prepare'  : run all research/bio/image work live, capture the three writer
@@ -18,6 +18,7 @@ export type BatchPreparedContext = {
   image?: { url: string; alternates: string[]; diag: unknown };
   youtube?: string;
   searloCalls?: number;
+  subjectClass?: SubjectClass;
 };
 type BatchCapturedPrompt = {
   label: string;
@@ -4509,6 +4510,169 @@ async function resolveCanonicalSubjectName(rawName: string): Promise<string | nu
 }
 
 
+// ============= SUBJECT CLASSIFICATION (real person vs fictional character) =============
+// Runs before the writer prompts are built. Uses only free Wikipedia/Wikidata
+// endpoints (no Searlo credits). When the subject turns out to be a fictional
+// character we tell the writer explicitly, so it never invents a net worth,
+// salary, house or family for someone who does not exist.
+export type SubjectClass = {
+  isFictional: boolean;
+  hasRecord: boolean;
+  confidence: number;         // 0..1
+  description?: string;
+  franchise?: string;         // "Wednesday", "The Simpsons", ...
+  medium?: string;            // television series / film / novel / cartoon / video game / comics
+  portrayedBy?: string;
+  creator?: string;
+  wikiTitle?: string;
+};
+
+// Wikidata "instance of" (P31) classes that mean "not a real person".
+const FICTIONAL_QIDS = new Set([
+  'Q95074',    // fictional character
+  'Q15632617', // fictional human
+  'Q15773347', // fictional character (film)
+  'Q3658341',  // literary character
+  'Q15711870', // animated character
+  'Q15841606', // fictional character in a television series
+  'Q20085850', // manga/anime character
+  'Q1114461',  // comics character
+  'Q97498056', // fictional entity
+  'Q21070598', // fictional character of unspecified gender
+  'Q4271324',  // mythical character
+  'Q22988604', // group of fictional characters
+]);
+
+const FICTIONAL_TEXT_RE = /\b(fictional (?:character|human|person|figure)|is a character (?:in|from|of)|main character (?:in|of)|title character|protagonist (?:in|of)|anime character|cartoon character|comic(?:s|-book)? character|video game character)\b/i;
+
+const MEDIUM_RE = /\b(television series|tv series|animated series|animated (?:film|movie)|sitcom|web series|miniseries|film|movie|novel|book series|play|musical|comic book|comics|manga|anime|video game|cartoon|franchise|soap opera)\b/i;
+
+async function classifySubject(rawName: string): Promise<SubjectClass> {
+  const name = (rawName || '').trim();
+  const out: SubjectClass = { isFictional: false, hasRecord: false, confidence: 0 };
+  if (!name) return out;
+  const ua = 'Mozilla/5.0 (compatible; CineNetWorthBot/1.0)';
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 9000);
+  const jget = async (url: string): Promise<any | null> => {
+    try {
+      const r = await fetch(url, { signal: ctrl.signal, headers: { 'User-Agent': ua, 'Accept': 'application/json' } });
+      if (!r.ok) return null;
+      return await r.json();
+    } catch { return null; }
+  };
+  try {
+    // 1) Resolve the English Wikipedia page + its Wikidata item.
+    const sJson = await jget(`https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(name)}&srlimit=3&format=json&origin=*`);
+    const hits: Array<{ title: string }> = sJson?.query?.search || [];
+    const tokens = name.toLowerCase().split(/\s+/).filter(t => t.length > 2);
+    const chosen = hits.find(h => tokens.length > 0 && tokens.every(t => h.title.toLowerCase().includes(t))) || null;
+    if (!chosen) {
+      console.log(`Subject class: no matching Wikipedia page for "${name}"`);
+      return out;
+    }
+    out.hasRecord = true;
+    out.wikiTitle = chosen.title;
+
+    const [summary, props] = await Promise.all([
+      jget(`https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(chosen.title.replace(/\s+/g, '_'))}`),
+      jget(`https://en.wikipedia.org/w/api.php?action=query&prop=pageprops&titles=${encodeURIComponent(chosen.title)}&format=json&origin=*`),
+    ]);
+    const desc: string = String(summary?.description || '');
+    const extract: string = String(summary?.extract || '');
+    out.description = desc || extract.slice(0, 200);
+
+    // 2) Text signals (short description + lead sentence).
+    const lead = `${desc}. ${extract.slice(0, 400)}`;
+    if (FICTIONAL_TEXT_RE.test(lead)) {
+      out.isFictional = true;
+      out.confidence = Math.max(out.confidence, FICTIONAL_TEXT_RE.test(desc) ? 0.95 : 0.8);
+    }
+    const mediumMatch = lead.match(MEDIUM_RE);
+    if (mediumMatch) out.medium = mediumMatch[1].toLowerCase();
+    // Franchise / work title: quoted or italicised title in the lead sentence.
+    const workMatch = extract.slice(0, 400).match(/(?:series|film|movie|novel|game|show|sitcom|franchise)\s+(?:called\s+)?["“']([^"”']{2,60})["”']/i)
+      || extract.slice(0, 400).match(/["“']([^"”']{2,60})["”']\s*(?:series|film|movie|novel|game|show)/i);
+    if (workMatch) out.franchise = workMatch[1].trim();
+    const playedBy = lead.match(/\b(?:portrayed|played|voiced)\s+by\s+([A-Z][\w.'-]+(?:\s+[A-Z][\w.'-]+){0,3})/);
+    if (playedBy) out.portrayedBy = playedBy[1].trim();
+    const createdBy = lead.match(/\bcreated\s+by\s+([A-Z][\w.'-]+(?:\s+[A-Z][\w.'-]+){0,3})/);
+    if (createdBy) out.creator = createdBy[1].trim();
+
+    // 3) Wikidata claims — the authoritative signal.
+    const qid: string | undefined = props?.query?.pages
+      ? (Object.values(props.query.pages)[0] as any)?.pageprops?.wikibase_item
+      : undefined;
+    if (qid) {
+      const wd = await jget(`https://www.wikidata.org/wiki/Special:EntityData/${qid}.json`);
+      const claims = wd?.entities?.[qid]?.claims || {};
+      const idsOf = (pid: string): string[] => (claims[pid] || [])
+        .map((c: any) => c?.mainsnak?.datavalue?.value?.id)
+        .filter(Boolean);
+      const p31 = idsOf('P31');
+      if (p31.some(id => FICTIONAL_QIDS.has(id))) {
+        out.isFictional = true;
+        out.confidence = 1;
+      }
+      // present in work (P1441) / from narrative universe (P1080) — franchise name.
+      if (!out.franchise) {
+        const workQid = idsOf('P1441')[0] || idsOf('P1080')[0];
+        if (workQid) {
+          const wJson = await jget(`https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${workQid}&props=labels|claims&languages=en&format=json&origin=*`);
+          const ent = wJson?.entities?.[workQid];
+          const label = ent?.labels?.en?.value;
+          if (label) out.franchise = label;
+        }
+      }
+      // performer (P175) / creator (P170) labels.
+      const labelFor = async (pid: string): Promise<string | undefined> => {
+        const id = idsOf(pid)[0];
+        if (!id) return undefined;
+        const j = await jget(`https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${id}&props=labels&languages=en&format=json&origin=*`);
+        return j?.entities?.[id]?.labels?.en?.value;
+      };
+      if (out.isFictional) {
+        if (!out.portrayedBy) out.portrayedBy = await labelFor('P175');
+        if (!out.creator) out.creator = await labelFor('P170');
+      }
+    }
+
+    console.log(`Subject class: "${name}" → fictional=${out.isFictional} conf=${out.confidence} medium=${out.medium || '—'} franchise=${out.franchise || '—'} portrayedBy=${out.portrayedBy || '—'} desc="${(out.description || '').slice(0, 90)}"`);
+    return out;
+  } catch (e) {
+    console.log('Subject class: failed:', e instanceof Error ? e.message : e);
+    return out;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Instruction block prepended to every writer prompt for a fictional subject.
+function buildFictionalRule(name: string, c: SubjectClass): string {
+  const where = c.franchise
+    ? `the ${c.medium || 'series'} "${c.franchise}"`
+    : (c.medium ? `a ${c.medium}` : 'a work of fiction');
+  const actor = c.portrayedBy ? ` The character is portrayed by ${c.portrayedBy}.` : '';
+  const creator = c.creator ? ` The character was created by ${c.creator}.` : '';
+  return `
+
+---
+IMPORTANT — THIS SUBJECT IS A FICTIONAL CHARACTER, NOT A REAL PERSON.
+${name} is a fictional character in ${where}.${actor}${creator}
+• NEVER state or imply that ${name} has a real net worth, salary, income, house, car, investments, endorsements or bank balance.
+• Do NOT invent in-universe money figures, brand deals, assets or business ventures.
+• Do NOT write a date of birth, family members, education or address as if they were real-world facts; only mention story details that appear in the research sources.
+• Write about the character instead: their role in the story, personality, arc, popularity and cultural impact.${c.portrayedBy ? ` Then cover the real actor ${c.portrayedBy} — their real career, notable roles and publicly reported earnings/net worth, clearly labelled as the actor's, not the character's.` : ''}
+• If a fact is not in the research sources, omit it. Never guess.
+---`;
+}
+
+
+
+
+
+
+
 
 
 function jokeTextLooksValid(s: string): boolean {
@@ -6227,7 +6391,7 @@ Answer concisely and factually, based strictly on the evidence above.`;
           const head = extract.slice(0, 600).toLowerCase();
           const looksLikePerson = /\b(born|is an?|was an?)\b/.test(head)
             && /(actor|actress|singer|rapper|model|director|producer|writer|athlete|player|comedian|dancer|entrepreneur|businessman|businesswoman|youtuber|influencer|presenter|host|musician|songwriter|politician|chef)/i.test(extract.slice(0, 900));
-          if (!looksLikePerson) {
+          if (!looksLikePerson && !subjectClass?.isFictional) {
             console.log(`Wiki research: "${title}" does not look like a person page, skipping`);
             return null;
           }
@@ -6532,6 +6696,23 @@ Answer concisely and factually, based strictly on the evidence above.`;
         }
       }
 
+      // ===== Subject classification: real person or fictional character? =====
+      // Free (Wikipedia/Wikidata only) and runs before any paid lookup, so a
+      // fictional subject never burns Searlo credits on a net-worth hunt.
+      const classifyName = topic
+        .replace(/\b(net\s*worth|networth|biography|bio|age|height|weight|wiki|wikipedia|salary|income|career|lifestyle)\b/gi, '')
+        .replace(/\s+/g, ' ')
+        .trim() || topic;
+      let subjectClass: SubjectClass = { isFictional: false, hasRecord: false, confidence: 0 };
+      if (batchMode === 'assemble' && batchPrepared.subjectClass) {
+        subjectClass = batchPrepared.subjectClass;
+        console.log('Batch assemble: reusing cached subject classification');
+      } else {
+        subjectClass = await classifySubject(classifyName);
+        if (batchMode === 'prepare') batchPrepared.subjectClass = subjectClass;
+      }
+      const fictionalRule = subjectClass.isFictional ? buildFictionalRule(classifyName, subjectClass) : '';
+
       const headingPrompt = request.headingPrompt?.trim();
       let headingFigure = '';
       let lastNetWorthCandidateCount = 0;
@@ -6799,7 +6980,10 @@ TASK:
 
 
       let isUnknownNetWorth = false;
-      if (headingPrompt) {
+      if (subjectClass.isFictional) {
+        console.log(`PHASE 1 skipped: "${classifyName}" is a fictional character — no net-worth lookup, no heading figure.`);
+      }
+      if (headingPrompt && !subjectClass.isFictional) {
         const filledHeading = headingPrompt
           .replace(/\{\{TOPIC\}\}/g, topic)
           .replace(/\{topic\}/g, topic);
@@ -7066,6 +7250,7 @@ TASK:
       if (headingFigure) {
         filledArticlePrompt += buildNetWorthPromptRule(headingFigure);
       }
+      if (fictionalRule) filledArticlePrompt += fictionalRule;
 
       
       console.log('Article content prompt:', filledArticlePrompt.substring(0, 100) + '...');
@@ -7157,7 +7342,7 @@ TASK:
       // Shared static rule suffix — built once instead of three times. Identical text
       // per post, appended right after the (locked) template so the leading prefix
       // stays cache-friendly.
-      const staticRulesSuffix = `${strictSubjectGuard || ''}${strictFactsBlock || ''}`;
+      const staticRulesSuffix = `${strictSubjectGuard || ''}${strictFactsBlock || ''}${fictionalRule || ''}`;
       const netWorthRuleSuffix = headingFigure ? buildNetWorthPromptRule(headingFigure) : '';
 
       // Intro section prompt (appears after net worth box, before at-a-glance)
@@ -11858,7 +12043,14 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         );
       }
 
-      const glanceRowsRaw: { label: string; value: string }[] = [
+      const glanceRowsRaw: { label: string; value: string }[] = subjectClass.isFictional ? [
+        { label: 'Character Type', value: 'Fictional Character' },
+        { label: 'Appears In',     value: subjectClass.franchise || 'Unknown' },
+        { label: 'Medium',         value: titleCaseGlance(subjectClass.medium || 'Unknown') },
+        { label: 'Portrayed By',   value: subjectClass.portrayedBy || 'Unknown' },
+        { label: 'Created By',     value: subjectClass.creator || 'Unknown' },
+        { label: 'Full Name',      value: fullNameVal },
+      ] : [
         { label: 'Net Worth',     value: formatNetWorth(headingFigure || 'Unknown') },
         { label: 'Full Name',     value: fullNameVal },
         { label: 'Date of Birth', value: formatDobWithAge(bioData.birthDate || 'Unknown') },
@@ -12170,6 +12362,42 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       }
 
       const excerpt = articleContent.substring(0, 160).replace(/\n/g, ' ').replace(/<[^>]*>/g, '').trim() + '...';
+
+      // ===== QUALITY GATE (balanced) =====
+      // Reject rather than publish a thin or hedge-filled article. bulk-generate
+      // records the rejection so the name appears in the History download list.
+      try {
+        const plainBody = content.replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
+        const HEDGE_RE = /(no (?:publicly )?(?:available|reliable|verified|confirmed) information|not publicly (?:known|available|disclosed|documented)|information (?:is|was) (?:not|un)available|as of my (?:knowledge|last update)|there (?:is|are) no (?:public|reliable) (?:records?|sources?|details?)|cannot be (?:verified|confirmed)|little(?: to no)? information|remains? unknown|unclear|unverified)/gi;
+        const hedgeHits = (plainBody.match(HEDGE_RE) || []).length;
+        const unknownHits = (plainBody.match(/\bunknown\b/gi) || []).length;
+        const reasons: string[] = [];
+        if (plainBody.length < 1800) reasons.push(`article too short (${plainBody.length} chars)`);
+        if (hedgeHits >= 5) reasons.push(`too many "no information available" statements (${hedgeHits})`);
+        if (unknownHits >= 12) reasons.push(`too many unknown fields (${unknownHits})`);
+        if (!subjectClass.hasRecord && !researchBlock && hedgeHits >= 2) {
+          reasons.push('no encyclopedia record and no usable research sources');
+        }
+        if (reasons.length) {
+          const rejectReason = reasons.join('; ');
+          console.log(`QUALITY GATE: rejecting "${topic}" — ${rejectReason}`);
+          return new Response(
+            JSON.stringify({
+              success: true,
+              rejected: true,
+              rejectReason,
+              isFictional: subjectClass.isFictional,
+              topic,
+              usage: tokenUsage,
+              searloCalls: searloApiCalls,
+            }),
+            { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+          );
+        }
+      } catch (e) {
+        console.log('Quality gate error (publishing anyway):', e instanceof Error ? e.message : e);
+      }
+
 
       console.log('Article generation complete!');
       console.log(`Searlo credits used for "${topic}": ${searloApiCalls}`);

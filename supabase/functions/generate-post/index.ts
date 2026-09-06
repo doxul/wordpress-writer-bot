@@ -2250,6 +2250,8 @@ let LAST_VISION_ERROR = '';
 // cheap one rejects on identity or cannot answer — rejections are where a wrong
 // verdict costs photo quality, passes are re-checked by the name guard below.
 const VISION_MODEL_CHEAP = 'google/gemini-3.1-flash-lite';
+// Multimodal Z.ai model used for photo checking when the run's provider is Z.ai.
+const ZAI_VISION_MODEL = 'glm-5.3-flash';
 const VISION_MODEL_STRONG = 'google/gemini-3-flash-preview';
 // Per-invocation counters surfaced in image_diag.
 let VISION_CACHE_HITS = 0;

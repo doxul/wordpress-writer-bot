@@ -4050,6 +4050,18 @@ function logDeepSeekCache(data: any, model: string, label: string) {
 // Mistral mirrors DeepSeek's automatic prefix cache. Reuse the same preamble
 // constants so the byte prefix is identical across calls within a bulk job,
 // which lets ministral-3b-latest and friends bill at the cached input rate.
+// Z.ai's GLM models cache identical prompt prefixes too, but only when the
+// leading bytes match exactly across calls. Sending the fixed instruction
+// preamble as its own first system message keeps that prefix byte-identical for
+// every post and every call type, so the per-post research/topic text (which
+// always differs) can never break the cache.
+function withZaiCachePreamble(messages: any[]): any[] {
+  const blocks: any[] = [{ role: "system", content: DEEPSEEK_CACHE_PREAMBLE }];
+  const tmpl = DEEPSEEK_TEMPLATE_PREAMBLES[currentTemplateType];
+  if (tmpl) blocks.push({ role: "system", content: tmpl });
+  return [...blocks, ...messages];
+}
+
 function withMistralCachePreamble(messages: any[]): any[] {
   const blocks: any[] = [{ role: "system", content: DEEPSEEK_CACHE_PREAMBLE }];
   const tmpl = DEEPSEEK_TEMPLATE_PREAMBLES[currentTemplateType];

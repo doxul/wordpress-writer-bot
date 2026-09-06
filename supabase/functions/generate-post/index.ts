@@ -1780,13 +1780,25 @@ async function searchSocialsViaSearlo(name: string): Promise<{
   const countFound = () => (['instagram','facebook','twitter','youtube','tiktok'] as const).filter((k) => !!result[k]).length;
 
   try {
-    // Single merged query: broad multi-platform + YouTube in one call (saves 1 Searlo credit).
-    const linksA = await searlo(`"${name}" site:instagram.com OR site:facebook.com OR site:twitter.com OR site:x.com OR site:tiktok.com OR site:youtube.com`);
-    pickFromLinks(linksA);
+    // FREE FIRST: the bio cascade may already have run the same multi-platform
+    // site: search for this owner. Reuse those links instead of paying again.
+    const cachedLinks = getSocialLinks(name);
+    if (cachedLinks.length > 0) {
+      console.log(`Searlo socials: reusing ${cachedLinks.length} cached links for "${name}" (0 credits)`);
+      pickFromLinks(cachedLinks);
+    }
 
-    // Query C: only if first pass was weak
-    if (countFound() < 2) {
+    if (countFound() === 0) {
+      // Single merged query: broad multi-platform + YouTube in one call (saves 1 Searlo credit).
+      const linksA = await searlo(`"${name}" site:instagram.com OR site:facebook.com OR site:twitter.com OR site:x.com OR site:tiktok.com OR site:youtube.com`);
+      putSocialLinks(name, linksA);
+      pickFromLinks(linksA);
+    }
+
+    // Query C: only if we still have nothing at all.
+    if (countFound() === 0) {
       const linksC = await searlo(`${name} instagram facebook tiktok`);
+      putSocialLinks(name, linksC);
       pickFromLinks(linksC);
     }
     return result;

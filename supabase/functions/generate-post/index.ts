@@ -4163,9 +4163,20 @@ async function generateWithAIMessages(messages: Array<{ role: string; content: s
       return dj.choices?.[0]?.message?.content || "";
     }
 
+    if (currentProvider === "zai") {
+      const apiKey = Deno.env.get("ZAI_API_KEY");
+      if (!apiKey) throw new Error("ZAI_API_KEY is not configured");
+      const r = await fetch("https://api.z.ai/api/paas/v4/chat/completions",
+        fetchOpts({ model: currentModel || "glm-4.7-flash", messages, temperature }, { Authorization: `Bearer ${apiKey}` }));
+      if (!r.ok) throw new Error(`Z.ai failed: ${await r.text()}`);
+      const dj = await r.json(); recordUsage(dj, 'openai-like', label);
+      return dj.choices?.[0]?.message?.content || "";
+    }
+
     if (currentProvider === "openai") {
       return await callOpenAI(currentModel || "gpt-5-mini", messages, temperature, requestSignal, false, label);
     }
+
 
 
 

@@ -312,6 +312,24 @@ function isJunkBioFact(field: string, value: string): boolean {
   const words = v.split(/\s+/).filter(Boolean);
   if (words.length === 1 && v.length < 4) return true;
   if (/^(?:his|her|the|and|an|a|of|is|was|with|to|not|none|n\/a|null|undefined)$/i.test(v)) return true;
+
+  const PEOPLE_FIELDS = ['fullName', 'spouse', 'partner', 'parents', 'children'];
+  if (PEOPLE_FIELDS.includes(field)) {
+    // Sentence fragments scraped from prose: a dangling preposition/conjunction at
+    // either end ("Mimi Rogers From", "and Nicole Kidman").
+    if (/(?:^|\s)(?:from|and|with|for|of|in|on|at|to|but|who|whom|while|after|before|since|until|as|by)\s*$/i.test(v)) return true;
+    if (/^(?:from|and|with|for|of|in|on|at|to|but|who|whom|while|after|before|since|until|as|by)\s+/i.test(v)) return true;
+    // Prose leftovers.
+    if (/\b(?:married|divorced|dated|separated|according to|reportedly|his wife|her husband|net worth)\b/i.test(v) && field !== 'spouse' && field !== 'partner') return true;
+  }
+  if (field === 'fullName') {
+    // A work's title, not a person: colon subtitle, quotes, or far too long.
+    if (/[:|–—]/.test(v)) return true;
+    if (/["“”()\[\]]/.test(v)) return true;
+    if (v.length > 60) return true;
+    if (words.length > 6) return true;
+    if (/\b(the|a|an|all|world|stage|story|movie|film|documentary|series|season|episode|biography|interview|show)\b/i.test(v)) return true;
+  }
   return false;
 }
 

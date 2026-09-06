@@ -1,0 +1,49 @@
+# Fix the John Wick skip, the fake $500K/$600K net worths, and the Tom Cruise fact box
+
+## What I checked in the last run (job of 06 Sep, 5 topics)
+
+- John Wick was recorded as skipped with reason `too many "no information available" statements (8)` and **`isFictional: false`** — so the new character detection did **not** recognise him, the article was written as if he were a real actor, came out empty, and the quality gate correctly threw it away. The skip is the safety net working; the miss is the detection.
+- Tom Cruise's stored figure is **$500K**, Keanu Reeves' is **$600K**. Those two values are members of a hard-coded six-value list (`$500K, $600K, $700K, $800K, $900K, $1 Million`) that the generator picks from **when the money lookup comes back with nothing**. So no wrong figure was "found" — the lookup produced nothing and a made-up small number was published anyway. John Wick's $900K came from the same list.
+- Tom Cruise's fact box: Full Name = "Tom Cruise: All the World's A Stage" (that is the title of a work, not a person — the encyclopedia lookup matched the wrong record), Spouse = "Mimi Rogers From" (a cut-off sentence fragment scraped from a fan site, with no marriage years, even though his three marriages exist as proper records).
+- The "$13" break is not in the heading — it is the first paragraph of the Net Worth section: `...grossed over $13.` then a new paragraph `3 billion worldwide.` The sentence splitter itself already refuses to break before a digit (I read and traced it), so the break is coming in earlier than the splitter; the first step below is to confirm exactly where, then guard it.
+
+## Why these keep coming back
+
+Each earlier fix hardened one specific path. Nothing in the pipeline asks the obvious final question before publishing: *does this look right?* A world-famous actor with a $500K net worth, a full name containing a colon-subtitle, and a spouse value ending in "From" all sail through because there is no plausibility check and no invented-value ban.
+
+## The fix
+
+**1. Stop publishing invented net worth figures**
+- Remove the fake six-value list as an automatic outcome. When no figure is found, the post is not published: it goes to the rejected list with reason `no_networth_evidence`, exactly like the other rejections, so it shows up in your downloadable list instead of going live with a wrong number.
+- Feed the money lookup the **clean celebrity name** (e.g. "Tom Cruise"), not the raw topic string "tom cruise net worth", which is currently handed to the extractor as the subject and is a likely reason it returns nothing.
+- Add a plausibility guard: if the subject has a solid encyclopedia record (a well-known person) and the only figure available is under a few million, treat it as "not found" and retry the lookup on the free sources before rejecting — never quietly print it.
+- Log, per post, which source the figure came from, so a wrong figure is traceable in one query.
+
+**2. Make fictional-character detection actually catch names like John Wick**
+- Normalise the name before lookup (case, stray words) and follow encyclopedia redirects, so "John wick" resolves rather than missing.
+- Accept the fiction signal from more shapes: a character page, a "fictional character in…" opening sentence, a page that is the film/series with a character section, and the `Character (franchise)` disambiguation form.
+- When detected, the existing character path takes over (no money lookup, character fact box, fiction-aware writing) instead of the empty real-person article.
+
+**3. Fix the fact box errors**
+- Reject an encyclopedia record that is not a person (a book, film or documentary) as the source of Full Name; require the matched record's name to overlap the topic name. On mismatch, fall back to the topic name rather than a work's title.
+- Full Name never accepts a colon-subtitle or a value longer than a real name.
+- Spouse/partner values must be person names: fragments ending in a dangling word ("from", "and", "with"), sentence remains and snippet text are rejected. Prefer the structured marriage records with the agreed `Name (m. YYYY–YYYY)` format, which exist for Tom Cruise, over fan-site scrapes.
+
+**4. Stop the mid-number paragraph break**
+- Confirm where the break enters (writer output vs. a later pass) from the stored text, then add a rejoin guard after paragraphing: a paragraph that starts with a digit and follows a paragraph ending in a number-plus-full-stop is merged back, wording untouched — the same guard already used by the repair tool for published posts.
+
+**5. A final sanity pass before publishing**
+- Before a post is sent to the site, check: net worth present and not from an invented list, Full Name looks like a name, Spouse/Children/Parents look like names, no paragraph starting with a digit. Anything that fails is either repaired or the post is rejected with a reason — so this class of defect can never reach the live site silently again.
+
+## Verification
+
+- Re-run the same five topics (Tom Cruise, Keanu Reeves, John Wick, Enid Sinclair, Kenny McCormick) and report per topic: figure and its source, fictional yes/no, fact box rows, and any rejection reason.
+- Expected: Tom Cruise and Keanu Reeves with realistic sourced figures or an explicit rejection (never $500K/$600K), John Wick as a character article, Tom Cruise's Full Name "Tom Cruise" and Spouse as the dated marriage list.
+- Confirm paid search credits per post stay in the current 12–14 range (every added check is free).
+- The three already-published posts (Tom Cruise, Keanu Reeves) can be regenerated in place afterwards on your go-ahead.
+
+## Technical notes
+
+- `supabase/functions/generate-post/index.ts`: delete the `UNKNOWN_NET_WORTH_POOL` / `pickFallbackNetWorth` publish path (`~6940-7048`) in favour of `rejected: true, rejectReason: 'no_networth_evidence'`; pass the cleaned subject name into `extractNetWorthFromTopic` (`~6722`) instead of `topic`; harden `classifySubject` (`~4512`) with title normalisation, redirect following and broader instance-of/lead-sentence matching; add non-human entity rejection and name-overlap verification in the Wikidata block feeding `bioData.fullName`; extend the spouse validator to reject dangling-preposition fragments; add the digit-start rejoin pass after `splitProsePer3Sentences` (`~10124`); add a pre-publish `validatePostSanity()` gate.
+- `supabase/functions/bulk-generate/index.ts`: already handles `rejected` skips — new reasons flow into `completed_posts` and the History export unchanged.
+- Bump `BUILD_TAG` and redeploy `generate-post`.

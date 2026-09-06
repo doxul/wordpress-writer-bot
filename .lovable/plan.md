@@ -9,15 +9,17 @@
 
 ## Why these keep coming back
 
-Each earlier fix hardened one specific path. Nothing in the pipeline asks the obvious final question before publishing: *does this look right?* A world-famous actor with a $500K net worth, a full name containing a colon-subtitle, and a spouse value ending in "From" all sail through because there is no plausibility check and no invented-value ban.
+Each earlier fix hardened one specific path. The six-value list was meant for lesser-known people, but nothing in the code ties it to that condition — it fires for anyone whose figure step returns empty, famous or not. Same pattern for the fact box: the encyclopedia record was accepted without checking it belongs to a person, and scraped spouse text without checking it is a name.
 
 ## The fix
 
-**1. Stop publishing invented net worth figures**
-- Remove the fake six-value list as an automatic outcome. When no figure is found, the post is not published: it goes to the rejected list with reason `no_networth_evidence`, exactly like the other rejections, so it shows up in your downloadable list instead of going live with a wrong number.
-- Feed the money lookup the **clean celebrity name** (e.g. "Tom Cruise"), not the raw topic string "tom cruise net worth", which is currently handed to the extractor as the subject and is a likely reason it returns nothing.
-- Add a plausibility guard: if the subject has a solid encyclopedia record (a well-known person) and the only figure available is under a few million, treat it as "not found" and retry the lookup on the free sources before rejecting — never quietly print it.
-- Log, per post, which source the figure came from, so a wrong figure is traceable in one query.
+**1. Take the figure from the research we already have, and keep the six-value list for unknowns only**
+- The net-worth figure step currently runs its own search and, when it comes back empty, silently drops to the six-value list — with no check of whether the person is well known. That is why Tom Cruise got $500K.
+- Change: when that step finds nothing, read the figure out of the Google + Wikipedia research text already gathered for the article (the pages that mention "net worth" for this subject) before anything else. No extra searches, no extra cost.
+- The six-value list is used **only** when the subject has no encyclopedia record — i.e. genuinely lesser-known people, exactly as intended. A subject with a Wikipedia/Wikidata record can never receive a list value: if no figure is found for them, the post is rejected with reason `no_networth_evidence` and appears in your downloadable rejected list.
+- Feed that step the **clean celebrity name** ("Tom Cruise"), not the raw topic string "tom cruise net worth" that is passed today — a likely reason it returned nothing for both of these.
+- Log, per post, where the figure came from (research text / search / unknown list), so a wrong figure is traceable in one query.
+
 
 **2. Make fictional-character detection actually catch names like John Wick**
 - Normalise the name before lookup (case, stray words) and follow encyclopedia redirects, so "John wick" resolves rather than missing.
@@ -32,8 +34,8 @@ Each earlier fix hardened one specific path. Nothing in the pipeline asks the ob
 **4. Stop the mid-number paragraph break**
 - Confirm where the break enters (writer output vs. a later pass) from the stored text, then add a rejoin guard after paragraphing: a paragraph that starts with a digit and follows a paragraph ending in a number-plus-full-stop is merged back, wording untouched — the same guard already used by the repair tool for published posts.
 
-**5. A final sanity pass before publishing**
-- Before a post is sent to the site, check: net worth present and not from an invented list, Full Name looks like a name, Spouse/Children/Parents look like names, no paragraph starting with a digit. Anything that fails is either repaired or the post is rejected with a reason — so this class of defect can never reach the live site silently again.
+**5. A final check before publishing**
+- Before a post goes to the site, verify: the figure did not come from the unknown list for a subject that has an encyclopedia record, Full Name looks like a name, Spouse/Children/Parents look like names, and no paragraph starts with a digit. Anything that fails is repaired or the post is rejected with a reason — no value judgement on the size of the figure, only on where it came from.
 
 ## Verification
 
@@ -44,6 +46,6 @@ Each earlier fix hardened one specific path. Nothing in the pipeline asks the ob
 
 ## Technical notes
 
-- `supabase/functions/generate-post/index.ts`: delete the `UNKNOWN_NET_WORTH_POOL` / `pickFallbackNetWorth` publish path (`~6940-7048`) in favour of `rejected: true, rejectReason: 'no_networth_evidence'`; pass the cleaned subject name into `extractNetWorthFromTopic` (`~6722`) instead of `topic`; harden `classifySubject` (`~4512`) with title normalisation, redirect following and broader instance-of/lead-sentence matching; add non-human entity rejection and name-overlap verification in the Wikidata block feeding `bioData.fullName`; extend the spouse validator to reject dangling-preposition fragments; add the digit-start rejoin pass after `splitProsePer3Sentences` (`~10124`); add a pre-publish `validatePostSanity()` gate.
+- `supabase/functions/generate-post/index.ts`: gate `pickFallbackNetWorth` (`~6940-7048`) on "no encyclopedia record", otherwise `rejected: true, rejectReason: 'no_networth_evidence'`; before that fallback, add a figure extraction pass over the already-gathered research text (`gatherArticleResearch` output) scoped to sentences mentioning net worth for this subject; pass the cleaned subject name into `extractNetWorthFromTopic` (`~6722`) instead of `topic`; harden `classifySubject` (`~4512`) with title normalisation, redirect following and broader instance-of/lead-sentence matching; add non-human entity rejection and name-overlap verification in the Wikidata block feeding `bioData.fullName`; extend the spouse validator to reject dangling-preposition fragments; add the digit-start rejoin pass after `splitProsePer3Sentences` (`~10124`); add the pre-publish check.
 - `supabase/functions/bulk-generate/index.ts`: already handles `rejected` skips — new reasons flow into `completed_posts` and the History export unchanged.
 - Bump `BUILD_TAG` and redeploy `generate-post`.

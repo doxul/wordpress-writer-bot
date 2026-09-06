@@ -4908,6 +4908,8 @@ export type SubjectClass = {
   franchise?: string;         // "Wednesday", "The Simpsons", ...
   medium?: string;            // television series / film / novel / cartoon / video game / comics
   portrayedBy?: string;
+  portrayedByQid?: string;    // Wikidata QID of the performer (free social handles)
+  franchiseQid?: string;      // Wikidata QID of the work/franchise (official accounts)
   creator?: string;
   wikiTitle?: string;
   firstAppearance?: string;   // "John Wick (2014)" / "2014"

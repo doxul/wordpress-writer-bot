@@ -7173,6 +7173,29 @@ TASK:
       let netWorthSource = 'none';
       if (subjectClass.isFictional) {
         console.log(`PHASE 1 skipped: "${classifyName}" is a fictional character — no net-worth lookup, no heading figure.`);
+        // The character has no money of its own. If we know the actor who plays
+        // them, resolve THAT person's net worth (free research first, paid only
+        // when credits remain) and label it clearly as the actor's figure.
+        const actor = (subjectClass.portrayedBy || '').trim();
+        if (actor && batchMode !== 'prepare') {
+          try {
+            const rb = await getResearchBlock();
+            let af = extractNetWorthFromResearchText(rb, actor);
+            if (isJunkFigure(af)) af = '';
+            if (!af && !searloCreditsExhausted && searloBudgetLeft()) {
+              try { af = await extractNetWorthFromTopic(actor); } catch { af = ''; }
+              if (isJunkFigure(af)) af = '';
+            }
+            if (af) {
+              subjectClass.actorNetWorth = dedupeWorthRange(prettyFormatRawDollars(cleanAIContent(af)));
+              console.log(`Fictional subject: actor "${actor}" net worth resolved as ${subjectClass.actorNetWorth}`);
+            } else {
+              console.log(`Fictional subject: no net worth found for actor "${actor}" — row omitted`);
+            }
+          } catch (err) {
+            console.log('Actor net worth lookup failed:', err instanceof Error ? err.message : err);
+          }
+        }
       }
       if (headingPrompt && !subjectClass.isFictional) {
         const filledHeading = headingPrompt
@@ -12276,14 +12299,24 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         );
       }
 
-      const glanceRowsRaw: { label: string; value: string }[] = subjectClass.isFictional ? [
-        { label: 'Character Type', value: 'Fictional Character' },
-        { label: 'Appears In',     value: subjectClass.franchise || 'Unknown' },
-        { label: 'Medium',         value: titleCaseGlance(subjectClass.medium || 'Unknown') },
-        { label: 'Portrayed By',   value: subjectClass.portrayedBy || 'Unknown' },
-        { label: 'Created By',     value: subjectClass.creator || 'Unknown' },
-        { label: 'Full Name',      value: fullNameVal },
-      ] : [
+      // Fictional characters get a fact box of genuinely useful, sourceable rows.
+      // Rows we cannot source are dropped entirely (no "Unknown" filler), and we
+      // never show the character's own money, family, height or birth date.
+      const fictionalRows: { label: string; value: string }[] = subjectClass.isFictional
+        ? [
+            { label: 'Full Name',           value: fullNameVal },
+            { label: 'Appears In',          value: subjectClass.franchise || '' },
+            { label: 'First Appearance',    value: subjectClass.firstAppearance || '' },
+            { label: 'Occupation in Story', value: titleCaseGlance(subjectClass.occupationInStory || '') },
+            { label: 'Played By',           value: subjectClass.portrayedBy || '' },
+            { label: "Actor's Net Worth",   value: subjectClass.actorNetWorth || '' },
+          ].filter(r => {
+            const v = (r.value || '').trim();
+            return !!v && !/^unknown$/i.test(v) && !/\[object\s+object\]/i.test(v);
+          })
+        : [];
+
+      const glanceRowsRaw: { label: string; value: string }[] = subjectClass.isFictional ? fictionalRows : [
         { label: 'Net Worth',     value: formatNetWorth(headingFigure || 'Unknown') },
         { label: 'Full Name',     value: fullNameVal },
         { label: 'Date of Birth', value: formatDobWithAge(bioData.birthDate || 'Unknown') },

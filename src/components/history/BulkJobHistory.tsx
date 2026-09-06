@@ -490,6 +490,19 @@ export function BulkJobHistory() {
                     </TableCell>
                     <TableCell>
                       <div className="flex items-center gap-1">
+                        {job.skipped_count > 0 && (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => handleDownloadRejected([job], `rejected-topics-${format(new Date(job.created_at), 'yyyy-MM-dd-HHmm')}.csv`, `rejected-${job.id}`)}
+                            disabled={actionLoading !== null}
+                            className="text-xs"
+                            title="Download the topics this run refused to publish"
+                          >
+                            {actionLoading === `rejected-${job.id}` ? <Loader2 className="w-3 h-3 animate-spin" /> : <Download className="w-3 h-3" />}
+                            Rejected
+                          </Button>
+                        )}
                         {isCancelled && (
                           <Button variant="ghost" size="sm" onClick={() => handleRestart(job)} disabled={actionLoading !== null} className="text-xs">
                             {actionLoading === `restart-${job.id}` ? <Loader2 className="w-3 h-3 animate-spin" /> : <RotateCcw className="w-3 h-3" />}

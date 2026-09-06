@@ -3543,11 +3543,21 @@ async function factsJsonCall(opts: {
   const attempt = async (model: string): Promise<any | null> => {
     const ctrl = new AbortController();
     const to = setTimeout(() => ctrl.abort(), timeoutMs);
+    // GLM models are served by Z.ai's OpenAI-compatible endpoint with their own key.
+    const isZai = /^glm-/i.test(model);
+    const endpoint = isZai
+      ? 'https://api.z.ai/api/paas/v4/chat/completions'
+      : 'https://api.mistral.ai/v1/chat/completions';
+    const callKey = isZai ? (Deno.env.get('ZAI_API_KEY') || '') : apiKey;
+    if (!callKey) {
+      console.log(`Facts call [${label}] on ${model}: missing API key`);
+      return null;
+    }
     try {
-      const r = await fetch('https://api.mistral.ai/v1/chat/completions', {
+      const r = await fetch(endpoint, {
         method: 'POST',
         signal: ctrl.signal,
-        headers: { 'Authorization': `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+        headers: { 'Authorization': `Bearer ${callKey}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({
           model,
           messages: [{ role: 'system', content: system }, { role: 'user', content: user }],

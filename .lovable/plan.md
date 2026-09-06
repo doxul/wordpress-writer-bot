@@ -13,12 +13,12 @@ Each earlier fix hardened one specific path. The six-value list was meant for le
 
 ## The fix
 
-**1. Take the figure from the research we already have, and keep the six-value list for unknowns only**
-- The net-worth figure step currently runs its own search and, when it comes back empty, silently drops to the six-value list — with no check of whether the person is well known. That is why Tom Cruise got $500K.
-- Change: when that step finds nothing, read the figure out of the Google + Wikipedia research text already gathered for the article (the pages that mention "net worth" for this subject) before anything else. No extra searches, no extra cost.
-- The six-value list is used **only** when the subject has no encyclopedia record — i.e. genuinely lesser-known people, exactly as intended. A subject with a Wikipedia/Wikidata record can never receive a list value: if no figure is found for them, the post is rejected with reason `no_networth_evidence` and appears in your downloadable rejected list.
+**1. Take the figure from the research we already have, so famous people stop falling to the six-value list**
+- The figure step runs its own search and, when that comes back empty, drops straight to the six-value list — nothing checks whether the person is well known. That is why Tom Cruise got $500K and Keanu Reeves $600K.
+- Change: before the list is ever considered, read the figure out of the Google + Wikipedia research text already gathered for the article (sentences that state a net worth for this subject). No extra searches, no extra cost. For well-known people that text almost always carries the real figure.
 - Feed that step the **clean celebrity name** ("Tom Cruise"), not the raw topic string "tom cruise net worth" that is passed today — a likely reason it returned nothing for both of these.
-- Log, per post, where the figure came from (research text / search / unknown list), so a wrong figure is traceable in one query.
+- The six-value list stays exactly as the last resort for real people, so every real person still gets a post. No post is ever rejected for a missing figure; rejection remains reserved for fictional/no-source cases.
+- Log, per post, where the figure came from (research text / search / list), so a wrong figure is traceable in one query.
 
 
 **2. Make fictional-character detection actually catch names like John Wick**
@@ -35,17 +35,18 @@ Each earlier fix hardened one specific path. The six-value list was meant for le
 - Confirm where the break enters (writer output vs. a later pass) from the stored text, then add a rejoin guard after paragraphing: a paragraph that starts with a digit and follows a paragraph ending in a number-plus-full-stop is merged back, wording untouched — the same guard already used by the repair tool for published posts.
 
 **5. A final check before publishing**
-- Before a post goes to the site, verify: the figure did not come from the unknown list for a subject that has an encyclopedia record, Full Name looks like a name, Spouse/Children/Parents look like names, and no paragraph starts with a digit. Anything that fails is repaired or the post is rejected with a reason — no value judgement on the size of the figure, only on where it came from.
+- Before a post goes to the site, repair-check the fact box and text: Full Name looks like a name, Spouse/Children/Parents look like names, no paragraph starts with a digit. These are fixed in place, never a reason to drop a post.
 
 ## Verification
 
-- Re-run the same five topics (Tom Cruise, Keanu Reeves, John Wick, Enid Sinclair, Kenny McCormick) and report per topic: figure and its source, fictional yes/no, fact box rows, and any rejection reason.
-- Expected: Tom Cruise and Keanu Reeves with realistic sourced figures or an explicit rejection (never $500K/$600K), John Wick as a character article, Tom Cruise's Full Name "Tom Cruise" and Spouse as the dated marriage list.
+- Re-run the same five topics (Tom Cruise, Keanu Reeves, John Wick, Enid Sinclair, Kenny McCormick) and report per topic: figure and where it came from, fictional yes/no, fact box rows.
+- Expected: Tom Cruise and Keanu Reeves with the real sourced figures (never $500K/$600K), John Wick as a character article, Tom Cruise's Full Name "Tom Cruise" and Spouse as the dated marriage list, and every real person still getting a post.
 - Confirm paid search credits per post stay in the current 12–14 range (every added check is free).
-- The three already-published posts (Tom Cruise, Keanu Reeves) can be regenerated in place afterwards on your go-ahead.
+- The two already-published posts (Tom Cruise, Keanu Reeves) can be regenerated in place afterwards on your go-ahead.
 
 ## Technical notes
 
-- `supabase/functions/generate-post/index.ts`: gate `pickFallbackNetWorth` (`~6940-7048`) on "no encyclopedia record", otherwise `rejected: true, rejectReason: 'no_networth_evidence'`; before that fallback, add a figure extraction pass over the already-gathered research text (`gatherArticleResearch` output) scoped to sentences mentioning net worth for this subject; pass the cleaned subject name into `extractNetWorthFromTopic` (`~6722`) instead of `topic`; harden `classifySubject` (`~4512`) with title normalisation, redirect following and broader instance-of/lead-sentence matching; add non-human entity rejection and name-overlap verification in the Wikidata block feeding `bioData.fullName`; extend the spouse validator to reject dangling-preposition fragments; add the digit-start rejoin pass after `splitProsePer3Sentences` (`~10124`); add the pre-publish check.
+- `supabase/functions/generate-post/index.ts`: before `pickFallbackNetWorth` (`~6940-7048`) runs, add a figure-extraction pass over the already-gathered research text (`gatherArticleResearch` output) scoped to sentences that state a net worth for this subject; keep the list as the final fallback for real people (no new rejection reasons); pass the cleaned subject name into `extractNetWorthFromTopic` (`~6722`) instead of `topic`; harden `classifySubject` (`~4512`) with title normalisation, redirect following and broader instance-of/lead-sentence matching; add non-human entity rejection and name-overlap verification in the Wikidata block feeding `bioData.fullName`; extend the spouse validator to reject dangling-preposition fragments; add the digit-start rejoin pass after `splitProsePer3Sentences` (`~10124`).
+- `supabase/functions/bulk-generate/index.ts`: unchanged — existing fictional/no-source rejection handling stays as is.
 - `supabase/functions/bulk-generate/index.ts`: already handles `rejected` skips — new reasons flow into `completed_posts` and the History export unchanged.
 - Bump `BUILD_TAG` and redeploy `generate-post`.

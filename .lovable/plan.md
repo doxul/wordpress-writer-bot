@@ -34,8 +34,8 @@ Each earlier fix hardened one specific path. The six-value list was meant for le
 **4. Stop the mid-number paragraph break**
 - Confirm where the break enters (writer output vs. a later pass) from the stored text, then add a rejoin guard after paragraphing: a paragraph that starts with a digit and follows a paragraph ending in a number-plus-full-stop is merged back, wording untouched — the same guard already used by the repair tool for published posts.
 
-**5. A final sanity pass before publishing**
-- Before a post is sent to the site, check: net worth present and not from an invented list, Full Name looks like a name, Spouse/Children/Parents look like names, no paragraph starting with a digit. Anything that fails is either repaired or the post is rejected with a reason — so this class of defect can never reach the live site silently again.
+**5. A final check before publishing**
+- Before a post goes to the site, verify: the figure did not come from the unknown list for a subject that has an encyclopedia record, Full Name looks like a name, Spouse/Children/Parents look like names, and no paragraph starts with a digit. Anything that fails is repaired or the post is rejected with a reason — no value judgement on the size of the figure, only on where it came from.
 
 ## Verification
 

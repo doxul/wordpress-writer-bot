@@ -34,6 +34,7 @@ const claudeModels = [
 ];
 
 const zaiModels = [
+  { value: 'glm-5.3-flash', label: 'GLM 5.3 Flash (Recommended)' },
   { value: 'glm-4.7-flash', label: 'GLM 4.7 Flash (Fast & Cheap)' },
 ];
 

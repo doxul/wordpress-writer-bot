@@ -1,7 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-const BUILD_TAG = 'v2026-09-06-fictional-profile-links';
+const BUILD_TAG = 'v2026-09-06-cost-cuts-search-facts-cache';
 
 // ===== Mistral batch mode (50% pricing) =====
 // 'prepare'  : run all research/bio/image work live, capture the three writer
@@ -3743,7 +3743,9 @@ async function factsJsonCall(opts: {
         headers: { 'Authorization': `Bearer ${callKey}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({
           model,
-          messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
+          messages: isZai
+            ? withZaiCachePreamble([{ role: 'system', content: system }, { role: 'user', content: user }])
+            : [{ role: 'system', content: system }, { role: 'user', content: user }],
           response_format: { type: 'json_object' },
           // GLM models default to deep reasoning; these are pure extraction
           // calls, so lightweight reasoning is faster with no accuracy loss.

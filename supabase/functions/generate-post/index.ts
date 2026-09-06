@@ -4509,6 +4509,169 @@ async function resolveCanonicalSubjectName(rawName: string): Promise<string | nu
 }
 
 
+// ============= SUBJECT CLASSIFICATION (real person vs fictional character) =============
+// Runs before the writer prompts are built. Uses only free Wikipedia/Wikidata
+// endpoints (no Searlo credits). When the subject turns out to be a fictional
+// character we tell the writer explicitly, so it never invents a net worth,
+// salary, house or family for someone who does not exist.
+export type SubjectClass = {
+  isFictional: boolean;
+  hasRecord: boolean;
+  confidence: number;         // 0..1
+  description?: string;
+  franchise?: string;         // "Wednesday", "The Simpsons", ...
+  medium?: string;            // television series / film / novel / cartoon / video game / comics
+  portrayedBy?: string;
+  creator?: string;
+  wikiTitle?: string;
+};
+
+// Wikidata "instance of" (P31) classes that mean "not a real person".
+const FICTIONAL_QIDS = new Set([
+  'Q95074',    // fictional character
+  'Q15632617', // fictional human
+  'Q15773347', // fictional character (film)
+  'Q3658341',  // literary character
+  'Q15711870', // animated character
+  'Q15841606', // fictional character in a television series
+  'Q20085850', // manga/anime character
+  'Q1114461',  // comics character
+  'Q97498056', // fictional entity
+  'Q21070598', // fictional character of unspecified gender
+  'Q4271324',  // mythical character
+  'Q22988604', // group of fictional characters
+]);
+
+const FICTIONAL_TEXT_RE = /\b(fictional (?:character|human|person|figure)|is a character (?:in|from|of)|main character (?:in|of)|title character|protagonist (?:in|of)|anime character|cartoon character|comic(?:s|-book)? character|video game character)\b/i;
+
+const MEDIUM_RE = /\b(television series|tv series|animated series|animated (?:film|movie)|sitcom|web series|miniseries|film|movie|novel|book series|play|musical|comic book|comics|manga|anime|video game|cartoon|franchise|soap opera)\b/i;
+
+async function classifySubject(rawName: string): Promise<SubjectClass> {
+  const name = (rawName || '').trim();
+  const out: SubjectClass = { isFictional: false, hasRecord: false, confidence: 0 };
+  if (!name) return out;
+  const ua = 'Mozilla/5.0 (compatible; CineNetWorthBot/1.0)';
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 9000);
+  const jget = async (url: string): Promise<any | null> => {
+    try {
+      const r = await fetch(url, { signal: ctrl.signal, headers: { 'User-Agent': ua, 'Accept': 'application/json' } });
+      if (!r.ok) return null;
+      return await r.json();
+    } catch { return null; }
+  };
+  try {
+    // 1) Resolve the English Wikipedia page + its Wikidata item.
+    const sJson = await jget(`https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(name)}&srlimit=3&format=json&origin=*`);
+    const hits: Array<{ title: string }> = sJson?.query?.search || [];
+    const tokens = name.toLowerCase().split(/\s+/).filter(t => t.length > 2);
+    const chosen = hits.find(h => tokens.length > 0 && tokens.every(t => h.title.toLowerCase().includes(t))) || null;
+    if (!chosen) {
+      console.log(`Subject class: no matching Wikipedia page for "${name}"`);
+      return out;
+    }
+    out.hasRecord = true;
+    out.wikiTitle = chosen.title;
+
+    const [summary, props] = await Promise.all([
+      jget(`https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(chosen.title.replace(/\s+/g, '_'))}`),
+      jget(`https://en.wikipedia.org/w/api.php?action=query&prop=pageprops&titles=${encodeURIComponent(chosen.title)}&format=json&origin=*`),
+    ]);
+    const desc: string = String(summary?.description || '');
+    const extract: string = String(summary?.extract || '');
+    out.description = desc || extract.slice(0, 200);
+
+    // 2) Text signals (short description + lead sentence).
+    const lead = `${desc}. ${extract.slice(0, 400)}`;
+    if (FICTIONAL_TEXT_RE.test(lead)) {
+      out.isFictional = true;
+      out.confidence = Math.max(out.confidence, FICTIONAL_TEXT_RE.test(desc) ? 0.95 : 0.8);
+    }
+    const mediumMatch = lead.match(MEDIUM_RE);
+    if (mediumMatch) out.medium = mediumMatch[1].toLowerCase();
+    // Franchise / work title: quoted or italicised title in the lead sentence.
+    const workMatch = extract.slice(0, 400).match(/(?:series|film|movie|novel|game|show|sitcom|franchise)\s+(?:called\s+)?["“']([^"”']{2,60})["”']/i)
+      || extract.slice(0, 400).match(/["“']([^"”']{2,60})["”']\s*(?:series|film|movie|novel|game|show)/i);
+    if (workMatch) out.franchise = workMatch[1].trim();
+    const playedBy = lead.match(/\b(?:portrayed|played|voiced)\s+by\s+([A-Z][\w.'-]+(?:\s+[A-Z][\w.'-]+){0,3})/);
+    if (playedBy) out.portrayedBy = playedBy[1].trim();
+    const createdBy = lead.match(/\bcreated\s+by\s+([A-Z][\w.'-]+(?:\s+[A-Z][\w.'-]+){0,3})/);
+    if (createdBy) out.creator = createdBy[1].trim();
+
+    // 3) Wikidata claims — the authoritative signal.
+    const qid: string | undefined = props?.query?.pages
+      ? (Object.values(props.query.pages)[0] as any)?.pageprops?.wikibase_item
+      : undefined;
+    if (qid) {
+      const wd = await jget(`https://www.wikidata.org/wiki/Special:EntityData/${qid}.json`);
+      const claims = wd?.entities?.[qid]?.claims || {};
+      const idsOf = (pid: string): string[] => (claims[pid] || [])
+        .map((c: any) => c?.mainsnak?.datavalue?.value?.id)
+        .filter(Boolean);
+      const p31 = idsOf('P31');
+      if (p31.some(id => FICTIONAL_QIDS.has(id))) {
+        out.isFictional = true;
+        out.confidence = 1;
+      }
+      // present in work (P1441) / from narrative universe (P1080) — franchise name.
+      if (!out.franchise) {
+        const workQid = idsOf('P1441')[0] || idsOf('P1080')[0];
+        if (workQid) {
+          const wJson = await jget(`https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${workQid}&props=labels|claims&languages=en&format=json&origin=*`);
+          const ent = wJson?.entities?.[workQid];
+          const label = ent?.labels?.en?.value;
+          if (label) out.franchise = label;
+        }
+      }
+      // performer (P175) / creator (P170) labels.
+      const labelFor = async (pid: string): Promise<string | undefined> => {
+        const id = idsOf(pid)[0];
+        if (!id) return undefined;
+        const j = await jget(`https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${id}&props=labels&languages=en&format=json&origin=*`);
+        return j?.entities?.[id]?.labels?.en?.value;
+      };
+      if (out.isFictional) {
+        if (!out.portrayedBy) out.portrayedBy = await labelFor('P175');
+        if (!out.creator) out.creator = await labelFor('P170');
+      }
+    }
+
+    console.log(`Subject class: "${name}" → fictional=${out.isFictional} conf=${out.confidence} medium=${out.medium || '—'} franchise=${out.franchise || '—'} portrayedBy=${out.portrayedBy || '—'} desc="${(out.description || '').slice(0, 90)}"`);
+    return out;
+  } catch (e) {
+    console.log('Subject class: failed:', e instanceof Error ? e.message : e);
+    return out;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Instruction block prepended to every writer prompt for a fictional subject.
+function buildFictionalRule(name: string, c: SubjectClass): string {
+  const where = c.franchise
+    ? `the ${c.medium || 'series'} "${c.franchise}"`
+    : (c.medium ? `a ${c.medium}` : 'a work of fiction');
+  const actor = c.portrayedBy ? ` The character is portrayed by ${c.portrayedBy}.` : '';
+  const creator = c.creator ? ` The character was created by ${c.creator}.` : '';
+  return `
+
+---
+IMPORTANT — THIS SUBJECT IS A FICTIONAL CHARACTER, NOT A REAL PERSON.
+${name} is a fictional character in ${where}.${actor}${creator}
+• NEVER state or imply that ${name} has a real net worth, salary, income, house, car, investments, endorsements or bank balance.
+• Do NOT invent in-universe money figures, brand deals, assets or business ventures.
+• Do NOT write a date of birth, family members, education or address as if they were real-world facts; only mention story details that appear in the research sources.
+• Write about the character instead: their role in the story, personality, arc, popularity and cultural impact.${c.portrayedBy ? ` Then cover the real actor ${c.portrayedBy} — their real career, notable roles and publicly reported earnings/net worth, clearly labelled as the actor's, not the character's.` : ''}
+• If a fact is not in the research sources, omit it. Never guess.
+---`;
+}
+
+
+
+
+
+
+
 
 
 function jokeTextLooksValid(s: string): boolean {

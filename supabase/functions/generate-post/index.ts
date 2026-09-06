@@ -11506,7 +11506,9 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
           });
         }
       } catch (e) {
-        console.error('Social profile scrape failed (non-fatal):', e);
+        const msg = e instanceof Error ? e.message : String(e);
+        if (msg === '__SKIP_SOCIALS__') console.log('Socials: character-name search skipped by design');
+        else console.error('Social profile scrape failed (non-fatal):', e);
       }
 
       // Strict: only accept full URLs to the actual platform domain. Bare handles are discarded

@@ -3686,7 +3686,7 @@ async function factsJsonCall(opts: {
   };
   const isUsable = usable || defaultUsable;
 
-  const attempt = async (model: string): Promise<any | null> => {
+  const attempt = async (model: string, effort?: 'low' | 'high' | 'max'): Promise<any | null> => {
     const ctrl = new AbortController();
     const to = setTimeout(() => ctrl.abort(), timeoutMs);
     // GLM models are served by Z.ai's OpenAI-compatible endpoint with their own key.
@@ -3710,7 +3710,7 @@ async function factsJsonCall(opts: {
           response_format: { type: 'json_object' },
           // GLM models default to deep reasoning; these are pure extraction
           // calls, so lightweight reasoning is faster with no accuracy loss.
-          ...(isZai ? zaiTuning(label, true) : {}),
+          ...(isZai ? zaiTuning(label, true, effort) : {}),
         }),
       });
       if (!r.ok) {

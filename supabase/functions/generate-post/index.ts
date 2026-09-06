@@ -7345,20 +7345,9 @@ TASK:
       // (Searlo rate-limit retries can take up to ~15s alone, so 12s was too tight.)
       let researchBlock = '';
       {
-        console.log('Research: handler reached for topic=', topic);
-        const researchSubject = topic
-          .replace(/\b(net\s*worth|biography|bio|age|height|weight|wiki|salary|income|career|lifestyle)\b/gi, '')
-          .replace(/\s+/g, ' ')
-          .trim() || topic;
-        const researchPromise = gatherArticleResearch(researchSubject).then((r) => {
-          if (batchMode === 'prepare') batchPrepared.research = r;
-          return r;
-        });
-        const timeoutPromise = new Promise<string>((resolve) => setTimeout(() => {
-          console.log('Research: 28s budget exceeded, proceeding without');
-          resolve('');
-        }, 28000));
-        researchBlock = await Promise.race([researchPromise, timeoutPromise]);
+        // Reuses the shared, memoised gather (the net-worth step may already have
+        // started it) so research is never fetched twice.
+        researchBlock = await getResearchBlock();
         if (researchBlock) {
           // Research is APPENDED (not prepended) so the template + static rules stay
           // as a stable cacheable prefix.

@@ -5121,11 +5121,15 @@ async function classifySubject(rawName: string): Promise<SubjectClass> {
       if (out.isFictional) {
         // Structured performer record wins over the lead-sentence guess.
         const p175 = await labelFor('P175');
-        if (isPlausiblePersonName(p175)) out.portrayedBy = p175;
+        if (isPlausiblePersonName(p175)) {
+          out.portrayedBy = p175;
+          out.portrayedByQid = idsOf('P175')[0];
+        }
         // Never publish a "Played By" row that is not a person name.
         if (!isPlausiblePersonName(out.portrayedBy)) {
           if (out.portrayedBy) console.log(`Subject class: dropping implausible portrayedBy "${out.portrayedBy}"`);
           out.portrayedBy = undefined;
+          out.portrayedByQid = undefined;
         }
         if (!out.creator) out.creator = await labelFor('P170');
         // Occupation inside the story (P106 on a fictional character).

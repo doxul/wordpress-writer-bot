@@ -4561,18 +4561,35 @@ async function classifySubject(rawName: string): Promise<SubjectClass> {
       return await r.json();
     } catch { return null; }
   };
+  const normName = (s: string) => (s || '').toLowerCase().replace(/\([^)]*\)/g, '').replace(/[^a-z0-9 ]+/g, '').replace(/\s+/g, ' ').trim();
   try {
     // 1) Resolve the English Wikipedia page + its Wikidata item.
-    const sJson = await jget(`https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(name)}&srlimit=3&format=json&origin=*`);
-    const hits: Array<{ title: string }> = sJson?.query?.search || [];
-    const tokens = name.toLowerCase().split(/\s+/).filter(t => t.length > 2);
-    const chosen = hits.find(h => tokens.length > 0 && tokens.every(t => h.title.toLowerCase().includes(t))) || null;
+    // Two searches (both free): the plain name AND an explicit "<name> character"
+    // query, so a title character like "John Wick" — whose plain page is the FILM —
+    // still resolves to the character page when one exists.
+    const [sJson, cJson] = await Promise.all([
+      jget(`https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(name)}&srlimit=5&format=json&origin=*&redirects=1`),
+      jget(`https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(`${name} fictional character`)}&srlimit=5&format=json&origin=*&redirects=1`),
+    ]);
+    const hits: Array<{ title: string }> = [...(sJson?.query?.search || []), ...(cJson?.query?.search || [])];
+    const tokens = normName(name).split(/\s+/).filter(t => t.length > 2);
+    const matches = hits.filter(h => tokens.length > 0 && tokens.every(t => normName(h.title).includes(t)));
+    // Prefer an explicit character page, then an exact-name page, then any match.
+    const chosen = matches.find(h => /\((?:[^)]*\b)?character[^)]*\)/i.test(h.title))
+      || matches.find(h => normName(h.title) === normName(name))
+      || matches[0]
+      || null;
     if (!chosen) {
       console.log(`Subject class: no matching Wikipedia page for "${name}"`);
       return out;
     }
     out.hasRecord = true;
     out.wikiTitle = chosen.title;
+    if (/\((?:[^)]*\b)?character[^)]*\)/i.test(chosen.title)) {
+      out.isFictional = true;
+      out.confidence = Math.max(out.confidence, 0.9);
+    }
+
 
     const [summary, props] = await Promise.all([
       jget(`https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(chosen.title.replace(/\s+/g, '_'))}`),

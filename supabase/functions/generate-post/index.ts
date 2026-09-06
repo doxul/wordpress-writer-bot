@@ -11569,7 +11569,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         { key: 'youtube', pattern: /https?:\/\/(?:www\.|m\.)?youtube\.com\/(@[A-Za-z0-9_.-]{2,40}|c\/[A-Za-z0-9_-]{2,40}|channel\/[A-Za-z0-9_-]{2,40}|user\/[A-Za-z0-9_-]{2,40})/i, build: (m) => `https://youtube.com/${m[1]}` },
         { key: 'tiktok', pattern: /https?:\/\/(?:www\.)?tiktok\.com\/(@[A-Za-z0-9_.]{2,30})/i, build: (m) => `https://tiktok.com/${m[1]}` },
       ];
-      for (const sp of socialUrlPatterns) {
+      for (const sp of (subjectClass.isFictional ? [] : socialUrlPatterns)) {
         const cur = bioData[sp.key];
         if (!cur || cur === 'Unknown') {
           const m = cleanedSnippets.match(sp.pattern);

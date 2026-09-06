@@ -1,7 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-const BUILD_TAG = 'v2026-09-06-cost-cuts-search-facts-cache';
+const BUILD_TAG = 'v2026-09-06-one-shared-paid-search';
 
 // ===== Mistral batch mode (50% pricing) =====
 // 'prepare'  : run all research/bio/image work live, capture the three writer
@@ -1716,43 +1716,14 @@ async function searchSocialsViaSearlo(name: string): Promise<{
     { key: 'tiktok',    regex: /^https?:\/\/(?:www\.)?tiktok\.com\/(@[A-Za-z0-9_.]{2,30})\/?(?:[?#].*)?$/i, reserved: reservedTT, canonical: (h) => `https://tiktok.com/${h}` },
   ];
 
-  async function searlo(query: string, timeoutMs = 8000): Promise<string[]> {
-    const url = `https://api.searlo.tech/api/v1/search/web?q=${encodeURIComponent(query)}&limit=10&gl=us&safe=off`;
-    console.log(`Searlo socials: querying "${query}"`);
-    const ctl = new AbortController();
-    const t = setTimeout(() => ctl.abort(), timeoutMs);
-    try {
-      bumpSearloApiCall();
-      const resp = await fetch(url, {
-        headers: { 'x-api-key': apiKey!, 'Accept': 'application/json' },
-        signal: ctl.signal,
-      });
-      if (!resp.ok) {
-        if (resp.status === 402) markSearloCreditsExhausted('socials');
-        console.log(`Searlo socials: HTTP ${resp.status} for "${query}"`);
-        return [];
-      }
-      const j: any = await resp.json();
-      // Walk all known shapes to harvest URLs (mirrors pickSearloItems logic in the bio cascade)
-      const buckets: any[] = [];
-      const tryPush = (v: any) => { if (Array.isArray(v)) buckets.push(...v); };
-      tryPush(j?.items); tryPush(j?.results); tryPush(j?.organic);
-      tryPush(j?.data?.results); tryPush(j?.web?.results); tryPush(j?.data?.organic);
-      tryPush(j?.data?.web?.results);
-      const links: string[] = [];
-      for (const it of buckets) {
-        if (!it || typeof it !== 'object') continue;
-        const cand = it.link || it.url || it.href || it.displayUrl;
-        if (typeof cand === 'string') links.push(cand);
-      }
-      console.log(`Searlo socials: ${links.length} links returned for "${query}"`);
-      return links;
-    } catch (e) {
-      console.log(`Searlo socials: fetch failed for "${query}":`, (e as Error)?.message || e);
-      return [];
-    } finally {
-      clearTimeout(t);
-    }
+  // Reads the post's single shared paid search instead of buying its own.
+  async function searlo(query: string, _timeoutMs = 8000): Promise<string[]> {
+    const pool = await ensureEvidencePool(name);
+    if (!pool) return [];
+    const items = evidenceItemsFor(query, 20);
+    const links = items.map(i => i.link).filter(Boolean);
+    console.log(`Searlo socials: ${links.length} pooled links for "${query.substring(0, 60)}" (0 credits)`);
+    return links;
   }
 
   function pickFromLinks(links: string[]) {
@@ -1789,7 +1760,13 @@ async function searchSocialsViaSearlo(name: string): Promise<{
     }
 
     if (countFound() === 0) {
-      // Single merged query: broad multi-platform + YouTube in one call (saves 1 Searlo credit).
+      // Read the shared pool. If nothing in it is about this owner at all
+      // (e.g. we pooled a fictional character and now need the actor), spend the
+      // one allowed refine credit on the correct name.
+      await ensureEvidencePool(name);
+      if (!evidenceMentionsSubject(name)) {
+        await refineEvidencePool(name, `socials owner "${name}" absent from pool`);
+      }
       const linksA = await searlo(`"${name}" site:instagram.com OR site:facebook.com OR site:twitter.com OR site:x.com OR site:tiktok.com OR site:youtube.com`);
       putSocialLinks(name, linksA);
       pickFromLinks(linksA);
@@ -3522,7 +3499,7 @@ function resetCachedResearchCitations() { cachedResearchCitations = []; }
 // article research, net-worth rounds, data calls). 1 credit = 1 /search/web
 // HTTP call. Every subsystem already degrades gracefully on an empty result,
 // so exceeding the budget trims the long tail instead of failing the post.
-const SEARLO_TOTAL_BUDGET = 12;
+const SEARLO_TOTAL_BUDGET = 2;
 function searloBudgetLeft(): boolean { return searloApiCalls < SEARLO_TOTAL_BUDGET; }
 // Per-request result cache. Identical (normalized) queries fired by different
 // subsystems reuse the cached payload and cost 0 extra credits.
@@ -3549,7 +3526,208 @@ function putSocialLinks(name: string, links: string[]) {
 function getSocialLinks(name: string): string[] {
   return socialLinksCache.get(socialLinksKey(name)) || [];
 }
-function resetSearloCaches() { searloQueryCache.clear(); socialLinksCache.clear(); }
+function resetSearloCaches() { searloQueryCache.clear(); socialLinksCache.clear(); resetEvidencePool(); }
+
+// ---- Shared paid-search evidence pool ------------------------------------
+// ONE paid Searlo query per post. Every subsystem (net-worth figure, bio gaps,
+// socials, article research, data calls) reads from this pool instead of buying
+// its own search. A single second credit is allowed when the pool comes back
+// with nothing about the subject (wrong person / fictional-character junk), in
+// which case the pool is refetched once with a refined name.
+type EvidenceItem = { title: string; link: string; snippet: string };
+type EvidencePool = { json: any; items: EvidenceItem[]; query: string };
+let evidenceEnabled = false;
+let evidenceSubject = '';
+let evidencePool: EvidencePool | null = null;
+let evidenceInFlight: Promise<EvidencePool | null> | null = null;
+let evidenceRefined = false;
+let evidenceFailed = false;
+
+function resetEvidencePool() {
+  evidenceEnabled = false;
+  evidenceSubject = '';
+  evidencePool = null;
+  evidenceInFlight = null;
+  evidenceRefined = false;
+  evidenceFailed = false;
+}
+function setEvidenceEnabled(on: boolean) { evidenceEnabled = on; }
+function setEvidenceSubject(name: string | null | undefined) {
+  const n = (name || '').replace(/\s+/g, ' ').trim();
+  if (n && !evidenceSubject) {
+    evidenceSubject = n;
+    console.log(`Evidence pool: subject set to "${n}"`);
+  }
+}
+function evidenceQueryFor(name: string): string {
+  return `"${name}" net worth biography age born birthplace height spouse children parents official instagram twitter youtube`;
+}
+// Best-effort subject guess from a legacy query string (quoted phrase first,
+// otherwise the leading words with search operators stripped).
+function subjectHintFromQuery(query: string): string {
+  const q = (query || '').trim();
+  const quoted = q.match(/"([^"]{2,60})"/);
+  if (quoted) return quoted[1].trim();
+  const stripped = q
+    .replace(/\b(?:site|inurl|intitle):\S+/gi, ' ')
+    .replace(/\bOR\b/gi, ' ')
+    .replace(/[()]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return stripped.split(' ').slice(0, 4).join(' ');
+}
+const EVIDENCE_STOPWORDS = new Set([
+  'net','worth','biography','bio','wiki','wikipedia','official','account','profile','username',
+  'about','with','from','where','what','when','which','their','the','and','for','how','tall',
+  'site','feet','inches','real','full','name','date','birthday','career','2024','2025','2026',
+]);
+function evidenceKeywords(query: string): string[] {
+  const subjTokens = new Set(evidenceSubject.toLowerCase().split(/\s+/).filter(Boolean));
+  return Array.from(new Set(
+    (query || '')
+      .toLowerCase()
+      .replace(/\b(?:site|inurl|intitle):/g, ' ')
+      .split(/[^a-z0-9.]+/)
+      .filter(t => t.length >= 4 && !EVIDENCE_STOPWORDS.has(t) && !subjTokens.has(t))
+  )).slice(0, 12);
+}
+// Everything in the pool is returned; results matching the caller's intent are
+// ranked first so downstream extractors see the most relevant evidence up top.
+function evidenceItemsFor(query: string, limit = 20): EvidenceItem[] {
+  const items = evidencePool?.items || [];
+  if (items.length === 0) return [];
+  const kws = evidenceKeywords(query);
+  if (kws.length === 0) return items.slice(0, limit);
+  const scored = items.map((it, idx) => {
+    const hay = `${it.title} ${it.snippet} ${it.link}`.toLowerCase();
+    let score = 0;
+    for (const k of kws) if (hay.includes(k)) score++;
+    return { it, score, idx };
+  });
+  scored.sort((a, b) => (b.score - a.score) || (a.idx - b.idx));
+  return scored.map(s => s.it).slice(0, limit);
+}
+function parseEvidenceItems(j: any): EvidenceItem[] {
+  const candidates: any[] = [
+    j?.organic, j?.organic_results, j?.results, j?.items,
+    j?.data?.organic, j?.data?.results, j?.data?.items,
+    j?.web?.results, j?.web?.items, j?.search?.results,
+    Array.isArray(j) ? j : null,
+  ];
+  let raw: any[] = [];
+  for (const c of candidates) {
+    if (Array.isArray(c) && c.length > 0) { raw = c; break; }
+  }
+  return raw.map((r: any) => ({
+    title: String(r?.title || r?.name || r?.heading || ''),
+    link: String(r?.link || r?.url || r?.href || r?.displayed_link || ''),
+    snippet: String(r?.snippet || r?.description || r?.text || r?.excerpt || ''),
+  })).filter(r => r.link || r.snippet || r.title);
+}
+// Single raw Searlo purchase (budget-guarded). Retries once on 429/5xx.
+async function searloBuyQuery(query: string, limit = 20, timeoutMs = 12000): Promise<any | null> {
+  const apiKey = Deno.env.get('SEARLO_API_KEY');
+  if (!apiKey) return null;
+  if (searloCreditsExhausted) {
+    console.log('Evidence pool: credits exhausted (HTTP 402) — free sources only');
+    return null;
+  }
+  if (!searloBudgetLeft()) {
+    console.log(`Evidence pool: per-post budget (${SEARLO_TOTAL_BUDGET}) reached, no purchase`);
+    return null;
+  }
+  const url = `https://api.searlo.tech/api/v1/search/web?q=${encodeURIComponent(query)}&limit=${limit}&gl=us&safe=off`;
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), timeoutMs);
+  try {
+    bumpSearloApiCall();
+    let resp = await fetch(url, { signal: ctl.signal, headers: { 'x-api-key': apiKey, 'Accept': 'application/json' } });
+    if (!resp.ok && (resp.status === 429 || resp.status >= 500)) {
+      console.log(`Evidence pool: HTTP ${resp.status} — retrying once (no extra credit expected)`);
+      try { await resp.text(); } catch { /* drain */ }
+      await new Promise(r => setTimeout(r, 700));
+      bumpSearloApiCall();
+      resp = await fetch(url, { signal: ctl.signal, headers: { 'x-api-key': apiKey, 'Accept': 'application/json' } });
+    }
+    if (!resp.ok) {
+      if (resp.status === 402) markSearloCreditsExhausted('evidence-pool');
+      console.log(`Evidence pool: purchase failed HTTP ${resp.status}`);
+      return null;
+    }
+    return await resp.json();
+  } catch (e) {
+    console.log('Evidence pool: purchase error:', (e as Error)?.message || e);
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+// Lazily buy the one shared query. Concurrent callers share the same promise.
+async function ensureEvidencePool(subjectHint?: string): Promise<EvidencePool | null> {
+  if (!evidenceEnabled) return null;
+  if (evidencePool) return evidencePool;
+  if (evidenceFailed || searloCreditsExhausted) return null;
+  if (evidenceInFlight) return await evidenceInFlight;
+  setEvidenceSubject(subjectHint);
+  const subject = evidenceSubject || (subjectHint || '').trim();
+  if (!subject) return null;
+  const query = evidenceQueryFor(subject);
+  evidenceInFlight = (async () => {
+    console.log(`Evidence pool: buying the single paid query for "${subject}"`);
+    const j = await searloBuyQuery(query, 20);
+    if (!j) { evidenceFailed = true; return null; }
+    const items = parseEvidenceItems(j);
+    if (items.length === 0) {
+      console.log('Evidence pool: purchase returned 0 items');
+      evidenceFailed = true;
+      return null;
+    }
+    evidencePool = { json: j, items, query };
+    console.log(`Evidence pool: ${items.length} results cached — all later lookups read this pool (0 extra credits)`);
+    try { pushCachedCitations(items.map(i => i.link).filter(Boolean)); } catch { /* ignore */ }
+    return evidencePool;
+  })();
+  const out = await evidenceInFlight;
+  evidenceInFlight = null;
+  return out;
+}
+// Second (and final) credit: only when the pool holds nothing about the subject.
+async function refineEvidencePool(betterName: string, reason: string): Promise<EvidencePool | null> {
+  if (!evidenceEnabled || evidenceRefined || searloCreditsExhausted) return evidencePool;
+  const n = (betterName || '').replace(/\s+/g, ' ').trim();
+  if (!n) return evidencePool;
+  if (!searloBudgetLeft()) {
+    console.log('Evidence pool: refine skipped, budget spent');
+    return evidencePool;
+  }
+  evidenceRefined = true;
+  console.log(`Evidence pool: refining with "${n}" (reason: ${reason}) — 2nd and final credit`);
+  const j = await searloBuyQuery(evidenceQueryFor(n), 20);
+  if (!j) return evidencePool;
+  const items = parseEvidenceItems(j);
+  if (items.length === 0) return evidencePool;
+  const merged = [...(evidencePool?.items || [])];
+  for (const it of items) if (!merged.some(m => m.link && m.link === it.link)) merged.push(it);
+  evidencePool = { json: j, items: merged, query: evidenceQueryFor(n) };
+  evidenceFailed = false;
+  evidenceSubject = n;
+  console.log(`Evidence pool: refined to ${merged.length} results`);
+  try { pushCachedCitations(items.map(i => i.link).filter(Boolean)); } catch { /* ignore */ }
+  return evidencePool;
+}
+// True when nothing in the pool mentions this subject at all.
+function evidenceMentionsSubject(name: string): boolean {
+  const items = evidencePool?.items || [];
+  if (items.length === 0) return false;
+  const tokens = (name || '').toLowerCase().split(/\s+/).filter(t => t.length >= 3);
+  if (tokens.length === 0) return items.length > 0;
+  const first = tokens[0];
+  const last = tokens[tokens.length - 1];
+  return items.some(it => {
+    const hay = `${it.title} ${it.snippet}`.toLowerCase();
+    return hay.includes(first) && hay.includes(last);
+  });
+}
 
 function pushCachedCitations(urls: string[] | undefined | null) {
   if (!urls) return;
@@ -5769,6 +5947,9 @@ async function handleRequest(req: Request): Promise<Response> {
     // templates still respect the explicit request flag.
     const useResearch = request.useResearch === true || currentTemplateType === 'article';
     console.log(`Research mode: ${useResearch ? 'ON (Searlo Google scrape)' : 'OFF (AI only)'} (templateType=${currentTemplateType || 'none'})`);
+    // One shared paid search per post: enable the pool here; the subject is
+    // seeded below, after any free name correction, so we never buy a typo.
+    setEvidenceEnabled(useResearch);
 
     // ===== Name-typo correction (research mode only, free Wikipedia lookup) =====
     // Corrects misspelled subject names in the topic before the title, research
@@ -5790,6 +5971,13 @@ async function handleRequest(req: Request): Promise<Response> {
           progress(`Corrected subject name to "${canonical}"`);
         }
       }
+    }
+    // Seed the shared-search subject with the (possibly corrected) clean name.
+    if (useResearch && topic) {
+      const seoTail2 = /\b(net\s*worth|networth|biography|bio|wiki|wikipedia|age|height|weight|salary|income|career|lifestyle|family|wife|husband|spouse|children|parents|facts|profile)\b.*$/i;
+      const m2 = topic.match(seoTail2);
+      const cleanSubject = (m2 ? topic.slice(0, m2.index) : topic).replace(/\s+/g, ' ').trim();
+      setEvidenceSubject(cleanSubject || topic);
     }
 
     
@@ -6916,99 +7104,33 @@ Requirements:
       }
 
 
-      // Helper: Raw Searlo web search → returns { snippets: string, citations: string[] }
-      // Used by data-critical calls (heading figure, bio queries). No call cap here —
-      // this is a per-article fixed-budget usage, separate from the bio-cascade Searlo cap.
+      // Helper: shared-pool read → returns { snippets: string, citations: string[] }
+      // No longer buys its own search: every caller reads the single shared paid
+      // query for this post (see ensureEvidencePool). Costs 0 extra credits.
       async function searloWebSearch(query: string, limit = 10): Promise<{ snippets: string; citations: string[] }> {
         if (!useResearch) {
           return { snippets: '', citations: [] };
         }
-        const apiKey = Deno.env.get('SEARLO_API_KEY');
-        if (!apiKey) {
-          console.log('Searlo: SEARLO_API_KEY not set, returning empty');
-          return { snippets: '', citations: [] };
+        const pool = await ensureEvidencePool(subjectHintFromQuery(query));
+        if (!pool) return { snippets: '', citations: [] };
+        const items = evidenceItemsFor(query, Math.max(limit, 12));
+        if (items.length === 0) return { snippets: '', citations: [] };
+        // Cap each snippet at 600 chars, dedupe by title+first-200 of snippet.
+        const seen = new Set<string>();
+        const kept: EvidenceItem[] = [];
+        for (const r of items) {
+          const capped = r.snippet.length > 600 ? r.snippet.slice(0, 600) + '…' : r.snippet;
+          const dedupeKey = (r.title + '|' + capped.slice(0, 200)).toLowerCase().replace(/\s+/g, ' ').trim();
+          if (dedupeKey && seen.has(dedupeKey)) continue;
+          if (dedupeKey) seen.add(dedupeKey);
+          kept.push({ ...r, snippet: capped });
         }
-        // Per-request cache: identical query already fired → 0 extra credits.
-        const cacheKey = `web:${normalizeSearloQuery(query)}:${limit}`;
-        const cachedHit = searloQueryCache.get(cacheKey);
-        if (cachedHit) {
-          console.log(`Searlo: cache hit (0 credits) for "${query.substring(0, 80)}"`);
-          return cachedHit;
-        }
-        if (searloCreditsExhausted) {
-          console.log(`Searlo: credits exhausted (HTTP 402 seen) — skipping "${query.substring(0, 80)}"`);
-          return { snippets: '', citations: [] };
-        }
-        if (!searloBudgetLeft()) {
-          console.log(`Searlo: per-post budget (${SEARLO_TOTAL_BUDGET}) reached, skipping "${query.substring(0, 80)}"`);
-          return { snippets: '', citations: [] };
-        }
-
-        const ctl = new AbortController();
-        const timer = setTimeout(() => ctl.abort(), 8000);
-        try {
-          const url = `https://api.searlo.tech/api/v1/search/web?q=${encodeURIComponent(query)}&limit=${limit}&gl=us&safe=off`;
-          bumpSearloApiCall();
-
-          let resp = await fetch(url, { signal: ctl.signal, headers: { 'x-api-key': apiKey, 'Accept': 'application/json' } });
-          // A 5xx/429 answer still costs the credit, so re-run the query once after
-          // the standard throttle gap instead of losing the field.
-          if (!resp.ok && (resp.status === 429 || resp.status >= 500) && searloBudgetLeft()) {
-            console.log(`Searlo: HTTP ${resp.status} for "${query.substring(0, 80)}" — retrying once`);
-            try { await resp.text(); } catch { /* drain */ }
-            await new Promise(r => setTimeout(r, 700));
-            bumpSearloApiCall();
-            resp = await fetch(url, { signal: ctl.signal, headers: { 'x-api-key': apiKey, 'Accept': 'application/json' } });
-            console.log(`Searlo: retry ${resp.ok ? 'succeeded' : `failed (HTTP ${resp.status})`} for "${query.substring(0, 80)}"`);
-          }
-          clearTimeout(timer);
-          if (!resp.ok) {
-            if (resp.status === 402) markSearloCreditsExhausted('search/web');
-            console.error(`Searlo search failed: ${resp.status} for "${query.substring(0, 80)}"`);
-            return { snippets: '', citations: [] };
-          }
-          const j: any = await resp.json();
-          // Searlo's actual response uses `organic` (verified via direct probe).
-          // Keep other shapes as fallbacks for safety.
-          const candidates: any[] = [
-            j?.organic, j?.organic_results, j?.results, j?.items,
-            j?.data?.organic, j?.data?.results, j?.data?.items,
-            j?.web?.results, j?.web?.items, j?.search?.results,
-            Array.isArray(j) ? j : null,
-          ];
-          let raw: any[] = [];
-          for (const c of candidates) {
-            if (Array.isArray(c) && c.length > 0) { raw = c; break; }
-          }
-          const items = raw.map((r: any) => ({
-            title: String(r?.title || r?.name || r?.heading || ''),
-            link: String(r?.link || r?.url || r?.href || r?.displayed_link || ''),
-            snippet: String(r?.snippet || r?.description || r?.text || r?.excerpt || ''),
-          })).filter(r => r.link || r.snippet || r.title);
-          // Prompt-cost reduction: cap each snippet at 600 chars, dedupe by title+first-200
-          // of snippet. Zero fact loss (search results already redundant across queries).
-          const seen = new Set<string>();
-          const kept: typeof items = [];
-          for (const r of items) {
-            const capped = r.snippet.length > 600 ? r.snippet.slice(0, 600) + '…' : r.snippet;
-            const dedupeKey = (r.title + '|' + capped.slice(0, 200)).toLowerCase().replace(/\s+/g, ' ').trim();
-            if (dedupeKey && seen.has(dedupeKey)) continue;
-            if (dedupeKey) seen.add(dedupeKey);
-            kept.push({ ...r, snippet: capped });
-          }
-          const snippets = kept.map((r, i) =>
-            `[${i + 1}] ${r.title}\n${r.snippet}\nSource: ${r.link}`
-          ).join('\n\n');
-          const citations = kept.map(r => r.link).filter(Boolean);
-          const result = { snippets, citations };
-          searloQueryCache.set(cacheKey, result);
-          return result;
-
-        } catch (err) {
-          clearTimeout(timer);
-          console.error(`Searlo search error for "${query.substring(0, 80)}":`, (err as Error)?.message || err);
-          return { snippets: '', citations: [] };
-        }
+        const snippets = kept.map((r, i) =>
+          `[${i + 1}] ${r.title}\n${r.snippet}\nSource: ${r.link}`
+        ).join('\n\n');
+        const citations = kept.map(r => r.link).filter(Boolean);
+        console.log(`Evidence read (0 credits): "${query.substring(0, 70)}" → ${kept.length} results from the shared pool`);
+        return { snippets, citations };
       }
 
       // Helper: data-critical call — Searlo web search + main-provider AI extraction.
@@ -7865,7 +7987,13 @@ TASK:
         if (!figure && searloCreditsExhausted) {
           console.log('PHASE 1: search credits exhausted (HTTP 402) — skipping paid net-worth lookups entirely');
         } else if (!figure) {
-          console.log('PHASE 1: STEP 2 running focused paid net-worth lookup for subject:', classifyName);
+          console.log('PHASE 1: STEP 2 reading the shared paid search for subject:', classifyName);
+          // The shared pool holds one paid query. If it came back with nothing
+          // about this subject, spend the single allowed refine credit.
+          await ensureEvidencePool(classifyName);
+          if (!evidenceMentionsSubject(classifyName)) {
+            await refineEvidencePool(classifyName, 'net-worth subject absent from pool');
+          }
           try {
             figure = await extractNetWorthFromTopic(classifyName);
           } catch (err) {
@@ -9553,93 +9681,19 @@ TASK:
         const next = searloWaiters.shift();
         if (next) next();
       }
-      async function fetchSearloWeb(query: string, opts: { timeoutMs?: number; retries?: number } = {}): Promise<any | null> {
+      // Bio-cascade search read. Buys nothing of its own: it serves the single
+      // shared paid query for this post, ranked for the caller's field.
+      async function fetchSearloWeb(query: string, _opts: { timeoutMs?: number; retries?: number } = {}): Promise<any | null> {
         if (!useResearch) return null;
         if (!SEARLO_API_KEY) return null;
-        const bioCacheKey = `bio:${normalizeSearloQuery(query)}`;
-        if (searloQueryCache.has(bioCacheKey)) {
-          console.log('Searlo: cache hit (0 credits) for query:', query);
-          return searloQueryCache.get(bioCacheKey);
-        }
-        if (searloCallCount >= SEARLO_MAX_CALLS) {
-          console.log('Searlo: cap reached, skipping query:', query);
-          return null;
-        }
-        if (!searloBudgetLeft()) {
-          console.log(`Searlo: per-post budget (${SEARLO_TOTAL_BUDGET}) reached, skipping query:`, query);
-          return null;
-        }
-        await acquireSearloSlot();
-        try {
-
-        // Inter-call gap: ensure ~600ms between any two Searlo requests to avoid 429.
-        const sinceLast = Date.now() - lastSearloAt;
-        if (lastSearloAt && sinceLast < 600) {
-          await new Promise(r => setTimeout(r, 600 - sinceLast));
-        }
-        searloCallCount++;
-        const timeoutMs = opts.timeoutMs ?? 6000;
-        // Honor caller-provided retries (default 0). Bio cascade callers pass 0 or 1;
-        // the prior forced floor of 2 silently tripled per-call wall time.
-        const retries = Math.max(opts.retries ?? 0, 0);
-        const url = `https://api.searlo.tech/api/v1/search/web?q=${encodeURIComponent(query)}&limit=10&gl=us&safe=off`;
-        let attempt = 0;
-        let lastErr: unknown = null;
-        while (attempt <= retries) {
-          // Backoff between attempts. Longer for 429-prone retries.
-          if (attempt > 0) {
-            const delay = 2500 * attempt; // 2.5s, 5s
-            await new Promise(r => setTimeout(r, delay));
-          }
-          const thisTimeout = timeoutMs + attempt * 2000;
-          try {
-            lastSearloAt = Date.now();
-            bumpSearloApiCall();
-            const resp = await timedFetch(url, thisTimeout, {
-              'x-api-key': SEARLO_API_KEY,
-              'Accept': 'application/json',
-            });
-            if (!resp) {
-              console.log(`Searlo: no response (attempt ${attempt + 1}/${retries + 1}, timeout=${thisTimeout}ms) for query="${query}"`);
-              attempt++;
-              continue;
-            }
-            if (!resp.ok) {
-              if (resp.status === 429) {
-                console.log(`Searlo: 429 retry in ${2500 * (attempt + 1)}ms for query="${query}"`);
-                attempt++;
-                continue;
-              }
-              if (resp.status === 402) markSearloCreditsExhausted('bio-cascade');
-              console.log(`Searlo: status=${resp.status} for query="${query}"`);
-              if (resp.status >= 500) { attempt++; continue; }
-              return null;
-            }
-            const j = await resp.json();
-            const items = pickSearloItems(j);
-            const itemCount = items.length;
-            if (itemCount === 0) {
-              const keys = j && typeof j === 'object' ? Object.keys(j).join(',') : typeof j;
-              const preview = JSON.stringify(j).slice(0, 300);
-              console.log(`Searlo: items=0 for query="${query}" topKeys=[${keys}] preview=${preview}`);
-            } else {
-              console.log(`Searlo: items=${itemCount} for query="${query}" (attempt ${attempt + 1})`);
-            }
-            (j as any).__items = items;
-            searloQueryCache.set(bioCacheKey, j);
-            return j;
-
-          } catch (e) {
-            lastErr = e;
-            console.log(`Searlo fetch failed (attempt ${attempt + 1}/${retries + 1}):`, e instanceof Error ? e.message : e);
-            attempt++;
-          }
-        }
-        console.log(`Searlo: all ${retries + 1} attempts failed for query="${query}"`, lastErr instanceof Error ? lastErr.message : '');
-        return null;
-        } finally {
-          releaseSearloSlot();
-        }
+        const pool = await ensureEvidencePool(subjectHintFromQuery(query));
+        if (!pool) return null;
+        const items = evidenceItemsFor(query, 12).map(it => ({ title: it.title, link: it.link, snippet: it.snippet }));
+        if (items.length === 0) return null;
+        const j: any = { ...(pool.json && typeof pool.json === 'object' ? pool.json : {}) };
+        j.__items = items;
+        console.log(`Evidence read (0 credits): bio query "${query.substring(0, 70)}" → ${items.length} pooled results`);
+        return j;
       }
 
       // Walk an arbitrary object to find the first nested object whose keys look like a knowledge block

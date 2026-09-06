@@ -9555,11 +9555,19 @@ TASK:
                 console.log(`Bio merge: skipped non-Latin fullName="${v.trim()}" from ${label}`);
                 continue;
               }
+              // Central junk guard: a work's title as a Full Name ("Tom Cruise: All
+              // the World's A Stage") or a scraped sentence fragment as a spouse
+              // ("Mimi Rogers From") never enters the fact box.
+              if (isJunkBioFact(k, v.trim())) {
+                console.log(`Bio merge: rejected junk ${k}="${v.trim()}" from ${label}`);
+                continue;
+              }
               merged[k] = v.trim();
               sources[k] = label;
             }
           }
         };
+
 
 
         // Step 1: Wikipedia (Wikidata + REST summary + Infobox) — PRIMARY authoritative source

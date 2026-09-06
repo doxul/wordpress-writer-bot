@@ -7987,7 +7987,13 @@ TASK:
         if (!figure && searloCreditsExhausted) {
           console.log('PHASE 1: search credits exhausted (HTTP 402) — skipping paid net-worth lookups entirely');
         } else if (!figure) {
-          console.log('PHASE 1: STEP 2 running focused paid net-worth lookup for subject:', classifyName);
+          console.log('PHASE 1: STEP 2 reading the shared paid search for subject:', classifyName);
+          // The shared pool holds one paid query. If it came back with nothing
+          // about this subject, spend the single allowed refine credit.
+          await ensureEvidencePool(classifyName);
+          if (!evidenceMentionsSubject(classifyName)) {
+            await refineEvidencePool(classifyName, 'net-worth subject absent from pool');
+          }
           try {
             figure = await extractNetWorthFromTopic(classifyName);
           } catch (err) {

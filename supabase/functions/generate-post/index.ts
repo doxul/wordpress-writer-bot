@@ -7068,6 +7068,7 @@ TASK:
           const headingResult = await generateWithSearlo(filledHeading);
           figure = (headingResult || '').replace(/["'`\n]/g, '').trim();
           if (isJunkFigure(figure)) figure = '';
+          if (figure) netWorthSource = 'ai-heading';
         }
         // 2b) Suspicion check: the generic AI fallback often hallucinates a
         // placeholder like "$1 million" when snippets are thin. If the picked

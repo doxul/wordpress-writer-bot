@@ -1,7 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-const BUILD_TAG = 'v2026-09-06-zai-glm53-writing-and-vision';
+const BUILD_TAG = 'v2026-09-06-zai-stream-keepalive';
 
 // ===== Mistral batch mode (50% pricing) =====
 // 'prepare'  : run all research/bio/image work live, capture the three writer
@@ -3587,6 +3587,43 @@ async function zaiFetchWithRetry(
   return last!;
 }
 
+async function readZaiStream(response: Response, label: string): Promise<string> {
+  if (!response.body) throw new Error('Z.ai returned an empty streaming response.');
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let content = '';
+  let usage: any = null;
+
+  const consumeLine = (line: string) => {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith('data:')) return;
+    const payload = trimmed.slice(5).trim();
+    if (!payload || payload === '[DONE]') return;
+    try {
+      const event = JSON.parse(payload);
+      const delta = event?.choices?.[0]?.delta?.content;
+      if (typeof delta === 'string') content += delta;
+      if (event?.usage) usage = event.usage;
+    } catch {
+      console.warn(`Z.ai stream [${label}]: ignored malformed event`);
+    }
+  };
+
+  while (true) {
+    const { value, done } = await reader.read();
+    buffer += decoder.decode(value || new Uint8Array(), { stream: !done });
+    const lines = buffer.split('\n');
+    buffer = done ? '' : (lines.pop() || '');
+    for (const line of lines) consumeLine(line);
+    if (done) break;
+  }
+  if (buffer) consumeLine(buffer);
+  if (usage) recordUsage({ usage }, 'openai-like', label);
+  if (!content.trim()) throw new Error('Z.ai returned no generated text.');
+  return content;
+}
+
 async function factsJsonCall(opts: {
   label: string;
   apiKey: string;
@@ -3978,10 +4015,10 @@ async function callOpenAI(model: string, messages: any[], temperature: number, s
   throw new Error(`OpenAI generation failed after trying all ${openaiKeys.length} key(s): ${lastErr}`);
 }
 
-// DeepSeek article generations regularly need more than 45 seconds. Do not
+// DeepSeek and Z.ai generations regularly need more than 45 seconds. Do not
 // abort those requests on a timer: the upstream work may still complete and
-// be billed after the client disconnects. Other providers retain the existing
-// guard until their request paths are migrated independently.
+// be billed after the client disconnects. Z.ai streams writing responses so
+// long generations keep flowing while they finish.
 const AI_CALL_TIMEOUT_MS = 45000;
 
 async function generateWithAI(prompt: string, strictUserPrompt: boolean = false, modelOverride?: string, systemPrompt?: string, jsonMode: boolean = false, label: string = "other"): Promise<string> {
@@ -4016,10 +4053,10 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
 
 
   const ctrl = new AbortController();
-  const timer = currentProvider === "deepseek"
+  const timer = currentProvider === "deepseek" || currentProvider === "zai"
     ? undefined
     : setTimeout(() => ctrl.abort(), AI_CALL_TIMEOUT_MS);
-  const requestSignal = currentProvider === "deepseek" ? undefined : ctrl.signal;
+  const requestSignal = currentProvider === "deepseek" || currentProvider === "zai" ? undefined : ctrl.signal;
 
   try {
     if (currentProvider === "lovable-ai") {
@@ -4050,8 +4087,10 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
       const apiKey = Deno.env.get("ZAI_API_KEY");
       if (!apiKey) throw new Error("ZAI_API_KEY is not configured. Please add your Z.ai API key.");
 
+      progress(`Writing with Z.ai (${effectiveModel || "glm-5.3-flash"}) — waiting for streamed text`);
+
       const response = await zaiFetchWithRetry(
-        { model: effectiveModel || "glm-5.3-flash", messages, temperature, ...(jsonMode ? { response_format: { type: 'json_object' }, max_tokens: 8000 } : {}) },
+        { model: effectiveModel || "glm-5.3-flash", messages, temperature, stream: true, stream_options: { include_usage: true }, ...(jsonMode ? { response_format: { type: 'json_object' }, max_tokens: 8000 } : {}) },
         apiKey,
         requestSignal,
       );
@@ -4065,9 +4104,7 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
         throw new Error(`Z.ai generation failed: ${errorText}`);
       }
 
-      const data = await response.json();
-      recordUsage(data, 'openai-like', label);
-      return data.choices?.[0]?.message?.content || "";
+      return await readZaiStream(response, label);
     }
 
     if (currentProvider === "openai") {
@@ -4209,14 +4246,14 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
 async function generateWithAIMessages(messages: Array<{ role: string; content: string }>, label: string = "multi-turn"): Promise<string> {
   const temperature = 0.9;
   progress(`Calling ${currentProvider} API (${currentModel || 'default'}, multi-turn)`);
-  // Keep the legacy guard for other providers, but let DeepSeek finish rather
-  // than aborting a slow, billable generation at an arbitrary deadline.
+  // Keep the legacy guard for other providers, but let DeepSeek and Z.ai finish
+  // rather than aborting a slow, billable generation at an arbitrary deadline.
   const AI_CALL_TIMEOUT_MS = 45000;
   const ctrl = new AbortController();
-  const timer = currentProvider === "deepseek"
+  const timer = currentProvider === "deepseek" || currentProvider === "zai"
     ? undefined
     : setTimeout(() => ctrl.abort(), AI_CALL_TIMEOUT_MS);
-  const requestSignal = currentProvider === "deepseek" ? undefined : ctrl.signal;
+  const requestSignal = currentProvider === "deepseek" || currentProvider === "zai" ? undefined : ctrl.signal;
   const fetchOpts = (body: any, headers: Record<string, string>) => ({
     method: "POST",
     headers: { "Content-Type": "application/json", ...headers },
@@ -4238,11 +4275,11 @@ async function generateWithAIMessages(messages: Array<{ role: string; content: s
     if (currentProvider === "zai") {
       const apiKey = Deno.env.get("ZAI_API_KEY");
       if (!apiKey) throw new Error("ZAI_API_KEY is not configured");
+      progress(`Writing with Z.ai (${currentModel || "glm-5.3-flash"}) — waiting for streamed text`);
       const r = await zaiFetchWithRetry(
-        { model: currentModel || "glm-5.3-flash", messages, temperature }, apiKey, requestSignal);
+        { model: currentModel || "glm-5.3-flash", messages, temperature, stream: true, stream_options: { include_usage: true } }, apiKey, requestSignal);
       if (!r.ok) throw new Error(`Z.ai failed: ${await r.text()}`);
-      const dj = await r.json(); recordUsage(dj, 'openai-like', label);
-      return dj.choices?.[0]?.message?.content || "";
+      return await readZaiStream(r, label);
     }
 
     if (currentProvider === "openai") {
@@ -5392,7 +5429,7 @@ async function generateFeatureImage(topic: string): Promise<string | null> {
   }
 }
 
-serve(async (req) => {
+async function handleRequest(req: Request): Promise<Response> {
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
   }
@@ -13425,4 +13462,40 @@ ${productBlocks.join('\n')}`;
       console.log(`Request summary: model=${currentModel} models=[${modelBreakdown}] facts_model=${currentFactsModel} calls=${t.calls} prompt=${total} cached=${cached} (${pct}%) completion=${t.completion_tokens} searlo=${searloApiCalls}`);
     } catch {}
   }
+}
+
+serve((req) => {
+  // Internal bulk calls opt into a whitespace-padded JSON stream. A small chunk
+  // is sent periodically while the post is assembled, preventing the gateway's
+  // idle-request limit from closing a healthy long-running GLM generation.
+  if (req.headers.get('x-bulk-keepalive') !== '1' || req.method === 'OPTIONS') {
+    return handleRequest(req);
+  }
+
+  const encoder = new TextEncoder();
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      let closed = false;
+      const keepalive = setInterval(() => {
+        if (!closed) controller.enqueue(encoder.encode(' \n'));
+      }, 15000);
+
+      handleRequest(req).then(async (response) => {
+        const text = await response.text();
+        if (!closed) controller.enqueue(encoder.encode(text));
+      }).catch((error) => {
+        const message = error instanceof Error ? error.message : 'Failed to generate post';
+        if (!closed) controller.enqueue(encoder.encode(JSON.stringify({ success: false, error: message })));
+      }).finally(() => {
+        closed = true;
+        clearInterval(keepalive);
+        controller.close();
+      });
+    },
+  });
+
+  return new Response(body, {
+    status: 200,
+    headers: { ...corsHeaders, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
+  });
 });

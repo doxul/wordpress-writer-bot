@@ -760,6 +760,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
               headers: {
                 'Content-Type': 'application/json',
                 'Authorization': `Bearer ${serviceRoleKey}`,
+                 'x-bulk-keepalive': '1',
               },
               body: JSON.stringify({
                 topic: topic.name,
@@ -2077,7 +2078,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
     // Joke posts now finish in ~10s (round-1 early exit + 45s per-call timeout) — safe to run 2 in parallel.
     const effectiveBatchSize = useBatch
       ? Math.max(1, Math.min(BATCH_WINDOW_SIZE, nonDuplicateTopics.length))
-      : (template.type === 'joke' ? 4 : PARALLEL_BATCH_SIZE);
+      : (job.ai_provider === 'zai' ? 1 : (template.type === 'joke' ? 4 : PARALLEL_BATCH_SIZE));
     const effectiveInterBatchDelay = template.type === 'joke' ? 500 : INTER_BATCH_DELAY;
     for (let genStart = 0; genStart < nonDuplicateTopics.length; genStart += effectiveBatchSize) {
       // Check time again before each generation batch
@@ -2211,10 +2212,12 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
             console.log(`Skipping duplicate completedPost for "${saveResult.topic.name}" — recording as skipped`);
             completedPosts.push({ topic: saveResult.topic.name, skipped: true, reason: 'Duplicate topic in input list' });
           }
-          const failIdx = failedPosts.findIndex((fp: any) => fp.topic === saveResult.topic.name);
-          if (failIdx !== -1) {
-            console.log(`Removing "${saveResult.topic.name}" from failedPosts (succeeded on retry)`);
-            failedPosts.splice(failIdx, 1);
+          const failedCountBefore = failedPosts.length;
+          for (let i = failedPosts.length - 1; i >= 0; i--) {
+            if (failedPosts[i]?.topic === saveResult.topic.name) failedPosts.splice(i, 1);
+          }
+          if (failedPosts.length !== failedCountBefore) {
+            console.log(`Removing all prior failures for "${saveResult.topic.name}" (succeeded on retry)`);
           }
           const cp = saveResult.completedPost;
           if (cp.published === true || cp.scheduled === true) {

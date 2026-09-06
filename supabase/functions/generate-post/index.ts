@@ -7250,6 +7250,7 @@ TASK:
       if (headingFigure) {
         filledArticlePrompt += buildNetWorthPromptRule(headingFigure);
       }
+      if (fictionalRule) filledArticlePrompt += fictionalRule;
 
       
       console.log('Article content prompt:', filledArticlePrompt.substring(0, 100) + '...');

@@ -13,11 +13,13 @@ Each earlier fix hardened one specific path. Nothing in the pipeline asks the ob
 
 ## The fix
 
-**1. Stop publishing invented net worth figures**
-- Remove the fake six-value list as an automatic outcome. When no figure is found, the post is not published: it goes to the rejected list with reason `no_networth_evidence`, exactly like the other rejections, so it shows up in your downloadable list instead of going live with a wrong number.
-- Feed the money lookup the **clean celebrity name** (e.g. "Tom Cruise"), not the raw topic string "tom cruise net worth", which is currently handed to the extractor as the subject and is a likely reason it returns nothing.
-- Add a plausibility guard: if the subject has a solid encyclopedia record (a well-known person) and the only figure available is under a few million, treat it as "not found" and retry the lookup on the free sources before rejecting — never quietly print it.
-- Log, per post, which source the figure came from, so a wrong figure is traceable in one query.
+**1. Take the figure from the research we already have, and keep the six-value list for unknowns only**
+- The net-worth figure step currently runs its own search and, when it comes back empty, silently drops to the six-value list — with no check of whether the person is well known. That is why Tom Cruise got $500K.
+- Change: when that step finds nothing, read the figure out of the Google + Wikipedia research text already gathered for the article (the pages that mention "net worth" for this subject) before anything else. No extra searches, no extra cost.
+- The six-value list is used **only** when the subject has no encyclopedia record — i.e. genuinely lesser-known people, exactly as intended. A subject with a Wikipedia/Wikidata record can never receive a list value: if no figure is found for them, the post is rejected with reason `no_networth_evidence` and appears in your downloadable rejected list.
+- Feed that step the **clean celebrity name** ("Tom Cruise"), not the raw topic string "tom cruise net worth" that is passed today — a likely reason it returned nothing for both of these.
+- Log, per post, where the figure came from (research text / search / unknown list), so a wrong figure is traceable in one query.
+
 
 **2. Make fictional-character detection actually catch names like John Wick**
 - Normalise the name before lookup (case, stray words) and follow encyclopedia redirects, so "John wick" resolves rather than missing.

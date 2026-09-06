@@ -5079,6 +5079,7 @@ async function classifySubject(rawName: string): Promise<SubjectClass> {
         out.isFictional = true;
         out.confidence = Math.max(out.confidence, 0.85);
         out.franchise = out.franchise || chosen.title;
+        out.franchiseQid = out.franchiseQid || qid;
         if (!out.medium) {
           const m = `${out.description || ''} ${extract.slice(0, 200)}`.match(MEDIUM_RE);
           out.medium = m ? m[1].toLowerCase() : 'film';
@@ -5092,13 +5093,16 @@ async function classifySubject(rawName: string): Promise<SubjectClass> {
       }
 
       // present in work (P1441) / from narrative universe (P1080) — franchise name.
-      if (!out.franchise) {
+      {
         const workQid = idsOf('P1441')[0] || idsOf('P1080')[0];
         if (workQid) {
-          const wJson = await jget(`https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${workQid}&props=labels|claims&languages=en&format=json&origin=*`);
-          const ent = wJson?.entities?.[workQid];
-          const label = ent?.labels?.en?.value;
-          if (label) out.franchise = label;
+          if (!out.franchiseQid) out.franchiseQid = workQid;
+          if (!out.franchise) {
+            const wJson = await jget(`https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${workQid}&props=labels|claims&languages=en&format=json&origin=*`);
+            const ent = wJson?.entities?.[workQid];
+            const label = ent?.labels?.en?.value;
+            if (label) out.franchise = label;
+          }
         }
       }
       // performer (P175) / creator (P170) labels.

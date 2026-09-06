@@ -2391,7 +2391,7 @@ async function visionAttempt(imageUrl: string, subjectName: string, model: strin
     if (useZaiFirst) {
       try {
         const zr = await zaiFetchWithRetry(
-          { model: ZAI_VISION_MODEL, messages: visionMessages, response_format: { type: 'json_object' } },
+          { model: ZAI_VISION_MODEL, messages: visionMessages, response_format: { type: 'json_object' }, ...zaiTuning('vision', true) },
           zaiKey!,
           ctl.signal,
           2,

@@ -4631,6 +4631,25 @@ async function classifySubject(rawName: string): Promise<SubjectClass> {
         out.isFictional = true;
         out.confidence = 1;
       }
+      // The resolved page is a WORK (film, series, novel, game) whose title is the
+      // subject's name — e.g. "John Wick". A person query that lands on a work of
+      // fiction means the subject is that work's title character, not a real person.
+      if (!out.isFictional && p31.some(id => WORK_QIDS.has(id)) && normName(chosen.title) === normName(name)) {
+        out.isFictional = true;
+        out.confidence = Math.max(out.confidence, 0.85);
+        out.franchise = out.franchise || chosen.title;
+        if (!out.medium) {
+          const m = `${out.description || ''} ${extract.slice(0, 200)}`.match(MEDIUM_RE);
+          out.medium = m ? m[1].toLowerCase() : 'film';
+        }
+        console.log(`Subject class: "${name}" resolved to the work "${chosen.title}" → treating as its title character`);
+      }
+      // Real human (P31 = Q5) overrides weaker fiction guesses.
+      if (p31.includes('Q5') && out.confidence < 1) {
+        out.isFictional = false;
+        out.confidence = 0;
+      }
+
       // present in work (P1441) / from narrative universe (P1080) — franchise name.
       if (!out.franchise) {
         const workQid = idsOf('P1441')[0] || idsOf('P1080')[0];

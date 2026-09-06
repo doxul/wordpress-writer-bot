@@ -3697,7 +3697,13 @@ async function readZaiStream(response: Response, label: string): Promise<string>
     if (done) break;
   }
   if (buffer) consumeLine(buffer);
-  if (usage) recordUsage({ usage }, 'openai-like', label);
+  if (usage) {
+    recordUsage({ usage }, 'openai-like', label);
+    const hit = Number(usage?.prompt_tokens_details?.cached_tokens ?? usage?.prompt_cache_hit_tokens ?? 0) || 0;
+    const promptTotal = Number(usage?.prompt_tokens ?? 0) || 0;
+    const pct = promptTotal > 0 ? Math.round((hit / promptTotal) * 100) : 0;
+    console.log(`Z.ai cache [${label}] tmpl=${currentTemplateType || 'none'}: cached=${hit}/${promptTotal} (${pct}%)`);
+  }
   if (!content.trim()) throw new Error('Z.ai returned no generated text.');
   return content;
 }

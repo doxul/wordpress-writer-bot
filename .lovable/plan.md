@@ -13,12 +13,12 @@ Each earlier fix hardened one specific path. The six-value list was meant for le
 
 ## The fix
 
-**1. Take the figure from the research we already have, and keep the six-value list for unknowns only**
-- The net-worth figure step currently runs its own search and, when it comes back empty, silently drops to the six-value list — with no check of whether the person is well known. That is why Tom Cruise got $500K.
-- Change: when that step finds nothing, read the figure out of the Google + Wikipedia research text already gathered for the article (the pages that mention "net worth" for this subject) before anything else. No extra searches, no extra cost.
-- The six-value list is used **only** when the subject has no encyclopedia record — i.e. genuinely lesser-known people, exactly as intended. A subject with a Wikipedia/Wikidata record can never receive a list value: if no figure is found for them, the post is rejected with reason `no_networth_evidence` and appears in your downloadable rejected list.
+**1. Take the figure from the research we already have, so famous people stop falling to the six-value list**
+- The figure step runs its own search and, when that comes back empty, drops straight to the six-value list — nothing checks whether the person is well known. That is why Tom Cruise got $500K and Keanu Reeves $600K.
+- Change: before the list is ever considered, read the figure out of the Google + Wikipedia research text already gathered for the article (sentences that state a net worth for this subject). No extra searches, no extra cost. For well-known people that text almost always carries the real figure.
 - Feed that step the **clean celebrity name** ("Tom Cruise"), not the raw topic string "tom cruise net worth" that is passed today — a likely reason it returned nothing for both of these.
-- Log, per post, where the figure came from (research text / search / unknown list), so a wrong figure is traceable in one query.
+- The six-value list stays exactly as the last resort for real people, so every real person still gets a post. No post is ever rejected for a missing figure; rejection remains reserved for fictional/no-source cases.
+- Log, per post, where the figure came from (research text / search / list), so a wrong figure is traceable in one query.
 
 
 **2. Make fictional-character detection actually catch names like John Wick**

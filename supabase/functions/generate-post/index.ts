@@ -4193,6 +4193,7 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
       if (!apiKey) throw new Error("ZAI_API_KEY is not configured. Please add your Z.ai API key.");
 
       const zaiModel = effectiveModel || "glm-5.3-flash";
+      const zaiMessages = withZaiCachePreamble(messages);
 
       // One attempt at the tuned reasoning level; if a writing call comes back
       // suspiciously short, retry once at the deepest reasoning level so we
@@ -4202,7 +4203,7 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
         const response = await zaiFetchWithRetry(
           {
             model: zaiModel,
-            messages,
+            messages: zaiMessages,
             temperature,
             stream: true,
             stream_options: { include_usage: true },
@@ -4421,7 +4422,7 @@ async function generateWithAIMessages(messages: Array<{ role: string; content: s
       if (!apiKey) throw new Error("ZAI_API_KEY is not configured");
       progress(`Writing with Z.ai (${currentModel || "glm-5.3-flash"}, reasoning high) — waiting for streamed text`);
       const r = await zaiFetchWithRetry(
-        { model: currentModel || "glm-5.3-flash", messages, temperature, stream: true, stream_options: { include_usage: true }, ...zaiTuning(label, false) }, apiKey, requestSignal);
+        { model: currentModel || "glm-5.3-flash", messages: withZaiCachePreamble(messages), temperature, stream: true, stream_options: { include_usage: true }, ...zaiTuning(label, false) }, apiKey, requestSignal);
       if (!r.ok) throw new Error(`Z.ai failed: ${await r.text()}`);
       return await readZaiStream(r, label);
     }

@@ -3974,9 +3974,34 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
       return data.choices?.[0]?.message?.content || "";
     }
 
+    if (currentProvider === "zai") {
+      const apiKey = Deno.env.get("ZAI_API_KEY");
+      if (!apiKey) throw new Error("ZAI_API_KEY is not configured. Please add your Z.ai API key.");
+
+      const response = await fetch("https://api.z.ai/api/paas/v4/chat/completions", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ model: effectiveModel || "glm-4.7-flash", messages, temperature, ...(jsonMode ? { response_format: { type: 'json_object' }, max_tokens: 8000 } : {}) }),
+        signal: requestSignal,
+      });
+
+      if (!response.ok) {
+        const errorText = await response.text();
+        console.error("Z.ai error:", response.status, errorText);
+        if (response.status === 429) throw new Error("Z.ai rate limits exceeded, please try again later.");
+        if (response.status === 401) throw new Error("Invalid Z.ai API key.");
+        throw new Error(`Z.ai generation failed: ${errorText}`);
+      }
+
+      const data = await response.json();
+      recordUsage(data, 'openai-like', label);
+      return data.choices?.[0]?.message?.content || "";
+    }
+
     if (currentProvider === "openai") {
       return await callOpenAI(effectiveModel || "gpt-5-mini", messages, temperature, requestSignal, jsonMode, label);
     }
+
 
     if (currentProvider === "deepseek") {
       const apiKey = Deno.env.get("DEEPSEEK_API_KEY");

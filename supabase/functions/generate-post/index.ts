@@ -3558,6 +3558,36 @@ function recordUsage(data: any, provider: 'openai-like' | 'claude' | 'gemini', l
 // Z.ai chat endpoint with bounded retry. 429/5xx back off (honouring Retry-After
 // when present); 401/402 are terminal and returned as-is for the caller to surface.
 const ZAI_ENDPOINT = 'https://api.z.ai/api/paas/v4/chat/completions';
+
+// --- Z.ai reasoning tuning ---------------------------------------------------
+// GLM-5.3 / 5.3-Flash have thinking permanently ON and default to the DEEPEST
+// (slowest) setting, reasoning_effort: "max". That default is what made each
+// post take ~3 minutes: the model emitted 12k-18k output tokens per post, most
+// of it hidden reasoning, for six calls per post.
+// Mechanical calls (extraction, name resolution, query building, vision checks)
+// are look-up-and-copy tasks — lightweight reasoning is both faster and just as
+// accurate. Writing calls keep strong ("high") reasoning, with an automatic
+// one-time escalation to "max" if the returned text looks too short.
+const ZAI_LOW_EFFORT_LABELS = new Set([
+  'searlo-data',
+  'networth-extract',
+  'bio-extract',
+  'amazon-query',
+  'vision',
+  'facts',
+  'name-resolve',
+  'selection',
+]);
+
+function zaiTuning(label: string, jsonMode: boolean, effortOverride?: 'low' | 'high' | 'max') {
+  const mechanical = jsonMode || ZAI_LOW_EFFORT_LABELS.has(label);
+  return {
+    thinking: { type: 'enabled' as const },
+    reasoning_effort: effortOverride || (mechanical ? 'low' : 'high'),
+    max_tokens: mechanical ? 4096 : 16384,
+  };
+}
+
 async function zaiFetchWithRetry(
   body: any,
   apiKey: string,

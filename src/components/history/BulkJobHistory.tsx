@@ -4,7 +4,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { TableHead, TableHeader, TableRow, TableCell, TableBody } from '@/components/ui/table';
-import { Clock, CheckCircle, XCircle, Loader2, Ban, RotateCcw, RefreshCw } from 'lucide-react';
+import { Clock, CheckCircle, XCircle, Loader2, Ban, RotateCcw, RefreshCw, Download } from 'lucide-react';
 import { format } from 'date-fns';
 import { toast } from '@/hooks/use-toast';
 import { estimateCost, formatTokens, formatCost } from '@/lib/costEstimator';

@@ -6391,7 +6391,7 @@ Answer concisely and factually, based strictly on the evidence above.`;
           const head = extract.slice(0, 600).toLowerCase();
           const looksLikePerson = /\b(born|is an?|was an?)\b/.test(head)
             && /(actor|actress|singer|rapper|model|director|producer|writer|athlete|player|comedian|dancer|entrepreneur|businessman|businesswoman|youtuber|influencer|presenter|host|musician|songwriter|politician|chef)/i.test(extract.slice(0, 900));
-          if (!looksLikePerson) {
+          if (!looksLikePerson && !subjectClass?.isFictional) {
             console.log(`Wiki research: "${title}" does not look like a person page, skipping`);
             return null;
           }

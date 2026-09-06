@@ -3525,6 +3525,38 @@ function recordUsage(data: any, provider: 'openai-like' | 'claude' | 'gemini', l
 // Mistral Large and the answer is empty/unusable, the same call is retried once on
 // Large — accuracy of names, dates and family is preserved, Large is only paid for
 // when the cheaper model actually fails.
+// Z.ai chat endpoint with bounded retry. 429/5xx back off (honouring Retry-After
+// when present); 401/402 are terminal and returned as-is for the caller to surface.
+const ZAI_ENDPOINT = 'https://api.z.ai/api/paas/v4/chat/completions';
+async function zaiFetchWithRetry(
+  body: any,
+  apiKey: string,
+  signal?: AbortSignal,
+  maxAttempts = 4,
+): Promise<Response> {
+  let last: Response | null = null;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const r = await fetch(ZAI_ENDPOINT, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal,
+    });
+    if (r.ok) return r;
+    last = r;
+    const retryable = r.status === 429 || r.status >= 500;
+    if (!retryable || attempt === maxAttempts) return r;
+    const ra = Number(r.headers.get('retry-after') || 0);
+    const waitMs = ra > 0
+      ? Math.min(ra * 1000, 20000)
+      : Math.min(1500 * Math.pow(2, attempt - 1), 12000) + Math.floor(Math.random() * 500);
+    console.log(`Z.ai ${r.status} on attempt ${attempt}/${maxAttempts}, backing off ${waitMs}ms`);
+    try { await r.text(); } catch { /* drain */ }
+    await new Promise((res) => setTimeout(res, waitMs));
+  }
+  return last!;
+}
+
 async function factsJsonCall(opts: {
   label: string;
   apiKey: string;

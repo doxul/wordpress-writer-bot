@@ -1,7 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-const BUILD_TAG = 'v2026-09-06-zai-reasoning-effort-tuned';
+const BUILD_TAG = 'v2026-09-06-fictional-profile-links';
 
 // ===== Mistral batch mode (50% pricing) =====
 // 'prepare'  : run all research/bio/image work live, capture the three writer
@@ -4908,6 +4908,8 @@ export type SubjectClass = {
   franchise?: string;         // "Wednesday", "The Simpsons", ...
   medium?: string;            // television series / film / novel / cartoon / video game / comics
   portrayedBy?: string;
+  portrayedByQid?: string;    // Wikidata QID of the performer (free social handles)
+  franchiseQid?: string;      // Wikidata QID of the work/franchise (official accounts)
   creator?: string;
   wikiTitle?: string;
   firstAppearance?: string;   // "John Wick (2014)" / "2014"
@@ -5077,6 +5079,7 @@ async function classifySubject(rawName: string): Promise<SubjectClass> {
         out.isFictional = true;
         out.confidence = Math.max(out.confidence, 0.85);
         out.franchise = out.franchise || chosen.title;
+        out.franchiseQid = out.franchiseQid || qid;
         if (!out.medium) {
           const m = `${out.description || ''} ${extract.slice(0, 200)}`.match(MEDIUM_RE);
           out.medium = m ? m[1].toLowerCase() : 'film';
@@ -5090,13 +5093,16 @@ async function classifySubject(rawName: string): Promise<SubjectClass> {
       }
 
       // present in work (P1441) / from narrative universe (P1080) — franchise name.
-      if (!out.franchise) {
+      {
         const workQid = idsOf('P1441')[0] || idsOf('P1080')[0];
         if (workQid) {
-          const wJson = await jget(`https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${workQid}&props=labels|claims&languages=en&format=json&origin=*`);
-          const ent = wJson?.entities?.[workQid];
-          const label = ent?.labels?.en?.value;
-          if (label) out.franchise = label;
+          if (!out.franchiseQid) out.franchiseQid = workQid;
+          if (!out.franchise) {
+            const wJson = await jget(`https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${workQid}&props=labels|claims&languages=en&format=json&origin=*`);
+            const ent = wJson?.entities?.[workQid];
+            const label = ent?.labels?.en?.value;
+            if (label) out.franchise = label;
+          }
         }
       }
       // performer (P175) / creator (P170) labels.
@@ -5115,11 +5121,15 @@ async function classifySubject(rawName: string): Promise<SubjectClass> {
       if (out.isFictional) {
         // Structured performer record wins over the lead-sentence guess.
         const p175 = await labelFor('P175');
-        if (isPlausiblePersonName(p175)) out.portrayedBy = p175;
+        if (isPlausiblePersonName(p175)) {
+          out.portrayedBy = p175;
+          out.portrayedByQid = idsOf('P175')[0];
+        }
         // Never publish a "Played By" row that is not a person name.
         if (!isPlausiblePersonName(out.portrayedBy)) {
           if (out.portrayedBy) console.log(`Subject class: dropping implausible portrayedBy "${out.portrayedBy}"`);
           out.portrayedBy = undefined;
+          out.portrayedByQid = undefined;
         }
         if (!out.creator) out.creator = await labelFor('P170');
         // Occupation inside the story (P106 on a fictional character).
@@ -5157,6 +5167,128 @@ async function classifySubject(rawName: string): Promise<SubjectClass> {
     clearTimeout(timer);
   }
 }
+
+// ---------------------------------------------------------------------------
+// Profile links for a FICTIONAL subject.
+// A character has no social accounts of its own, so searching the character
+// name returns random strangers' handles. Instead we read the official handles
+// straight off Wikidata (free, no Searlo credits):
+//   * live-action character  → the performer's own accounts (P175 entity)
+//   * cartoon/animation/game → the show / franchise official accounts
+// Properties: P2003 Instagram, P2002 X/Twitter, P2013 Facebook,
+// P2397 YouTube channel id, P7085 TikTok, P856 official website.
+export type FictionalProfiles = {
+  instagram?: string; facebook?: string; twitter?: string; youtube?: string; tiktok?: string;
+  website?: string;
+  ownerName?: string;
+  ownerKind?: 'actor' | 'show';
+};
+
+async function wikidataSocials(qid: string): Promise<FictionalProfiles> {
+  const out: FictionalProfiles = {};
+  if (!qid) return out;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 8000);
+  try {
+    const r = await fetch(
+      `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${qid}&props=claims&format=json&origin=*`,
+      { signal: ctrl.signal, headers: { 'User-Agent': 'Mozilla/5.0 (compatible; CineNetWorthBot/1.0)', 'Accept': 'application/json' } },
+    );
+    if (!r.ok) return out;
+    const j = await r.json();
+    const claims = j?.entities?.[qid]?.claims || {};
+    const strOf = (pid: string): string | undefined => {
+      const v = claims[pid]?.[0]?.mainsnak?.datavalue?.value;
+      return typeof v === 'string' && v.trim() ? v.trim() : undefined;
+    };
+    const ig = strOf('P2003'); if (ig) out.instagram = `https://www.instagram.com/${ig.replace(/^@/, '')}/`;
+    const tw = strOf('P2002'); if (tw) out.twitter = `https://x.com/${tw.replace(/^@/, '')}`;
+    const fb = strOf('P2013'); if (fb) out.facebook = `https://www.facebook.com/${fb.replace(/^\/+/, '')}`;
+    const yt = strOf('P2397'); if (yt) out.youtube = `https://www.youtube.com/channel/${yt}`;
+    const tt = strOf('P7085'); if (tt) out.tiktok = `https://www.tiktok.com/@${tt.replace(/^@/, '')}`;
+    const web = strOf('P856');
+    if (web && /^https?:\/\//i.test(web)) out.website = web;
+  } catch { /* free lookup, never fatal */ } finally {
+    clearTimeout(timer);
+  }
+  return out;
+}
+
+function countProfiles(p: FictionalProfiles): number {
+  return (['instagram', 'facebook', 'twitter', 'youtube', 'tiktok'] as const).filter(k => !!p[k]).length;
+}
+
+// Resolve a Wikidata QID for a plain name (free search API) — used when the
+// character record had no structured performer/work link.
+async function wikidataQidForName(name: string): Promise<string | undefined> {
+  const q = (name || '').trim();
+  if (!q) return undefined;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 8000);
+  try {
+    const r = await fetch(
+      `https://www.wikidata.org/w/api.php?action=wbsearchentities&search=${encodeURIComponent(q)}&language=en&limit=1&format=json&origin=*`,
+      { signal: ctrl.signal, headers: { 'User-Agent': 'Mozilla/5.0 (compatible; CineNetWorthBot/1.0)', 'Accept': 'application/json' } },
+    );
+    if (!r.ok) return undefined;
+    const j = await r.json();
+    return j?.search?.[0]?.id || undefined;
+  } catch { return undefined; } finally { clearTimeout(timer); }
+}
+
+// Handle-plausibility guard: the account handle must share a token with the
+// owner's name (actor or show), otherwise it is somebody else's account.
+function handleMatchesOwner(url: string, ownerName: string): boolean {
+  const owner = (ownerName || '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').split(/\s+/).filter(t => t.length >= 3);
+  if (owner.length === 0) return false;
+  let handle = '';
+  try {
+    const u = new URL(url);
+    handle = decodeURIComponent(u.pathname).toLowerCase().replace(/^\/+|\/+$/g, '');
+  } catch { return false; }
+  handle = handle.replace(/^(?:@|channel\/|c\/|user\/)/, '').replace(/[^a-z0-9]+/g, '');
+  if (!handle) return false;
+  const joined = owner.join('');
+  if (handle.includes(joined)) return true;
+  // Surname (or any long token) present in the handle is enough for actors;
+  // for shows, any single significant word counts ("southpark" ← South Park).
+  return owner.some(t => t.length >= 4 && handle.includes(t));
+}
+
+// Full free-first resolution of the Profiles box for a fictional subject.
+async function fictionalProfileLinks(c: SubjectClass): Promise<FictionalProfiles> {
+  const actor = (c.portrayedBy || '').trim();
+  const show = (c.franchise || '').trim();
+
+  // 1) Live-action → performer's official accounts.
+  if (actor) {
+    const qid = c.portrayedByQid || await wikidataQidForName(actor);
+    if (qid) {
+      const p = await wikidataSocials(qid);
+      if (countProfiles(p) > 0) {
+        console.log(`Fictional profiles: using actor "${actor}" (${qid}) — ${countProfiles(p)} accounts from Wikidata`);
+        return { ...p, ownerName: actor, ownerKind: 'actor' };
+      }
+    }
+  }
+
+  // 2) Cartoon / no actor accounts → the show/franchise official accounts.
+  if (show) {
+    const qid = c.franchiseQid || await wikidataQidForName(show);
+    if (qid) {
+      const p = await wikidataSocials(qid);
+      if (countProfiles(p) > 0 || p.website) {
+        console.log(`Fictional profiles: using show "${show}" (${qid}) — ${countProfiles(p)} accounts${p.website ? ' + official site' : ''} from Wikidata`);
+        return { ...p, ownerName: show, ownerKind: 'show' };
+      }
+    }
+  }
+
+  console.log(`Fictional profiles: no free Wikidata accounts for actor="${actor || '—'}" show="${show || '—'}"`);
+  return { ownerName: actor || show || undefined, ownerKind: actor ? 'actor' : 'show' };
+}
+
+
 
 // Instruction block prepended to every writer prompt for a fictional subject.
 function buildFictionalRule(name: string, c: SubjectClass): string {
@@ -11284,9 +11416,71 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       bioData.youtube = sanitizeBioField(bioData.youtube);
       bioData.tiktok = sanitizeBioField(bioData.tiktok);
 
+      // Owner note + official website shown in the Profiles box for fictional subjects.
+      let profilesOwnerNote = '';
+      let profilesWebsite = '';
+
+
       // PRIMARY SOURCE: Searlo (structured Google search) → outbound social profile links.
       // Falls back to raw Google HTML scrape if Searlo returns nothing.
+      //
+      // FICTIONAL SUBJECTS: a character has no accounts, so searching the character
+      // name returns strangers' handles (that is how "x.com/popmov_yt" ended up on
+      // an Enid Sinclair post). Instead we take the official accounts of the actor
+      // who plays them, or — for cartoons/animation, or when the actor has none —
+      // the official accounts of the show/franchise. Free Wikidata first, free
+      // scrape second, paid search only as a last resort and never on the
+      // character's own name.
       try {
+        if (subjectClass.isFictional) {
+          // Never keep handles harvested for the character itself.
+          (['instagram','facebook','twitter','youtube','tiktok'] as const).forEach((k) => { bioData[k] = 'Unknown'; });
+
+          const free = await fictionalProfileLinks(subjectClass);
+          const ownerName = (free.ownerName || '').trim();
+          const ownerKind = free.ownerKind || (subjectClass.portrayedBy ? 'actor' : 'show');
+          profilesWebsite = free.website || '';
+          (['instagram','facebook','twitter','youtube','tiktok'] as const).forEach((k) => {
+            if (free[k]) bioData[k] = free[k]!;
+          });
+          let fictionalCount = (['instagram','facebook','twitter','youtube','tiktok'] as const).filter(k => bioData[k] && bioData[k] !== 'Unknown').length;
+
+          // Free scrape, then paid search — both on the OWNER's name only.
+          if (fictionalCount === 0 && ownerName && useResearch) {
+            const scraped = await searchGoogleSocialProfiles(ownerName).catch(() => ({} as Record<string, string>));
+            (['instagram','facebook','twitter','youtube','tiktok'] as const).forEach((k) => {
+              const v = (scraped as Record<string, string>)[k];
+              if (v && handleMatchesOwner(v, ownerName)) {
+                bioData[k] = v;
+                console.log(`Fictional profiles: free scrape ${k} = ${v} (owner ${ownerName})`);
+              } else if (v) {
+                console.log(`Fictional profiles: dropped ${k} = ${v} — does not match owner "${ownerName}"`);
+              }
+            });
+            fictionalCount = (['instagram','facebook','twitter','youtube','tiktok'] as const).filter(k => bioData[k] && bioData[k] !== 'Unknown').length;
+          }
+          if (fictionalCount === 0 && ownerName && useResearch && !searloCreditsExhausted) {
+            const paid = await searchSocialsViaSearlo(ownerName).catch(() => ({} as Record<string, string>));
+            (['instagram','facebook','twitter','youtube','tiktok'] as const).forEach((k) => {
+              const v = (paid as Record<string, string>)[k];
+              if (v && handleMatchesOwner(v, ownerName)) {
+                bioData[k] = v;
+                console.log(`Fictional profiles: paid search ${k} = ${v} (owner ${ownerName})`);
+              } else if (v) {
+                console.log(`Fictional profiles: dropped paid ${k} = ${v} — does not match owner "${ownerName}"`);
+              }
+            });
+            fictionalCount = (['instagram','facebook','twitter','youtube','tiktok'] as const).filter(k => bioData[k] && bioData[k] !== 'Unknown').length;
+          }
+
+          if (fictionalCount > 0 || profilesWebsite) {
+            profilesOwnerNote = ownerKind === 'actor'
+              ? `${ownerName} — the actor who plays ${classifyName}`
+              : `Official ${ownerName} accounts`;
+          }
+          console.log(`Fictional profiles: final count=${fictionalCount} owner="${ownerName}" kind=${ownerKind} site=${profilesWebsite || '—'}`);
+          throw new Error('__SKIP_SOCIALS__');
+        }
         if (!useResearch) {
           console.log('Socials: useResearch=false, skipping Searlo + Google social scrape');
           throw new Error('__SKIP_SOCIALS__');
@@ -11312,7 +11506,9 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
           });
         }
       } catch (e) {
-        console.error('Social profile scrape failed (non-fatal):', e);
+        const msg = e instanceof Error ? e.message : String(e);
+        if (msg === '__SKIP_SOCIALS__') console.log('Socials: character-name search skipped by design');
+        else console.error('Social profile scrape failed (non-fatal):', e);
       }
 
       // Strict: only accept full URLs to the actual platform domain. Bare handles are discarded
@@ -11373,7 +11569,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         { key: 'youtube', pattern: /https?:\/\/(?:www\.|m\.)?youtube\.com\/(@[A-Za-z0-9_.-]{2,40}|c\/[A-Za-z0-9_-]{2,40}|channel\/[A-Za-z0-9_-]{2,40}|user\/[A-Za-z0-9_-]{2,40})/i, build: (m) => `https://youtube.com/${m[1]}` },
         { key: 'tiktok', pattern: /https?:\/\/(?:www\.)?tiktok\.com\/(@[A-Za-z0-9_.]{2,30})/i, build: (m) => `https://tiktok.com/${m[1]}` },
       ];
-      for (const sp of socialUrlPatterns) {
+      for (const sp of (subjectClass.isFictional ? [] : socialUrlPatterns)) {
         const cur = bioData[sp.key];
         if (!cur || cur === 'Unknown') {
           const m = cleanedSnippets.match(sp.pattern);
@@ -12879,19 +13075,32 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       ];
       const visibleSocials = socials.filter(s => s.url && s.url !== 'Unknown' && /^https?:\/\//i.test(s.url));
       console.log(`Profiles section: visibleSocials count = ${visibleSocials.length}`, visibleSocials.map(s => `${s.key}=${s.url}`).join(' | '));
-      if (visibleSocials.length > 0) {
+      const siteTile = profilesWebsite && /^https?:\/\//i.test(profilesWebsite)
+        ? `<a href="${profilesWebsite}" target="_blank" rel="noopener nofollow" style="display: inline-flex; flex-direction: column; align-items: center; gap: 6px; text-decoration: none; color: #4a5568;">` +
+            `<span style="display: inline-flex; align-items: center; justify-content: center; width: 48px; height: 48px; border-radius: 50%; background: ${articleThemeColor};">` +
+              `<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="2" y1="12" x2="22" y2="12"></line><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path></svg>` +
+            `</span>` +
+            `<span style="color: #4a5568;">Official Site</span>` +
+          `</a>`
+        : '';
+      if (visibleSocials.length > 0 || siteTile) {
         const socialsHtml = visibleSocials.map(s => (
           `<a href="${s.url}" target="_blank" rel="noopener nofollow" style="display: inline-flex; flex-direction: column; align-items: center; gap: 6px; text-decoration: none; color: #4a5568;">` +
             `<span style="display: inline-flex; align-items: center; justify-content: center; width: 48px; height: 48px; border-radius: 50%; ${s.bg}">${s.svg}</span>` +
             `<span style="color: #4a5568;">${s.label}</span>` +
           `</a>`
-        )).join('');
+        )).join('') + siteTile;
+        const ownerNoteHtml = profilesOwnerNote
+          ? `<p style="margin: 14px 16px 0 16px; color: #4a5568; font-style: italic;">${profilesOwnerNote}</p>`
+          : '';
         profilesHtml = `<div style="border: 1px solid rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.25); border-radius: 12px; overflow: hidden; margin: 0 0 30px 0;">` +
           `<h2 style="background: ${articleThemeColor}; color: #fff; margin: 0; padding: 12px 16px;">Profiles</h2>` +
+          ownerNoteHtml +
           `<div style="display: flex; flex-wrap: wrap; gap: 16px; padding: 18px 16px; justify-content: flex-start; align-items: flex-start;">${socialsHtml}</div>` +
           `</div>`;
         fullContent += profilesHtml + `\n\n`;
       }
+
       
       fullContent += articleContent;
       if (youtubeContent) {

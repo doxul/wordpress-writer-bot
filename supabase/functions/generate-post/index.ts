@@ -1,7 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-const BUILD_TAG = 'v2026-09-06-character-images-playedby-spouse-years-v4';
+const BUILD_TAG = 'v2026-09-06-authoritative-spouse-precedence-v5';
 
 // ===== Mistral batch mode (50% pricing) =====
 // 'prepare'  : run all research/bio/image work live, capture the three writer
@@ -12374,13 +12374,33 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
             }
           }
 
-          // Spouse: replace when current is weak. Don't overwrite a richer
-          // existing value (e.g. one with marriage years already).
+          // Spouse: the authoritative P26 record wins when it is more complete.
+          // A plain AI/cache list is not stronger merely because it is non-empty:
+          // it may omit former spouses and all marriage dates (Tom Cruise was
+          // repeatedly reduced to "Mimi Rogers, Nicole Kidman").
           if (canonical.spouse) {
             const curSpouse = (bioData.spouse || '').trim();
-            if (isWeak(curSpouse)) {
+            const spouseNames = (v: string): string[] => v
+              .replace(/\([^)]*\)/g, '')
+              .split(/\s*,\s*|\s+and\s+|\s*&\s*/i)
+              .map(s => s.trim().toLowerCase())
+              .filter(Boolean);
+            const currentNames = spouseNames(curSpouse);
+            const canonicalNames = spouseNames(canonical.spouse);
+            const currentDated = (curSpouse.match(/\(m\.\s*\d{4}/gi) || []).length;
+            const canonicalDated = (canonical.spouse.match(/\(m\.\s*\d{4}/gi) || []).length;
+            const canonicalAddsSpouse = canonicalNames.some(n => !currentNames.includes(n));
+            const canonicalIsRicher = canonicalNames.length > currentNames.length
+              || canonicalDated > currentDated
+              || canonicalAddsSpouse;
+            if (isWeak(curSpouse) || canonicalIsRicher) {
               console.log(`Bio resolver: spouse "${curSpouse || '(empty)'}" → "${canonical.spouse}" (via Wikidata P26)`);
               bioData.spouse = canonical.spouse;
+              bioCascadeSources.spouse = 'wikidata-canonical';
+              const fields = (bioCascadeDiag as any)?.fields;
+              if (fields && typeof fields === 'object') {
+                fields.spouse = { value: canonical.spouse, source: 'wikidata-canonical' };
+              }
             }
           }
 
@@ -12406,6 +12426,11 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
             }
           }
         }
+
+        // The cascade cache is written before the final canonical resolver runs.
+        // Persist authoritative final family values again so a stale AI/cache value
+        // cannot be restored on the next generation.
+        await saveBioFacts(bioSearchName, bioData as Record<string, string>, bioCascadeSources);
 
 
         // Body-derived specificity repair: kept as a safety net for cases where

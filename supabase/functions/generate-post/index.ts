@@ -1,7 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-const BUILD_TAG = 'v2026-09-06-fictional-profile-links';
+const BUILD_TAG = 'v2026-09-06-cost-cuts-search-facts-cache';
 
 // ===== Mistral batch mode (50% pricing) =====
 // 'prepare'  : run all research/bio/image work live, capture the three writer
@@ -1780,13 +1780,25 @@ async function searchSocialsViaSearlo(name: string): Promise<{
   const countFound = () => (['instagram','facebook','twitter','youtube','tiktok'] as const).filter((k) => !!result[k]).length;
 
   try {
-    // Single merged query: broad multi-platform + YouTube in one call (saves 1 Searlo credit).
-    const linksA = await searlo(`"${name}" site:instagram.com OR site:facebook.com OR site:twitter.com OR site:x.com OR site:tiktok.com OR site:youtube.com`);
-    pickFromLinks(linksA);
+    // FREE FIRST: the bio cascade may already have run the same multi-platform
+    // site: search for this owner. Reuse those links instead of paying again.
+    const cachedLinks = getSocialLinks(name);
+    if (cachedLinks.length > 0) {
+      console.log(`Searlo socials: reusing ${cachedLinks.length} cached links for "${name}" (0 credits)`);
+      pickFromLinks(cachedLinks);
+    }
 
-    // Query C: only if first pass was weak
-    if (countFound() < 2) {
+    if (countFound() === 0) {
+      // Single merged query: broad multi-platform + YouTube in one call (saves 1 Searlo credit).
+      const linksA = await searlo(`"${name}" site:instagram.com OR site:facebook.com OR site:twitter.com OR site:x.com OR site:tiktok.com OR site:youtube.com`);
+      putSocialLinks(name, linksA);
+      pickFromLinks(linksA);
+    }
+
+    // Query C: only if we still have nothing at all.
+    if (countFound() === 0) {
       const linksC = await searlo(`${name} instagram facebook tiktok`);
+      putSocialLinks(name, linksC);
       pickFromLinks(linksC);
     }
     return result;
@@ -3447,11 +3459,28 @@ let currentTemplateType: string = '';
 
 // Model used by the four fact-extraction helper calls (bio fill, bio refinement,
 // body mine, spouse alias). Defaults to Mistral Large; the request can point it at
-// a cheaper model, in which case an unusable answer is retried once on Large.
+// a cheaper model, in which case an unusable answer is retried once on the
+// provider-native fallback.
 const FACTS_MODEL_FALLBACK = 'mistral-large-2512';
+const ZAI_FACTS_FALLBACK = 'glm-5.3-flash';
 let currentFactsModel = FACTS_MODEL_FALLBACK;
+// A Z.ai job must never cross over to Mistral for helper calls: keep both the
+// primary and the safety retry inside Z.ai (the retry escalates reasoning effort
+// instead of switching vendor).
+function factsFallbackModel(): string {
+  if (currentProvider === 'zai') {
+    return /^glm-/i.test(currentModel || '') ? currentModel : ZAI_FACTS_FALLBACK;
+  }
+  return FACTS_MODEL_FALLBACK;
+}
 function resetFactsModel(model?: string | null) {
-  currentFactsModel = (model && String(model).trim()) || FACTS_MODEL_FALLBACK;
+  const requested = (model && String(model).trim()) || '';
+  if (currentProvider === 'zai') {
+    // Ignore a Mistral (or other non-GLM) facts model on a Z.ai run.
+    currentFactsModel = /^glm-/i.test(requested) ? requested : factsFallbackModel();
+    return;
+  }
+  currentFactsModel = requested || FACTS_MODEL_FALLBACK;
 }
 
 // Per-request token usage accumulator. Reset at the start of every serve() request.
@@ -3501,7 +3530,26 @@ const searloQueryCache = new Map<string, any>();
 function normalizeSearloQuery(q: string): string {
   return q.toLowerCase().replace(/["']/g, '').replace(/\s+/g, ' ').trim();
 }
-function resetSearloCaches() { searloQueryCache.clear(); }
+// Cross-subsystem cache of social-profile LINKS harvested for one owner name.
+// The bio cascade and the dedicated social scrape used to fire two near-identical
+// site:instagram/facebook/... searches for the same person (2 credits, 1 answer).
+// Whichever runs first stores its links here; the other reuses them for free.
+const socialLinksCache = new Map<string, string[]>();
+function socialLinksKey(name: string): string {
+  return `socials:${normalizeSearloQuery(name)}`;
+}
+function putSocialLinks(name: string, links: string[]) {
+  if (!name || !links || links.length === 0) return;
+  const key = socialLinksKey(name);
+  const existing = socialLinksCache.get(key) || [];
+  const merged = [...existing];
+  for (const l of links) if (typeof l === 'string' && l && !merged.includes(l)) merged.push(l);
+  socialLinksCache.set(key, merged);
+}
+function getSocialLinks(name: string): string[] {
+  return socialLinksCache.get(socialLinksKey(name)) || [];
+}
+function resetSearloCaches() { searloQueryCache.clear(); socialLinksCache.clear(); }
 
 function pushCachedCitations(urls: string[] | undefined | null) {
   if (!urls) return;
@@ -3649,7 +3697,13 @@ async function readZaiStream(response: Response, label: string): Promise<string>
     if (done) break;
   }
   if (buffer) consumeLine(buffer);
-  if (usage) recordUsage({ usage }, 'openai-like', label);
+  if (usage) {
+    recordUsage({ usage }, 'openai-like', label);
+    const hit = Number(usage?.prompt_tokens_details?.cached_tokens ?? usage?.prompt_cache_hit_tokens ?? 0) || 0;
+    const promptTotal = Number(usage?.prompt_tokens ?? 0) || 0;
+    const pct = promptTotal > 0 ? Math.round((hit / promptTotal) * 100) : 0;
+    console.log(`Z.ai cache [${label}] tmpl=${currentTemplateType || 'none'}: cached=${hit}/${promptTotal} (${pct}%)`);
+  }
   if (!content.trim()) throw new Error('Z.ai returned no generated text.');
   return content;
 }
@@ -3669,7 +3723,7 @@ async function factsJsonCall(opts: {
   };
   const isUsable = usable || defaultUsable;
 
-  const attempt = async (model: string): Promise<any | null> => {
+  const attempt = async (model: string, effort?: 'low' | 'high' | 'max'): Promise<any | null> => {
     const ctrl = new AbortController();
     const to = setTimeout(() => ctrl.abort(), timeoutMs);
     // GLM models are served by Z.ai's OpenAI-compatible endpoint with their own key.
@@ -3689,11 +3743,13 @@ async function factsJsonCall(opts: {
         headers: { 'Authorization': `Bearer ${callKey}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({
           model,
-          messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
+          messages: isZai
+            ? withZaiCachePreamble([{ role: 'system', content: system }, { role: 'user', content: user }])
+            : [{ role: 'system', content: system }, { role: 'user', content: user }],
           response_format: { type: 'json_object' },
           // GLM models default to deep reasoning; these are pure extraction
           // calls, so lightweight reasoning is faster with no accuracy loss.
-          ...(isZai ? zaiTuning(label, true) : {}),
+          ...(isZai ? zaiTuning(label, true, effort) : {}),
         }),
       });
       if (!r.ok) {
@@ -3716,15 +3772,21 @@ async function factsJsonCall(opts: {
     }
   };
 
-  const primary = currentFactsModel || FACTS_MODEL_FALLBACK;
+  const fallback = factsFallbackModel();
+  const primary = currentFactsModel || fallback;
   const first = await attempt(primary);
   if (first && isUsable(first)) {
     console.log(`Facts call [${label}]: served by ${primary}`);
     return first;
   }
-  if (primary !== FACTS_MODEL_FALLBACK) {
-    console.log(`Facts call [${label}]: ${primary} returned nothing usable — retrying once on ${FACTS_MODEL_FALLBACK}`);
-    const retry = await attempt(FACTS_MODEL_FALLBACK);
+  if (primary === fallback && /^glm-/i.test(primary)) {
+    // Z.ai run: stay on the same vendor and escalate reasoning effort once.
+    console.log(`Facts call [${label}]: ${primary} returned nothing usable — retrying once on ${primary} at high effort`);
+    const retry = await attempt(primary, 'high');
+    if (retry) return retry;
+  } else if (primary !== fallback) {
+    console.log(`Facts call [${label}]: ${primary} returned nothing usable — retrying once on ${fallback}`);
+    const retry = await attempt(fallback);
     if (retry) return retry;
   }
   return first;
@@ -3990,6 +4052,18 @@ function logDeepSeekCache(data: any, model: string, label: string) {
 // Mistral mirrors DeepSeek's automatic prefix cache. Reuse the same preamble
 // constants so the byte prefix is identical across calls within a bulk job,
 // which lets ministral-3b-latest and friends bill at the cached input rate.
+// Z.ai's GLM models cache identical prompt prefixes too, but only when the
+// leading bytes match exactly across calls. Sending the fixed instruction
+// preamble as its own first system message keeps that prefix byte-identical for
+// every post and every call type, so the per-post research/topic text (which
+// always differs) can never break the cache.
+function withZaiCachePreamble(messages: any[]): any[] {
+  const blocks: any[] = [{ role: "system", content: DEEPSEEK_CACHE_PREAMBLE }];
+  const tmpl = DEEPSEEK_TEMPLATE_PREAMBLES[currentTemplateType];
+  if (tmpl) blocks.push({ role: "system", content: tmpl });
+  return [...blocks, ...messages];
+}
+
 function withMistralCachePreamble(messages: any[]): any[] {
   const blocks: any[] = [{ role: "system", content: DEEPSEEK_CACHE_PREAMBLE }];
   const tmpl = DEEPSEEK_TEMPLATE_PREAMBLES[currentTemplateType];
@@ -4121,6 +4195,7 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
       if (!apiKey) throw new Error("ZAI_API_KEY is not configured. Please add your Z.ai API key.");
 
       const zaiModel = effectiveModel || "glm-5.3-flash";
+      const zaiMessages = withZaiCachePreamble(messages);
 
       // One attempt at the tuned reasoning level; if a writing call comes back
       // suspiciously short, retry once at the deepest reasoning level so we
@@ -4130,7 +4205,7 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
         const response = await zaiFetchWithRetry(
           {
             model: zaiModel,
-            messages,
+            messages: zaiMessages,
             temperature,
             stream: true,
             stream_options: { include_usage: true },
@@ -4349,7 +4424,7 @@ async function generateWithAIMessages(messages: Array<{ role: string; content: s
       if (!apiKey) throw new Error("ZAI_API_KEY is not configured");
       progress(`Writing with Z.ai (${currentModel || "glm-5.3-flash"}, reasoning high) — waiting for streamed text`);
       const r = await zaiFetchWithRetry(
-        { model: currentModel || "glm-5.3-flash", messages, temperature, stream: true, stream_options: { include_usage: true }, ...zaiTuning(label, false) }, apiKey, requestSignal);
+        { model: currentModel || "glm-5.3-flash", messages: withZaiCachePreamble(messages), temperature, stream: true, stream_options: { include_usage: true }, ...zaiTuning(label, false) }, apiKey, requestSignal);
       if (!r.ok) throw new Error(`Z.ai failed: ${await r.text()}`);
       return await readZaiStream(r, label);
     }
@@ -6875,7 +6950,17 @@ Requirements:
           const url = `https://api.searlo.tech/api/v1/search/web?q=${encodeURIComponent(query)}&limit=${limit}&gl=us&safe=off`;
           bumpSearloApiCall();
 
-          const resp = await fetch(url, { signal: ctl.signal, headers: { 'x-api-key': apiKey, 'Accept': 'application/json' } });
+          let resp = await fetch(url, { signal: ctl.signal, headers: { 'x-api-key': apiKey, 'Accept': 'application/json' } });
+          // A 5xx/429 answer still costs the credit, so re-run the query once after
+          // the standard throttle gap instead of losing the field.
+          if (!resp.ok && (resp.status === 429 || resp.status >= 500) && searloBudgetLeft()) {
+            console.log(`Searlo: HTTP ${resp.status} for "${query.substring(0, 80)}" — retrying once`);
+            try { await resp.text(); } catch { /* drain */ }
+            await new Promise(r => setTimeout(r, 700));
+            bumpSearloApiCall();
+            resp = await fetch(url, { signal: ctl.signal, headers: { 'x-api-key': apiKey, 'Accept': 'application/json' } });
+            console.log(`Searlo: retry ${resp.ok ? 'succeeded' : `failed (HTTP ${resp.status})`} for "${query.substring(0, 80)}"`);
+          }
           clearTimeout(timer);
           if (!resp.ok) {
             if (resp.status === 402) markSearloCreditsExhausted('search/web');
@@ -9428,7 +9513,7 @@ TASK:
       // Bio-cascade share of the global SEARLO_TOTAL_BUDGET. Kept below the global
       // budget so data-critical net-worth/research queries always keep room; the
       // free cascade (Wikipedia/Wikidata/IMDb/FamousBirthdays/Bing/DDG) runs first.
-      const SEARLO_MAX_CALLS = 6;
+      const SEARLO_MAX_CALLS = 4;
 
 
       // Normalize Searlo response into a common items[] shape, regardless of which
@@ -9982,9 +10067,26 @@ TASK:
       // ========== IMDb BIO PAGE ==========
       async function fetchImdbBio(name: string): Promise<Record<string, string> | null> {
         try {
-          // Step A: locate name id (nm\d+) via Searlo
+          // Step A: locate name id (nm\d+). FREE FIRST — IMDb's own suggestion
+          // endpoint resolves a name to an nm id at no cost; paid search is only a
+          // fallback when that returns nothing.
           let nmId: string | null = null;
-          if (SEARLO_API_KEY && searloCallCount < SEARLO_MAX_CALLS) {
+          try {
+            const slug = name.toLowerCase().replace(/[^a-z0-9 ]+/g, '').trim().replace(/\s+/g, '_');
+            const first = slug.charAt(0) || 'a';
+            const sugUrl = `https://v3.sg.media-imdb.com/suggestion/x/${encodeURIComponent(slug)}.json?includeVideos=0`;
+            const sr = await timedFetch(sugUrl, 7000, { 'Accept': 'application/json' });
+            if (sr && sr.ok) {
+              const sj: any = await sr.json();
+              const hit = (Array.isArray(sj?.d) ? sj.d : []).find((d: any) => typeof d?.id === 'string' && /^nm\d+$/.test(d.id));
+              if (hit) { nmId = hit.id; console.log(`[${name}] IMDb: nmId ${nmId} from free suggestion API`); }
+            } else {
+              console.log(`[${name}] IMDb suggestion (${first}): status=${sr?.status ?? 'fail'}`);
+            }
+          } catch (e) {
+            console.log(`[${name}] IMDb suggestion failed:`, e instanceof Error ? e.message : e);
+          }
+          if (!nmId && SEARLO_API_KEY && searloCallCount < SEARLO_MAX_CALLS) {
             const j = await fetchSearloWeb(`"${name}" site:imdb.com/name`, { timeoutMs: 8000, retries: 0 });
             const items = (j as any)?.__items || pickSearloItems(j || {});
             for (const it of items) {
@@ -10045,7 +10147,26 @@ TASK:
           let url = `https://www.famousbirthdays.com/people/${slug}.html`;
           let resp = await timedFetch(url, 8000);
 
-          // Fallback: locate canonical URL via Searlo
+          // Fallback 1 (FREE): FamousBirthdays' own search page returns the
+          // canonical /people/<slug>.html link without spending a credit.
+          if (!resp || resp.status === 404) {
+            try {
+              const sr = await timedFetch(`https://www.famousbirthdays.com/search?q=${encodeURIComponent(name)}`, 8000);
+              if (sr && sr.ok) {
+                const shtml = await sr.text();
+                const m = shtml.match(/famousbirthdays\.com\/people\/[a-z0-9\-]+\.html/i)
+                  || shtml.match(/href=["']\/people\/([a-z0-9\-]+)\.html["']/i);
+                const found = m ? (m[0].startsWith('famousbirthdays') ? `https://www.${m[0]}` : `https://www.famousbirthdays.com/people/${m[1]}.html`) : '';
+                if (found) {
+                  url = found;
+                  resp = await timedFetch(url, 8000);
+                  console.log(`[${name}] FamousBirthdays: resolved via free site search (0 credits)`);
+                }
+              }
+            } catch { /* ignore */ }
+          }
+
+          // Fallback 2 (PAID): locate canonical URL via Searlo
           if ((!resp || resp.status === 404) && SEARLO_API_KEY && searloCallCount < SEARLO_MAX_CALLS) {
             const j = await fetchSearloWeb(`"${name}" site:famousbirthdays.com`, { timeoutMs: 8000, retries: 0 });
             const items = (j as any)?.__items || pickSearloItems(j || {});
@@ -10534,6 +10655,9 @@ TASK:
             const j2 = await fetchSearloWeb(siteQuery, { timeoutMs: 12000, retries: 1 });
             if (j2) {
               collectSnippets(j2, 'socials');
+              // Share the harvested links so the later social scrape doesn't pay
+              // for the same search again.
+              putSocialLinks(name, pickSearloItems(j2).map(i => i.link).filter(Boolean));
               const so = extractSearloSocials(j2);
               if (so) {
                 merge(so, 'searlo-socials');

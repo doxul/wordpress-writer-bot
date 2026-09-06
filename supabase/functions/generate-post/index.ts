@@ -4554,6 +4554,9 @@ export type SubjectClass = {
   portrayedBy?: string;
   creator?: string;
   wikiTitle?: string;
+  firstAppearance?: string;   // "John Wick (2014)" / "2014"
+  occupationInStory?: string; // "Hitman", "Student", ...
+  actorNetWorth?: string;     // real actor's net worth (labelled as the actor's)
 };
 
 // Wikidata "instance of" (P31) classes that mean "not a real person".
@@ -4721,13 +4724,42 @@ async function classifySubject(rawName: string): Promise<SubjectClass> {
         const j = await jget(`https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${id}&props=labels&languages=en&format=json&origin=*`);
         return j?.entities?.[id]?.labels?.en?.value;
       };
+      const labelsFor = async (pid: string, max = 3): Promise<string[]> => {
+        const ids = idsOf(pid).slice(0, max);
+        if (ids.length === 0) return [];
+        const j = await jget(`https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${ids.join('|')}&props=labels&languages=en&format=json&origin=*`);
+        return ids.map(id => j?.entities?.[id]?.labels?.en?.value).filter(Boolean) as string[];
+      };
       if (out.isFictional) {
         if (!out.portrayedBy) out.portrayedBy = await labelFor('P175');
         if (!out.creator) out.creator = await labelFor('P170');
+        // Occupation inside the story (P106 on a fictional character).
+        const occ = await labelsFor('P106', 3);
+        if (occ.length) out.occupationInStory = occ.join(', ');
+        // First appearance (P4584) → work label, enriched with its release year.
+        const faId = idsOf('P4584')[0];
+        if (faId) {
+          const j = await jget(`https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${faId}&props=labels|claims&languages=en&format=json&origin=*`);
+          const ent = j?.entities?.[faId];
+          const label = ent?.labels?.en?.value;
+          const t = ent?.claims?.P577?.[0]?.mainsnak?.datavalue?.value?.time as string | undefined;
+          const yr = t ? (t.match(/(\d{4})/)?.[1] || '') : '';
+          if (label) out.firstAppearance = yr ? `${label} (${yr})` : label;
+        }
+        // Fallback: publication/release year of the work this page describes.
+        if (!out.firstAppearance) {
+          const t = claims?.P577?.[0]?.mainsnak?.datavalue?.value?.time as string | undefined;
+          const yr = t ? (t.match(/(\d{4})/)?.[1] || '') : (extract.slice(0, 400).match(/\b(19\d{2}|20\d{2})\b/)?.[1] || '');
+          if (yr) out.firstAppearance = out.franchise ? `${out.franchise} (${yr})` : yr;
+        }
       }
     }
 
-    console.log(`Subject class: "${name}" → fictional=${out.isFictional} conf=${out.confidence} medium=${out.medium || '—'} franchise=${out.franchise || '—'} portrayedBy=${out.portrayedBy || '—'} desc="${(out.description || '').slice(0, 90)}"`);
+    if (out.isFictional && !out.occupationInStory) {
+      const occM = extract.slice(0, 400).match(/\b(?:is|was)\s+(?:a|an)\s+(?:former\s+)?((?:[a-z]+\s+){0,2}(?:hitman|assassin|detective|lawyer|doctor|teacher|student|soldier|spy|thief|pirate|wizard|witch|scientist|chef|police officer|bounty hunter|mercenary|boxer|singer|journalist|nurse|engineer|king|queen|prince|princess))\b/i);
+      if (occM) out.occupationInStory = occM[1].replace(/\s+/g, ' ').trim();
+    }
+    console.log(`Subject class: "${name}" → fictional=${out.isFictional} conf=${out.confidence} medium=${out.medium || '—'} franchise=${out.franchise || '—'} portrayedBy=${out.portrayedBy || '—'} first=${out.firstAppearance || '—'} occ=${out.occupationInStory || '—'} desc="${(out.description || '').slice(0, 90)}"`);
     return out;
   } catch (e) {
     console.log('Subject class: failed:', e instanceof Error ? e.message : e);

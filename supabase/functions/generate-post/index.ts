@@ -3691,6 +3691,9 @@ async function factsJsonCall(opts: {
           model,
           messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
           response_format: { type: 'json_object' },
+          // GLM models default to deep reasoning; these are pure extraction
+          // calls, so lightweight reasoning is faster with no accuracy loss.
+          ...(isZai ? zaiTuning(label, true) : {}),
         }),
       });
       if (!r.ok) {

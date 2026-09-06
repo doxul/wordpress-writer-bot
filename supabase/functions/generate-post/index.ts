@@ -6695,6 +6695,23 @@ Answer concisely and factually, based strictly on the evidence above.`;
         }
       }
 
+      // ===== Subject classification: real person or fictional character? =====
+      // Free (Wikipedia/Wikidata only) and runs before any paid lookup, so a
+      // fictional subject never burns Searlo credits on a net-worth hunt.
+      const classifyName = topic
+        .replace(/\b(net\s*worth|networth|biography|bio|age|height|weight|wiki|wikipedia|salary|income|career|lifestyle)\b/gi, '')
+        .replace(/\s+/g, ' ')
+        .trim() || topic;
+      let subjectClass: SubjectClass = { isFictional: false, hasRecord: false, confidence: 0 };
+      if (batchMode === 'assemble' && batchPrepared.subjectClass) {
+        subjectClass = batchPrepared.subjectClass;
+        console.log('Batch assemble: reusing cached subject classification');
+      } else {
+        subjectClass = await classifySubject(classifyName);
+        if (batchMode === 'prepare') batchPrepared.subjectClass = subjectClass;
+      }
+      const fictionalRule = subjectClass.isFictional ? buildFictionalRule(classifyName, subjectClass) : '';
+
       const headingPrompt = request.headingPrompt?.trim();
       let headingFigure = '';
       let lastNetWorthCandidateCount = 0;

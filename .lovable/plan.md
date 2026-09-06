@@ -14,11 +14,15 @@ So the fix is: ship the new build, and make the figure work without paid search 
 **1. Ship and prove it**
 - Deploy the generator, then re-run Tom Cruise and Keanu Reeves as single posts and report the figure plus where it came from.
 
-**2. Get the figure from the free sources**
-- Read the figure out of the Google + Wikipedia research already gathered for the article, using the clean celebrity name.
-- When paid search answers "payment required", say so loudly in the run log (`search credits exhausted`) instead of silently behaving as if nothing was found, and go straight to the free sources.
-- Add one free Wikipedia/Google money pass for well-known people before the six fixed values are ever considered.
-- The six fixed values stay only as the very last resort for real people; no real person is ever rejected for a missing figure. Every post records where its figure came from.
+**2. Free research first, paid search second**
+- New order for every celebrity or figure:
+  1. Read the figure out of the Google + Wikipedia research already gathered for the article (free), using the clean celebrity name.
+  2. Only if that finds nothing, call the paid search lookup.
+  3. Only if the paid lookup finds nothing or answers "payment required", fall back to the six fixed values.
+- When paid search answers "payment required", say so loudly in the run log (`search credits exhausted`) instead of silently behaving as if nothing was found.
+- The free pass takes the median of on-subject net-worth sentences and rejects clearly bogus values, so a real figure always beats a made-up one.
+- No real person is ever rejected for a missing figure. Every post records where its figure came from (research / paid search / fixed list).
+
 
 **3. Fictional characters: shorter article**
 - After the "Net Worth in 2026" heading, drop every other section heading and its text (Early Life, Career, Personal Life, Assets Owned, and the rest).

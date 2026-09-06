@@ -11416,6 +11416,11 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       bioData.youtube = sanitizeBioField(bioData.youtube);
       bioData.tiktok = sanitizeBioField(bioData.tiktok);
 
+      // Owner note + official website shown in the Profiles box for fictional subjects.
+      let profilesOwnerNote = '';
+      let profilesWebsite = '';
+
+
       // PRIMARY SOURCE: Searlo (structured Google search) → outbound social profile links.
       // Falls back to raw Google HTML scrape if Searlo returns nothing.
       //

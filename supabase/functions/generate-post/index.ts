@@ -1,7 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-const BUILD_TAG = 'v2026-09-06-free-first-figure-fiction-v3';
+const BUILD_TAG = 'v2026-09-06-character-images-playedby-spouse-years-v4';
 
 // ===== Mistral batch mode (50% pricing) =====
 // 'prepare'  : run all research/bio/image work live, capture the three writer
@@ -205,6 +205,45 @@ function formatPartnersDisplay(
 // Canonical-form recognisers. Values THIS pipeline formatted must never be
 // deleted by the free-text validators further down (that self-inflicted
 // mismatch is what blanked Shakira's children and partner rows).
+// Free year backfill: when the spouse row holds bare names (no marriage years),
+// read "Name (m. YYYY–YYYY)" out of the subject's Wikipedia infobox and merge the
+// years in. Wikipedia is free, so this never costs a search credit.
+async function backfillSpouseYears(subjectName: string, current: string): Promise<string> {
+  const names = (current || '')
+    .split(/\s*,\s*|\s+and\s+|\s*&\s*/i)
+    .map(n => n.trim())
+    .filter(n => n && !/\(/.test(n));
+  if (names.length === 0 || !subjectName) return current;
+  try {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 8000);
+    const r = await fetch(`https://en.wikipedia.org/wiki/${encodeURIComponent(subjectName.replace(/\s+/g, '_'))}`, {
+      signal: ctl.signal,
+      headers: { 'User-Agent': 'Mozilla/5.0 (compatible; CineNetWorthBot/1.0)' },
+    });
+    clearTimeout(timer);
+    if (!r.ok) return current;
+    const html = await r.text();
+    const pairRe = /<a\b[^>]*>([^<]+)<\/a>[^<]*(?:<small>)?\s*\(\s*m\.?\s*([0-9]{4})\s*[\u2013\-\u2014]\s*(present|[0-9]{4})\s*\)/gi;
+    const years = new Map<string, string>();
+    let m: RegExpExecArray | null;
+    while ((m = pairRe.exec(html)) !== null) {
+      const nm = m[1].trim();
+      if (nm) years.set(nm.toLowerCase(), `${m[2]}\u2013${m[3].toLowerCase() === 'present' ? 'present' : m[3]}`);
+    }
+    if (years.size === 0) return current;
+    const out = names.map(n => {
+      const y = years.get(n.toLowerCase());
+      return y ? `${n} (m. ${y})` : n;
+    });
+    const joined = out.join(', ');
+    if (joined !== current) console.log(`Spouse years backfilled from Wikipedia: "${current}" -> "${joined}"`);
+    return joined;
+  } catch {
+    return current;
+  }
+}
+
 function isFormattedPartnersString(s: string): boolean {
   if (!s) return false;
   const v = s.trim();
@@ -1757,6 +1796,42 @@ async function searchSocialsViaSearlo(name: string): Promise<{
   }
 }
 
+// Free net-worth snippet scrape (Bing + DuckDuckGo HTML). Used to resolve an
+// actor's own figure without spending a paid search credit. Returns plain text.
+async function freeNetWorthSnippets(name: string): Promise<string> {
+  const q = `${name} net worth`;
+  const urls = [
+    `https://www.bing.com/search?q=${encodeURIComponent(q)}&setlang=en-US&cc=US`,
+    `https://html.duckduckgo.com/html/?q=${encodeURIComponent(q)}`,
+  ];
+  const chunks: string[] = [];
+  await Promise.all(urls.map(async (u) => {
+    try {
+      const ctl = new AbortController();
+      const timer = setTimeout(() => ctl.abort(), 8000);
+      const r = await fetch(u, {
+        signal: ctl.signal,
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+          'Accept-Language': 'en-US,en;q=0.9',
+        },
+      });
+      clearTimeout(timer);
+      if (!r.ok) return;
+      const html = await r.text();
+      const text = html
+        .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+        .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&#39;/g, "'").replace(/&quot;/g, '"')
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (text) chunks.push(text.slice(0, 8000));
+    } catch { /* free source — a miss is fine */ }
+  }));
+  return chunks.join('\n');
+}
+
 // FALLBACK: Scrape Google Search HTML directly for social profile links.
 async function searchGoogleSocialProfiles(name: string): Promise<{
   instagram?: string; facebook?: string; twitter?: string; youtube?: string; tiktok?: string;
@@ -2180,6 +2255,13 @@ const VISION_MODEL_STRONG = 'google/gemini-3-flash-preview';
 let VISION_CACHE_HITS = 0;
 let VISION_ESCALATIONS = 0;
 
+// Fictional-character mode for the featured-image pipeline. A character has no
+// candid press photography — the only images that exist are film/TV stills,
+// promotional art, posters and (for animation) character artwork. When this is
+// set, those are ACCEPTABLE and the identity check asks about the character (or
+// the actor in that role) instead of "a real person at a public appearance".
+let FICTIONAL_IMAGE_CTX: { name: string; franchise?: string; portrayedBy?: string; medium?: string } | null = null;
+
 
 // Fetch the image bytes ourselves (through the weserv proxy, which works fine
 // server-side) and inline them as a base64 data URL. Passing a proxy URL to the
@@ -2291,14 +2373,18 @@ async function visionAttempt(imageUrl: string, subjectName: string, model: strin
         messages: [
           {
             role: 'system',
-            content: 'You validate featured photos for blog articles about public figures. Be strict about identity: an image of a DIFFERENT person must always be rejected. Reply with ONLY a JSON object {"ok":bool,"person":"who you see, or unknown","reason":"..."}.',
+            content: FICTIONAL_IMAGE_CTX
+              ? 'You validate featured images for blog articles about fictional characters from films, TV, animation, comics and games. Film stills, promotional stills, key art and character artwork are ALL acceptable here. Be strict about identity: an image of a different character or an unrelated person must be rejected. Reply with ONLY a JSON object {"ok":bool,"person":"who/what you see, or unknown","reason":"..."}.'
+              : 'You validate featured photos for blog articles about public figures. Be strict about identity: an image of a DIFFERENT person must always be rejected. Reply with ONLY a JSON object {"ok":bool,"person":"who you see, or unknown","reason":"..."}.',
           },
           {
             role: 'user',
             content: [
               {
                 type: 'text',
-                text: `Subject: "${subjectName}".\n\nDoes this image satisfy ALL of:\n1. Horizontal/landscape orientation (wider than tall) and not blurry, pixelated, compressed, or low-resolution.\n2. Shows a real person — not AI-generated, not a 3D render, not a cartoon.\n3. Person is facing the camera (front or 3/4 view). REJECT if shot from behind, back of head, or only side profile.\n4. Framing is head-and-shoulders or wider — NOT a tight face-only crop, mugshot, or extreme close-up.\n5. No logos, no large text overlays, no watermarks, no captions, no song lyrics, no movie posters, no album covers, no collages.\n6. Must be a public appearance, event, interview, press, candid, or single portrait photo. REJECT movie/TV/film stills, scenes from films, screenshots, character shots, promotional posters, or images where the person appears as a fictional role.\n7. IDENTITY: the person shown must actually be "${subjectName}". First identify who is in the photo. If you recognise a different public figure, or the person clearly cannot be "${subjectName}" (wrong gender, wrong ethnicity, wrong era, wrong age), REJECT. Do NOT accept an image just because it is a nice celebrity portrait. If the subject is not famous enough for you to recognise and nothing contradicts the identity, you may accept.\n\nReply with JSON: {"ok": true, "person": "<who you see>"} if ALL pass. Otherwise {"ok": false, "person": "<who you see, or unknown>", "reason": "<short reason>"}.`,
+                text: FICTIONAL_IMAGE_CTX
+                  ? `Subject: the fictional character "${subjectName}"${FICTIONAL_IMAGE_CTX.franchise ? ` from ${FICTIONAL_IMAGE_CTX.franchise}` : ''}${FICTIONAL_IMAGE_CTX.portrayedBy ? `, played by ${FICTIONAL_IMAGE_CTX.portrayedBy}` : ''}.\n\nDoes this image satisfy ALL of:\n1. Horizontal/landscape orientation (wider than tall) and not blurry, pixelated or low-resolution.\n2. Shows the character clearly — a film/TV still, promotional still, key art, or animated/illustrated artwork of the character are all FINE. Reject only if no character is discernible.\n3. Reject collages, grids of multiple images, split images, and images that are mostly text (title treatments, credits blocks, tour/ticket banners).\n4. Reject large watermarks or stock-agency watermarking burned into the pixels. Small corner logos are acceptable.\n5. IDENTITY: the figure shown must be "${subjectName}"${FICTIONAL_IMAGE_CTX.portrayedBy ? ` (or ${FICTIONAL_IMAGE_CTX.portrayedBy} in that role)` : ''}. If you recognise a different character or an unrelated person, REJECT.\n\nReply with JSON: {"ok": true, "person": "<who you see>"} if ALL pass. Otherwise {"ok": false, "person": "<who you see, or unknown>", "reason": "<short reason>"}.`
+                  : `Subject: "${subjectName}".\n\nDoes this image satisfy ALL of:\n1. Horizontal/landscape orientation (wider than tall) and not blurry, pixelated, compressed, or low-resolution.\n2. Shows a real person — not AI-generated, not a 3D render, not a cartoon.\n3. Person is facing the camera (front or 3/4 view). REJECT if shot from behind, back of head, or only side profile.\n4. Framing is head-and-shoulders or wider — NOT a tight face-only crop, mugshot, or extreme close-up.\n5. No logos, no large text overlays, no watermarks, no captions, no song lyrics, no movie posters, no album covers, no collages.\n6. Must be a public appearance, event, interview, press, candid, or single portrait photo. REJECT movie/TV/film stills, scenes from films, screenshots, character shots, promotional posters, or images where the person appears as a fictional role.\n7. IDENTITY: the person shown must actually be "${subjectName}". First identify who is in the photo. If you recognise a different public figure, or the person clearly cannot be "${subjectName}" (wrong gender, wrong ethnicity, wrong era, wrong age), REJECT. Do NOT accept an image just because it is a nice celebrity portrait. If the subject is not famous enough for you to recognise and nothing contradicts the identity, you may accept.\n\nReply with JSON: {"ok": true, "person": "<who you see>"} if ALL pass. Otherwise {"ok": false, "person": "<who you see, or unknown>", "reason": "<short reason>"}.`,
               },
               { type: 'image_url', image_url: { url: dataUrl } },
             ],
@@ -2331,8 +2417,13 @@ async function visionAttempt(imageUrl: string, subjectName: string, model: strin
       const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').split(/\s+/).filter(t => t.length >= 3);
       const subjTok = norm(subjectName);
       const seenTok = norm(person);
-      const shares = subjTok.some(t => seenTok.includes(t));
-      if (subjTok.length && seenTok.length && !shares) {
+      // For a character, naming the performer (or the franchise) is a correct
+      // answer, so those tokens count as a match too.
+      const allowTok = FICTIONAL_IMAGE_CTX
+        ? [...subjTok, ...norm(FICTIONAL_IMAGE_CTX.portrayedBy || ''), ...norm(FICTIONAL_IMAGE_CTX.franchise || '')]
+        : subjTok;
+      const shares = allowTok.some(t => seenTok.includes(t));
+      if (allowTok.length && seenTok.length && !shares) {
         return { ok: false, reason: `wrong person: looks like ${person}`.slice(0, 120) };
       }
     }
@@ -2349,7 +2440,10 @@ async function visionAttempt(imageUrl: string, subjectName: string, model: strin
 // The same photo URL comes back for reruns, force-regenerations and repeated
 // subjects. A remembered verdict costs nothing, so never pay for it twice.
 async function visionCacheKey(imageUrl: string, subjectName: string): Promise<string> {
-  const norm = `${bioSubjectKey(subjectName)}|${String(imageUrl || '').trim().toLowerCase()}`;
+  // Character mode judges by different rules, so its verdicts live in a separate
+  // keyspace — a strict-mode "movie still" reject must not block a character.
+  const mode = FICTIONAL_IMAGE_CTX ? 'fiction' : 'real';
+  const norm = `${mode}|${bioSubjectKey(subjectName)}|${String(imageUrl || '').trim().toLowerCase()}`;
   const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(norm));
   return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
 }
@@ -2442,6 +2536,10 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
     console.log('Batch assemble: reusing cached featured image:', batchPrepared.image.url || 'none');
     return batchPrepared.image.url || '';
   }
+  // Fictional characters only exist as film/TV stills, promo art, posters and
+  // (for animation) illustrated artwork, so those hints must stop being rejects.
+  const fictionalMode = !!FICTIONAL_IMAGE_CTX;
+  if (fictionalMode) console.log(`Image: FICTIONAL character mode for "${FICTIONAL_IMAGE_CTX?.name}" — stills/promo art/artwork allowed`);
   // Per-topic image diagnostics — persisted on the post so a run can be
   // explained afterwards instead of only reporting "no result".
   VISION_CACHE_HITS = 0;
@@ -2590,12 +2688,14 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
   // Low-quality / non-portrait URL hints: movie stills, article hero crops,
   // news thumbnails, posters, wallpapers, memes. These usually contain the
   // subject but are not press portraits — demote to last-resort fallback.
-  const LOW_QUALITY_HINTS = [
-    'sinopsis', 'synopsis', 'review', 'recap', 'trailer',
-    'behind-the-scenes', 'bts-', 'still-', '-still-', 'screencap',
-    'screenshot', 'scene-', 'clip-', 'poster', 'wallpaper', 'meme',
-    'thumb', 'thumbnail', 'lowres', 'low-res',
-  ];
+  const LOW_QUALITY_HINTS = (fictionalMode
+    ? ['meme', 'thumb', 'thumbnail', 'lowres', 'low-res']
+    : [
+      'sinopsis', 'synopsis', 'review', 'recap', 'trailer',
+      'behind-the-scenes', 'bts-', 'still-', '-still-', 'screencap',
+      'screenshot', 'scene-', 'clip-', 'poster', 'wallpaper', 'meme',
+      'thumb', 'thumbnail', 'lowres', 'low-res',
+    ]);
   const isLowQuality = (url: string): boolean => {
     if (!url) return false;
     const u = url.toLowerCase();
@@ -2625,6 +2725,7 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
   const cutoffYear = currentYear - 5;
   const isOldImage = (url: string): boolean => {
     if (!url) return false;
+    if (fictionalMode) return false; // a character's only images may be decades old
     const yearMatches = url.match(/(?:^|[^0-9])(19\d{2}|20\d{2})(?:[^0-9]|$)/g);
     if (!yearMatches) return false;
     for (const ym of yearMatches) {
@@ -2686,20 +2787,35 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
     'face-crop', 'face_crop', 'facecrop', 'mugshot', 'passport-photo', 'passport_photo',
     'extreme-closeup', 'tight-crop', 'face-portrait',
   ];
+  // Character mode: artwork, key art, posters and covers are legitimate images
+  // of a fictional character, so those hints must not veto a candidate.
+  const FICTION_ALLOWED_VISUAL_HINTS = new Set([
+    'poster', 'cover', 'vector', 'illustration', 'graphic', 'wiki', 'timeline', 'closeup', 'close-up', 'close_up',
+  ]);
+  const ACTIVE_BAD_VISUAL_HINTS = fictionalMode
+    ? BAD_VISUAL_HINTS.filter(h => !FICTION_ALLOWED_VISUAL_HINTS.has(h))
+    : BAD_VISUAL_HINTS;
   const hasBadVisualHints = (candidate: ImageCandidate | string): boolean => {
     const meta = typeof candidate === 'string' ? candidateMeta.get(candidate) : candidate;
     const blob = [typeof candidate === 'string' ? candidate : candidate.url, meta?.title || '', meta?.pageUrl || '']
       .join(' ')
       .toLowerCase();
-    return BAD_VISUAL_HINTS.some(h => blob.includes(h));
+    return ACTIVE_BAD_VISUAL_HINTS.some(h => blob.includes(h));
   };
 
-  const HARD_REJECT_HINTS = [
-    'movie-still', 'film-still', 'tv-still', 'stills', 'screencap', 'screenshot', 'scene', 'trailer', 'clip',
-    'character', 'poster', 'wallpaper', 'promo-poster', 'dvd', 'bluray', 'netflix', 'imdb-video',
-    'lowres', 'low-res', 'small-', '150x', '300x', '400x', 'thumbnail', 'thumb', 'avatar', 'icon',
-    'sprite', 'placeholder', 'logo', 'watermark', 'caption', 'infographic', 'graphic', 'collage',
-  ];
+  const HARD_REJECT_HINTS = (fictionalMode
+    ? [
+      // Character mode keeps only the quality/junk rejects: stills, posters and
+      // character art are exactly what we want here.
+      'lowres', 'low-res', 'small-', '150x', '300x', '400x', 'thumbnail', 'thumb', 'avatar', 'icon',
+      'sprite', 'placeholder', 'logo', 'watermark', 'caption', 'infographic', 'collage',
+    ]
+    : [
+      'movie-still', 'film-still', 'tv-still', 'stills', 'screencap', 'screenshot', 'scene', 'trailer', 'clip',
+      'character', 'poster', 'wallpaper', 'promo-poster', 'dvd', 'bluray', 'netflix', 'imdb-video',
+      'lowres', 'low-res', 'small-', '150x', '300x', '400x', 'thumbnail', 'thumb', 'avatar', 'icon',
+      'sprite', 'placeholder', 'logo', 'watermark', 'caption', 'infographic', 'graphic', 'collage',
+    ]);
   // Watermarked stock "comp"/preview assets. These are low-resolution previews
   // that carry a visible watermark burned into the pixels — e.g.
   // media.gettyimages.com/id/.../photo/...?s=612x612&w=gi&k=... — and the URL
@@ -2820,13 +2936,21 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
   // Pass A — Recent (date-filtered, year-qualified). Tried FIRST so famous-person
   // posts surface 2025/2026-era photos instead of decade-old editorial shots.
   // Trimmed to 4 queries to keep per-topic wall time under the bulk-generate budget.
-  const passARecentQueries = uniqueImageSearchNames.flatMap(name => [
+  const fictionQueryFranchise = (FICTIONAL_IMAGE_CTX?.franchise || '').trim();
+  const fictionQueryActor = (FICTIONAL_IMAGE_CTX?.portrayedBy || '').trim();
+  const fictionQueries = uniqueImageSearchNames.flatMap(name => [
+    `${name}${fictionQueryFranchise ? ` ${fictionQueryFranchise}` : ''} character still landscape`,
+    `${name}${fictionQueryFranchise ? ` ${fictionQueryFranchise}` : ''} promotional still wide`,
+    fictionQueryActor ? `${fictionQueryActor} as ${name} film still` : `${name} movie scene wide shot`,
+    `${name} character artwork wide`,
+  ]).filter(Boolean).slice(0, 8);
+  let passARecentQueries = uniqueImageSearchNames.flatMap(name => [
     `${name} ${currentYear} event portrait photo -movie -film -poster -scene`,
     `${name} ${currentYear - 1} red carpet photo -movie -film -poster -scene`,
   ]).slice(0, 6);
   // Pass B — Solo/baseline (no date filter). Trimmed to 2 queries; runs only when
   // Pass A returns fewer than 2 fresh on-subject hits.
-  const passBBaselineQueries = uniqueImageSearchNames.flatMap(name => [
+  let passBBaselineQueries = uniqueImageSearchNames.flatMap(name => [
     `${name} high resolution event portrait photo -movie -film -poster -scene`,
     `${name} single portrait photo -movie -film -poster -scene`,
     `${name} press portrait photo -movie -film -poster -scene`,
@@ -2834,7 +2958,7 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
   // Pass C — last widening attempt, only when A+B produced NOTHING usable.
   // Search-engine scraping is free (no Searlo credits), so the only cost here is
   // a few seconds of wall time.
-  const passCWideQueries = uniqueImageSearchNames.flatMap(name => [
+  let passCWideQueries = uniqueImageSearchNames.flatMap(name => [
     `${name} photo`,
     `${name} interview photo landscape`,
   ]).slice(0, 4);
@@ -2842,12 +2966,25 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
   // EVERY candidate the earlier passes produced (the DC Curry case: the pool was
   // nothing but YouTube thumbnails and tour posters). Phrasing aims at real
   // photography instead of promo art. Free scraping — no Searlo credits.
-  const passDPressQueries = uniqueImageSearchNames.flatMap(name => [
+  let passDPressQueries = uniqueImageSearchNames.flatMap(name => [
     `"${name}" headshot photo -poster -tour -tickets`,
     `"${name}" press photo -poster -tour -tickets -youtube`,
     `"${name}" performing on stage photo -poster -flyer`,
     `"${name}" interview candid photo getty -poster`,
   ]).slice(0, 6);
+
+  if (fictionalMode) {
+    // Characters: every pass searches for character imagery instead of red-carpet
+    // press photos, and the widening pass adds the actor-in-role phrasing.
+    passARecentQueries = fictionQueries.slice(0, 3);
+    passBBaselineQueries = fictionQueries.slice(3, 6);
+    passCWideQueries = uniqueImageSearchNames.map(name => `${name}${fictionQueryFranchise ? ` ${fictionQueryFranchise}` : ''} image`).slice(0, 3);
+    passDPressQueries = uniqueImageSearchNames.flatMap(name => [
+      fictionQueryActor ? `"${fictionQueryActor}" as "${name}" scene photo` : `"${name}" scene photo`,
+      `"${name}" poster art landscape`,
+      `"${name}" wallpaper wide`,
+    ]).slice(0, 6);
+  }
 
   const groupFallback: string[] = [];
   const passAHits: string[] = [];
@@ -2984,7 +3121,9 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
   const classifyReject = (reason: string): 'minor_text' | 'hard_text' | 'orientation' | 'wrong_person' | 'other' => {
     const r = (reason || '').toLowerCase();
     if (/(different person|not the subject|wrong person|does not (?:appear|show)|someone else|unrelated person)/.test(r)) return 'wrong_person';
-    if (/(collage|multiple photos|multiple images|split image|grid of|poster|flyer|tour dates|album cover|book cover|screenshot|ai-generated|generated by ai|back of (?:the )?head|from behind|rear view)/.test(r)) return 'hard_text';
+    if (fictionalMode) {
+      if (/(collage|multiple photos|multiple images|split image|grid of|mostly text|watermark)/.test(r)) return 'hard_text';
+    } else if (/(collage|multiple photos|multiple images|split image|grid of|poster|flyer|tour dates|album cover|book cover|screenshot|ai-generated|generated by ai|back of (?:the )?head|from behind|rear view)/.test(r)) return 'hard_text';
     if (/(vertical|portrait orientation|orientation)/.test(r)) return 'orientation';
     if (/(text|logo|watermark|caption|handle|credit|branding|typography)/.test(r)) return 'minor_text';
     return 'other';
@@ -4604,6 +4743,28 @@ const FICTIONAL_TEXT_RE = /\b(fictional (?:character|human|person|figure)|is a c
 
 const MEDIUM_RE = /\b(television series|tv series|animated series|animated (?:film|movie)|sitcom|web series|miniseries|film|movie|novel|book series|play|musical|comic book|comics|manga|anime|video game|cartoon|franchise|soap opera)\b/i;
 
+// A "Played By" value must look like a real performer's name, not a nationality,
+// a job word, or a scraped fragment ("Canadian", "actor", "voiced by").
+const NAME_FILLER_WORDS = new Set([
+  'american','british','canadian','australian','irish','scottish','english','french','german','italian',
+  'indian','japanese','korean','chinese','mexican','spanish','swedish','danish','norwegian','dutch','russian',
+  'actor','actress','comedian','singer','voice','voiced','portrayed','played','by','the','a','an','and',
+  'star','performer','artist','stuntman','model','presenter',
+]);
+function isPlausiblePersonName(v?: string): boolean {
+  const raw = (v || '').trim();
+  if (!raw) return false;
+  if (raw.length < 3 || raw.length > 48) return false;
+  if (/[:;|\/\d]/.test(raw)) return false;
+  const parts = raw.split(/\s+/);
+  if (parts.length < 2 || parts.length > 4) return false;
+  for (const part of parts) {
+    if (!/^[A-Z][A-Za-z.'\u2019-]*$/.test(part)) return false;
+    if (NAME_FILLER_WORDS.has(part.toLowerCase())) return false;
+  }
+  return true;
+}
+
 async function classifySubject(rawName: string): Promise<SubjectClass> {
   const name = (rawName || '').trim();
   const out: SubjectClass = { isFictional: false, hasRecord: false, confidence: 0 };
@@ -4668,8 +4829,12 @@ async function classifySubject(rawName: string): Promise<SubjectClass> {
     const workMatch = extract.slice(0, 400).match(/(?:series|film|movie|novel|game|show|sitcom|franchise)\s+(?:called\s+)?["“']([^"”']{2,60})["”']/i)
       || extract.slice(0, 400).match(/["“']([^"”']{2,60})["”']\s*(?:series|film|movie|novel|game|show)/i);
     if (workMatch) out.franchise = workMatch[1].trim();
-    const playedBy = lead.match(/\b(?:portrayed|played|voiced)\s+by\s+([A-Z][\w.'-]+(?:\s+[A-Z][\w.'-]+){0,3})/);
-    if (playedBy) out.portrayedBy = playedBy[1].trim();
+    // "portrayed by Canadian actor Keanu Reeves" — the name comes AFTER filler
+    // words (nationality, job title), so skip those before capturing it, and only
+    // keep a value that actually looks like a person's name.
+    const FILLER = "(?:(?:the|a|an|by|american|british|canadian|australian|irish|scottish|english|french|german|italian|indian|japanese|korean|chinese|mexican|spanish|swedish|danish|norwegian|dutch|russian|actor|actress|comedian|singer|voice|artist|star|performer|model|presenter)\\s+)*";
+    const playedBy = lead.match(new RegExp(`\\b(?:portrayed|played|voiced)\\s+by\\s+${FILLER}([A-Z][\\w.'-]+(?:\\s+[A-Z][\\w.'-]+){1,3})`));
+    if (playedBy && isPlausiblePersonName(playedBy[1].trim())) out.portrayedBy = playedBy[1].trim();
     const createdBy = lead.match(/\bcreated\s+by\s+([A-Z][\w.'-]+(?:\s+[A-Z][\w.'-]+){0,3})/);
     if (createdBy) out.creator = createdBy[1].trim();
 
@@ -4731,7 +4896,14 @@ async function classifySubject(rawName: string): Promise<SubjectClass> {
         return ids.map(id => j?.entities?.[id]?.labels?.en?.value).filter(Boolean) as string[];
       };
       if (out.isFictional) {
-        if (!out.portrayedBy) out.portrayedBy = await labelFor('P175');
+        // Structured performer record wins over the lead-sentence guess.
+        const p175 = await labelFor('P175');
+        if (isPlausiblePersonName(p175)) out.portrayedBy = p175;
+        // Never publish a "Played By" row that is not a person name.
+        if (!isPlausiblePersonName(out.portrayedBy)) {
+          if (out.portrayedBy) console.log(`Subject class: dropping implausible portrayedBy "${out.portrayedBy}"`);
+          out.portrayedBy = undefined;
+        }
         if (!out.creator) out.creator = await labelFor('P170');
         // Occupation inside the story (P106 on a fictional character).
         const occ = await labelsFor('P106', 3);
@@ -7062,6 +7234,20 @@ TASK:
         if (bare && parseFloat(bare[1].replace(/,/g, '')) < 1000) return true;
         return false;
       };
+      // Stricter variant for an actor's own figure: a working screen actor is
+      // never worth a few hundred thousand dollars, so a thousand-scale value is
+      // a scrape artefact, not a figure.
+      const isJunkActorFigure = (s: string): boolean => {
+        if (isJunkFigure(s)) return true;
+        const v = (s || '').toLowerCase();
+        if (/\bthousand\b|\$\s*[\d.,]+\s*k\b/.test(v)) return true;
+        const m = v.match(/\$\s*([\d.,]+)\s*(million|billion)?/);
+        if (!m) return true;
+        const n = parseFloat(m[1].replace(/,/g, ''));
+        const mult = (m[2] || '').startsWith('b') ? 1e9 : (m[2] || '').startsWith('m') ? 1e6 : 1;
+        if (!isFinite(n) || n * mult < 1_000_000) return true;
+        return false;
+      };
 
       // For unknown / weakly sourced subjects pick deterministically from a
       // fixed 6-value pool so the same subject always maps to the same value.
@@ -7134,7 +7320,7 @@ TASK:
       // Read a net-worth figure out of research text we already have (free).
       // Only sentences that mention this subject (or are clearly about them) AND
       // state a net worth are considered; the median candidate wins.
-      const extractNetWorthFromResearchText = (text: string, name: string): string => {
+      const extractNetWorthFromResearchText = (text: string, name: string, minUsd = 10_000): string => {
         if (!text || !name) return '';
         const nm = name.toLowerCase().trim();
         const toks = nm.split(/\s+/).filter(t => t.length > 2);
@@ -7157,7 +7343,7 @@ TASK:
             const u = (m[2] || '').toLowerCase();
             const mult = u.startsWith('b') ? 1e9 : u.startsWith('m') ? 1e6 : 1e3;
             const usd = n * mult;
-            if (usd < 10_000) continue;
+            if (usd < minUsd) continue;
             const unit = u.startsWith('b') ? 'Billion' : u.startsWith('m') ? 'Million' : 'Thousand';
             vals.push({ usd, raw: `$${+n.toFixed(2)} ${unit}` });
           }
@@ -7179,12 +7365,21 @@ TASK:
         const actor = (subjectClass.portrayedBy || '').trim();
         if (actor && batchMode !== 'prepare') {
           try {
-            const rb = await getResearchBlock();
-            let af = extractNetWorthFromResearchText(rb, actor);
-            if (isJunkFigure(af)) af = '';
+            // The figure must come from research about the ACTOR, never out of the
+            // character's research text (that is where "$900K" style artefacts came
+            // from). Free sources first: the actor's encyclopedia article plus free
+            // Bing/DDG snippets for "<actor> net worth".
+            let actorText = '';
+            const [wikiActor, freeSnips] = await Promise.all([
+              fetchWikipediaResearch(actor).catch(() => null),
+              freeNetWorthSnippets(actor).catch(() => ''),
+            ]);
+            actorText = `${wikiActor?.text || ''}\n${freeSnips}`.trim();
+            let af = extractNetWorthFromResearchText(actorText, actor, 1_000_000);
+            if (isJunkActorFigure(af)) af = '';
             if (!af && !searloCreditsExhausted && searloBudgetLeft()) {
-              try { af = await extractNetWorthFromTopic(actor); } catch { af = ''; }
-              if (isJunkFigure(af)) af = '';
+              try { af = await extractNetWorthFromTopic(`${actor} net worth`); } catch { af = ''; }
+              if (isJunkActorFigure(af)) af = '';
             }
             if (af) {
               subjectClass.actorNetWorth = dedupeWorthRange(prettyFormatRawDollars(cleanAIContent(af)));
@@ -10278,6 +10473,19 @@ Return JSON only.`;
       // until after cascade resolves so we can skip/trim them based on what's already filled.
       const bioCascadePromise = runBioCascade(bioSearchName);
 
+      // Tell the image pipeline when the subject is a fictional character, so
+      // stills / promo art / character artwork are accepted instead of rejected
+      // and the identity check asks about the character (or the actor in role).
+      FICTIONAL_IMAGE_CTX = subjectClass.isFictional
+        ? {
+          name: bioSearchNameTitleCased || subjectName || classifyName,
+          franchise: subjectClass.franchise,
+          portrayedBy: subjectClass.portrayedBy,
+          medium: subjectClass.medium,
+        }
+        : null;
+
+
       console.log(`PHASE 2: Running ${aiCalls.length} AI calls + YouTube + Image + Bio cascade in parallel...`);
       const [aiResults, youtubeContent, rawArticleImageUrl, bioCascadeResult] = await Promise.all([
         Promise.all(aiCalls),
@@ -10289,6 +10497,7 @@ Return JSON only.`;
 
         bioCascadePromise,
       ]);
+      FICTIONAL_IMAGE_CTX = null; // per-request flag; never leak into the next topic
       const googleKpData = bioCascadeResult.data;
       const bioCascadeSources = bioCascadeResult.sources;
       const bioCascadeDiag = bioCascadeResult.diag || null;
@@ -12261,6 +12470,14 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       // Spouse: if Wikidata/Wiki infobox already produced "Name (m. YYYY–YYYY)" format
       // (our enrichers do), preserve it exactly. titleCaseGlance would lower-case
       // "m." and "present" — keep as-is when marriage spans are present.
+      // Dated marriage records are what the reader expects ("Mimi Rogers (m. 1990–1990)").
+      // If we only have bare names, top the years up from the free Wikipedia infobox.
+      if (bioData.spouse && !/\(m\.\s*\d{4}/i.test(bioData.spouse) && !/\(Never Married\)/i.test(bioData.spouse) && !/^unknown$/i.test(bioData.spouse.trim())) {
+        try {
+          bioData.spouse = await backfillSpouseYears(bioData.fullName || glanceName || subjectName || topic, bioData.spouse);
+        } catch { /* free source — a miss keeps the bare names */ }
+      }
+
       const formatSpouseDisplay = (v: string): string => {
         if (!v || /^unknown$/i.test(v)) return 'Unknown';
         if (/\(m\.\s*\d{4}/i.test(v)) return v;            // already formatted with marriage years

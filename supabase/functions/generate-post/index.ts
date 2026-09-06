@@ -7050,15 +7050,18 @@ TASK:
         const filledHeading = headingPrompt
           .replace(/\{\{TOPIC\}\}/g, topic)
           .replace(/\{topic\}/g, topic);
-        console.log('PHASE 1: Running focused Searlo net-worth lookup for topic:', topic);
-        // 1) Try focused, evidence-only path
+        console.log('PHASE 1: Running focused Searlo net-worth lookup for subject:', classifyName);
+        // 1) Try focused, evidence-only path — with the CLEAN name, not the raw
+        // topic string ("Tom Cruise", not "Tom Cruise Net Worth 2025"), because
+        // the queries wrap it in quotes as an exact phrase.
         let figure = '';
         try {
-          figure = await extractNetWorthFromTopic(topic);
+          figure = await extractNetWorthFromTopic(classifyName);
         } catch (err) {
           console.error('Focused net worth lookup error:', err);
         }
         if (isJunkFigure(figure)) figure = '';
+        if (figure) netWorthSource = 'focused-search';
         // 2) Fallback to original Searlo+AI extractor (keeps heading non-empty)
         if (!figure) {
           console.log('PHASE 1: Focused lookup empty, falling back to original Searlo+AI heading path');

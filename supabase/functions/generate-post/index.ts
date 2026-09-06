@@ -12363,6 +12363,42 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
 
       const excerpt = articleContent.substring(0, 160).replace(/\n/g, ' ').replace(/<[^>]*>/g, '').trim() + '...';
 
+      // ===== QUALITY GATE (balanced) =====
+      // Reject rather than publish a thin or hedge-filled article. bulk-generate
+      // records the rejection so the name appears in the History download list.
+      try {
+        const plainBody = content.replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
+        const HEDGE_RE = /(no (?:publicly )?(?:available|reliable|verified|confirmed) information|not publicly (?:known|available|disclosed|documented)|information (?:is|was) (?:not|un)available|as of my (?:knowledge|last update)|there (?:is|are) no (?:public|reliable) (?:records?|sources?|details?)|cannot be (?:verified|confirmed)|little(?: to no)? information|remains? unknown|unclear|unverified)/gi;
+        const hedgeHits = (plainBody.match(HEDGE_RE) || []).length;
+        const unknownHits = (plainBody.match(/\bunknown\b/gi) || []).length;
+        const reasons: string[] = [];
+        if (plainBody.length < 1800) reasons.push(`article too short (${plainBody.length} chars)`);
+        if (hedgeHits >= 5) reasons.push(`too many "no information available" statements (${hedgeHits})`);
+        if (unknownHits >= 12) reasons.push(`too many unknown fields (${unknownHits})`);
+        if (!subjectClass.hasRecord && !researchBlock && hedgeHits >= 2) {
+          reasons.push('no encyclopedia record and no usable research sources');
+        }
+        if (reasons.length) {
+          const rejectReason = reasons.join('; ');
+          console.log(`QUALITY GATE: rejecting "${topic}" — ${rejectReason}`);
+          return new Response(
+            JSON.stringify({
+              success: true,
+              rejected: true,
+              rejectReason,
+              isFictional: subjectClass.isFictional,
+              topic,
+              usage: tokenUsage,
+              searloCalls: searloApiCalls,
+            }),
+            { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+          );
+        }
+      } catch (e) {
+        console.log('Quality gate error (publishing anyway):', e instanceof Error ? e.message : e);
+      }
+
+
       console.log('Article generation complete!');
       console.log(`Searlo credits used for "${topic}": ${searloApiCalls}`);
       console.log('Article image URL:', articleImageUrl || 'none found');

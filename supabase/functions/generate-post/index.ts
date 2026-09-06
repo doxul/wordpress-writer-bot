@@ -7129,88 +7129,98 @@ TASK:
         const filledHeading = headingPrompt
           .replace(/\{\{TOPIC\}\}/g, topic)
           .replace(/\{topic\}/g, topic);
-        console.log('PHASE 1: Running focused Searlo net-worth lookup for subject:', classifyName);
-        // 1) Try focused, evidence-only path — with the CLEAN name, not the raw
-        // topic string ("Tom Cruise", not "Tom Cruise Net Worth 2025"), because
-        // the queries wrap it in quotes as an exact phrase.
+
+        const parseUsd = (s: string): number => {
+          const m = (s || '').match(/\$\s*([\d,]+(?:\.\d+)?)\s*(million|billion|thousand|k|m|b)?/i);
+          if (!m) return 0;
+          const n = parseFloat(m[1].replace(/,/g, ''));
+          if (!isFinite(n) || n <= 0) return 0;
+          const u = (m[2] || '').toLowerCase();
+          const mult = u.startsWith('b') ? 1e9 : u.startsWith('m') ? 1e6 : (u.startsWith('t') || u.startsWith('k')) ? 1e3 : 1;
+          return n * mult;
+        };
+
         let figure = '';
+
+        // ===== STEP 1 (FREE, ALWAYS FIRST) =====
+        // Read the figure out of the Google + Wikipedia research we already
+        // gather for the article. No paid search call, no extra cost.
+        console.log('PHASE 1: STEP 1 (free) reading net worth from research text for:', classifyName);
         try {
-          figure = await extractNetWorthFromTopic(classifyName);
+          const rb = await getResearchBlock();
+          const fromResearch = extractNetWorthFromResearchText(rb, classifyName);
+          if (fromResearch && !isJunkFigure(fromResearch)) {
+            figure = fromResearch;
+            netWorthSource = 'research-text';
+            console.log(`PHASE 1: figure taken from FREE research text: ${figure}`);
+          } else {
+            console.log('PHASE 1: free research text produced no usable figure → trying paid search');
+          }
         } catch (err) {
-          console.error('Focused net worth lookup error:', err);
+          console.log('Research-text net worth pass failed:', err instanceof Error ? err.message : err);
         }
-        if (isJunkFigure(figure)) figure = '';
-        if (figure) netWorthSource = 'focused-search';
-        // 2) Fallback to original Searlo+AI extractor (keeps heading non-empty)
-        if (!figure) {
-          console.log('PHASE 1: Focused lookup empty, falling back to original Searlo+AI heading path');
-          const headingResult = await generateWithSearlo(filledHeading);
-          figure = (headingResult || '').replace(/["'`\n]/g, '').trim();
-          if (isJunkFigure(figure)) figure = '';
-          if (figure) netWorthSource = 'ai-heading';
-        }
-        // 2b) Suspicion check: the generic AI fallback often hallucinates a
-        // placeholder like "$1 million" when snippets are thin. If the picked
-        // figure parses to a small USD value AND the focused extractor saw few
-        // candidates (or value matches a known generic default), discard it and
-        // try one more focused pass with stronger source bias.
-        if (figure) {
-          const parseUsd = (s: string): number => {
-            const m = (s || '').match(/\$\s*([\d,]+(?:\.\d+)?)\s*(million|billion|thousand|k|m|b)?/i);
-            if (!m) return 0;
-            const n = parseFloat(m[1].replace(/,/g, ''));
-            if (!isFinite(n) || n <= 0) return 0;
-            const u = (m[2] || '').toLowerCase();
-            const mult = u.startsWith('b') ? 1e9 : u.startsWith('m') ? 1e6 : (u.startsWith('t') || u.startsWith('k')) ? 1e3 : 1;
-            return n * mult;
-          };
-          const usd = parseUsd(figure);
-          const isGenericOne = /^\s*\$?\s*1(\.0+)?\s*(million|m)?\s*$/i.test(figure.trim()) || usd === 1_000_000;
-          const suspicious = usd > 0 && usd <= 5_000_000 && (lastNetWorthCandidateCount < 2 || isGenericOne);
-          if (suspicious) {
-            console.log(`Net worth suspicion: figure="${figure}" usd=${usd} candidates=${lastNetWorthCandidateCount} → retrying with stronger source bias`);
-            let retryFig = '';
-            try {
-              // Force a stronger source-biased query set by appending a richer topic suffix
-              retryFig = await extractNetWorthFromTopic(`${classifyName} celebritynetworth wealthypersons forbes wikipedia`);
-            } catch (err) {
-              console.log('Net worth retry error:', err instanceof Error ? err.message : err);
-            }
-            if (isJunkFigure(retryFig)) retryFig = '';
-            const retryUsd = parseUsd(retryFig);
-            if (retryFig && retryUsd >= 5_000_000 && lastNetWorthCandidateCount >= 2) {
-              console.log(`Net worth retry accepted: "${retryFig}" (candidates=${lastNetWorthCandidateCount})`);
-              figure = retryFig;
-              netWorthSource = 'focused-search-retry';
-            } else {
-              console.log(`Net worth retry rejected: "${retryFig}" candidates=${lastNetWorthCandidateCount} → trying research text`);
-              figure = '';
-            }
-          }
-        }
-        // 2c) Free pass: read the figure out of the research sources we are
-        // already gathering for the article (no extra searches, no extra cost).
-        if (!figure) {
+
+        // ===== STEP 2 (PAID) — only if the free pass found nothing =====
+        if (!figure && searloCreditsExhausted) {
+          console.log('PHASE 1: search credits exhausted (HTTP 402) — skipping paid net-worth lookups entirely');
+        } else if (!figure) {
+          console.log('PHASE 1: STEP 2 running focused paid net-worth lookup for subject:', classifyName);
           try {
-            const rb = await getResearchBlock();
-            const fromResearch = extractNetWorthFromResearchText(rb, classifyName);
-            if (fromResearch && !isJunkFigure(fromResearch)) {
-              figure = fromResearch;
-              netWorthSource = 'research-text';
-              console.log(`PHASE 1: figure taken from research text: ${figure}`);
-            }
+            figure = await extractNetWorthFromTopic(classifyName);
           } catch (err) {
-            console.log('Research-text net worth pass failed:', err instanceof Error ? err.message : err);
+            console.error('Focused net worth lookup error:', err);
+          }
+          if (isJunkFigure(figure)) figure = '';
+          if (figure) netWorthSource = 'focused-search';
+
+          // 2b) Fallback to the original paid search + AI extractor.
+          if (!figure && !searloCreditsExhausted) {
+            console.log('PHASE 1: Focused lookup empty, falling back to Searlo+AI heading path');
+            const headingResult = await generateWithSearlo(filledHeading);
+            figure = (headingResult || '').replace(/["'`\n]/g, '').trim();
+            if (isJunkFigure(figure)) figure = '';
+            if (figure) netWorthSource = 'ai-heading';
+          }
+
+          // 2c) Suspicion check on PAID values only: the AI fallback often
+          // hallucinates a small placeholder when snippets are thin.
+          if (figure) {
+            const usd = parseUsd(figure);
+            const isGenericOne = /^\s*\$?\s*1(\.0+)?\s*(million|m)?\s*$/i.test(figure.trim()) || usd === 1_000_000;
+            const suspicious = usd > 0 && usd <= 5_000_000 && (lastNetWorthCandidateCount < 2 || isGenericOne);
+            if (suspicious) {
+              console.log(`Net worth suspicion: figure="${figure}" usd=${usd} candidates=${lastNetWorthCandidateCount} → retrying with stronger source bias`);
+              let retryFig = '';
+              if (!searloCreditsExhausted) {
+                try {
+                  retryFig = await extractNetWorthFromTopic(`${classifyName} celebritynetworth wealthypersons forbes wikipedia`);
+                } catch (err) {
+                  console.log('Net worth retry error:', err instanceof Error ? err.message : err);
+                }
+              }
+              if (isJunkFigure(retryFig)) retryFig = '';
+              const retryUsd = parseUsd(retryFig);
+              if (retryFig && retryUsd >= 5_000_000 && lastNetWorthCandidateCount >= 2) {
+                console.log(`Net worth retry accepted: "${retryFig}" (candidates=${lastNetWorthCandidateCount})`);
+                figure = retryFig;
+                netWorthSource = 'focused-search-retry';
+              } else {
+                console.log(`Net worth retry rejected: "${retryFig}" candidates=${lastNetWorthCandidateCount}`);
+                figure = '';
+              }
+            }
           }
         }
-        // 3) Still nothing: real people always get a post — use one of the six
-        // fixed values deterministically. Never a reason to reject.
+
+        // ===== STEP 3 — last resort: the six fixed values =====
+        // Real people always get a post; a missing figure is never a rejection.
         if (!figure) {
           figure = pickFallbackNetWorth(topic);
           isUnknownNetWorth = true;
           netWorthSource = 'unknown-pool';
-          console.log(`Heading figure fallback used (no public evidence): ${figure} from pool=[${UNKNOWN_NET_WORTH_POOL.join(', ')}]`);
+          console.log(`Heading figure fallback used (no public evidence, creditsExhausted=${searloCreditsExhausted}): ${figure} from pool=[${UNKNOWN_NET_WORTH_POOL.join(', ')}]`);
         }
+
 
         headingFigure = dedupeWorthRange(prettyFormatRawDollars(cleanAIContent(figure)));
         console.log(`Heading figure extracted: ${headingFigure} unknown=${isUnknownNetWorth} source=${netWorthSource}`);

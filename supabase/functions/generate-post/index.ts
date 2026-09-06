@@ -205,6 +205,45 @@ function formatPartnersDisplay(
 // Canonical-form recognisers. Values THIS pipeline formatted must never be
 // deleted by the free-text validators further down (that self-inflicted
 // mismatch is what blanked Shakira's children and partner rows).
+// Free year backfill: when the spouse row holds bare names (no marriage years),
+// read "Name (m. YYYY–YYYY)" out of the subject's Wikipedia infobox and merge the
+// years in. Wikipedia is free, so this never costs a search credit.
+async function backfillSpouseYears(subjectName: string, current: string): Promise<string> {
+  const names = (current || '')
+    .split(/\s*,\s*|\s+and\s+|\s*&\s*/i)
+    .map(n => n.trim())
+    .filter(n => n && !/\(/.test(n));
+  if (names.length === 0 || !subjectName) return current;
+  try {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 8000);
+    const r = await fetch(`https://en.wikipedia.org/wiki/${encodeURIComponent(subjectName.replace(/\s+/g, '_'))}`, {
+      signal: ctl.signal,
+      headers: { 'User-Agent': 'Mozilla/5.0 (compatible; CineNetWorthBot/1.0)' },
+    });
+    clearTimeout(timer);
+    if (!r.ok) return current;
+    const html = await r.text();
+    const pairRe = /<a\b[^>]*>([^<]+)<\/a>[^<]*(?:<small>)?\s*\(\s*m\.?\s*([0-9]{4})\s*[\u2013\-\u2014]\s*(present|[0-9]{4})\s*\)/gi;
+    const years = new Map<string, string>();
+    let m: RegExpExecArray | null;
+    while ((m = pairRe.exec(html)) !== null) {
+      const nm = m[1].trim();
+      if (nm) years.set(nm.toLowerCase(), `${m[2]}\u2013${m[3].toLowerCase() === 'present' ? 'present' : m[3]}`);
+    }
+    if (years.size === 0) return current;
+    const out = names.map(n => {
+      const y = years.get(n.toLowerCase());
+      return y ? `${n} (m. ${y})` : n;
+    });
+    const joined = out.join(', ');
+    if (joined !== current) console.log(`Spouse years backfilled from Wikipedia: "${current}" -> "${joined}"`);
+    return joined;
+  } catch {
+    return current;
+  }
+}
+
 function isFormattedPartnersString(s: string): boolean {
   if (!s) return false;
   const v = s.trim();
@@ -12431,6 +12470,14 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       // Spouse: if Wikidata/Wiki infobox already produced "Name (m. YYYY–YYYY)" format
       // (our enrichers do), preserve it exactly. titleCaseGlance would lower-case
       // "m." and "present" — keep as-is when marriage spans are present.
+      // Dated marriage records are what the reader expects ("Mimi Rogers (m. 1990–1990)").
+      // If we only have bare names, top the years up from the free Wikipedia infobox.
+      if (bioData.spouse && !/\(m\.\s*\d{4}/i.test(bioData.spouse) && !/\(Never Married\)/i.test(bioData.spouse) && !/^unknown$/i.test(bioData.spouse.trim())) {
+        try {
+          bioData.spouse = await backfillSpouseYears(bioData.fullName || glanceName || subjectName || topic, bioData.spouse);
+        } catch { /* free source — a miss keeps the bare names */ }
+      }
+
       const formatSpouseDisplay = (v: string): string => {
         if (!v || /^unknown$/i.test(v)) return 'Unknown';
         if (/\(m\.\s*\d{4}/i.test(v)) return v;            // already formatted with marriage years

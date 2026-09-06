@@ -1,7 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-const BUILD_TAG = 'v2026-09-06-networth-from-research-fiction-v2';
+const BUILD_TAG = 'v2026-09-06-free-first-figure-fiction-v3';
 
 // ===== Mistral batch mode (50% pricing) =====
 // 'prepare'  : run all research/bio/image work live, capture the three writer
@@ -1689,6 +1689,7 @@ async function searchSocialsViaSearlo(name: string): Promise<{
         signal: ctl.signal,
       });
       if (!resp.ok) {
+        if (resp.status === 402) markSearloCreditsExhausted('socials');
         console.log(`Searlo socials: HTTP ${resp.status} for "${query}"`);
         return [];
       }
@@ -3300,8 +3301,18 @@ function resetTokenUsage() {
 // Per-request Searlo /search/web HTTP call counter (= 1 credit per call).
 // Counts every HTTP attempt — retries count too, since each is billed.
 let searloApiCalls = 0;
-function resetSearloApiCalls() { searloApiCalls = 0; }
+// Set when Searlo answers HTTP 402 (payment required / out of credits). Once
+// true, every paid lookup for this post is skipped — free sources only.
+let searloCreditsExhausted = false;
+function markSearloCreditsExhausted(where: string) {
+  if (!searloCreditsExhausted) {
+    searloCreditsExhausted = true;
+    console.log(`SEARCH CREDITS EXHAUSTED (HTTP 402 at ${where}) — paid search disabled for this post, using free sources only`);
+  }
+}
+function resetSearloApiCalls() { searloApiCalls = 0; searloCreditsExhausted = false; }
 function bumpSearloApiCall() { searloApiCalls++; progress(`Calling Searlo API (call #${searloApiCalls})`); }
+
 // Per-request cache of citation URLs collected from the bio cascade's Searlo calls.
 // Reused by gatherArticleResearch to skip a redundant Searlo query when we already
 // have enough non-social URLs to scrape. Reset alongside searloApiCalls.
@@ -4543,6 +4554,9 @@ export type SubjectClass = {
   portrayedBy?: string;
   creator?: string;
   wikiTitle?: string;
+  firstAppearance?: string;   // "John Wick (2014)" / "2014"
+  occupationInStory?: string; // "Hitman", "Student", ...
+  actorNetWorth?: string;     // real actor's net worth (labelled as the actor's)
 };
 
 // Wikidata "instance of" (P31) classes that mean "not a real person".
@@ -4710,13 +4724,42 @@ async function classifySubject(rawName: string): Promise<SubjectClass> {
         const j = await jget(`https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${id}&props=labels&languages=en&format=json&origin=*`);
         return j?.entities?.[id]?.labels?.en?.value;
       };
+      const labelsFor = async (pid: string, max = 3): Promise<string[]> => {
+        const ids = idsOf(pid).slice(0, max);
+        if (ids.length === 0) return [];
+        const j = await jget(`https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${ids.join('|')}&props=labels&languages=en&format=json&origin=*`);
+        return ids.map(id => j?.entities?.[id]?.labels?.en?.value).filter(Boolean) as string[];
+      };
       if (out.isFictional) {
         if (!out.portrayedBy) out.portrayedBy = await labelFor('P175');
         if (!out.creator) out.creator = await labelFor('P170');
+        // Occupation inside the story (P106 on a fictional character).
+        const occ = await labelsFor('P106', 3);
+        if (occ.length) out.occupationInStory = occ.join(', ');
+        // First appearance (P4584) → work label, enriched with its release year.
+        const faId = idsOf('P4584')[0];
+        if (faId) {
+          const j = await jget(`https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${faId}&props=labels|claims&languages=en&format=json&origin=*`);
+          const ent = j?.entities?.[faId];
+          const label = ent?.labels?.en?.value;
+          const t = ent?.claims?.P577?.[0]?.mainsnak?.datavalue?.value?.time as string | undefined;
+          const yr = t ? (t.match(/(\d{4})/)?.[1] || '') : '';
+          if (label) out.firstAppearance = yr ? `${label} (${yr})` : label;
+        }
+        // Fallback: publication/release year of the work this page describes.
+        if (!out.firstAppearance) {
+          const t = claims?.P577?.[0]?.mainsnak?.datavalue?.value?.time as string | undefined;
+          const yr = t ? (t.match(/(\d{4})/)?.[1] || '') : (extract.slice(0, 400).match(/\b(19\d{2}|20\d{2})\b/)?.[1] || '');
+          if (yr) out.firstAppearance = out.franchise ? `${out.franchise} (${yr})` : yr;
+        }
       }
     }
 
-    console.log(`Subject class: "${name}" → fictional=${out.isFictional} conf=${out.confidence} medium=${out.medium || '—'} franchise=${out.franchise || '—'} portrayedBy=${out.portrayedBy || '—'} desc="${(out.description || '').slice(0, 90)}"`);
+    if (out.isFictional && !out.occupationInStory) {
+      const occM = extract.slice(0, 400).match(/\b(?:is|was)\s+(?:a|an)\s+(?:former\s+)?((?:[a-z]+\s+){0,2}(?:hitman|assassin|detective|lawyer|doctor|teacher|student|soldier|spy|thief|pirate|wizard|witch|scientist|chef|police officer|bounty hunter|mercenary|boxer|singer|journalist|nurse|engineer|king|queen|prince|princess))\b/i);
+      if (occM) out.occupationInStory = occM[1].replace(/\s+/g, ' ').trim();
+    }
+    console.log(`Subject class: "${name}" → fictional=${out.isFictional} conf=${out.confidence} medium=${out.medium || '—'} franchise=${out.franchise || '—'} portrayedBy=${out.portrayedBy || '—'} first=${out.firstAppearance || '—'} occ=${out.occupationInStory || '—'} desc="${(out.description || '').slice(0, 90)}"`);
     return out;
   } catch (e) {
     console.log('Subject class: failed:', e instanceof Error ? e.message : e);
@@ -6296,10 +6339,15 @@ Requirements:
           console.log(`Searlo: cache hit (0 credits) for "${query.substring(0, 80)}"`);
           return cachedHit;
         }
+        if (searloCreditsExhausted) {
+          console.log(`Searlo: credits exhausted (HTTP 402 seen) — skipping "${query.substring(0, 80)}"`);
+          return { snippets: '', citations: [] };
+        }
         if (!searloBudgetLeft()) {
           console.log(`Searlo: per-post budget (${SEARLO_TOTAL_BUDGET}) reached, skipping "${query.substring(0, 80)}"`);
           return { snippets: '', citations: [] };
         }
+
         const ctl = new AbortController();
         const timer = setTimeout(() => ctl.abort(), 8000);
         try {
@@ -6309,6 +6357,7 @@ Requirements:
           const resp = await fetch(url, { signal: ctl.signal, headers: { 'x-api-key': apiKey, 'Accept': 'application/json' } });
           clearTimeout(timer);
           if (!resp.ok) {
+            if (resp.status === 402) markSearloCreditsExhausted('search/web');
             console.error(`Searlo search failed: ${resp.status} for "${query.substring(0, 80)}"`);
             return { snippets: '', citations: [] };
           }
@@ -7124,93 +7173,126 @@ TASK:
       let netWorthSource = 'none';
       if (subjectClass.isFictional) {
         console.log(`PHASE 1 skipped: "${classifyName}" is a fictional character — no net-worth lookup, no heading figure.`);
+        // The character has no money of its own. If we know the actor who plays
+        // them, resolve THAT person's net worth (free research first, paid only
+        // when credits remain) and label it clearly as the actor's figure.
+        const actor = (subjectClass.portrayedBy || '').trim();
+        if (actor && batchMode !== 'prepare') {
+          try {
+            const rb = await getResearchBlock();
+            let af = extractNetWorthFromResearchText(rb, actor);
+            if (isJunkFigure(af)) af = '';
+            if (!af && !searloCreditsExhausted && searloBudgetLeft()) {
+              try { af = await extractNetWorthFromTopic(actor); } catch { af = ''; }
+              if (isJunkFigure(af)) af = '';
+            }
+            if (af) {
+              subjectClass.actorNetWorth = dedupeWorthRange(prettyFormatRawDollars(cleanAIContent(af)));
+              console.log(`Fictional subject: actor "${actor}" net worth resolved as ${subjectClass.actorNetWorth}`);
+            } else {
+              console.log(`Fictional subject: no net worth found for actor "${actor}" — row omitted`);
+            }
+          } catch (err) {
+            console.log('Actor net worth lookup failed:', err instanceof Error ? err.message : err);
+          }
+        }
       }
       if (headingPrompt && !subjectClass.isFictional) {
         const filledHeading = headingPrompt
           .replace(/\{\{TOPIC\}\}/g, topic)
           .replace(/\{topic\}/g, topic);
-        console.log('PHASE 1: Running focused Searlo net-worth lookup for subject:', classifyName);
-        // 1) Try focused, evidence-only path — with the CLEAN name, not the raw
-        // topic string ("Tom Cruise", not "Tom Cruise Net Worth 2025"), because
-        // the queries wrap it in quotes as an exact phrase.
+
+        const parseUsd = (s: string): number => {
+          const m = (s || '').match(/\$\s*([\d,]+(?:\.\d+)?)\s*(million|billion|thousand|k|m|b)?/i);
+          if (!m) return 0;
+          const n = parseFloat(m[1].replace(/,/g, ''));
+          if (!isFinite(n) || n <= 0) return 0;
+          const u = (m[2] || '').toLowerCase();
+          const mult = u.startsWith('b') ? 1e9 : u.startsWith('m') ? 1e6 : (u.startsWith('t') || u.startsWith('k')) ? 1e3 : 1;
+          return n * mult;
+        };
+
         let figure = '';
+
+        // ===== STEP 1 (FREE, ALWAYS FIRST) =====
+        // Read the figure out of the Google + Wikipedia research we already
+        // gather for the article. No paid search call, no extra cost.
+        console.log('PHASE 1: STEP 1 (free) reading net worth from research text for:', classifyName);
         try {
-          figure = await extractNetWorthFromTopic(classifyName);
+          const rb = await getResearchBlock();
+          const fromResearch = extractNetWorthFromResearchText(rb, classifyName);
+          if (fromResearch && !isJunkFigure(fromResearch)) {
+            figure = fromResearch;
+            netWorthSource = 'research-text';
+            console.log(`PHASE 1: figure taken from FREE research text: ${figure}`);
+          } else {
+            console.log('PHASE 1: free research text produced no usable figure → trying paid search');
+          }
         } catch (err) {
-          console.error('Focused net worth lookup error:', err);
+          console.log('Research-text net worth pass failed:', err instanceof Error ? err.message : err);
         }
-        if (isJunkFigure(figure)) figure = '';
-        if (figure) netWorthSource = 'focused-search';
-        // 2) Fallback to original Searlo+AI extractor (keeps heading non-empty)
-        if (!figure) {
-          console.log('PHASE 1: Focused lookup empty, falling back to original Searlo+AI heading path');
-          const headingResult = await generateWithSearlo(filledHeading);
-          figure = (headingResult || '').replace(/["'`\n]/g, '').trim();
-          if (isJunkFigure(figure)) figure = '';
-          if (figure) netWorthSource = 'ai-heading';
-        }
-        // 2b) Suspicion check: the generic AI fallback often hallucinates a
-        // placeholder like "$1 million" when snippets are thin. If the picked
-        // figure parses to a small USD value AND the focused extractor saw few
-        // candidates (or value matches a known generic default), discard it and
-        // try one more focused pass with stronger source bias.
-        if (figure) {
-          const parseUsd = (s: string): number => {
-            const m = (s || '').match(/\$\s*([\d,]+(?:\.\d+)?)\s*(million|billion|thousand|k|m|b)?/i);
-            if (!m) return 0;
-            const n = parseFloat(m[1].replace(/,/g, ''));
-            if (!isFinite(n) || n <= 0) return 0;
-            const u = (m[2] || '').toLowerCase();
-            const mult = u.startsWith('b') ? 1e9 : u.startsWith('m') ? 1e6 : (u.startsWith('t') || u.startsWith('k')) ? 1e3 : 1;
-            return n * mult;
-          };
-          const usd = parseUsd(figure);
-          const isGenericOne = /^\s*\$?\s*1(\.0+)?\s*(million|m)?\s*$/i.test(figure.trim()) || usd === 1_000_000;
-          const suspicious = usd > 0 && usd <= 5_000_000 && (lastNetWorthCandidateCount < 2 || isGenericOne);
-          if (suspicious) {
-            console.log(`Net worth suspicion: figure="${figure}" usd=${usd} candidates=${lastNetWorthCandidateCount} → retrying with stronger source bias`);
-            let retryFig = '';
-            try {
-              // Force a stronger source-biased query set by appending a richer topic suffix
-              retryFig = await extractNetWorthFromTopic(`${classifyName} celebritynetworth wealthypersons forbes wikipedia`);
-            } catch (err) {
-              console.log('Net worth retry error:', err instanceof Error ? err.message : err);
-            }
-            if (isJunkFigure(retryFig)) retryFig = '';
-            const retryUsd = parseUsd(retryFig);
-            if (retryFig && retryUsd >= 5_000_000 && lastNetWorthCandidateCount >= 2) {
-              console.log(`Net worth retry accepted: "${retryFig}" (candidates=${lastNetWorthCandidateCount})`);
-              figure = retryFig;
-              netWorthSource = 'focused-search-retry';
-            } else {
-              console.log(`Net worth retry rejected: "${retryFig}" candidates=${lastNetWorthCandidateCount} → trying research text`);
-              figure = '';
-            }
-          }
-        }
-        // 2c) Free pass: read the figure out of the research sources we are
-        // already gathering for the article (no extra searches, no extra cost).
-        if (!figure) {
+
+        // ===== STEP 2 (PAID) — only if the free pass found nothing =====
+        if (!figure && searloCreditsExhausted) {
+          console.log('PHASE 1: search credits exhausted (HTTP 402) — skipping paid net-worth lookups entirely');
+        } else if (!figure) {
+          console.log('PHASE 1: STEP 2 running focused paid net-worth lookup for subject:', classifyName);
           try {
-            const rb = await getResearchBlock();
-            const fromResearch = extractNetWorthFromResearchText(rb, classifyName);
-            if (fromResearch && !isJunkFigure(fromResearch)) {
-              figure = fromResearch;
-              netWorthSource = 'research-text';
-              console.log(`PHASE 1: figure taken from research text: ${figure}`);
-            }
+            figure = await extractNetWorthFromTopic(classifyName);
           } catch (err) {
-            console.log('Research-text net worth pass failed:', err instanceof Error ? err.message : err);
+            console.error('Focused net worth lookup error:', err);
+          }
+          if (isJunkFigure(figure)) figure = '';
+          if (figure) netWorthSource = 'focused-search';
+
+          // 2b) Fallback to the original paid search + AI extractor.
+          if (!figure && !searloCreditsExhausted) {
+            console.log('PHASE 1: Focused lookup empty, falling back to Searlo+AI heading path');
+            const headingResult = await generateWithSearlo(filledHeading);
+            figure = (headingResult || '').replace(/["'`\n]/g, '').trim();
+            if (isJunkFigure(figure)) figure = '';
+            if (figure) netWorthSource = 'ai-heading';
+          }
+
+          // 2c) Suspicion check on PAID values only: the AI fallback often
+          // hallucinates a small placeholder when snippets are thin.
+          if (figure) {
+            const usd = parseUsd(figure);
+            const isGenericOne = /^\s*\$?\s*1(\.0+)?\s*(million|m)?\s*$/i.test(figure.trim()) || usd === 1_000_000;
+            const suspicious = usd > 0 && usd <= 5_000_000 && (lastNetWorthCandidateCount < 2 || isGenericOne);
+            if (suspicious) {
+              console.log(`Net worth suspicion: figure="${figure}" usd=${usd} candidates=${lastNetWorthCandidateCount} → retrying with stronger source bias`);
+              let retryFig = '';
+              if (!searloCreditsExhausted) {
+                try {
+                  retryFig = await extractNetWorthFromTopic(`${classifyName} celebritynetworth wealthypersons forbes wikipedia`);
+                } catch (err) {
+                  console.log('Net worth retry error:', err instanceof Error ? err.message : err);
+                }
+              }
+              if (isJunkFigure(retryFig)) retryFig = '';
+              const retryUsd = parseUsd(retryFig);
+              if (retryFig && retryUsd >= 5_000_000 && lastNetWorthCandidateCount >= 2) {
+                console.log(`Net worth retry accepted: "${retryFig}" (candidates=${lastNetWorthCandidateCount})`);
+                figure = retryFig;
+                netWorthSource = 'focused-search-retry';
+              } else {
+                console.log(`Net worth retry rejected: "${retryFig}" candidates=${lastNetWorthCandidateCount}`);
+                figure = '';
+              }
+            }
           }
         }
-        // 3) Still nothing: real people always get a post — use one of the six
-        // fixed values deterministically. Never a reason to reject.
+
+        // ===== STEP 3 — last resort: the six fixed values =====
+        // Real people always get a post; a missing figure is never a rejection.
         if (!figure) {
           figure = pickFallbackNetWorth(topic);
           isUnknownNetWorth = true;
           netWorthSource = 'unknown-pool';
-          console.log(`Heading figure fallback used (no public evidence): ${figure} from pool=[${UNKNOWN_NET_WORTH_POOL.join(', ')}]`);
+          console.log(`Heading figure fallback used (no public evidence, creditsExhausted=${searloCreditsExhausted}): ${figure} from pool=[${UNKNOWN_NET_WORTH_POOL.join(', ')}]`);
         }
+
 
         headingFigure = dedupeWorthRange(prettyFormatRawDollars(cleanAIContent(figure)));
         console.log(`Heading figure extracted: ${headingFigure} unknown=${isUnknownNetWorth} source=${netWorthSource}`);
@@ -8899,6 +8981,7 @@ TASK:
                 attempt++;
                 continue;
               }
+              if (resp.status === 402) markSearloCreditsExhausted('bio-cascade');
               console.log(`Searlo: status=${resp.status} for query="${query}"`);
               if (resp.status >= 500) { attempt++; continue; }
               return null;
@@ -11002,6 +11085,27 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       introSectionContent = splitProsePer3Sentences(introSectionContent);
       section2Content = splitProsePer3Sentences(section2Content);
 
+      // ===== Fictional characters: keep only the net-worth section =====
+      // Sections like Early Life, Career, Personal Life and Assets Owned are
+      // meaningless for someone who does not exist, so everything from the h2
+      // AFTER the net-worth heading onwards is dropped. Intro, the net-worth
+      // section, the YouTube video and the FAQs are untouched.
+      if (subjectClass.isFictional && articleContent) {
+        const headingRe = /<h2\b[^>]*>([\s\S]*?)<\/h2>/gi;
+        const found: Array<{ index: number; text: string }> = [];
+        let hm: RegExpExecArray | null;
+        while ((hm = headingRe.exec(articleContent))) {
+          found.push({ index: hm.index, text: hm[1].replace(/<[^>]+>/g, ' ').trim() });
+        }
+        const nwIdx = found.findIndex(h => /net\s*worth/i.test(h.text));
+        const cutFrom = nwIdx >= 0 ? found[nwIdx + 1]?.index : found[0]?.index;
+        if (typeof cutFrom === 'number') {
+          const dropped = found.slice(nwIdx >= 0 ? nwIdx + 1 : 0).map(h => h.text);
+          articleContent = articleContent.slice(0, cutFrom).trim();
+          console.log(`Fictional subject: dropped ${dropped.length} non-net-worth section(s): ${dropped.join(' | ')}`);
+        }
+      }
+
 
 
 
@@ -12216,14 +12320,24 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         );
       }
 
-      const glanceRowsRaw: { label: string; value: string }[] = subjectClass.isFictional ? [
-        { label: 'Character Type', value: 'Fictional Character' },
-        { label: 'Appears In',     value: subjectClass.franchise || 'Unknown' },
-        { label: 'Medium',         value: titleCaseGlance(subjectClass.medium || 'Unknown') },
-        { label: 'Portrayed By',   value: subjectClass.portrayedBy || 'Unknown' },
-        { label: 'Created By',     value: subjectClass.creator || 'Unknown' },
-        { label: 'Full Name',      value: fullNameVal },
-      ] : [
+      // Fictional characters get a fact box of genuinely useful, sourceable rows.
+      // Rows we cannot source are dropped entirely (no "Unknown" filler), and we
+      // never show the character's own money, family, height or birth date.
+      const fictionalRows: { label: string; value: string }[] = subjectClass.isFictional
+        ? [
+            { label: 'Full Name',           value: fullNameVal },
+            { label: 'Appears In',          value: subjectClass.franchise || '' },
+            { label: 'First Appearance',    value: subjectClass.firstAppearance || '' },
+            { label: 'Occupation in Story', value: titleCaseGlance(subjectClass.occupationInStory || '') },
+            { label: 'Played By',           value: subjectClass.portrayedBy || '' },
+            { label: "Actor's Net Worth",   value: subjectClass.actorNetWorth || '' },
+          ].filter(r => {
+            const v = (r.value || '').trim();
+            return !!v && !/^unknown$/i.test(v) && !/\[object\s+object\]/i.test(v);
+          })
+        : [];
+
+      const glanceRowsRaw: { label: string; value: string }[] = subjectClass.isFictional ? fictionalRows : [
         { label: 'Net Worth',     value: formatNetWorth(headingFigure || 'Unknown') },
         { label: 'Full Name',     value: fullNameVal },
         { label: 'Date of Birth', value: formatDobWithAge(bioData.birthDate || 'Unknown') },

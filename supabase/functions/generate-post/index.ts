@@ -1,7 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-const BUILD_TAG = 'v2026-09-06-fictional-detect-quality-gate';
+const BUILD_TAG = 'v2026-09-06-networth-from-research-fiction-v2';
 
 // ===== Mistral batch mode (50% pricing) =====
 // 'prepare'  : run all research/bio/image work live, capture the three writer
@@ -312,6 +312,24 @@ function isJunkBioFact(field: string, value: string): boolean {
   const words = v.split(/\s+/).filter(Boolean);
   if (words.length === 1 && v.length < 4) return true;
   if (/^(?:his|her|the|and|an|a|of|is|was|with|to|not|none|n\/a|null|undefined)$/i.test(v)) return true;
+
+  const PEOPLE_FIELDS = ['fullName', 'spouse', 'partner', 'parents', 'children'];
+  if (PEOPLE_FIELDS.includes(field)) {
+    // Sentence fragments scraped from prose: a dangling preposition/conjunction at
+    // either end ("Mimi Rogers From", "and Nicole Kidman").
+    if (/(?:^|\s)(?:from|and|with|for|of|in|on|at|to|but|who|whom|while|after|before|since|until|as|by)\s*$/i.test(v)) return true;
+    if (/^(?:from|and|with|for|of|in|on|at|to|but|who|whom|while|after|before|since|until|as|by)\s+/i.test(v)) return true;
+    // Prose leftovers.
+    if (/\b(?:married|divorced|dated|separated|according to|reportedly|his wife|her husband|net worth)\b/i.test(v) && field !== 'spouse' && field !== 'partner') return true;
+  }
+  if (field === 'fullName') {
+    // A work's title, not a person: colon subtitle, quotes, or far too long.
+    if (/[:|–—]/.test(v)) return true;
+    if (/["“”()\[\]]/.test(v)) return true;
+    if (v.length > 60) return true;
+    if (words.length > 6) return true;
+    if (/\b(the|a|an|all|world|stage|story|movie|film|documentary|series|season|episode|biography|interview|show)\b/i.test(v)) return true;
+  }
   return false;
 }
 
@@ -4543,6 +4561,31 @@ const FICTIONAL_QIDS = new Set([
   'Q22988604', // group of fictional characters
 ]);
 
+// Wikidata "instance of" (P31) classes that are WORKS of fiction, not people.
+// If a person-style query resolves to one of these AND the page title equals the
+// queried name, the subject is that work's title character (e.g. "John Wick").
+const WORK_QIDS = new Set([
+  'Q11424',    // film
+  'Q24856',    // film series
+  'Q5398426',  // television series
+  'Q581714',   // animated series
+  'Q1107',     // anime
+  'Q7889',     // video game
+  'Q7058673',  // video game series
+  'Q7725634',  // literary work
+  'Q8261',     // novel
+  'Q277759',   // book series
+  'Q1004',     // comics
+  'Q1760610',  // comic book series
+  'Q8274',     // manga
+  'Q25379',    // play
+  'Q2743',     // musical
+  'Q196600',   // media franchise
+  'Q1667921',  // novel series
+  'Q506240',   // television film
+  'Q15416',    // television program
+]);
+
 const FICTIONAL_TEXT_RE = /\b(fictional (?:character|human|person|figure)|is a character (?:in|from|of)|main character (?:in|of)|title character|protagonist (?:in|of)|anime character|cartoon character|comic(?:s|-book)? character|video game character)\b/i;
 
 const MEDIUM_RE = /\b(television series|tv series|animated series|animated (?:film|movie)|sitcom|web series|miniseries|film|movie|novel|book series|play|musical|comic book|comics|manga|anime|video game|cartoon|franchise|soap opera)\b/i;
@@ -4561,18 +4604,35 @@ async function classifySubject(rawName: string): Promise<SubjectClass> {
       return await r.json();
     } catch { return null; }
   };
+  const normName = (s: string) => (s || '').toLowerCase().replace(/\([^)]*\)/g, '').replace(/[^a-z0-9 ]+/g, '').replace(/\s+/g, ' ').trim();
   try {
     // 1) Resolve the English Wikipedia page + its Wikidata item.
-    const sJson = await jget(`https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(name)}&srlimit=3&format=json&origin=*`);
-    const hits: Array<{ title: string }> = sJson?.query?.search || [];
-    const tokens = name.toLowerCase().split(/\s+/).filter(t => t.length > 2);
-    const chosen = hits.find(h => tokens.length > 0 && tokens.every(t => h.title.toLowerCase().includes(t))) || null;
+    // Two searches (both free): the plain name AND an explicit "<name> character"
+    // query, so a title character like "John Wick" — whose plain page is the FILM —
+    // still resolves to the character page when one exists.
+    const [sJson, cJson] = await Promise.all([
+      jget(`https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(name)}&srlimit=5&format=json&origin=*&redirects=1`),
+      jget(`https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(`${name} fictional character`)}&srlimit=5&format=json&origin=*&redirects=1`),
+    ]);
+    const hits: Array<{ title: string }> = [...(sJson?.query?.search || []), ...(cJson?.query?.search || [])];
+    const tokens = normName(name).split(/\s+/).filter(t => t.length > 2);
+    const matches = hits.filter(h => tokens.length > 0 && tokens.every(t => normName(h.title).includes(t)));
+    // Prefer an explicit character page, then an exact-name page, then any match.
+    const chosen = matches.find(h => /\((?:[^)]*\b)?character[^)]*\)/i.test(h.title))
+      || matches.find(h => normName(h.title) === normName(name))
+      || matches[0]
+      || null;
     if (!chosen) {
       console.log(`Subject class: no matching Wikipedia page for "${name}"`);
       return out;
     }
     out.hasRecord = true;
     out.wikiTitle = chosen.title;
+    if (/\((?:[^)]*\b)?character[^)]*\)/i.test(chosen.title)) {
+      out.isFictional = true;
+      out.confidence = Math.max(out.confidence, 0.9);
+    }
+
 
     const [summary, props] = await Promise.all([
       jget(`https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(chosen.title.replace(/\s+/g, '_'))}`),
@@ -4614,6 +4674,25 @@ async function classifySubject(rawName: string): Promise<SubjectClass> {
         out.isFictional = true;
         out.confidence = 1;
       }
+      // The resolved page is a WORK (film, series, novel, game) whose title is the
+      // subject's name — e.g. "John Wick". A person query that lands on a work of
+      // fiction means the subject is that work's title character, not a real person.
+      if (!out.isFictional && p31.some(id => WORK_QIDS.has(id)) && normName(chosen.title) === normName(name)) {
+        out.isFictional = true;
+        out.confidence = Math.max(out.confidence, 0.85);
+        out.franchise = out.franchise || chosen.title;
+        if (!out.medium) {
+          const m = `${out.description || ''} ${extract.slice(0, 200)}`.match(MEDIUM_RE);
+          out.medium = m ? m[1].toLowerCase() : 'film';
+        }
+        console.log(`Subject class: "${name}" resolved to the work "${chosen.title}" → treating as its title character`);
+      }
+      // Real human (P31 = Q5) overrides weaker fiction guesses.
+      if (p31.includes('Q5') && out.confidence < 1) {
+        out.isFictional = false;
+        out.confidence = 0;
+      }
+
       // present in work (P1441) / from narrative universe (P1080) — franchise name.
       if (!out.franchise) {
         const workQid = idsOf('P1441')[0] || idsOf('P1080')[0];
@@ -6978,8 +7057,71 @@ TASK:
         return out;
       };
 
+      // ===== Shared (memoised) research block =====
+      // The research gather is kicked off lazily and reused: the net-worth step
+      // may need it to read a figure out of the sources we already paid for, and
+      // the writer prompts need it right after. Never gathered twice.
+      let researchBlockPromise: Promise<string> | null = null;
+      const getResearchBlock = (): Promise<string> => {
+        if (!researchBlockPromise) {
+          const researchSubject = topic
+            .replace(/\b(net\s*worth|biography|bio|age|height|weight|wiki|salary|income|career|lifestyle)\b/gi, '')
+            .replace(/\s+/g, ' ')
+            .trim() || topic;
+          console.log('Research: handler reached for topic=', topic);
+          const p = gatherArticleResearch(researchSubject).then((r) => {
+            if (batchMode === 'prepare') batchPrepared.research = r;
+            return r;
+          });
+          const timeoutP = new Promise<string>((resolve) => setTimeout(() => {
+            console.log('Research: 28s budget exceeded, proceeding without');
+            resolve('');
+          }, 28000));
+          researchBlockPromise = Promise.race([p, timeoutP]);
+        }
+        return researchBlockPromise;
+      };
+
+      // Read a net-worth figure out of research text we already have (free).
+      // Only sentences that mention this subject (or are clearly about them) AND
+      // state a net worth are considered; the median candidate wins.
+      const extractNetWorthFromResearchText = (text: string, name: string): string => {
+        if (!text || !name) return '';
+        const nm = name.toLowerCase().trim();
+        const toks = nm.split(/\s+/).filter(t => t.length > 2);
+        const first = toks[0] || '';
+        const last = toks[toks.length - 1] || '';
+        const sentences = text.replace(/\s+/g, ' ').split(/(?<=[.!?])\s+/);
+        const AMT = /\$\s*([\d.,]+)\s*(billion|million|thousand|k|b|m)\b/gi;
+        const vals: Array<{ usd: number; raw: string }> = [];
+        for (const s of sentences) {
+          const low = s.toLowerCase();
+          if (!/net\s*worth|worth (?:an )?estimated|fortune (?:is|of)/.test(low)) continue;
+          const onSubject = low.includes(nm)
+            || (first && last && first !== last && low.includes(first) && low.includes(last));
+          if (!onSubject) continue;
+          AMT.lastIndex = 0;
+          let m: RegExpExecArray | null;
+          while ((m = AMT.exec(s)) !== null) {
+            const n = parseFloat(m[1].replace(/,/g, ''));
+            if (!isFinite(n) || n <= 0) continue;
+            const u = (m[2] || '').toLowerCase();
+            const mult = u.startsWith('b') ? 1e9 : u.startsWith('m') ? 1e6 : 1e3;
+            const usd = n * mult;
+            if (usd < 10_000) continue;
+            const unit = u.startsWith('b') ? 'Billion' : u.startsWith('m') ? 'Million' : 'Thousand';
+            vals.push({ usd, raw: `$${+n.toFixed(2)} ${unit}` });
+          }
+        }
+        if (vals.length === 0) return '';
+        vals.sort((a, b) => a.usd - b.usd);
+        const pick = vals[Math.floor((vals.length - 1) / 2)];
+        console.log(`Net worth from research text: ${pick.raw} (from ${vals.length} candidate${vals.length === 1 ? '' : 's'})`);
+        return pick.raw;
+      };
 
       let isUnknownNetWorth = false;
+      let netWorthSource = 'none';
       if (subjectClass.isFictional) {
         console.log(`PHASE 1 skipped: "${classifyName}" is a fictional character — no net-worth lookup, no heading figure.`);
       }
@@ -6987,21 +7129,25 @@ TASK:
         const filledHeading = headingPrompt
           .replace(/\{\{TOPIC\}\}/g, topic)
           .replace(/\{topic\}/g, topic);
-        console.log('PHASE 1: Running focused Searlo net-worth lookup for topic:', topic);
-        // 1) Try focused, evidence-only path
+        console.log('PHASE 1: Running focused Searlo net-worth lookup for subject:', classifyName);
+        // 1) Try focused, evidence-only path — with the CLEAN name, not the raw
+        // topic string ("Tom Cruise", not "Tom Cruise Net Worth 2025"), because
+        // the queries wrap it in quotes as an exact phrase.
         let figure = '';
         try {
-          figure = await extractNetWorthFromTopic(topic);
+          figure = await extractNetWorthFromTopic(classifyName);
         } catch (err) {
           console.error('Focused net worth lookup error:', err);
         }
         if (isJunkFigure(figure)) figure = '';
+        if (figure) netWorthSource = 'focused-search';
         // 2) Fallback to original Searlo+AI extractor (keeps heading non-empty)
         if (!figure) {
           console.log('PHASE 1: Focused lookup empty, falling back to original Searlo+AI heading path');
           const headingResult = await generateWithSearlo(filledHeading);
           figure = (headingResult || '').replace(/["'`\n]/g, '').trim();
           if (isJunkFigure(figure)) figure = '';
+          if (figure) netWorthSource = 'ai-heading';
         }
         // 2b) Suspicion check: the generic AI fallback often hallucinates a
         // placeholder like "$1 million" when snippets are thin. If the picked
@@ -7026,7 +7172,7 @@ TASK:
             let retryFig = '';
             try {
               // Force a stronger source-biased query set by appending a richer topic suffix
-              retryFig = await extractNetWorthFromTopic(`${topic} celebritynetworth wealthypersons forbes wikipedia`);
+              retryFig = await extractNetWorthFromTopic(`${classifyName} celebritynetworth wealthypersons forbes wikipedia`);
             } catch (err) {
               console.log('Net worth retry error:', err instanceof Error ? err.message : err);
             }
@@ -7035,21 +7181,39 @@ TASK:
             if (retryFig && retryUsd >= 5_000_000 && lastNetWorthCandidateCount >= 2) {
               console.log(`Net worth retry accepted: "${retryFig}" (candidates=${lastNetWorthCandidateCount})`);
               figure = retryFig;
+              netWorthSource = 'focused-search-retry';
             } else {
-              console.log(`Net worth retry rejected: "${retryFig}" candidates=${lastNetWorthCandidateCount} → marking Unknown`);
+              console.log(`Net worth retry rejected: "${retryFig}" candidates=${lastNetWorthCandidateCount} → trying research text`);
               figure = '';
             }
           }
         }
-        // 3) Unknown: pick one of the six fixed values deterministically.
+        // 2c) Free pass: read the figure out of the research sources we are
+        // already gathering for the article (no extra searches, no extra cost).
+        if (!figure) {
+          try {
+            const rb = await getResearchBlock();
+            const fromResearch = extractNetWorthFromResearchText(rb, classifyName);
+            if (fromResearch && !isJunkFigure(fromResearch)) {
+              figure = fromResearch;
+              netWorthSource = 'research-text';
+              console.log(`PHASE 1: figure taken from research text: ${figure}`);
+            }
+          } catch (err) {
+            console.log('Research-text net worth pass failed:', err instanceof Error ? err.message : err);
+          }
+        }
+        // 3) Still nothing: real people always get a post — use one of the six
+        // fixed values deterministically. Never a reason to reject.
         if (!figure) {
           figure = pickFallbackNetWorth(topic);
           isUnknownNetWorth = true;
+          netWorthSource = 'unknown-pool';
           console.log(`Heading figure fallback used (no public evidence): ${figure} from pool=[${UNKNOWN_NET_WORTH_POOL.join(', ')}]`);
         }
 
         headingFigure = dedupeWorthRange(prettyFormatRawDollars(cleanAIContent(figure)));
-        console.log('Heading figure extracted:', headingFigure, 'unknown=', isUnknownNetWorth);
+        console.log(`Heading figure extracted: ${headingFigure} unknown=${isUnknownNetWorth} source=${netWorthSource}`);
       }
 
       // Batch mode: the net-worth figure is decided once, during 'prepare'.
@@ -7260,20 +7424,9 @@ TASK:
       // (Searlo rate-limit retries can take up to ~15s alone, so 12s was too tight.)
       let researchBlock = '';
       {
-        console.log('Research: handler reached for topic=', topic);
-        const researchSubject = topic
-          .replace(/\b(net\s*worth|biography|bio|age|height|weight|wiki|salary|income|career|lifestyle)\b/gi, '')
-          .replace(/\s+/g, ' ')
-          .trim() || topic;
-        const researchPromise = gatherArticleResearch(researchSubject).then((r) => {
-          if (batchMode === 'prepare') batchPrepared.research = r;
-          return r;
-        });
-        const timeoutPromise = new Promise<string>((resolve) => setTimeout(() => {
-          console.log('Research: 28s budget exceeded, proceeding without');
-          resolve('');
-        }, 28000));
-        researchBlock = await Promise.race([researchPromise, timeoutPromise]);
+        // Reuses the shared, memoised gather (the net-worth step may already have
+        // started it) so research is never fetched twice.
+        researchBlock = await getResearchBlock();
         if (researchBlock) {
           // Research is APPENDED (not prepended) so the template + static rules stay
           // as a stable cacheable prefix.
@@ -9402,11 +9555,19 @@ TASK:
                 console.log(`Bio merge: skipped non-Latin fullName="${v.trim()}" from ${label}`);
                 continue;
               }
+              // Central junk guard: a work's title as a Full Name ("Tom Cruise: All
+              // the World's A Stage") or a scraped sentence fragment as a spouse
+              // ("Mimi Rogers From") never enters the fact box.
+              if (isJunkBioFact(k, v.trim())) {
+                console.log(`Bio merge: rejected junk ${k}="${v.trim()}" from ${label}`);
+                continue;
+              }
               merged[k] = v.trim();
               sources[k] = label;
             }
           }
         };
+
 
 
         // Step 1: Wikipedia (Wikidata + REST summary + Infobox) — PRIMARY authoritative source
@@ -10223,6 +10384,18 @@ Return JSON only.`;
                 out[i] = [moved, ...current].join(' ');
               }
             }
+          }
+          // Rejoin guard: a chunk that STARTS with a digit and follows a chunk
+          // ending in a number-plus-full-stop is a split number ("...grossed over
+          // $13." + "3 billion worldwide."). Merge it back, wording untouched.
+          for (let i = 1; i < out.length; i++) {
+            if (!/^\d/.test(out[i].trim())) continue;
+            const prev = out[i - 1];
+            if (/<(h[1-6]|ul|ol|li|table|tr|td|iframe|div|figure)\b/i.test(prev)) continue;
+            if (!/[\d.,]\.$/.test(prev.trim())) continue;
+            out[i - 1] = `${prev.trim().replace(/\.$/, '')}.${out[i].trim()}`;
+            out.splice(i, 1);
+            i--;
           }
           return out.join('\n\n');
         } catch (e) {

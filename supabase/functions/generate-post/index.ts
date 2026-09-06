@@ -10385,6 +10385,18 @@ Return JSON only.`;
               }
             }
           }
+          // Rejoin guard: a chunk that STARTS with a digit and follows a chunk
+          // ending in a number-plus-full-stop is a split number ("...grossed over
+          // $13." + "3 billion worldwide."). Merge it back, wording untouched.
+          for (let i = 1; i < out.length; i++) {
+            if (!/^\d/.test(out[i].trim())) continue;
+            const prev = out[i - 1];
+            if (/<(h[1-6]|ul|ol|li|table|tr|td|iframe|div|figure)\b/i.test(prev)) continue;
+            if (!/[\d.,]\.$/.test(prev.trim())) continue;
+            out[i - 1] = `${prev.trim().replace(/\.$/, '')}.${out[i].trim()}`;
+            out.splice(i, 1);
+            i--;
+          }
           return out.join('\n\n');
         } catch (e) {
           console.log('splitProsePer3Sentences error:', e instanceof Error ? e.message : e);

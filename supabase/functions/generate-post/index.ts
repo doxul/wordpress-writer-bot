@@ -3518,7 +3518,26 @@ const searloQueryCache = new Map<string, any>();
 function normalizeSearloQuery(q: string): string {
   return q.toLowerCase().replace(/["']/g, '').replace(/\s+/g, ' ').trim();
 }
-function resetSearloCaches() { searloQueryCache.clear(); }
+// Cross-subsystem cache of social-profile LINKS harvested for one owner name.
+// The bio cascade and the dedicated social scrape used to fire two near-identical
+// site:instagram/facebook/... searches for the same person (2 credits, 1 answer).
+// Whichever runs first stores its links here; the other reuses them for free.
+const socialLinksCache = new Map<string, string[]>();
+function socialLinksKey(name: string): string {
+  return `socials:${normalizeSearloQuery(name)}`;
+}
+function putSocialLinks(name: string, links: string[]) {
+  if (!name || !links || links.length === 0) return;
+  const key = socialLinksKey(name);
+  const existing = socialLinksCache.get(key) || [];
+  const merged = [...existing];
+  for (const l of links) if (typeof l === 'string' && l && !merged.includes(l)) merged.push(l);
+  socialLinksCache.set(key, merged);
+}
+function getSocialLinks(name: string): string[] {
+  return socialLinksCache.get(socialLinksKey(name)) || [];
+}
+function resetSearloCaches() { searloQueryCache.clear(); socialLinksCache.clear(); }
 
 function pushCachedCitations(urls: string[] | undefined | null) {
   if (!urls) return;

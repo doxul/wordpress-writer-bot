@@ -4117,25 +4117,64 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
       const apiKey = Deno.env.get("ZAI_API_KEY");
       if (!apiKey) throw new Error("ZAI_API_KEY is not configured. Please add your Z.ai API key.");
 
-      progress(`Writing with Z.ai (${effectiveModel || "glm-5.3-flash"}) — waiting for streamed text`);
+      const zaiModel = effectiveModel || "glm-5.3-flash";
 
-      const response = await zaiFetchWithRetry(
-        { model: effectiveModel || "glm-5.3-flash", messages, temperature, stream: true, stream_options: { include_usage: true }, ...(jsonMode ? { response_format: { type: 'json_object' }, max_tokens: 8000 } : {}) },
-        apiKey,
-        requestSignal,
-      );
+      // One attempt at the tuned reasoning level; if a writing call comes back
+      // suspiciously short, retry once at the deepest reasoning level so we
+      // never ship weaker text than the old always-"max" behaviour.
+      const runZai = async (effort: 'low' | 'high' | 'max'): Promise<string> => {
+        progress(`Writing with Z.ai (${zaiModel}, reasoning ${effort}) — waiting for streamed text`);
+        const response = await zaiFetchWithRetry(
+          {
+            model: zaiModel,
+            messages,
+            temperature,
+            stream: true,
+            stream_options: { include_usage: true },
+            ...(jsonMode ? { response_format: { type: 'json_object' } } : {}),
+            ...zaiTuning(label, jsonMode, effort),
+          },
+          apiKey,
+          requestSignal,
+        );
 
-      if (!response.ok) {
-        const errorText = await response.text();
-        console.error("Z.ai error:", response.status, errorText);
-        if (response.status === 429) throw new Error("Z.ai rate limits exceeded, please try again later.");
-        if (response.status === 401) throw new Error("Invalid Z.ai API key.");
-        if (response.status === 402) throw new Error("Z.ai balance exhausted — top up or buy a usage bundle.");
-        throw new Error(`Z.ai generation failed: ${errorText}`);
+        if (!response.ok) {
+          const errorText = await response.text();
+          console.error("Z.ai error:", response.status, errorText);
+          if (response.status === 429) throw new Error("Z.ai rate limits exceeded, please try again later.");
+          if (response.status === 401) throw new Error("Invalid Z.ai API key.");
+          if (response.status === 402) throw new Error("Z.ai balance exhausted — top up or buy a usage bundle.");
+          throw new Error(`Z.ai generation failed: ${errorText}`);
+        }
+
+        return await readZaiStream(response, label);
+      };
+
+      const tuned = zaiTuning(label, jsonMode);
+      let out = '';
+      try {
+        out = await runZai(tuned.reasoning_effort as 'low' | 'high' | 'max');
+      } catch (e) {
+        if (tuned.reasoning_effort === 'max') throw e;
+        console.warn(`Z.ai [${label}] failed at reasoning ${tuned.reasoning_effort} — escalating to max: ${e instanceof Error ? e.message : e}`);
+        return await runZai('max');
       }
 
-      return await readZaiStream(response, label);
+      const tooShort = !jsonMode
+        && tuned.reasoning_effort !== 'max'
+        && out.trim().length < 400;
+      if (tooShort) {
+        console.warn(`Z.ai [${label}] returned only ${out.trim().length} chars — retrying once at reasoning max`);
+        try {
+          const deep = await runZai('max');
+          if (deep.trim().length > out.trim().length) return deep;
+        } catch (e) {
+          console.warn(`Z.ai [${label}] max-effort retry failed, keeping first result: ${e instanceof Error ? e.message : e}`);
+        }
+      }
+      return out;
     }
+
 
     if (currentProvider === "openai") {
       return await callOpenAI(effectiveModel || "gpt-5-mini", messages, temperature, requestSignal, jsonMode, label);

@@ -9482,7 +9482,7 @@ TASK:
       // Bio-cascade share of the global SEARLO_TOTAL_BUDGET. Kept below the global
       // budget so data-critical net-worth/research queries always keep room; the
       // free cascade (Wikipedia/Wikidata/IMDb/FamousBirthdays/Bing/DDG) runs first.
-      const SEARLO_MAX_CALLS = 6;
+      const SEARLO_MAX_CALLS = 4;
 
 
       // Normalize Searlo response into a common items[] shape, regardless of which

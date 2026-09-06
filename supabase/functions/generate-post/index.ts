@@ -1,7 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-const BUILD_TAG = 'v2026-09-06-zai-stream-keepalive';
+const BUILD_TAG = 'v2026-09-06-zai-reasoning-effort-tuned';
 
 // ===== Mistral batch mode (50% pricing) =====
 // 'prepare'  : run all research/bio/image work live, capture the three writer
@@ -2391,7 +2391,7 @@ async function visionAttempt(imageUrl: string, subjectName: string, model: strin
     if (useZaiFirst) {
       try {
         const zr = await zaiFetchWithRetry(
-          { model: ZAI_VISION_MODEL, messages: visionMessages, response_format: { type: 'json_object' } },
+          { model: ZAI_VISION_MODEL, messages: visionMessages, response_format: { type: 'json_object' }, ...zaiTuning('vision', true) },
           zaiKey!,
           ctl.signal,
           2,
@@ -3558,6 +3558,36 @@ function recordUsage(data: any, provider: 'openai-like' | 'claude' | 'gemini', l
 // Z.ai chat endpoint with bounded retry. 429/5xx back off (honouring Retry-After
 // when present); 401/402 are terminal and returned as-is for the caller to surface.
 const ZAI_ENDPOINT = 'https://api.z.ai/api/paas/v4/chat/completions';
+
+// --- Z.ai reasoning tuning ---------------------------------------------------
+// GLM-5.3 / 5.3-Flash have thinking permanently ON and default to the DEEPEST
+// (slowest) setting, reasoning_effort: "max". That default is what made each
+// post take ~3 minutes: the model emitted 12k-18k output tokens per post, most
+// of it hidden reasoning, for six calls per post.
+// Mechanical calls (extraction, name resolution, query building, vision checks)
+// are look-up-and-copy tasks — lightweight reasoning is both faster and just as
+// accurate. Writing calls keep strong ("high") reasoning, with an automatic
+// one-time escalation to "max" if the returned text looks too short.
+const ZAI_LOW_EFFORT_LABELS = new Set([
+  'searlo-data',
+  'networth-extract',
+  'bio-extract',
+  'amazon-query',
+  'vision',
+  'facts',
+  'name-resolve',
+  'selection',
+]);
+
+function zaiTuning(label: string, jsonMode: boolean, effortOverride?: 'low' | 'high' | 'max') {
+  const mechanical = jsonMode || ZAI_LOW_EFFORT_LABELS.has(label);
+  return {
+    thinking: { type: 'enabled' as const },
+    reasoning_effort: effortOverride || (mechanical ? 'low' : 'high'),
+    max_tokens: mechanical ? 4096 : 16384,
+  };
+}
+
 async function zaiFetchWithRetry(
   body: any,
   apiKey: string,
@@ -3661,6 +3691,9 @@ async function factsJsonCall(opts: {
           model,
           messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
           response_format: { type: 'json_object' },
+          // GLM models default to deep reasoning; these are pure extraction
+          // calls, so lightweight reasoning is faster with no accuracy loss.
+          ...(isZai ? zaiTuning(label, true) : {}),
         }),
       });
       if (!r.ok) {
@@ -4087,25 +4120,64 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
       const apiKey = Deno.env.get("ZAI_API_KEY");
       if (!apiKey) throw new Error("ZAI_API_KEY is not configured. Please add your Z.ai API key.");
 
-      progress(`Writing with Z.ai (${effectiveModel || "glm-5.3-flash"}) — waiting for streamed text`);
+      const zaiModel = effectiveModel || "glm-5.3-flash";
 
-      const response = await zaiFetchWithRetry(
-        { model: effectiveModel || "glm-5.3-flash", messages, temperature, stream: true, stream_options: { include_usage: true }, ...(jsonMode ? { response_format: { type: 'json_object' }, max_tokens: 8000 } : {}) },
-        apiKey,
-        requestSignal,
-      );
+      // One attempt at the tuned reasoning level; if a writing call comes back
+      // suspiciously short, retry once at the deepest reasoning level so we
+      // never ship weaker text than the old always-"max" behaviour.
+      const runZai = async (effort: 'low' | 'high' | 'max'): Promise<string> => {
+        progress(`Writing with Z.ai (${zaiModel}, reasoning ${effort}) — waiting for streamed text`);
+        const response = await zaiFetchWithRetry(
+          {
+            model: zaiModel,
+            messages,
+            temperature,
+            stream: true,
+            stream_options: { include_usage: true },
+            ...(jsonMode ? { response_format: { type: 'json_object' } } : {}),
+            ...zaiTuning(label, jsonMode, effort),
+          },
+          apiKey,
+          requestSignal,
+        );
 
-      if (!response.ok) {
-        const errorText = await response.text();
-        console.error("Z.ai error:", response.status, errorText);
-        if (response.status === 429) throw new Error("Z.ai rate limits exceeded, please try again later.");
-        if (response.status === 401) throw new Error("Invalid Z.ai API key.");
-        if (response.status === 402) throw new Error("Z.ai balance exhausted — top up or buy a usage bundle.");
-        throw new Error(`Z.ai generation failed: ${errorText}`);
+        if (!response.ok) {
+          const errorText = await response.text();
+          console.error("Z.ai error:", response.status, errorText);
+          if (response.status === 429) throw new Error("Z.ai rate limits exceeded, please try again later.");
+          if (response.status === 401) throw new Error("Invalid Z.ai API key.");
+          if (response.status === 402) throw new Error("Z.ai balance exhausted — top up or buy a usage bundle.");
+          throw new Error(`Z.ai generation failed: ${errorText}`);
+        }
+
+        return await readZaiStream(response, label);
+      };
+
+      const tuned = zaiTuning(label, jsonMode);
+      let out = '';
+      try {
+        out = await runZai(tuned.reasoning_effort as 'low' | 'high' | 'max');
+      } catch (e) {
+        if (tuned.reasoning_effort === 'max') throw e;
+        console.warn(`Z.ai [${label}] failed at reasoning ${tuned.reasoning_effort} — escalating to max: ${e instanceof Error ? e.message : e}`);
+        return await runZai('max');
       }
 
-      return await readZaiStream(response, label);
+      const tooShort = !jsonMode
+        && tuned.reasoning_effort !== 'max'
+        && out.trim().length < 400;
+      if (tooShort) {
+        console.warn(`Z.ai [${label}] returned only ${out.trim().length} chars — retrying once at reasoning max`);
+        try {
+          const deep = await runZai('max');
+          if (deep.trim().length > out.trim().length) return deep;
+        } catch (e) {
+          console.warn(`Z.ai [${label}] max-effort retry failed, keeping first result: ${e instanceof Error ? e.message : e}`);
+        }
+      }
+      return out;
     }
+
 
     if (currentProvider === "openai") {
       return await callOpenAI(effectiveModel || "gpt-5-mini", messages, temperature, requestSignal, jsonMode, label);
@@ -4275,9 +4347,9 @@ async function generateWithAIMessages(messages: Array<{ role: string; content: s
     if (currentProvider === "zai") {
       const apiKey = Deno.env.get("ZAI_API_KEY");
       if (!apiKey) throw new Error("ZAI_API_KEY is not configured");
-      progress(`Writing with Z.ai (${currentModel || "glm-5.3-flash"}) — waiting for streamed text`);
+      progress(`Writing with Z.ai (${currentModel || "glm-5.3-flash"}, reasoning high) — waiting for streamed text`);
       const r = await zaiFetchWithRetry(
-        { model: currentModel || "glm-5.3-flash", messages, temperature, stream: true, stream_options: { include_usage: true } }, apiKey, requestSignal);
+        { model: currentModel || "glm-5.3-flash", messages, temperature, stream: true, stream_options: { include_usage: true }, ...zaiTuning(label, false) }, apiKey, requestSignal);
       if (!r.ok) throw new Error(`Z.ai failed: ${await r.text()}`);
       return await readZaiStream(r, label);
     }

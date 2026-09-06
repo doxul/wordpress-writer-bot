@@ -9688,93 +9688,19 @@ TASK:
         const next = searloWaiters.shift();
         if (next) next();
       }
-      async function fetchSearloWeb(query: string, opts: { timeoutMs?: number; retries?: number } = {}): Promise<any | null> {
+      // Bio-cascade search read. Buys nothing of its own: it serves the single
+      // shared paid query for this post, ranked for the caller's field.
+      async function fetchSearloWeb(query: string, _opts: { timeoutMs?: number; retries?: number } = {}): Promise<any | null> {
         if (!useResearch) return null;
         if (!SEARLO_API_KEY) return null;
-        const bioCacheKey = `bio:${normalizeSearloQuery(query)}`;
-        if (searloQueryCache.has(bioCacheKey)) {
-          console.log('Searlo: cache hit (0 credits) for query:', query);
-          return searloQueryCache.get(bioCacheKey);
-        }
-        if (searloCallCount >= SEARLO_MAX_CALLS) {
-          console.log('Searlo: cap reached, skipping query:', query);
-          return null;
-        }
-        if (!searloBudgetLeft()) {
-          console.log(`Searlo: per-post budget (${SEARLO_TOTAL_BUDGET}) reached, skipping query:`, query);
-          return null;
-        }
-        await acquireSearloSlot();
-        try {
-
-        // Inter-call gap: ensure ~600ms between any two Searlo requests to avoid 429.
-        const sinceLast = Date.now() - lastSearloAt;
-        if (lastSearloAt && sinceLast < 600) {
-          await new Promise(r => setTimeout(r, 600 - sinceLast));
-        }
-        searloCallCount++;
-        const timeoutMs = opts.timeoutMs ?? 6000;
-        // Honor caller-provided retries (default 0). Bio cascade callers pass 0 or 1;
-        // the prior forced floor of 2 silently tripled per-call wall time.
-        const retries = Math.max(opts.retries ?? 0, 0);
-        const url = `https://api.searlo.tech/api/v1/search/web?q=${encodeURIComponent(query)}&limit=10&gl=us&safe=off`;
-        let attempt = 0;
-        let lastErr: unknown = null;
-        while (attempt <= retries) {
-          // Backoff between attempts. Longer for 429-prone retries.
-          if (attempt > 0) {
-            const delay = 2500 * attempt; // 2.5s, 5s
-            await new Promise(r => setTimeout(r, delay));
-          }
-          const thisTimeout = timeoutMs + attempt * 2000;
-          try {
-            lastSearloAt = Date.now();
-            bumpSearloApiCall();
-            const resp = await timedFetch(url, thisTimeout, {
-              'x-api-key': SEARLO_API_KEY,
-              'Accept': 'application/json',
-            });
-            if (!resp) {
-              console.log(`Searlo: no response (attempt ${attempt + 1}/${retries + 1}, timeout=${thisTimeout}ms) for query="${query}"`);
-              attempt++;
-              continue;
-            }
-            if (!resp.ok) {
-              if (resp.status === 429) {
-                console.log(`Searlo: 429 retry in ${2500 * (attempt + 1)}ms for query="${query}"`);
-                attempt++;
-                continue;
-              }
-              if (resp.status === 402) markSearloCreditsExhausted('bio-cascade');
-              console.log(`Searlo: status=${resp.status} for query="${query}"`);
-              if (resp.status >= 500) { attempt++; continue; }
-              return null;
-            }
-            const j = await resp.json();
-            const items = pickSearloItems(j);
-            const itemCount = items.length;
-            if (itemCount === 0) {
-              const keys = j && typeof j === 'object' ? Object.keys(j).join(',') : typeof j;
-              const preview = JSON.stringify(j).slice(0, 300);
-              console.log(`Searlo: items=0 for query="${query}" topKeys=[${keys}] preview=${preview}`);
-            } else {
-              console.log(`Searlo: items=${itemCount} for query="${query}" (attempt ${attempt + 1})`);
-            }
-            (j as any).__items = items;
-            searloQueryCache.set(bioCacheKey, j);
-            return j;
-
-          } catch (e) {
-            lastErr = e;
-            console.log(`Searlo fetch failed (attempt ${attempt + 1}/${retries + 1}):`, e instanceof Error ? e.message : e);
-            attempt++;
-          }
-        }
-        console.log(`Searlo: all ${retries + 1} attempts failed for query="${query}"`, lastErr instanceof Error ? lastErr.message : '');
-        return null;
-        } finally {
-          releaseSearloSlot();
-        }
+        const pool = await ensureEvidencePool(subjectHintFromQuery(query));
+        if (!pool) return null;
+        const items = evidenceItemsFor(query, 12).map(it => ({ title: it.title, link: it.link, snippet: it.snippet }));
+        if (items.length === 0) return null;
+        const j: any = { ...(pool.json && typeof pool.json === 'object' ? pool.json : {}) };
+        j.__items = items;
+        console.log(`Evidence read (0 credits): bio query "${query.substring(0, 70)}" → ${items.length} pooled results`);
+        return j;
       }
 
       // Walk an arbitrary object to find the first nested object whose keys look like a knowledge block

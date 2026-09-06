@@ -35,14 +35,14 @@ Each earlier fix hardened one specific path. The six-value list was meant for le
 - Confirm where the break enters (writer output vs. a later pass) from the stored text, then add a rejoin guard after paragraphing: a paragraph that starts with a digit and follows a paragraph ending in a number-plus-full-stop is merged back, wording untouched — the same guard already used by the repair tool for published posts.
 
 **5. A final check before publishing**
-- Before a post goes to the site, verify: the figure did not come from the unknown list for a subject that has an encyclopedia record, Full Name looks like a name, Spouse/Children/Parents look like names, and no paragraph starts with a digit. Anything that fails is repaired or the post is rejected with a reason — no value judgement on the size of the figure, only on where it came from.
+- Before a post goes to the site, repair-check the fact box and text: Full Name looks like a name, Spouse/Children/Parents look like names, no paragraph starts with a digit. These are fixed in place, never a reason to drop a post.
 
 ## Verification
 
-- Re-run the same five topics (Tom Cruise, Keanu Reeves, John Wick, Enid Sinclair, Kenny McCormick) and report per topic: figure and its source, fictional yes/no, fact box rows, and any rejection reason.
-- Expected: Tom Cruise and Keanu Reeves with realistic sourced figures or an explicit rejection (never $500K/$600K), John Wick as a character article, Tom Cruise's Full Name "Tom Cruise" and Spouse as the dated marriage list.
+- Re-run the same five topics (Tom Cruise, Keanu Reeves, John Wick, Enid Sinclair, Kenny McCormick) and report per topic: figure and where it came from, fictional yes/no, fact box rows.
+- Expected: Tom Cruise and Keanu Reeves with the real sourced figures (never $500K/$600K), John Wick as a character article, Tom Cruise's Full Name "Tom Cruise" and Spouse as the dated marriage list, and every real person still getting a post.
 - Confirm paid search credits per post stay in the current 12–14 range (every added check is free).
-- The three already-published posts (Tom Cruise, Keanu Reeves) can be regenerated in place afterwards on your go-ahead.
+- The two already-published posts (Tom Cruise, Keanu Reeves) can be regenerated in place afterwards on your go-ahead.
 
 ## Technical notes
 

@@ -262,6 +262,24 @@ export function BulkJobHistory() {
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ['bulk-jobs'] });
 
+  const handleDownloadRejected = async (scope: JobSummary[], filename: string, key: string) => {
+    setActionLoading(key);
+    try {
+      const rows = await fetchRejectedRows(scope);
+      if (rows.length === 0) {
+        toast({ title: 'Nothing to download', description: 'No rejected topics found.' });
+        return;
+      }
+      downloadCsv(filename, rows);
+      toast({ title: 'Download ready', description: `${rows.length} rejected topic(s) exported.` });
+    } catch (err) {
+      toast({ title: 'Download failed', description: err instanceof Error ? err.message : 'Unknown error', variant: 'destructive' });
+    } finally {
+      setActionLoading(null);
+    }
+  };
+
+
   const handleRestart = async (job: JobSummary) => {
     setActionLoading(`restart-${job.id}`);
     try {

@@ -12043,7 +12043,14 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         );
       }
 
-      const glanceRowsRaw: { label: string; value: string }[] = [
+      const glanceRowsRaw: { label: string; value: string }[] = subjectClass.isFictional ? [
+        { label: 'Character Type', value: 'Fictional Character' },
+        { label: 'Appears In',     value: subjectClass.franchise || 'Unknown' },
+        { label: 'Medium',         value: titleCaseGlance(subjectClass.medium || 'Unknown') },
+        { label: 'Portrayed By',   value: subjectClass.portrayedBy || 'Unknown' },
+        { label: 'Created By',     value: subjectClass.creator || 'Unknown' },
+        { label: 'Full Name',      value: fullNameVal },
+      ] : [
         { label: 'Net Worth',     value: formatNetWorth(headingFigure || 'Unknown') },
         { label: 'Full Name',     value: fullNameVal },
         { label: 'Date of Birth', value: formatDobWithAge(bioData.birthDate || 'Unknown') },

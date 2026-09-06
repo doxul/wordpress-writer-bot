@@ -18,6 +18,7 @@ export type BatchPreparedContext = {
   image?: { url: string; alternates: string[]; diag: unknown };
   youtube?: string;
   searloCalls?: number;
+  subjectClass?: SubjectClass;
 };
 type BatchCapturedPrompt = {
   label: string;

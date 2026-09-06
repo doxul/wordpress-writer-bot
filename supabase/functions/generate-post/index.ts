@@ -10005,9 +10005,26 @@ TASK:
       // ========== IMDb BIO PAGE ==========
       async function fetchImdbBio(name: string): Promise<Record<string, string> | null> {
         try {
-          // Step A: locate name id (nm\d+) via Searlo
+          // Step A: locate name id (nm\d+). FREE FIRST — IMDb's own suggestion
+          // endpoint resolves a name to an nm id at no cost; paid search is only a
+          // fallback when that returns nothing.
           let nmId: string | null = null;
-          if (SEARLO_API_KEY && searloCallCount < SEARLO_MAX_CALLS) {
+          try {
+            const slug = name.toLowerCase().replace(/[^a-z0-9 ]+/g, '').trim().replace(/\s+/g, '_');
+            const first = slug.charAt(0) || 'a';
+            const sugUrl = `https://v3.sg.media-imdb.com/suggestion/x/${encodeURIComponent(slug)}.json?includeVideos=0`;
+            const sr = await timedFetch(sugUrl, 7000, { 'Accept': 'application/json' });
+            if (sr && sr.ok) {
+              const sj: any = await sr.json();
+              const hit = (Array.isArray(sj?.d) ? sj.d : []).find((d: any) => typeof d?.id === 'string' && /^nm\d+$/.test(d.id));
+              if (hit) { nmId = hit.id; console.log(`[${name}] IMDb: nmId ${nmId} from free suggestion API`); }
+            } else {
+              console.log(`[${name}] IMDb suggestion (${first}): status=${sr?.status ?? 'fail'}`);
+            }
+          } catch (e) {
+            console.log(`[${name}] IMDb suggestion failed:`, e instanceof Error ? e.message : e);
+          }
+          if (!nmId && SEARLO_API_KEY && searloCallCount < SEARLO_MAX_CALLS) {
             const j = await fetchSearloWeb(`"${name}" site:imdb.com/name`, { timeoutMs: 8000, retries: 0 });
             const items = (j as any)?.__items || pickSearloItems(j || {});
             for (const it of items) {

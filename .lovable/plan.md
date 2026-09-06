@@ -14,11 +14,15 @@ So the fix is: ship the new build, and make the figure work without paid search 
 **1. Ship and prove it**
 - Deploy the generator, then re-run Tom Cruise and Keanu Reeves as single posts and report the figure plus where it came from.
 
-**2. Get the figure from the free sources**
-- Read the figure out of the Google + Wikipedia research already gathered for the article, using the clean celebrity name.
-- When paid search answers "payment required", say so loudly in the run log (`search credits exhausted`) instead of silently behaving as if nothing was found, and go straight to the free sources.
-- Add one free Wikipedia/Google money pass for well-known people before the six fixed values are ever considered.
-- The six fixed values stay only as the very last resort for real people; no real person is ever rejected for a missing figure. Every post records where its figure came from.
+**2. Free research first, paid search second**
+- New order for every celebrity or figure:
+  1. Read the figure out of the Google + Wikipedia research already gathered for the article (free), using the clean celebrity name.
+  2. Only if that finds nothing, call the paid search lookup.
+  3. Only if the paid lookup finds nothing or answers "payment required", fall back to the six fixed values.
+- When paid search answers "payment required", say so loudly in the run log (`search credits exhausted`) instead of silently behaving as if nothing was found.
+- The free pass takes the median of on-subject net-worth sentences and rejects clearly bogus values, so a real figure always beats a made-up one.
+- No real person is ever rejected for a missing figure. Every post records where its figure came from (research / paid search / fixed list).
+
 
 **3. Fictional characters: shorter article**
 - After the "Net Worth in 2026" heading, drop every other section heading and its text (Early Life, Career, Personal Life, Assets Owned, and the rest).
@@ -40,5 +44,5 @@ So the fix is: ship the new build, and make the figure work without paid search 
 
 ## Technical notes
 
-- `supabase/functions/generate-post/index.ts`: deploy the current build; surface `402` from `searloWebSearch` as an explicit `search_credits_exhausted` flag; run `extractNetWorthFromResearchText` (`~7088`) before `pickFallbackNetWorth` (`~7020`) and add a free Wikipedia/Google money pass for the actor name; extend `classifySubject`/`SubjectClass` with `firstAppearance` and `occupationInStory`, and resolve the actor's net worth via the same research path for `portrayedBy`; rewrite the fictional `glanceRowsRaw` branch (`~12219`) to the six agreed rows with empty-row pruning; in the fictional branch skip section generation past the net-worth heading while keeping intro, YouTube and `section2` (FAQ) in the block emission (`~12334`, `~12437`).
+- `supabase/functions/generate-post/index.ts`: deploy the current build; reorder the figure pipeline so `getResearchBlock()` + `extractNetWorthFromResearchText` (`~7088`) runs **first**, then `extractNetWorthFromTopic` / `generateWithSearlo` (paid), then `pickFallbackNetWorth` (`~7020`); surface `402` from `searloWebSearch` as an explicit `search_credits_exhausted` flag and skip further paid calls for that post; extend `classifySubject`/`SubjectClass` with `firstAppearance` and `occupationInStory`, and resolve the actor's net worth via the same free-first path for `portrayedBy`; rewrite the fictional `glanceRowsRaw` branch (`~12219`) to the six agreed rows with empty-row pruning; in the fictional branch skip section generation past the net-worth heading while keeping intro, YouTube and `section2` (FAQ) in the block emission (`~12334`, `~12437`).
 - Bump `BUILD_TAG` and redeploy `generate-post`; `bulk-generate` unchanged.

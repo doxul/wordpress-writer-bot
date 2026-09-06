@@ -1,4 +1,6 @@
-export type AIProvider = 'mistral' | 'claude' | 'deepseek' | 'lovable-ai' | 'openai';
+export type AIProvider = 'mistral' | 'claude' | 'deepseek' | 'lovable-ai' | 'openai' | 'zai';
+
+export type ZaiModel = 'glm-4.7-flash';
 
 export type OpenAIModel =
   | 'openai/gpt-5'

@@ -33,6 +33,10 @@ const claudeModels = [
   { value: 'claude-3-5-sonnet-20241022', label: 'Claude 3.5 Sonnet' },
 ];
 
+const zaiModels = [
+  { value: 'glm-4.7-flash', label: 'GLM 4.7 Flash (Fast & Cheap)' },
+];
+
 const deepseekModels = [
   { value: 'deepseek-chat', label: 'DeepSeek V3 (Chat)' },
   { value: 'deepseek-reasoner', label: 'DeepSeek R1 (Reasoner)' },
@@ -108,6 +112,7 @@ export function BulkGenerator() {
     provider === 'deepseek' ? aiSettings.defaultDeepSeekModel :
     provider === 'lovable-ai' ? 'google/gemini-3-flash-preview' :
     provider === 'openai' ? aiSettings.defaultOpenAIModel :
+    provider === 'zai' ? 'glm-4.7-flash' :
     aiSettings.defaultClaudeModel
   );
   const [factsModel, setFactsModel] = useState<string>('mistral-large-2512');
@@ -238,6 +243,7 @@ export function BulkGenerator() {
     else if (newProvider === 'deepseek') setModel(aiSettings.defaultDeepSeekModel);
     else if (newProvider === 'lovable-ai') setModel('google/gemini-3-flash-preview');
     else if (newProvider === 'openai') setModel(aiSettings.defaultOpenAIModel);
+    else if (newProvider === 'zai') setModel('glm-4.7-flash');
     else setModel(aiSettings.defaultClaudeModel);
   };
 
@@ -460,7 +466,7 @@ export function BulkGenerator() {
     }
   };
 
-  const models = provider === 'mistral' ? mistralModels : provider === 'deepseek' ? deepseekModels : provider === 'lovable-ai' ? googleModels : provider === 'openai' ? openaiModels : claudeModels;
+  const models = provider === 'mistral' ? mistralModels : provider === 'deepseek' ? deepseekModels : provider === 'lovable-ai' ? googleModels : provider === 'openai' ? openaiModels : provider === 'zai' ? zaiModels : claudeModels;
   const selectedCount = topicStatuses.filter(t => t.selected).length;
 
   const getSiteName = (siteId: string | null) => {
@@ -811,6 +817,7 @@ export function BulkGenerator() {
                   <SelectItem value="deepseek">🐋 DeepSeek AI</SelectItem>
                   <SelectItem value="lovable-ai">🌐 Google Gemini (Lovable AI)</SelectItem>
                   <SelectItem value="openai">🟢 OpenAI</SelectItem>
+                  <SelectItem value="zai">🟣 Z.ai (GLM)</SelectItem>
                 </SelectContent>
               </Select>
             </div>

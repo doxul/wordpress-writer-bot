@@ -1716,43 +1716,14 @@ async function searchSocialsViaSearlo(name: string): Promise<{
     { key: 'tiktok',    regex: /^https?:\/\/(?:www\.)?tiktok\.com\/(@[A-Za-z0-9_.]{2,30})\/?(?:[?#].*)?$/i, reserved: reservedTT, canonical: (h) => `https://tiktok.com/${h}` },
   ];
 
-  async function searlo(query: string, timeoutMs = 8000): Promise<string[]> {
-    const url = `https://api.searlo.tech/api/v1/search/web?q=${encodeURIComponent(query)}&limit=10&gl=us&safe=off`;
-    console.log(`Searlo socials: querying "${query}"`);
-    const ctl = new AbortController();
-    const t = setTimeout(() => ctl.abort(), timeoutMs);
-    try {
-      bumpSearloApiCall();
-      const resp = await fetch(url, {
-        headers: { 'x-api-key': apiKey!, 'Accept': 'application/json' },
-        signal: ctl.signal,
-      });
-      if (!resp.ok) {
-        if (resp.status === 402) markSearloCreditsExhausted('socials');
-        console.log(`Searlo socials: HTTP ${resp.status} for "${query}"`);
-        return [];
-      }
-      const j: any = await resp.json();
-      // Walk all known shapes to harvest URLs (mirrors pickSearloItems logic in the bio cascade)
-      const buckets: any[] = [];
-      const tryPush = (v: any) => { if (Array.isArray(v)) buckets.push(...v); };
-      tryPush(j?.items); tryPush(j?.results); tryPush(j?.organic);
-      tryPush(j?.data?.results); tryPush(j?.web?.results); tryPush(j?.data?.organic);
-      tryPush(j?.data?.web?.results);
-      const links: string[] = [];
-      for (const it of buckets) {
-        if (!it || typeof it !== 'object') continue;
-        const cand = it.link || it.url || it.href || it.displayUrl;
-        if (typeof cand === 'string') links.push(cand);
-      }
-      console.log(`Searlo socials: ${links.length} links returned for "${query}"`);
-      return links;
-    } catch (e) {
-      console.log(`Searlo socials: fetch failed for "${query}":`, (e as Error)?.message || e);
-      return [];
-    } finally {
-      clearTimeout(t);
-    }
+  // Reads the post's single shared paid search instead of buying its own.
+  async function searlo(query: string, _timeoutMs = 8000): Promise<string[]> {
+    const pool = await ensureEvidencePool(name);
+    if (!pool) return [];
+    const items = evidenceItemsFor(query, 20);
+    const links = items.map(i => i.link).filter(Boolean);
+    console.log(`Searlo socials: ${links.length} pooled links for "${query.substring(0, 60)}" (0 credits)`);
+    return links;
   }
 
   function pickFromLinks(links: string[]) {

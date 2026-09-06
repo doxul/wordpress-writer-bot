@@ -1760,7 +1760,13 @@ async function searchSocialsViaSearlo(name: string): Promise<{
     }
 
     if (countFound() === 0) {
-      // Single merged query: broad multi-platform + YouTube in one call (saves 1 Searlo credit).
+      // Read the shared pool. If nothing in it is about this owner at all
+      // (e.g. we pooled a fictional character and now need the actor), spend the
+      // one allowed refine credit on the correct name.
+      await ensureEvidencePool(name);
+      if (!evidenceMentionsSubject(name)) {
+        await refineEvidencePool(name, `socials owner "${name}" absent from pool`);
+      }
       const linksA = await searlo(`"${name}" site:instagram.com OR site:facebook.com OR site:twitter.com OR site:x.com OR site:tiktok.com OR site:youtube.com`);
       putSocialLinks(name, linksA);
       pickFromLinks(linksA);

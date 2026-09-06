@@ -7342,7 +7342,7 @@ TASK:
       // Shared static rule suffix — built once instead of three times. Identical text
       // per post, appended right after the (locked) template so the leading prefix
       // stays cache-friendly.
-      const staticRulesSuffix = `${strictSubjectGuard || ''}${strictFactsBlock || ''}`;
+      const staticRulesSuffix = `${strictSubjectGuard || ''}${strictFactsBlock || ''}${fictionalRule || ''}`;
       const netWorthRuleSuffix = headingFigure ? buildNetWorthPromptRule(headingFigure) : '';
 
       // Intro section prompt (appears after net worth box, before at-a-glance)

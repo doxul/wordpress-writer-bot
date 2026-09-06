@@ -9,7 +9,7 @@
 
 ## Why these keep coming back
 
-Each earlier fix hardened one specific path. Nothing in the pipeline asks the obvious final question before publishing: *does this look right?* A world-famous actor with a $500K net worth, a full name containing a colon-subtitle, and a spouse value ending in "From" all sail through because there is no plausibility check and no invented-value ban.
+Each earlier fix hardened one specific path. The six-value list was meant for lesser-known people, but nothing in the code ties it to that condition — it fires for anyone whose figure step returns empty, famous or not. Same pattern for the fact box: the encyclopedia record was accepted without checking it belongs to a person, and scraped spouse text without checking it is a name.
 
 ## The fix
 

@@ -7093,7 +7093,7 @@ TASK:
             let retryFig = '';
             try {
               // Force a stronger source-biased query set by appending a richer topic suffix
-              retryFig = await extractNetWorthFromTopic(`${topic} celebritynetworth wealthypersons forbes wikipedia`);
+              retryFig = await extractNetWorthFromTopic(`${classifyName} celebritynetworth wealthypersons forbes wikipedia`);
             } catch (err) {
               console.log('Net worth retry error:', err instanceof Error ? err.message : err);
             }
@@ -7102,21 +7102,39 @@ TASK:
             if (retryFig && retryUsd >= 5_000_000 && lastNetWorthCandidateCount >= 2) {
               console.log(`Net worth retry accepted: "${retryFig}" (candidates=${lastNetWorthCandidateCount})`);
               figure = retryFig;
+              netWorthSource = 'focused-search-retry';
             } else {
-              console.log(`Net worth retry rejected: "${retryFig}" candidates=${lastNetWorthCandidateCount} → marking Unknown`);
+              console.log(`Net worth retry rejected: "${retryFig}" candidates=${lastNetWorthCandidateCount} → trying research text`);
               figure = '';
             }
           }
         }
-        // 3) Unknown: pick one of the six fixed values deterministically.
+        // 2c) Free pass: read the figure out of the research sources we are
+        // already gathering for the article (no extra searches, no extra cost).
+        if (!figure) {
+          try {
+            const rb = await getResearchBlock();
+            const fromResearch = extractNetWorthFromResearchText(rb, classifyName);
+            if (fromResearch && !isJunkFigure(fromResearch)) {
+              figure = fromResearch;
+              netWorthSource = 'research-text';
+              console.log(`PHASE 1: figure taken from research text: ${figure}`);
+            }
+          } catch (err) {
+            console.log('Research-text net worth pass failed:', err instanceof Error ? err.message : err);
+          }
+        }
+        // 3) Still nothing: real people always get a post — use one of the six
+        // fixed values deterministically. Never a reason to reject.
         if (!figure) {
           figure = pickFallbackNetWorth(topic);
           isUnknownNetWorth = true;
+          netWorthSource = 'unknown-pool';
           console.log(`Heading figure fallback used (no public evidence): ${figure} from pool=[${UNKNOWN_NET_WORTH_POOL.join(', ')}]`);
         }
 
         headingFigure = dedupeWorthRange(prettyFormatRawDollars(cleanAIContent(figure)));
-        console.log('Heading figure extracted:', headingFigure, 'unknown=', isUnknownNetWorth);
+        console.log(`Heading figure extracted: ${headingFigure} unknown=${isUnknownNetWorth} source=${netWorthSource}`);
       }
 
       // Batch mode: the net-worth figure is decided once, during 'prepare'.

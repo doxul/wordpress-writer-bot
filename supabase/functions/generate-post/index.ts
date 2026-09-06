@@ -7117,99 +7117,33 @@ Requirements:
       }
 
 
-      // Helper: Raw Searlo web search → returns { snippets: string, citations: string[] }
-      // Used by data-critical calls (heading figure, bio queries). No call cap here —
-      // this is a per-article fixed-budget usage, separate from the bio-cascade Searlo cap.
+      // Helper: shared-pool read → returns { snippets: string, citations: string[] }
+      // No longer buys its own search: every caller reads the single shared paid
+      // query for this post (see ensureEvidencePool). Costs 0 extra credits.
       async function searloWebSearch(query: string, limit = 10): Promise<{ snippets: string; citations: string[] }> {
         if (!useResearch) {
           return { snippets: '', citations: [] };
         }
-        const apiKey = Deno.env.get('SEARLO_API_KEY');
-        if (!apiKey) {
-          console.log('Searlo: SEARLO_API_KEY not set, returning empty');
-          return { snippets: '', citations: [] };
+        const pool = await ensureEvidencePool(subjectHintFromQuery(query));
+        if (!pool) return { snippets: '', citations: [] };
+        const items = evidenceItemsFor(query, Math.max(limit, 12));
+        if (items.length === 0) return { snippets: '', citations: [] };
+        // Cap each snippet at 600 chars, dedupe by title+first-200 of snippet.
+        const seen = new Set<string>();
+        const kept: EvidenceItem[] = [];
+        for (const r of items) {
+          const capped = r.snippet.length > 600 ? r.snippet.slice(0, 600) + '…' : r.snippet;
+          const dedupeKey = (r.title + '|' + capped.slice(0, 200)).toLowerCase().replace(/\s+/g, ' ').trim();
+          if (dedupeKey && seen.has(dedupeKey)) continue;
+          if (dedupeKey) seen.add(dedupeKey);
+          kept.push({ ...r, snippet: capped });
         }
-        // Per-request cache: identical query already fired → 0 extra credits.
-        const cacheKey = `web:${normalizeSearloQuery(query)}:${limit}`;
-        const cachedHit = searloQueryCache.get(cacheKey);
-        if (cachedHit) {
-          console.log(`Searlo: cache hit (0 credits) for "${query.substring(0, 80)}"`);
-          return cachedHit;
-        }
-        if (searloCreditsExhausted) {
-          console.log(`Searlo: credits exhausted (HTTP 402 seen) — skipping "${query.substring(0, 80)}"`);
-          return { snippets: '', citations: [] };
-        }
-        if (!searloBudgetLeft()) {
-          console.log(`Searlo: per-post budget (${SEARLO_TOTAL_BUDGET}) reached, skipping "${query.substring(0, 80)}"`);
-          return { snippets: '', citations: [] };
-        }
-
-        const ctl = new AbortController();
-        const timer = setTimeout(() => ctl.abort(), 8000);
-        try {
-          const url = `https://api.searlo.tech/api/v1/search/web?q=${encodeURIComponent(query)}&limit=${limit}&gl=us&safe=off`;
-          bumpSearloApiCall();
-
-          let resp = await fetch(url, { signal: ctl.signal, headers: { 'x-api-key': apiKey, 'Accept': 'application/json' } });
-          // A 5xx/429 answer still costs the credit, so re-run the query once after
-          // the standard throttle gap instead of losing the field.
-          if (!resp.ok && (resp.status === 429 || resp.status >= 500) && searloBudgetLeft()) {
-            console.log(`Searlo: HTTP ${resp.status} for "${query.substring(0, 80)}" — retrying once`);
-            try { await resp.text(); } catch { /* drain */ }
-            await new Promise(r => setTimeout(r, 700));
-            bumpSearloApiCall();
-            resp = await fetch(url, { signal: ctl.signal, headers: { 'x-api-key': apiKey, 'Accept': 'application/json' } });
-            console.log(`Searlo: retry ${resp.ok ? 'succeeded' : `failed (HTTP ${resp.status})`} for "${query.substring(0, 80)}"`);
-          }
-          clearTimeout(timer);
-          if (!resp.ok) {
-            if (resp.status === 402) markSearloCreditsExhausted('search/web');
-            console.error(`Searlo search failed: ${resp.status} for "${query.substring(0, 80)}"`);
-            return { snippets: '', citations: [] };
-          }
-          const j: any = await resp.json();
-          // Searlo's actual response uses `organic` (verified via direct probe).
-          // Keep other shapes as fallbacks for safety.
-          const candidates: any[] = [
-            j?.organic, j?.organic_results, j?.results, j?.items,
-            j?.data?.organic, j?.data?.results, j?.data?.items,
-            j?.web?.results, j?.web?.items, j?.search?.results,
-            Array.isArray(j) ? j : null,
-          ];
-          let raw: any[] = [];
-          for (const c of candidates) {
-            if (Array.isArray(c) && c.length > 0) { raw = c; break; }
-          }
-          const items = raw.map((r: any) => ({
-            title: String(r?.title || r?.name || r?.heading || ''),
-            link: String(r?.link || r?.url || r?.href || r?.displayed_link || ''),
-            snippet: String(r?.snippet || r?.description || r?.text || r?.excerpt || ''),
-          })).filter(r => r.link || r.snippet || r.title);
-          // Prompt-cost reduction: cap each snippet at 600 chars, dedupe by title+first-200
-          // of snippet. Zero fact loss (search results already redundant across queries).
-          const seen = new Set<string>();
-          const kept: typeof items = [];
-          for (const r of items) {
-            const capped = r.snippet.length > 600 ? r.snippet.slice(0, 600) + '…' : r.snippet;
-            const dedupeKey = (r.title + '|' + capped.slice(0, 200)).toLowerCase().replace(/\s+/g, ' ').trim();
-            if (dedupeKey && seen.has(dedupeKey)) continue;
-            if (dedupeKey) seen.add(dedupeKey);
-            kept.push({ ...r, snippet: capped });
-          }
-          const snippets = kept.map((r, i) =>
-            `[${i + 1}] ${r.title}\n${r.snippet}\nSource: ${r.link}`
-          ).join('\n\n');
-          const citations = kept.map(r => r.link).filter(Boolean);
-          const result = { snippets, citations };
-          searloQueryCache.set(cacheKey, result);
-          return result;
-
-        } catch (err) {
-          clearTimeout(timer);
-          console.error(`Searlo search error for "${query.substring(0, 80)}":`, (err as Error)?.message || err);
-          return { snippets: '', citations: [] };
-        }
+        const snippets = kept.map((r, i) =>
+          `[${i + 1}] ${r.title}\n${r.snippet}\nSource: ${r.link}`
+        ).join('\n\n');
+        const citations = kept.map(r => r.link).filter(Boolean);
+        console.log(`Evidence read (0 credits): "${query.substring(0, 70)}" → ${kept.length} results from the shared pool`);
+        return { snippets, citations };
       }
 
       // Helper: data-critical call — Searlo web search + main-provider AI extraction.

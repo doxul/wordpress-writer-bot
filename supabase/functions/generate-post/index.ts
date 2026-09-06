@@ -13075,19 +13075,32 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       ];
       const visibleSocials = socials.filter(s => s.url && s.url !== 'Unknown' && /^https?:\/\//i.test(s.url));
       console.log(`Profiles section: visibleSocials count = ${visibleSocials.length}`, visibleSocials.map(s => `${s.key}=${s.url}`).join(' | '));
-      if (visibleSocials.length > 0) {
+      const siteTile = profilesWebsite && /^https?:\/\//i.test(profilesWebsite)
+        ? `<a href="${profilesWebsite}" target="_blank" rel="noopener nofollow" style="display: inline-flex; flex-direction: column; align-items: center; gap: 6px; text-decoration: none; color: #4a5568;">` +
+            `<span style="display: inline-flex; align-items: center; justify-content: center; width: 48px; height: 48px; border-radius: 50%; background: ${articleThemeColor};">` +
+              `<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="2" y1="12" x2="22" y2="12"></line><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path></svg>` +
+            `</span>` +
+            `<span style="color: #4a5568;">Official Site</span>` +
+          `</a>`
+        : '';
+      if (visibleSocials.length > 0 || siteTile) {
         const socialsHtml = visibleSocials.map(s => (
           `<a href="${s.url}" target="_blank" rel="noopener nofollow" style="display: inline-flex; flex-direction: column; align-items: center; gap: 6px; text-decoration: none; color: #4a5568;">` +
             `<span style="display: inline-flex; align-items: center; justify-content: center; width: 48px; height: 48px; border-radius: 50%; ${s.bg}">${s.svg}</span>` +
             `<span style="color: #4a5568;">${s.label}</span>` +
           `</a>`
-        )).join('');
+        )).join('') + siteTile;
+        const ownerNoteHtml = profilesOwnerNote
+          ? `<p style="margin: 14px 16px 0 16px; color: #4a5568; font-style: italic;">${profilesOwnerNote}</p>`
+          : '';
         profilesHtml = `<div style="border: 1px solid rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.25); border-radius: 12px; overflow: hidden; margin: 0 0 30px 0;">` +
           `<h2 style="background: ${articleThemeColor}; color: #fff; margin: 0; padding: 12px 16px;">Profiles</h2>` +
+          ownerNoteHtml +
           `<div style="display: flex; flex-wrap: wrap; gap: 16px; padding: 18px 16px; justify-content: flex-start; align-items: flex-start;">${socialsHtml}</div>` +
           `</div>`;
         fullContent += profilesHtml + `\n\n`;
       }
+
       
       fullContent += articleContent;
       if (youtubeContent) {

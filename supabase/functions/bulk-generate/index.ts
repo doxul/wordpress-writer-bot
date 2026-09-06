@@ -863,7 +863,26 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
     generateResult: any
   ): Promise<{ success: boolean; completedPost?: any; failedPost?: any }> {
     try {
+      // Quality gate: generate-post decided this article is not good enough to
+      // publish (thin research, hedge-filled text). Record it and move on.
+      if (generateResult?.rejected) {
+        const reason = String(generateResult.rejectReason || 'Failed quality check');
+        console.log(`Quality gate rejection for "${topic.name}": ${reason}`);
+        return {
+          success: true,
+          completedPost: {
+            topic: topic.name,
+            published: false,
+            skipped: true,
+            rejected: true,
+            isFictional: !!generateResult.isFictional,
+            reason,
+          },
+        };
+      }
+
       // Duplicate check disabled - always publish regardless of existing posts
+
       
       const usage = generateResult?.usage || {};
       const promptTokens = Number(usage.prompt_tokens) || 0;

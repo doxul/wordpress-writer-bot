@@ -5972,6 +5972,13 @@ async function handleRequest(req: Request): Promise<Response> {
         }
       }
     }
+    // Seed the shared-search subject with the (possibly corrected) clean name.
+    if (useResearch && topic) {
+      const seoTail2 = /\b(net\s*worth|networth|biography|bio|wiki|wikipedia|age|height|weight|salary|income|career|lifestyle|family|wife|husband|spouse|children|parents|facts|profile)\b.*$/i;
+      const m2 = topic.match(seoTail2);
+      const cleanSubject = (m2 ? topic.slice(0, m2.index) : topic).replace(/\s+/g, ' ').trim();
+      setEvidenceSubject(cleanSubject || topic);
+    }
 
     
     // Use provided prompts or fall back to sensible defaults

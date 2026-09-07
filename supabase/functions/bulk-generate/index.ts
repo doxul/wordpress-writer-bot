@@ -10,7 +10,7 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
 
-const BULK_BUILD_TAG = 'v2026-09-05-schedule-start-date';
+const BULK_BUILD_TAG = 'v2026-09-07-slug-accent-fold';
 console.log(`bulk-generate BUILD=${BULK_BUILD_TAG} (module load)`);
 
 // Wrap the source URL through images.weserv.nl so hotlink-protected hosts
@@ -1492,7 +1492,12 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       // Match WordPress's sanitize_title behavior: strip apostrophes/curly quotes
       // BEFORE dashing the rest, otherwise "won't" -> "won-t" (ours) vs "wont" (WP)
       // causes slug-lookup misses and duplicate WP posts.
+      // Fold accents to ASCII the way WordPress does (á -> a, ë -> e, ñ -> n),
+      // otherwise "Janelle Monáe" slugs to "janelle-mon" and collides with an
+      // unrelated post.
       return str
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
         .toLowerCase()
         .replace(/['\u2019\u2018\u02BC]/g, '')
         .replace(/[^a-z0-9]+/g, '-')

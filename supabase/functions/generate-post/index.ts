@@ -1785,10 +1785,8 @@ async function searchSocialsViaSearlo(name: string): Promise<{
   }
 }
 
-// Free net-worth snippet scrape (Bing + DuckDuckGo + Yahoo HTML, plus a Bing
-// site-search for the subject's Forbes profile and rich-list pages). Used to
-// resolve a figure without spending a paid search credit. Returns plain text.
 // Canonical money formatter: always prints an amount in the largest sensible
+
 // unit, so a source that lists "2107 Million" becomes "$2.11 Billion".
 function formatUsdFigure(v: number): string {
   if (!isFinite(v) || v <= 0) return '';

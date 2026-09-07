@@ -13905,6 +13905,12 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
           return `$${v}`;
         });
 
+        // Roll up out-of-scale wording anywhere in the article, e.g.
+        // "$2107 Million" -> "$2.11 Billion", "$1500 Thousand" -> "$1.5 Million".
+        content = rollUpMoneyUnits(content);
+        if (headingFigure) headingFigure = rollUpMoneyUnits(headingFigure);
+
+
         if (headingFigure) {
           // Force every $X (Million|Billion|Thousand) figure and every "$X – $Y unit"
           // range to match the chosen headingFigure — but ONLY in sections that are

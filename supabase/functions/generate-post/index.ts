@@ -3499,8 +3499,19 @@ function resetCachedResearchCitations() { cachedResearchCitations = []; }
 // article research, net-worth rounds, data calls). 1 credit = 1 /search/web
 // HTTP call. Every subsystem already degrades gracefully on an empty result,
 // so exceeding the budget trims the long tail instead of failing the post.
-const SEARLO_TOTAL_BUDGET = 2;
-function searloBudgetLeft(): boolean { return searloApiCalls < SEARLO_TOTAL_BUDGET; }
+const SEARLO_BASE_BUDGET = 2;
+const SEARLO_THIN_SUBJECT_BUDGET = 4; // lesser-known real people only
+let searloBudgetMax = SEARLO_BASE_BUDGET;
+function searloBudgetLeft(): boolean { return searloApiCalls < searloBudgetMax; }
+function resetSearloBudget() { searloBudgetMax = SEARLO_BASE_BUDGET; }
+// Unlocked once per post for a genuinely obscure REAL subject (no encyclopedia
+// record / empty core bio fields) while "scrape Google for lesser-known people"
+// is on. Well-known names never reach this, so typical cost stays at 1-2.
+function unlockThinSubjectBudget(reason: string) {
+  if (searloBudgetMax >= SEARLO_THIN_SUBJECT_BUDGET) return;
+  searloBudgetMax = SEARLO_THIN_SUBJECT_BUDGET;
+  console.log(`Searlo budget: raised to ${SEARLO_THIN_SUBJECT_BUDGET} for thin subject (${reason})`);
+}
 // Per-request result cache. Identical (normalized) queries fired by different
 // subsystems reuse the cached payload and cost 0 extra credits.
 const searloQueryCache = new Map<string, any>();

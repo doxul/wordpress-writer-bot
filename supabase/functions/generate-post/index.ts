@@ -1812,6 +1812,8 @@ function rollUpMoneyUnits(s: string): string {
 // Free net-worth snippet scrape (Bing + DuckDuckGo + Yahoo HTML, plus a Bing
 // site-search for the subject's Forbes profile and rich-list pages). Used to
 // resolve a figure without spending a paid search credit. Returns plain text.
+async function freeNetWorthSnippets(name: string): Promise<string> {
+  const q = `${name} net worth`;
 
   const qForbes = `${name} net worth site:forbes.com OR site:wealthrank.in OR site:celebritynetworth.com`;
   const urls = [

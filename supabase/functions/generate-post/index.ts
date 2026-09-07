@@ -1,7 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-const BUILD_TAG = 'v2026-09-07-money-unit-rollup';
+const BUILD_TAG = 'v2026-09-07-name-fix-v3-accents';
 
 // ===== Mistral batch mode (50% pricing) =====
 // 'prepare'  : run all research/bio/image work live, capture the three writer
@@ -5050,7 +5050,7 @@ async function resolveCanonicalNameVariant(rawName: string, ctx: NameFixCtx): Pr
         if (!looksLikePerson) continue;
         // The page must clearly cover this subject: every correctly spelled
         // significant word has to appear in the lead.
-        const exWordsAll = ex.slice(0, 1200).split(/[^A-Za-z'’-]+/).filter(Boolean);
+        const exWordsAll = ex.slice(0, 1200).split(/[^A-Za-z\u00C0-\u024F'’-]+/).filter(Boolean);
         const exNorm = new Set(exWordsAll.map(norm));
         const matched = significant.filter((w) => exNorm.has(norm(w))).length;
         if (matched < significant.length - 1 || matched < 1) continue;
@@ -5069,7 +5069,7 @@ async function resolveCanonicalNameVariant(rawName: string, ctx: NameFixCtx): Pr
 
     // Correct each word that is absent from the lead but has a very close
     // capitalised counterpart there. Connectors are never touched.
-    const leadSeq = extract.split(/[^A-Za-z'’-]+/).filter(Boolean);
+    const leadSeq = extract.split(/[^A-Za-z\u00C0-\u024F'’-]+/).filter(Boolean);
     const leadNormSeq = leadSeq.map(norm);
     const leadNorm = new Set(leadNormSeq);
     const out = [...srcWords];
@@ -5127,7 +5127,7 @@ async function resolveCanonicalNameVariant(rawName: string, ctx: NameFixCtx): Pr
 // Persistent cache for name resolution, so a repeat topic never depends on the
 // encyclopedia being reachable within the time budget. Stored in bio_facts with
 // a versioned source, so improving the rules invalidates old rows.
-const NAME_FIX_SOURCE = 'namefix-v2';
+const NAME_FIX_SOURCE = 'namefix-v3';
 
 async function loadNameFix(rawName: string): Promise<string | null | undefined> {
   const cfg = bioCacheRest();

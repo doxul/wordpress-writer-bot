@@ -7579,6 +7579,11 @@ Answer concisely and factually, based strictly on the evidence above.`;
         if (batchMode === 'prepare') batchPrepared.subjectClass = subjectClass;
       }
       const fictionalRule = subjectClass.isFictional ? buildFictionalRule(classifyName, subjectClass) : '';
+      // Lesser-known REAL person with no encyclopedia record: allow the extra
+      // targeted paid searches the "scrape Google" toggle exists for.
+      if (useResearch && !subjectClass.isFictional && !subjectClass.hasRecord) {
+        unlockThinSubjectBudget('no encyclopedia record');
+      }
 
       const headingPrompt = request.headingPrompt?.trim();
       let headingFigure = '';

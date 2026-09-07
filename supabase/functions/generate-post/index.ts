@@ -10691,6 +10691,12 @@ TASK:
           const factKeys = ['spouse','children','parents','height','gender'];
           const missingFacts = factKeys.filter(k => !merged[k]);
           const missingSocials = ['instagram','facebook','twitter','youtube','tiktok'].filter(k => !merged[k]);
+          // Core facts still empty after every free source: this is a lesser-known
+          // real subject, so allow the extra targeted paid searches.
+          const coreEmpty = ['birthDate','occupation','birthPlace'].filter(k => !merged[k]).length >= 2;
+          if (!subjectClass.isFictional && (coreEmpty || missingFacts.length >= 4)) {
+            unlockThinSubjectBudget('core bio fields still empty after free sources');
+          }
 
           // Accumulate raw snippet text across every Searlo call so we can do
           // an LLM extraction pass at the end for fields the regex missed.

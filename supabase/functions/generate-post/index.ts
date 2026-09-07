@@ -13518,30 +13518,48 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
 
       const excerpt = articleContent.substring(0, 160).replace(/\n/g, ' ').replace(/<[^>]*>/g, '').trim() + '...';
 
-      // ===== QUALITY GATE (balanced) =====
-      // Reject rather than publish a thin or hedge-filled article. bulk-generate
-      // records the rejection so the name appears in the History download list.
+      // ===== HEDGE SCRUB + QUALITY GATE =====
+      // Real people are NEVER rejected. Thin research is handled by removing the
+      // "no information available" filler sentences and publishing what we have.
+      // Rejection exists for exactly one case: a fictional character with no
+      // encyclopedia record and no usable research.
+      const HEDGE_RE = /(no (?:publicly )?(?:available|reliable|verified|confirmed) information|not publicly (?:known|available|disclosed|documented)|information (?:is|was) (?:not|un)available|as of my (?:knowledge|last update)|there (?:is|are) no (?:public|reliable) (?:records?|sources?|details?)|cannot be (?:verified|confirmed)|little(?: to no)? information|remains? unknown)/i;
       try {
-        const plainBody = content.replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
-        const HEDGE_RE = /(no (?:publicly )?(?:available|reliable|verified|confirmed) information|not publicly (?:known|available|disclosed|documented)|information (?:is|was) (?:not|un)available|as of my (?:knowledge|last update)|there (?:is|are) no (?:public|reliable) (?:records?|sources?|details?)|cannot be (?:verified|confirmed)|little(?: to no)? information|remains? unknown|unclear|unverified)/gi;
-        const hedgeHits = (plainBody.match(HEDGE_RE) || []).length;
-        const unknownHits = (plainBody.match(/\bunknown\b/gi) || []).length;
-        const reasons: string[] = [];
-        if (plainBody.length < 1800) reasons.push(`article too short (${plainBody.length} chars)`);
-        if (hedgeHits >= 5) reasons.push(`too many "no information available" statements (${hedgeHits})`);
-        if (unknownHits >= 12) reasons.push(`too many unknown fields (${unknownHits})`);
-        if (!subjectClass.hasRecord && !researchBlock && hedgeHits >= 2) {
-          reasons.push('no encyclopedia record and no usable research sources');
-        }
-        if (reasons.length) {
-          const rejectReason = reasons.join('; ');
+        let scrubbed = 0;
+        content = content.replace(
+          /<!--\s*wp:paragraph[\s\S]*?<!--\s*\/wp:paragraph\s*-->/g,
+          (block) => {
+            const out = block.replace(/(<p\b[^>]*>)([\s\S]*?)(<\/p>)/gi, (_m, open, inner, close) => {
+              const sentences = String(inner).match(/[^.!?]*[.!?]+|[^.!?]+$/g) || [String(inner)];
+              const kept = sentences.filter((s) => {
+                const plain = s.replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').trim();
+                if (!plain) return true;
+                // Only drop filler: hedge phrase and no concrete number in it.
+                if (HEDGE_RE.test(plain) && !/\d/.test(plain)) { scrubbed++; return false; }
+                return true;
+              });
+              return `${open}${kept.join('').trim()}${close}`;
+            });
+            // Paragraph left empty after the scrub → drop the whole block.
+            const plainLeft = out.replace(/<!--[\s\S]*?-->/g, '').replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').trim();
+            return plainLeft ? out : '';
+          }
+        );
+        if (scrubbed) console.log(`Hedge scrub: removed ${scrubbed} filler sentence(s) from "${topic}"`);
+      } catch (e) {
+        console.log('Hedge scrub error (publishing anyway):', e instanceof Error ? e.message : e);
+      }
+
+      try {
+        if (subjectClass.isFictional && !subjectClass.hasRecord && !researchBlock) {
+          const rejectReason = 'fictional character with no encyclopedia record and no usable research sources';
           console.log(`QUALITY GATE: rejecting "${topic}" — ${rejectReason}`);
           return new Response(
             JSON.stringify({
               success: true,
               rejected: true,
               rejectReason,
-              isFictional: subjectClass.isFictional,
+              isFictional: true,
               topic,
               usage: tokenUsage,
               searloCalls: searloApiCalls,

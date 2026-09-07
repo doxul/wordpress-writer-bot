@@ -8332,14 +8332,31 @@ TASK:
           }
         }
 
-        // ===== STEP 3 — last resort: the six fixed values =====
-        // Real people always get a post; a missing figure is never a rejection.
-        if (!figure) {
-          figure = pickFallbackNetWorth(topic);
-          isUnknownNetWorth = true;
-          netWorthSource = 'unknown-pool';
-          console.log(`Heading figure fallback used (no public evidence, creditsExhausted=${searloCreditsExhausted}): ${figure} from pool=[${UNKNOWN_NET_WORTH_POOL.join(', ')}]`);
+        // ===== Sanity floor =====
+        // A rich-list / billionaire subject can never be a thousand-scale figure.
+        if (figure && richListHit && parseUsd(figure) > 0 && parseUsd(figure) < 1_000_000) {
+          console.log(`Net worth floor: rejecting thousand-scale figure "${figure}" for rich-list subject ${classifyName}`);
+          figure = '';
         }
+
+        // ===== STEP 3 — last resort: the six fixed values =====
+        // Only for genuinely thin subjects: no encyclopedia record and no
+        // rich-list signal. A notable person is never given a placeholder — the
+        // figure is left blank so the article says it is not publicly disclosed.
+        if (!figure) {
+          const notable = !!subjectClass.wikiTitle || richListHit;
+          if (notable) {
+            isUnknownNetWorth = true;
+            netWorthSource = 'notable-no-figure';
+            console.error(`NET WORTH MISSING for notable subject "${classifyName}" (wiki=${subjectClass.wikiTitle || 'none'}, richList=${richListHit}) — placeholder pool suppressed, figure left blank`);
+          } else {
+            figure = pickFallbackNetWorth(topic);
+            isUnknownNetWorth = true;
+            netWorthSource = 'unknown-pool';
+            console.log(`Heading figure fallback used (no public evidence, creditsExhausted=${searloCreditsExhausted}): ${figure} from pool=[${UNKNOWN_NET_WORTH_POOL.join(', ')}]`);
+          }
+        }
+
 
 
         headingFigure = dedupeWorthRange(prettyFormatRawDollars(cleanAIContent(figure)));

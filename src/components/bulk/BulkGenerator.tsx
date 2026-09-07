@@ -617,7 +617,7 @@ export function BulkGenerator() {
                     (fp: any) => !completedPosts.some((cp: any) => cp.topic === fp.topic)
                   );
                   if (skippedPosts.length === 0 && failedPosts.length === 0) return null;
-                  return <JobIssuesList skippedPosts={skippedPosts} failedPosts={failedPosts} siteUrl={selectedSite?.url || (selectedSite as any)?.siteUrl} />;
+                  return <JobIssuesList skippedPosts={skippedPosts} failedPosts={failedPosts} siteUrl={selectedSite?.siteUrl} />;
                 })()}
 
               {stuck && (

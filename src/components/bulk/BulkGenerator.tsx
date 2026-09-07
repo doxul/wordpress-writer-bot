@@ -617,7 +617,7 @@ export function BulkGenerator() {
                     (fp: any) => !completedPosts.some((cp: any) => cp.topic === fp.topic)
                   );
                   if (skippedPosts.length === 0 && failedPosts.length === 0) return null;
-                  return <JobIssuesList skippedPosts={skippedPosts} failedPosts={failedPosts} />;
+                  return <JobIssuesList skippedPosts={skippedPosts} failedPosts={failedPosts} siteUrl={selectedSite?.url || (selectedSite as any)?.siteUrl} />;
                 })()}
 
               {stuck && (
@@ -1046,7 +1046,7 @@ export function BulkGenerator() {
   );
 }
 
-function JobIssuesList({ skippedPosts, failedPosts }: { skippedPosts: any[]; failedPosts: any[] }) {
+function JobIssuesList({ skippedPosts, failedPosts, siteUrl }: { skippedPosts: any[]; failedPosts: any[]; siteUrl?: string }) {
   const PAGE_SIZE = 5;
   const [skippedPage, setSkippedPage] = useState(0);
   const [failedPage, setFailedPage] = useState(0);

@@ -4975,15 +4975,30 @@ async function resolveCanonicalNameVariant(rawName: string, ctx: NameFixCtx): Pr
     } catch { return null; } finally { clearTimeout(timer); }
   };
   const CONNECTORS = new Set(['and', '&', 'the', 'of', 'de', 'van', 'von', 'da']);
-  const norm = (w: string) => w.toLowerCase().replace(/[^a-z]/g, '');
-  const isConnector = (w: string) => CONNECTORS.has(w.toLowerCase().replace(/[^a-z&]/g, ''));
+  // Fold accents to plain ASCII first, otherwise "Monáe" normalises to "mone"
+  // (or worse, tokenises as "Mon" + "e") and gets "corrected" to "Mon".
+  const fold = (w: string) => (w || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const norm = (w: string) => fold(w).toLowerCase().replace(/[^a-z]/g, '');
+  const isConnector = (w: string) => CONNECTORS.has(fold(w).toLowerCase().replace(/[^a-z&]/g, ''));
+  // A correction is only accepted for a genuine spelling slip: same first AND
+  // last letter, at most two edits, and never a pure trailing-letter addition
+  // ("Eva" → "Evan", "Rock" → "Rocks"). This rejects nickname/legal-name swaps
+  // (Charlie → Charles, Jake → James, Dave → David, Avi → David) while keeping
+  // real typos (Roxa → Rexha, Hemingways → Hemingway).
   const closeVariant = (a: string, b: string): boolean => {
     if (!a || !b || a === b) return false;
     if (Math.abs(a.length - b.length) > 2) return false;
+    if (a[0] !== b[0]) return false;
+    // Dropping a possessive/plural "s" from the typed word is always fine.
+    const trimmedS = a.endsWith('s') && a.slice(0, -1) === b;
+    if (!trimmedS) {
+      if (a[a.length - 1] !== b[b.length - 1]) return false;
+      if (b.length > a.length && b.startsWith(a)) return false;
+    }
     const dist = damerauLevenshtein(a, b);
-    const limit = Math.min(2, Math.max(1, Math.floor(Math.max(a.length, b.length) * 0.4)));
-    return dist > 0 && dist <= limit;
+    return dist > 0 && dist <= 2;
   };
+
 
   try {
     const significant = srcWords.filter((w) => !isConnector(w) && norm(w).length > 1);

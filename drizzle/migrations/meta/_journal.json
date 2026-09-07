@@ -57,6 +57,13 @@
       "when": 1788717545928,
       "tag": "0007_allow_zai_provider",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1788778955661,
+      "tag": "0008_topic_slugify_accent_fold_and_clear_bad_namefix",
+      "breakpoints": true
     }
   ]
 }

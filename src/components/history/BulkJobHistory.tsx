@@ -54,12 +54,12 @@ const getStatusConfig = (s: string) => statusConfig[s] || statusConfig.pending;
 // ===== Rejected-topic export =====
 // Topics the quality gate refused to publish are stored inside a job's
 // `completed_posts` array with `rejected: true` and a human reason.
-type RejectedRow = { name: string; reason: string; date: string; template: string; site: string };
+type RejectedRow = { name: string; outcome: string; reason: string; slug: string; existingPostId: string; date: string; template: string; site: string };
 
 function toCsv(rows: RejectedRow[]): string {
   const esc = (v: string) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-  const head = ['Name', 'Reason', 'Date', 'Template', 'Site'];
-  return [head.join(','), ...rows.map(r => [r.name, r.reason, r.date, r.template, r.site].map(esc).join(','))].join('\r\n');
+  const head = ['Name', 'Outcome', 'Reason', 'Matched slug', 'Existing post ID', 'Date', 'Template', 'Site'];
+  return [head.join(','), ...rows.map(r => [r.name, r.outcome, r.reason, r.slug, r.existingPostId, r.date, r.template, r.site].map(esc).join(','))].join('\r\n');
 }
 
 function downloadCsv(filename: string, rows: RejectedRow[]) {
@@ -88,10 +88,16 @@ async function fetchRejectedRows(jobs: JobSummary[]): Promise<RejectedRow[]> {
     const job = meta.get(row.id);
     const posts = Array.isArray(row.completed_posts) ? row.completed_posts : [];
     posts.forEach((p: any) => {
-      if (!p?.rejected) return;
+      if (!p?.rejected && !p?.skipped) return;
+      const corrected = p?.nameCorrection?.from && p?.nameCorrection?.to && p.nameCorrection.from !== p.nameCorrection.to
+        ? ` (name corrected: ${p.nameCorrection.from} -> ${p.nameCorrection.to})`
+        : '';
       rows.push({
         name: String(p.topic || 'Unknown'),
-        reason: String(p.reason || 'Failed quality check'),
+        outcome: p?.rejected ? 'rejected' : 'skipped',
+        reason: String(p.reason || (p?.rejected ? 'Failed quality check' : 'Skipped')) + corrected,
+        slug: String(p.matchedSlug || ''),
+        existingPostId: p.existingWordpressPostId ? String(p.existingWordpressPostId) : '',
         date: job?.created_at ? format(new Date(job.created_at), 'yyyy-MM-dd HH:mm') : '',
         template: job?.template_name || '',
         site: job?.site_name || '',
@@ -494,13 +500,13 @@ export function BulkJobHistory() {
                           <Button
                             variant="ghost"
                             size="sm"
-                            onClick={() => handleDownloadRejected([job], `rejected-topics-${format(new Date(job.created_at), 'yyyy-MM-dd-HHmm')}.csv`, `rejected-${job.id}`)}
+                            onClick={() => handleDownloadRejected([job], `skipped-and-rejected-${format(new Date(job.created_at), 'yyyy-MM-dd-HHmm')}.csv`, `rejected-${job.id}`)}
                             disabled={actionLoading !== null}
                             className="text-xs"
-                            title="Download the topics this run refused to publish"
+                            title="Download every skipped or rejected topic with the reason and the web address it matched"
                           >
                             {actionLoading === `rejected-${job.id}` ? <Loader2 className="w-3 h-3 animate-spin" /> : <Download className="w-3 h-3" />}
-                            Rejected
+                            Skip report
                           </Button>
                         )}
                         {isCancelled && (

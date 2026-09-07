@@ -10,7 +10,7 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
 
-const BULK_BUILD_TAG = 'v2026-09-07-slug-accent-fold';
+const BULK_BUILD_TAG = 'v2026-09-07-skip-reason-detail';
 console.log(`bulk-generate BUILD=${BULK_BUILD_TAG} (module load)`);
 
 // Wrap the source URL through images.weserv.nl so hotlink-protected hosts
@@ -1131,8 +1131,10 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
                     postId: savedPost.id,
                     published: false,
                     skipped: true,
-                    reason: `WordPress slug "${expectedSlug}" already exists`,
+                    reason: `WordPress slug "${expectedSlug}" already exists (${existingPost.status || 'unknown'})`,
+                    matchedSlug: expectedSlug,
                     existingWordpressPostId: existingPost.id,
+                    nameCorrection: (generateResult as any)?.nameCorrection || null,
                   },
                 };
               }
@@ -1966,16 +1968,16 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
 
       // PHASE A: Local wp_slug_cache lookup — instant, no WP REST traffic.
       const topicSlugs = scanBatch.map((t) => dupHelpers.slugify(t.name));
-      const cacheHits = new Map<string, { status: string }>();
+      const cacheHits = new Map<string, { status: string; wpPostId: number | null }>();
       try {
         const { data: cached } = await supabase
           .from('wp_slug_cache')
-          .select('slug,status')
+          .select('slug,status,wp_post_id')
           .eq('site_id', job.site_id)
           .in('slug', topicSlugs);
         if (Array.isArray(cached)) {
           for (const row of cached) {
-            cacheHits.set(String(row.slug).toLowerCase(), { status: row.status || 'unknown' });
+            cacheHits.set(String(row.slug).toLowerCase(), { status: row.status || 'unknown', wpPostId: row.wp_post_id ?? null });
           }
         }
       } catch (cacheErr) {
@@ -2025,7 +2027,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       for (const t of scanBatch) {
         const s = dupHelpers.slugify(t.name);
         const hit = cacheHits.get(s);
-        if (hit) dupCheckResults.push({ topic: t, isDuplicate: true, status: hit.status });
+        if (hit) dupCheckResults.push({ topic: t, isDuplicate: true, status: hit.status, matchedSlug: s, existingWordpressPostId: hit.wpPostId });
       }
 
       const duplicates = dupCheckResults.filter(r => r.isDuplicate);
@@ -2033,7 +2035,13 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         // Avoid double-counting if this topic was already recorded (e.g. from a previous run's re-scan)
         const alreadyRecorded = completedPosts.some((cp: any) => cp.topic === dup.topic.name && cp.skipped);
         if (!alreadyRecorded) {
-          completedPosts.push({ topic: dup.topic.name, skipped: true, reason: `Already exists on WordPress (${dup.status})` });
+          completedPosts.push({
+            topic: dup.topic.name,
+            skipped: true,
+            matchedSlug: (dup as any).matchedSlug || dupHelpers.slugify(dup.topic.name),
+            existingWordpressPostId: (dup as any).existingWordpressPostId ?? null,
+            reason: `WordPress slug "${(dup as any).matchedSlug || dupHelpers.slugify(dup.topic.name)}" already exists (${dup.status})`,
+          });
         }
         // Topics-tab cleanup: confirmed already on WordPress (always remove, even if previously recorded)
         await deleteTopicByName(dup.topic.name);

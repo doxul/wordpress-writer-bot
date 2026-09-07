@@ -13439,7 +13439,8 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       // ---- Glance row formatters ----
       // Net Worth: append "(Estimated)" unless already present.
       const formatNetWorth = (v: string): string => {
-        if (!v || /^unknown$/i.test(v)) return 'Unknown';
+        if (!v || /^unknown$/i.test(v)) return 'Not publicly disclosed';
+
         if (/estimated/i.test(v)) return v;
         return `${v} (Estimated)`;
       };

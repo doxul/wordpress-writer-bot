@@ -7987,8 +7987,13 @@ TASK:
             return n * mult;
           };
           const all = Array.from(text.matchAll(/\$[\d,]+(?:\.\d+)?\s*(?:million|billion|thousand|k|m|b)?/gi)).map(m => m[0]);
-          const usds = all.map(figureToUsd).filter((n): n is number => n !== null);
+          let usds = all.map(figureToUsd).filter((n): n is number => n !== null);
+          // Drop thousand-scale scrape artefacts once any candidate is
+          // million/billion-scale — otherwise the min-multiple cap drags a
+          // genuine billion-dollar figure down to a stray "$500 thousand".
+          if (usds.some(v => v >= 1_000_000)) usds = usds.filter(v => v >= 1_000_000);
           lastNetWorthCandidateCount = usds.length;
+
 
           // Skip the final line's figure itself appearing once — but ratios still hold either way.
           if (usds.length >= 3) {

@@ -5389,10 +5389,15 @@ async function classifySubject(rawName: string): Promise<SubjectClass> {
         }
         console.log(`Subject class: "${name}" resolved to the work "${chosen.title}" → treating as its title character`);
       }
-      // Real human (P31 = Q5) overrides weaker fiction guesses.
-      if (p31.includes('Q5') && out.confidence < 1) {
+      // Real human (P31 = Q5) is the strongest evidence there is — it always wins.
+      if (p31.includes('Q5')) {
+        if (out.isFictional) console.log(`Subject class: "${name}" page "${chosen.title}" is a real human (Q5) — clearing fiction flag`);
         out.isFictional = false;
         out.confidence = 0;
+        if (out.aliases && out.aliases.some(a => normName(a) === normName(chosen.title))) {
+          out.aliases = out.aliases.filter(a => normName(a) !== normName(chosen.title));
+          if (out.aliases.length === 0) out.aliases = undefined;
+        }
       }
 
       // present in work (P1441) / from narrative universe (P1080) — franchise name.

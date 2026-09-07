@@ -5086,7 +5086,7 @@ async function resolveCanonicalNameVariant(rawName: string, ctx: NameFixCtx): Pr
       let bestDist = 99;
       for (let k = 0; k < leadSeq.length; k++) {
         const lw = leadSeq[k];
-        if (lw.length < 2 || !/^[A-Z]/.test(lw)) continue;
+        if (lw.length < 2 || !/^[A-Z\u00C0-\u00DE]/.test(lw)) continue;
         const ln = leadNormSeq[k];
         if (!closeVariant(n, ln)) continue;
         const near = leadNormSeq
@@ -6259,9 +6259,32 @@ async function handleRequest(req: Request): Promise<Response> {
     if (useResearch && topic) {
       const seoTail = /\b(net\s*worth|networth|biography|bio|wiki|wikipedia|age|height|weight|salary|income|career|lifestyle|family|wife|husband|spouse|children|parents|facts|profile)\b.*$/i;
       const m = topic.match(seoTail);
-      const namePart = (m ? topic.slice(0, m.index) : topic).replace(/\s+/g, ' ').trim();
+      let namePart = (m ? topic.slice(0, m.index) : topic).replace(/\s+/g, ' ').trim();
       const tail = m ? topic.slice(m.index as number) : '';
+      // Squash repeated name words ("Eva Longoria Longoria", "Chris Rock Chris",
+      // "Mustaine Dave Mustaine") — the duplicate poisons the Wikipedia match.
+      {
+        const words = namePart.split(/\s+/).filter(Boolean);
+        const seen = new Set<string>();
+        const dedup: string[] = [];
+        for (const w of words) {
+          const k = w.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z]/g, '');
+          if (k && seen.has(k)) continue;
+          if (k) seen.add(k);
+          dedup.push(w);
+        }
+        if (dedup.length !== words.length) {
+          const squashed = dedup.join(' ');
+          console.log(`Name fix: squashed repeated words "${namePart}" → "${squashed}"`);
+          namePart = squashed;
+          const rebuilt = `${namePart}${tail ? ' ' + tail : ''}`.replace(/\s+/g, ' ').trim();
+          nameCorrection = { from: topic, to: rebuilt };
+          topic = rebuilt;
+          resetProgress(request.jobId || null, topic);
+        }
+      }
       if (namePart && namePart.split(/\s+/).length >= 2) {
+
         const canonical = await resolveCanonicalSubjectName(namePart);
         if (canonical && canonical.toLowerCase() !== namePart.toLowerCase()) {
           const fixed = `${canonical}${tail ? ' ' + tail : ''}`.replace(/\s+/g, ' ').trim();

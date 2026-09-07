@@ -1,7 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-const BUILD_TAG = 'v2026-09-07-profiles-verified-aliases';
+const BUILD_TAG = 'v2026-09-07-free-networth-first';
 
 // ===== Mistral batch mode (50% pricing) =====
 // 'prepare'  : run all research/bio/image work live, capture the three writer
@@ -1785,14 +1785,19 @@ async function searchSocialsViaSearlo(name: string): Promise<{
   }
 }
 
-// Free net-worth snippet scrape (Bing + DuckDuckGo HTML). Used to resolve an
-// actor's own figure without spending a paid search credit. Returns plain text.
+// Free net-worth snippet scrape (Bing + DuckDuckGo + Yahoo HTML, plus a Bing
+// site-search for the subject's Forbes profile and rich-list pages). Used to
+// resolve a figure without spending a paid search credit. Returns plain text.
 async function freeNetWorthSnippets(name: string): Promise<string> {
   const q = `${name} net worth`;
+  const qForbes = `${name} net worth site:forbes.com OR site:wealthrank.in OR site:celebritynetworth.com`;
   const urls = [
-    `https://www.bing.com/search?q=${encodeURIComponent(q)}&setlang=en-US&cc=US`,
+    `https://www.bing.com/search?q=${encodeURIComponent(q)}&setlang=en-US&cc=US&count=30`,
     `https://html.duckduckgo.com/html/?q=${encodeURIComponent(q)}`,
+    `https://search.yahoo.com/search?p=${encodeURIComponent(q)}`,
+    `https://www.bing.com/search?q=${encodeURIComponent(qForbes)}&setlang=en-US&cc=US&count=20`,
   ];
+
   const chunks: string[] = [];
   await Promise.all(urls.map(async (u) => {
     try {
@@ -7982,8 +7987,13 @@ TASK:
             return n * mult;
           };
           const all = Array.from(text.matchAll(/\$[\d,]+(?:\.\d+)?\s*(?:million|billion|thousand|k|m|b)?/gi)).map(m => m[0]);
-          const usds = all.map(figureToUsd).filter((n): n is number => n !== null);
+          let usds = all.map(figureToUsd).filter((n): n is number => n !== null);
+          // Drop thousand-scale scrape artefacts once any candidate is
+          // million/billion-scale — otherwise the min-multiple cap drags a
+          // genuine billion-dollar figure down to a stray "$500 thousand".
+          if (usds.some(v => v >= 1_000_000)) usds = usds.filter(v => v >= 1_000_000);
           lastNetWorthCandidateCount = usds.length;
+
 
           // Skip the final line's figure itself appearing once — but ratios still hold either way.
           if (usds.length >= 3) {
@@ -8116,7 +8126,7 @@ TASK:
       // Read a net-worth figure out of research text we already have (free).
       // Only sentences that mention this subject (or are clearly about them) AND
       // state a net worth are considered; the median candidate wins.
-      const extractNetWorthFromResearchText = (text: string, name: string, minUsd = 10_000): string => {
+      const extractNetWorthFromResearchText = (text: string, name: string, minUsd = 10_000, preferMax = false): string => {
         if (!text || !name) return '';
         const nm = name.toLowerCase().trim();
         const toks = nm.split(/\s+/).filter(t => t.length > 2);
@@ -8146,10 +8156,30 @@ TASK:
         }
         if (vals.length === 0) return '';
         vals.sort((a, b) => a.usd - b.usd);
-        const pick = vals[Math.floor((vals.length - 1) / 2)];
-        console.log(`Net worth from research text: ${pick.raw} (from ${vals.length} candidate${vals.length === 1 ? '' : 's'})`);
+        // Scrape artefact guard: when any source reports a million/billion-scale
+        // figure for this subject, thousand-scale candidates are junk lines from
+        // unrelated snippets — drop them before choosing.
+        let pool = vals;
+        if (vals.some(v => v.usd >= 1_000_000)) {
+          const big = vals.filter(v => v.usd >= 1_000_000);
+          if (big.length) pool = big;
+        }
+        const pick = preferMax ? pool[pool.length - 1] : pool[Math.floor((pool.length - 1) / 2)];
+        console.log(`Net worth from research text: ${pick.raw} (from ${pool.length}/${vals.length} candidate${vals.length === 1 ? '' : 's'}${preferMax ? ', preferMax' : ''})`);
         return pick.raw;
       };
+
+      // Rich-list / billionaire signal from free evidence about this subject.
+      // When present, the subject is definitely not an obscure person, so the
+      // placeholder pool must never be used and a thousand-scale figure is junk.
+      const richListSignal = (text: string, name: string): boolean => {
+        if (!text || !name) return false;
+        const low = text.toLowerCase();
+        const last = name.toLowerCase().split(/\s+/).filter(Boolean).pop() || '';
+        if (last && !low.includes(last)) return false;
+        return /\bbillionaire\b|forbes\.com\/profile|real\s*time\s*net\s*worth|world'?s billionaires|bloomberg billionaires|richest\s+(?:people|person)/.test(low);
+      };
+
 
       let isUnknownNetWorth = false;
       let netWorthSource = 'none';
@@ -8223,7 +8253,33 @@ TASK:
           console.log('Research-text net worth pass failed:', err instanceof Error ? err.message : err);
         }
 
-        // ===== STEP 2 (PAID) — only if the free pass found nothing =====
+        // ===== STEP 1b (FREE) — dedicated "<name> net worth" web pass =====
+        // Wikipedia articles rarely contain the phrase "net worth", so a
+        // genuinely well-known subject can fall through STEP 1. Scrape the free
+        // engines (Bing + DuckDuckGo + Yahoo, plus a Forbes/rich-list site
+        // search) before spending a single paid credit.
+        let richListHit = false;
+        if (batchMode !== 'assemble') {
+          try {
+            const freeWeb = await freeNetWorthSnippets(classifyName).catch(() => '');
+            if (freeWeb) {
+              richListHit = richListSignal(freeWeb, classifyName);
+              const fromWeb = extractNetWorthFromResearchText(classifyName ? freeWeb : '', classifyName, richListHit ? 1_000_000 : 10_000, richListHit);
+              if (!figure && fromWeb && !isJunkFigure(fromWeb)) {
+                figure = fromWeb;
+                netWorthSource = 'free-web';
+                console.log(`PHASE 1: figure taken from FREE web pass: ${figure} (richList=${richListHit})`);
+              } else if (!figure) {
+                console.log(`PHASE 1: free web pass produced no usable figure (richList=${richListHit})`);
+              }
+            }
+          } catch (err) {
+            console.log('Free web net worth pass failed:', err instanceof Error ? err.message : err);
+          }
+        }
+
+        // ===== STEP 2 (PAID) — only if the free passes found nothing =====
+
         if (!figure && searloCreditsExhausted) {
           console.log('PHASE 1: search credits exhausted (HTTP 402) — skipping paid net-worth lookups entirely');
         } else if (!figure) {
@@ -8281,14 +8337,31 @@ TASK:
           }
         }
 
-        // ===== STEP 3 — last resort: the six fixed values =====
-        // Real people always get a post; a missing figure is never a rejection.
-        if (!figure) {
-          figure = pickFallbackNetWorth(topic);
-          isUnknownNetWorth = true;
-          netWorthSource = 'unknown-pool';
-          console.log(`Heading figure fallback used (no public evidence, creditsExhausted=${searloCreditsExhausted}): ${figure} from pool=[${UNKNOWN_NET_WORTH_POOL.join(', ')}]`);
+        // ===== Sanity floor =====
+        // A rich-list / billionaire subject can never be a thousand-scale figure.
+        if (figure && richListHit && parseUsd(figure) > 0 && parseUsd(figure) < 1_000_000) {
+          console.log(`Net worth floor: rejecting thousand-scale figure "${figure}" for rich-list subject ${classifyName}`);
+          figure = '';
         }
+
+        // ===== STEP 3 — last resort: the six fixed values =====
+        // Only for genuinely thin subjects: no encyclopedia record and no
+        // rich-list signal. A notable person is never given a placeholder — the
+        // figure is left blank so the article says it is not publicly disclosed.
+        if (!figure) {
+          const notable = !!subjectClass.wikiTitle || richListHit;
+          if (notable) {
+            isUnknownNetWorth = true;
+            netWorthSource = 'notable-no-figure';
+            console.error(`NET WORTH MISSING for notable subject "${classifyName}" (wiki=${subjectClass.wikiTitle || 'none'}, richList=${richListHit}) — placeholder pool suppressed, figure left blank`);
+          } else {
+            figure = pickFallbackNetWorth(topic);
+            isUnknownNetWorth = true;
+            netWorthSource = 'unknown-pool';
+            console.log(`Heading figure fallback used (no public evidence, creditsExhausted=${searloCreditsExhausted}): ${figure} from pool=[${UNKNOWN_NET_WORTH_POOL.join(', ')}]`);
+          }
+        }
+
 
 
         headingFigure = dedupeWorthRange(prettyFormatRawDollars(cleanAIContent(figure)));
@@ -13366,7 +13439,8 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       // ---- Glance row formatters ----
       // Net Worth: append "(Estimated)" unless already present.
       const formatNetWorth = (v: string): string => {
-        if (!v || /^unknown$/i.test(v)) return 'Unknown';
+        if (!v || /^unknown$/i.test(v)) return 'Not publicly disclosed';
+
         if (/estimated/i.test(v)) return v;
         return `${v} (Estimated)`;
       };

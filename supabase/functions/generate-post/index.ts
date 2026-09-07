@@ -5568,6 +5568,33 @@ const SOCIAL_MATCHERS: Array<{
     canonical: (h) => `https://tiktok.com/${h}` },
 ];
 
+// Same as pickSocialsFromLinks, but returns every candidate in result order so a
+// caller can rank them (name match, cross-engine agreement, then position).
+function pickAllSocialsFromLinks(links: string[]): Array<{ key: SocialKey; url: string; rank: number }> {
+  const out: Array<{ key: SocialKey; url: string; rank: number }> = [];
+  const seen = new Set<string>();
+  let rank = 0;
+  for (const raw of links) {
+    if (typeof raw !== 'string') continue;
+    let url = raw;
+    const redir = url.match(/[?&](?:q|url|uddg|u3|rurl)=([^&]+)/i);
+    if (redir) { try { const d = decodeURIComponent(redir[1]); if (/^https?:\/\//i.test(d)) url = d; } catch { /* ignore */ } }
+    const clean = url.split('#')[0].split('?')[0];
+    for (const m of SOCIAL_MATCHERS) {
+      const mm = clean.match(m.regex) || url.match(m.regex);
+      if (!mm) continue;
+      const first = mm[1].replace(/^@/, '').split('/')[0].toLowerCase();
+      if (m.reserved.has(first) || first.length < 2) continue;
+      const canon = m.canonical(mm[1]);
+      const id = `${m.key}|${canon}`;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      out.push({ key: m.key, url: canon, rank: rank++ });
+    }
+  }
+  return out;
+}
+
 function pickSocialsFromLinks(links: string[]): Partial<Record<SocialKey, string>> {
   const out: Partial<Record<SocialKey, string>> = {};
   for (const raw of links) {
@@ -5603,7 +5630,7 @@ async function freeSocialScrape(name: string): Promise<FreeSocialHit[]> {
   ];
   // key|url -> number of engines that returned it (consensus across engines is a
   // second, independent signal that the account really belongs to the subject).
-  const votes = new Map<string, { key: SocialKey; url: string; engines: Set<string> }>();
+  const votes = new Map<string, { key: SocialKey; url: string; engines: Set<string>; rank: number }>();
   await Promise.all(urls.map(async (u) => {
     const host = new URL(u).host;
     let html = '';
@@ -5647,17 +5674,20 @@ async function freeSocialScrape(name: string): Promise<FreeSocialHit[]> {
           if (/^https?:\/\//i.test(d)) found.push(d);
         } catch { /* ignore */ }
       }
-      const picked = pickSocialsFromLinks(found);
-      for (const [k, v] of Object.entries(picked)) {
-        const id = `${k}|${v}`;
-        const rec = votes.get(id) || { key: k as SocialKey, url: v as string, engines: new Set<string>() };
+      const picked = pickAllSocialsFromLinks(found);
+      for (const p of picked) {
+        const id = `${p.key}|${p.url}`;
+        const rec = votes.get(id) || { key: p.key, url: p.url, engines: new Set<string>(), rank: p.rank };
         rec.engines.add(host);
+        rec.rank = Math.min(rec.rank, p.rank);
         votes.set(id, rec);
       }
-      console.log(`Free socials: ${host} → ${found.length} candidate links, ${Object.keys(picked).length} profiles`);
+      console.log(`Free socials: ${host} → ${found.length} candidate links, ${picked.length} profiles`);
     } catch { /* free source, a miss is fine */ }
   }));
-  const hits: FreeSocialHit[] = [...votes.values()].map(v => ({ key: v.key, url: v.url, engines: v.engines.size }));
+  const hits: FreeSocialHit[] = [...votes.values()]
+    .sort((a, b) => (b.engines.size - a.engines.size) || (a.rank - b.rank))
+    .map(v => ({ key: v.key, url: v.url, engines: v.engines.size }));
   console.log(`Free socials for "${clean}": ${hits.length} candidates — ${hits.map(h => `${h.key}=${h.url}(x${h.engines})`).join(' | ') || 'none'} — 0 credits`);
   return hits;
 }

@@ -1,7 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-const BUILD_TAG = 'v2026-09-07-never-skip-real-person';
+const BUILD_TAG = 'v2026-09-07-profiles-brave-yahoo-consensus';
 
 // ===== Mistral batch mode (50% pricing) =====
 // 'prepare'  : run all research/bio/image work live, capture the three writer
@@ -5172,6 +5172,7 @@ export type SubjectClass = {
   franchise?: string;         // "Wednesday", "The Simpsons", ...
   medium?: string;            // television series / film / novel / cartoon / video game / comics
   portrayedBy?: string;
+  subjectQid?: string;        // Wikidata QID of the subject itself (free social handles)
   portrayedByQid?: string;    // Wikidata QID of the performer (free social handles)
   franchiseQid?: string;      // Wikidata QID of the work/franchise (official accounts)
   creator?: string;
@@ -5326,6 +5327,7 @@ async function classifySubject(rawName: string): Promise<SubjectClass> {
       ? (Object.values(props.query.pages)[0] as any)?.pageprops?.wikibase_item
       : undefined;
     if (qid) {
+      out.subjectQid = qid;
       const wd = await jget(`https://www.wikidata.org/wiki/Special:EntityData/${qid}.json`);
       const claims = wd?.entities?.[qid]?.claims || {};
       const idsOf = (pid: string): string[] => (claims[pid] || [])
@@ -5518,6 +5520,162 @@ function handleMatchesOwner(url: string, ownerName: string): boolean {
   // for shows, any single significant word counts ("southpark" ← South Park).
   return owner.some(t => t.length >= 4 && handle.includes(t));
 }
+
+// Stricter variant for real people: a single shared surname is not enough
+// ("stephencurry30" is not DC Curry). Require the handle to carry at least two
+// of the subject's name tokens (or the full name joined), so lookalike accounts
+// belonging to somebody else are discarded.
+function handleMatchesRealName(url: string, personName: string): boolean {
+  const stop = new Set(['and', 'the', 'of', 'jr', 'sr', 'ii', 'iii']);
+  const tokens = (personName || '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').split(/\s+/)
+    .filter(t => t.length >= 2 && !stop.has(t));
+  if (tokens.length === 0) return false;
+  let handle = '';
+  try {
+    handle = decodeURIComponent(new URL(url).pathname).toLowerCase();
+  } catch { return false; }
+  handle = handle.replace(/^\/+|\/+$/g, '').replace(/^(?:@|channel\/|c\/|user\/)/, '').replace(/[^a-z0-9]+/g, '');
+  if (!handle) return false;
+  if (handle.includes(tokens.join(''))) return true;
+  if (tokens.length === 1) return tokens[0].length >= 5 && handle.includes(tokens[0]);
+  const present = tokens.filter(t => handle.includes(t));
+  return present.length >= 2;
+}
+
+// ---- FREE multi-engine social profile scrape (0 search credits) ----
+// Google alone frequently answers a bot request with a consent/429 page, which is
+// why Profiles boxes came out empty for lesser-known people. Bing + DuckDuckGo +
+// Yahoo in parallel means one blocked engine no longer empties the box.
+type SocialKey = 'instagram' | 'facebook' | 'twitter' | 'youtube' | 'tiktok';
+
+const SOCIAL_MATCHERS: Array<{
+  key: SocialKey; regex: RegExp; reserved: Set<string>; canonical: (h: string) => string;
+}> = [
+  { key: 'instagram', regex: /^https?:\/\/(?:www\.)?instagram\.com\/([A-Za-z0-9_.]{2,30})\/?(?:[?#].*)?$/i,
+    reserved: new Set(['explore','reel','reels','p','tv','stories','about','accounts','directory','privacy','terms','legal','i','session','developer','web','direct']),
+    canonical: (h) => `https://instagram.com/${h.replace(/^@/, '')}` },
+  { key: 'facebook', regex: /^https?:\/\/(?:www\.|m\.|web\.)?facebook\.com\/([A-Za-z0-9.]{2,50})\/?(?:[?#].*)?$/i,
+    reserved: new Set(['sharer','sharer.php','login','login.php','help','help.php','privacy','policies','policy.php','recover','events','groups','marketplace','gaming','watch','watch.php','pages','public','business','ads','dialog','plugins','legal','about','settings','home','search','profile.php','people','story.php','permalink.php','photo.php','media','hashtag']),
+    canonical: (h) => `https://facebook.com/${h}` },
+  { key: 'twitter', regex: /^https?:\/\/(?:www\.|mobile\.)?(?:twitter|x)\.com\/([A-Za-z0-9_]{2,20})\/?(?:[?#].*)?$/i,
+    reserved: new Set(['share','intent','home','about','help','privacy','tos','login','signup','i','search','hashtag','explore','notifications','messages','settings','compose']),
+    canonical: (h) => `https://x.com/${h.replace(/^@/, '')}` },
+  { key: 'youtube', regex: /^https?:\/\/(?:www\.|m\.)?youtube\.com\/(@[A-Za-z0-9_.-]{2,40}|c\/[A-Za-z0-9_.-]{2,40}|channel\/[A-Za-z0-9_-]{2,40}|user\/[A-Za-z0-9_.-]{2,40})\/?(?:[?#].*)?$/i,
+    reserved: new Set(['watch','results','shorts','playlist','feed','about','channels','gaming','music','movies','tv','live','trending','premium','embed']),
+    canonical: (h) => `https://youtube.com/${h}` },
+  { key: 'tiktok', regex: /^https?:\/\/(?:www\.)?tiktok\.com\/(@[A-Za-z0-9_.]{2,30})\/?(?:[?#].*)?$/i,
+    reserved: new Set(['discover','foryou','for_you','tag','trending','live','about','login','signup']),
+    canonical: (h) => `https://tiktok.com/${h}` },
+];
+
+function pickSocialsFromLinks(links: string[]): Partial<Record<SocialKey, string>> {
+  const out: Partial<Record<SocialKey, string>> = {};
+  for (const raw of links) {
+    if (typeof raw !== 'string') continue;
+    let url = raw;
+    // Unwrap engine redirectors (Bing /ck/a?...&u=, DDG /l/?uddg=, Google /url?q=)
+    const redir = url.match(/[?&](?:q|url|uddg|u3|rurl)=([^&]+)/i);
+    if (redir) { try { const d = decodeURIComponent(redir[1]); if (/^https?:\/\//i.test(d)) url = d; } catch { /* ignore */ } }
+    const clean = url.split('#')[0].split('?')[0];
+    for (const m of SOCIAL_MATCHERS) {
+      if (out[m.key]) continue;
+      const mm = clean.match(m.regex) || url.match(m.regex);
+      if (!mm) continue;
+      const first = mm[1].replace(/^@/, '').split('/')[0].toLowerCase();
+      if (m.reserved.has(first) || first.length < 2) continue;
+      out[m.key] = m.canonical(mm[1]);
+    }
+  }
+  return out;
+}
+
+export type FreeSocialHit = { key: SocialKey; url: string; engines: number };
+
+async function freeSocialScrape(name: string): Promise<FreeSocialHit[]> {
+  const clean = (name || '').trim();
+  if (!clean) return [];
+  const q = `${clean} instagram facebook twitter tiktok youtube official profile`;
+  const urls = [
+    `https://search.brave.com/search?q=${encodeURIComponent(q)}`,
+    `https://search.yahoo.com/search?p=${encodeURIComponent(q)}`,
+    `https://html.duckduckgo.com/html/?q=${encodeURIComponent(q)}`,
+    `https://www.bing.com/search?q=${encodeURIComponent(q)}&setlang=en-US&cc=US&count=30`,
+  ];
+  // key|url -> number of engines that returned it (consensus across engines is a
+  // second, independent signal that the account really belongs to the subject).
+  const votes = new Map<string, { key: SocialKey; url: string; engines: Set<string> }>();
+  await Promise.all(urls.map(async (u) => {
+    const host = new URL(u).host;
+    try {
+      const ctl = new AbortController();
+      const timer = setTimeout(() => ctl.abort(), 9000);
+      const r = await fetch(u, {
+        signal: ctl.signal,
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+          'Accept-Language': 'en-US,en;q=0.9',
+        },
+      });
+      clearTimeout(timer);
+      if (!r.ok) { console.log(`Free socials: ${host} HTTP ${r.status}`); return; }
+      let html = await r.text();
+      html = html.replace(/&amp;/g, '&').replace(/&#x2F;/gi, '/').replace(/&#47;/g, '/').replace(/&quot;/g, '"');
+      const found: string[] = html.match(/https?:\/\/(?:[A-Za-z0-9-]+\.)*(?:instagram|facebook|twitter|x|youtube|tiktok)\.com\/[^\s"'<>\\)]{2,120}/gi) || [];
+      // Redirector wrappers: DuckDuckGo (uddg=), Bing (u=), Yahoo (/RU=<enc>/RK=)
+      const wrapped = html.match(/(?:uddg|u3|[?&]u)=(?:https?%3A%2F%2F)[^\s"'<>&]{10,400}/gi) || [];
+      for (const w of wrapped) {
+        try {
+          const d = decodeURIComponent(w.split('=').slice(1).join('='));
+          if (/^https?:\/\//i.test(d)) found.push(d);
+        } catch { /* ignore */ }
+      }
+      const ru = html.match(/RU=([^/]{10,400})\//g) || [];
+      for (const w of ru) {
+        try {
+          const d = decodeURIComponent(w.slice(3, -1));
+          if (/^https?:\/\//i.test(d)) found.push(d);
+        } catch { /* ignore */ }
+      }
+      const picked = pickSocialsFromLinks(found);
+      for (const [k, v] of Object.entries(picked)) {
+        const id = `${k}|${v}`;
+        const rec = votes.get(id) || { key: k as SocialKey, url: v as string, engines: new Set<string>() };
+        rec.engines.add(host);
+        votes.set(id, rec);
+      }
+      console.log(`Free socials: ${host} → ${found.length} candidate links, ${Object.keys(picked).length} profiles`);
+    } catch { /* free source, a miss is fine */ }
+  }));
+  const hits: FreeSocialHit[] = [...votes.values()].map(v => ({ key: v.key, url: v.url, engines: v.engines.size }));
+  console.log(`Free socials for "${clean}": ${hits.length} candidates — ${hits.map(h => `${h.key}=${h.url}(x${h.engines})`).join(' | ') || 'none'} — 0 credits`);
+  return hits;
+}
+
+
+// Free IMDb name-page URL (IMDb's own suggestion endpoint — no credits).
+async function imdbNameUrl(name: string): Promise<string> {
+  const clean = (name || '').trim();
+  if (!clean) return '';
+  try {
+    const slug = clean.toLowerCase().replace(/[^a-z0-9 ]+/g, '').trim().replace(/\s+/g, '_');
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 7000);
+    const r = await fetch(`https://v3.sg.media-imdb.com/suggestion/x/${encodeURIComponent(slug)}.json?includeVideos=0`, {
+      signal: ctl.signal,
+      headers: { 'Accept': 'application/json', 'User-Agent': 'Mozilla/5.0 (compatible; CineNetWorthBot/1.0)' },
+    });
+    clearTimeout(timer);
+    if (!r.ok) return '';
+    const j: any = await r.json();
+    const list = Array.isArray(j?.d) ? j.d : [];
+    const norm = (s: string) => (s || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+    const hit = list.find((d: any) => typeof d?.id === 'string' && /^nm\d+$/.test(d.id) && norm(d?.l || '') === norm(clean))
+      || list.find((d: any) => typeof d?.id === 'string' && /^nm\d+$/.test(d.id));
+    return hit ? `https://www.imdb.com/name/${hit.id}/` : '';
+  } catch { return ''; }
+}
+
+
 
 // Full free-first resolution of the Profiles box for a fictional subject.
 async function fictionalProfileLinks(c: SubjectClass): Promise<FictionalProfiles> {
@@ -11681,30 +11839,75 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
           console.log(`Fictional profiles: final count=${fictionalCount} owner="${ownerName}" kind=${ownerKind} site=${profilesWebsite || '—'}`);
           throw new Error('__SKIP_SOCIALS__');
         }
-        if (!useResearch) {
-          console.log('Socials: useResearch=false, skipping Searlo + Google social scrape');
-          throw new Error('__SKIP_SOCIALS__');
-        }
-        const fcSocials = await searchSocialsViaSearlo(bioSearchName);
-        const fcCount = (['instagram','facebook','twitter','youtube','tiktok'] as const)
-          .filter((k) => !!fcSocials[k]).length;
-        console.log(`Searlo socials picked: ${fcCount}`);
-        (['instagram','facebook','twitter','youtube','tiktok'] as const).forEach((k) => {
-          if (fcSocials[k]) {
-            bioData[k] = fcSocials[k]!;
-            console.log(`Bio: using Searlo-sourced ${k} =`, bioData[k]);
-          }
-        });
-        if (fcCount === 0) {
-          // Fallback to raw HTML scrape
-          const googleSocials = await searchGoogleSocialProfiles(bioSearchName);
+        // ---- REAL PERSON: free sources first, paid search only as a last resort ----
+        const countReal = () => (['instagram','facebook','twitter','youtube','tiktok'] as const)
+          .filter((k) => bioData[k] && bioData[k] !== 'Unknown' && /^https?:\/\//i.test(bioData[k]!)).length;
+
+        // 1) FREE: official handles straight off the subject's own Wikidata record.
+        if (subjectClass.subjectQid) {
+          const wd = await wikidataSocials(subjectClass.subjectQid).catch(() => ({} as FictionalProfiles));
           (['instagram','facebook','twitter','youtube','tiktok'] as const).forEach((k) => {
-            if (googleSocials[k] && (!bioData[k] || bioData[k] === 'Unknown')) {
-              bioData[k] = googleSocials[k]!;
+            if (wd[k] && (!bioData[k] || bioData[k] === 'Unknown')) {
+              bioData[k] = wd[k]!;
+              console.log(`Bio: using Wikidata official ${k} =`, bioData[k]);
+            }
+          });
+          if (wd.website && !profilesWebsite) profilesWebsite = wd.website;
+          console.log(`Real profiles: Wikidata (${subjectClass.subjectQid}) gave ${countReal()} accounts (0 credits)`);
+        }
+
+        // 2) FREE: Bing + DuckDuckGo + Yahoo scrape on the subject's name.
+        if (countReal() < 2) {
+          const freeSoc = (await freeSocialScrape(bioSearchName).catch(() => [] as FreeSocialHit[]))
+            .sort((a, b) => (Number(handleMatchesRealName(b.url, bioSearchName)) - Number(handleMatchesRealName(a.url, bioSearchName))) || (b.engines - a.engines));
+          for (const hit of freeSoc) {
+            const k = hit.key;
+            if (bioData[k] && bioData[k] !== 'Unknown') continue;
+            // Accept when the handle plausibly matches the name, or when two or more
+            // independent engines returned the same account for this subject.
+            if (handleMatchesRealName(hit.url, bioSearchName) || hit.engines >= 2) {
+              bioData[k] = hit.url;
+              console.log(`Bio: using free-scrape ${k} = ${hit.url} (engines=${hit.engines})`);
+            } else {
+              console.log(`Bio: dropped free-scrape ${k} = ${hit.url} — no name match, only ${hit.engines} engine`);
+            }
+          }
+
+        }
+
+        // 3) FREE: raw Google HTML (kept as an extra engine).
+        if (countReal() === 0) {
+          const googleSocials = await searchGoogleSocialProfiles(bioSearchName).catch(() => ({} as Record<string, string>));
+          (['instagram','facebook','twitter','youtube','tiktok'] as const).forEach((k) => {
+            const v = (googleSocials as Record<string, string>)[k];
+            if (v && (!bioData[k] || bioData[k] === 'Unknown')) {
+              bioData[k] = v;
               console.log(`Bio: using Google-sourced ${k} =`, bioData[k]);
             }
           });
         }
+
+        if (!useResearch) {
+          console.log(`Socials: useResearch=false — free sources only, ${countReal()} accounts`);
+          throw new Error('__SKIP_SOCIALS__');
+        }
+
+        // 4) Pooled links (0 credits) and, only if we still have nothing at all,
+        // the one allowed paid refine on the subject's name.
+        if (countReal() === 0) {
+          const fcSocials = await searchSocialsViaSearlo(bioSearchName);
+          const fcCount = (['instagram','facebook','twitter','youtube','tiktok'] as const)
+            .filter((k) => !!fcSocials[k]).length;
+          console.log(`Searlo socials picked: ${fcCount}`);
+          (['instagram','facebook','twitter','youtube','tiktok'] as const).forEach((k) => {
+            if (fcSocials[k] && (!bioData[k] || bioData[k] === 'Unknown')) {
+              bioData[k] = fcSocials[k]!;
+              console.log(`Bio: using Searlo-sourced ${k} =`, bioData[k]);
+            }
+          });
+        }
+        console.log(`Real profiles: final social count = ${countReal()}`);
+
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
         if (msg === '__SKIP_SOCIALS__') console.log('Socials: character-name search skipped by design');
@@ -13283,13 +13486,40 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
             `<span style="color: #4a5568;">Official Site</span>` +
           `</a>`
         : '';
-      if (visibleSocials.length > 0 || siteTile) {
+
+      // Lesser-known people often have no (or only one) social account. Fall back to
+      // the free reference links we already have: IMDb and Wikipedia.
+      let refTiles = '';
+      if (visibleSocials.length < 2 && !subjectClass.isFictional) {
+        const refName = (bioSearchName || topic || '').trim();
+        const imdbUrl = await imdbNameUrl(refName).catch(() => '');
+        const wikiUrl = subjectClass.wikiTitle
+          ? `https://en.wikipedia.org/wiki/${encodeURIComponent(subjectClass.wikiTitle.replace(/\s+/g, '_'))}`
+          : '';
+        const tile = (url: string, label: string, bg: string, svg: string) =>
+          `<a href="${url}" target="_blank" rel="noopener nofollow" style="display: inline-flex; flex-direction: column; align-items: center; gap: 6px; text-decoration: none; color: #4a5568;">` +
+            `<span style="display: inline-flex; align-items: center; justify-content: center; width: 48px; height: 48px; border-radius: 50%; ${bg}">${svg}</span>` +
+            `<span style="color: #4a5568;">${label}</span>` +
+          `</a>`;
+        if (imdbUrl) {
+          refTiles += tile(imdbUrl, 'IMDb', 'background: #F5C518;',
+            `<svg xmlns="http://www.w3.org/2000/svg" width="26" height="26" viewBox="0 0 24 24" fill="#000"><path d="M1.5 8.5h2.2v7H1.5v-7zm3.4 0h3l.6 4 .6-4h3v7H10v-4.4l-.7 4.4H7.9l-.7-4.4V15.5H4.9v-7zm7.9 0h2.6c1.6 0 2.4.7 2.4 2.3v2.4c0 1.6-.8 2.3-2.4 2.3h-2.6v-7zm2.2 1.4v4.2h.3c.4 0 .6-.2.6-.7v-2.8c0-.5-.2-.7-.6-.7h-.3zm4.1-1.4h2.1v2.4c.3-.3.7-.4 1.1-.4 1 0 1.6.6 1.6 1.7v1.9c0 1.2-.6 1.8-1.6 1.8-.5 0-.9-.2-1.2-.5v.4h-2v-7.3zm2.1 3.5v2c0 .3.1.4.3.4s.3-.1.3-.4v-2c0-.3-.1-.4-.3-.4s-.3.1-.3.4z"></path></svg>`);
+        }
+        if (wikiUrl) {
+          refTiles += tile(wikiUrl, 'Wikipedia', 'background: #202122;',
+            `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="#fff"><path d="M23.2 5.6v.5c-.6.1-1 .3-1.3.7-.3.4-.7 1.1-1.1 2.1l-4.6 10.7h-.6L11.7 11l-3.9 8.6h-.6L2.4 8.5C2 7.6 1.7 7 1.4 6.7c-.3-.3-.7-.5-1.2-.6V5.6h5.3v.5c-.6 0-1 .1-1.2.3-.2.2-.3.4-.3.6 0 .3.2.9.6 1.8L8.1 17l2.4-5.5-.9-2c-.4-.8-.7-1.4-.9-1.7-.2-.3-.4-.5-.6-.7-.2-.1-.5-.2-.9-.2V5.6h5v.5c-.6 0-1 .1-1.2.2-.2.1-.3.3-.3.6s.2.9.7 1.9l.6 1.3.9-2c.3-.7.5-1.2.5-1.5 0-.2-.1-.4-.3-.5-.2-.1-.5-.2-1-.2V5.6h4.1v.5c-.9.1-1.6.8-2.2 2l-1.5 3.3 2.8 6 3.9-9.1c.2-.5.3-.9.3-1.2 0-.2-.1-.4-.2-.6-.2-.2-.4-.3-.6-.4h-.5V5.6h4.1z"></path></svg>`);
+        }
+        console.log(`Profiles refs: imdb=${imdbUrl || '—'} wikipedia=${wikiUrl || '—'} (socials=${visibleSocials.length})`);
+      }
+
+      if (visibleSocials.length > 0 || siteTile || refTiles) {
         const socialsHtml = visibleSocials.map(s => (
           `<a href="${s.url}" target="_blank" rel="noopener nofollow" style="display: inline-flex; flex-direction: column; align-items: center; gap: 6px; text-decoration: none; color: #4a5568;">` +
             `<span style="display: inline-flex; align-items: center; justify-content: center; width: 48px; height: 48px; border-radius: 50%; ${s.bg}">${s.svg}</span>` +
             `<span style="color: #4a5568;">${s.label}</span>` +
           `</a>`
-        )).join('') + siteTile;
+        )).join('') + siteTile + refTiles;
+
         const ownerNoteHtml = profilesOwnerNote
           ? `<p style="margin: 14px 16px 0 16px; color: #4a5568; font-style: italic;">${profilesOwnerNote}</p>`
           : '';

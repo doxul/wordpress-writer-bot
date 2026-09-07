@@ -82,7 +82,7 @@ function stripAsterisks(s: string | null | undefined): string {
 // in WordPress content as <img class="hotlinked-featured">.
 
 // Maximum time to run before self-continuing (raised from 50s — edge functions have headroom)
-const MAX_EXECUTION_TIME = 120000;
+const MAX_EXECUTION_TIME = 150000;
 // Maximum topics to process per invocation
 const MAX_TOPICS_PER_RUN = 30;
 // Timeout for generate-post calls. Raised to 180s — net-worth research mode
@@ -96,7 +96,7 @@ const RATE_LIMIT_MAX_RETRIES = 5;
 // so a single stalled Mistral call doesn't drag siblings down with it.
 const PARALLEL_BATCH_SIZE = 3;
 // Delay between parallel topics in a batch (ms) to stagger API calls
-const INTER_TOPIC_DELAY = 200;
+const INTER_TOPIC_DELAY = 350;
 // Cooldown between generation batches when a rate-limit was hit in the previous batch (ms).
 // On healthy batches (zero 429s) we skip this entirely — see adaptive logic below.
 const INTER_BATCH_DELAY = 1500;

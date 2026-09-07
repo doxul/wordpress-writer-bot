@@ -1,7 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-const BUILD_TAG = 'v2026-09-07-money-unit-rollup';
+const BUILD_TAG = 'v2026-09-07-name-fix-v3-accents';
 
 // ===== Mistral batch mode (50% pricing) =====
 // 'prepare'  : run all research/bio/image work live, capture the three writer
@@ -4975,15 +4975,30 @@ async function resolveCanonicalNameVariant(rawName: string, ctx: NameFixCtx): Pr
     } catch { return null; } finally { clearTimeout(timer); }
   };
   const CONNECTORS = new Set(['and', '&', 'the', 'of', 'de', 'van', 'von', 'da']);
-  const norm = (w: string) => w.toLowerCase().replace(/[^a-z]/g, '');
-  const isConnector = (w: string) => CONNECTORS.has(w.toLowerCase().replace(/[^a-z&]/g, ''));
+  // Fold accents to plain ASCII first, otherwise "Monáe" normalises to "mone"
+  // (or worse, tokenises as "Mon" + "e") and gets "corrected" to "Mon".
+  const fold = (w: string) => (w || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const norm = (w: string) => fold(w).toLowerCase().replace(/[^a-z]/g, '');
+  const isConnector = (w: string) => CONNECTORS.has(fold(w).toLowerCase().replace(/[^a-z&]/g, ''));
+  // A correction is only accepted for a genuine spelling slip: same first AND
+  // last letter, at most two edits, and never a pure trailing-letter addition
+  // ("Eva" → "Evan", "Rock" → "Rocks"). This rejects nickname/legal-name swaps
+  // (Charlie → Charles, Jake → James, Dave → David, Avi → David) while keeping
+  // real typos (Roxa → Rexha, Hemingways → Hemingway).
   const closeVariant = (a: string, b: string): boolean => {
     if (!a || !b || a === b) return false;
     if (Math.abs(a.length - b.length) > 2) return false;
+    if (a[0] !== b[0]) return false;
+    // Dropping a possessive/plural "s" from the typed word is always fine.
+    const trimmedS = a.endsWith('s') && a.slice(0, -1) === b;
+    if (!trimmedS) {
+      if (a[a.length - 1] !== b[b.length - 1]) return false;
+      if (b.length > a.length && b.startsWith(a)) return false;
+    }
     const dist = damerauLevenshtein(a, b);
-    const limit = Math.min(2, Math.max(1, Math.floor(Math.max(a.length, b.length) * 0.4)));
-    return dist > 0 && dist <= limit;
+    return dist > 0 && dist <= 2;
   };
+
 
   try {
     const significant = srcWords.filter((w) => !isConnector(w) && norm(w).length > 1);
@@ -5035,7 +5050,7 @@ async function resolveCanonicalNameVariant(rawName: string, ctx: NameFixCtx): Pr
         if (!looksLikePerson) continue;
         // The page must clearly cover this subject: every correctly spelled
         // significant word has to appear in the lead.
-        const exWordsAll = ex.slice(0, 1200).split(/[^A-Za-z'’-]+/).filter(Boolean);
+        const exWordsAll = ex.slice(0, 1200).split(/[^A-Za-z\u00C0-\u024F'’-]+/).filter(Boolean);
         const exNorm = new Set(exWordsAll.map(norm));
         const matched = significant.filter((w) => exNorm.has(norm(w))).length;
         if (matched < significant.length - 1 || matched < 1) continue;
@@ -5054,7 +5069,7 @@ async function resolveCanonicalNameVariant(rawName: string, ctx: NameFixCtx): Pr
 
     // Correct each word that is absent from the lead but has a very close
     // capitalised counterpart there. Connectors are never touched.
-    const leadSeq = extract.split(/[^A-Za-z'’-]+/).filter(Boolean);
+    const leadSeq = extract.split(/[^A-Za-z\u00C0-\u024F'’-]+/).filter(Boolean);
     const leadNormSeq = leadSeq.map(norm);
     const leadNorm = new Set(leadNormSeq);
     const out = [...srcWords];
@@ -5071,7 +5086,7 @@ async function resolveCanonicalNameVariant(rawName: string, ctx: NameFixCtx): Pr
       let bestDist = 99;
       for (let k = 0; k < leadSeq.length; k++) {
         const lw = leadSeq[k];
-        if (lw.length < 2 || !/^[A-Z]/.test(lw)) continue;
+        if (lw.length < 2 || !/^[A-Z\u00C0-\u00DE]/.test(lw)) continue;
         const ln = leadNormSeq[k];
         if (!closeVariant(n, ln)) continue;
         const near = leadNormSeq
@@ -5112,7 +5127,7 @@ async function resolveCanonicalNameVariant(rawName: string, ctx: NameFixCtx): Pr
 // Persistent cache for name resolution, so a repeat topic never depends on the
 // encyclopedia being reachable within the time budget. Stored in bio_facts with
 // a versioned source, so improving the rules invalidates old rows.
-const NAME_FIX_SOURCE = 'namefix-v2';
+const NAME_FIX_SOURCE = 'namefix-v3';
 
 async function loadNameFix(rawName: string): Promise<string | null | undefined> {
   const cfg = bioCacheRest();
@@ -6244,9 +6259,32 @@ async function handleRequest(req: Request): Promise<Response> {
     if (useResearch && topic) {
       const seoTail = /\b(net\s*worth|networth|biography|bio|wiki|wikipedia|age|height|weight|salary|income|career|lifestyle|family|wife|husband|spouse|children|parents|facts|profile)\b.*$/i;
       const m = topic.match(seoTail);
-      const namePart = (m ? topic.slice(0, m.index) : topic).replace(/\s+/g, ' ').trim();
+      let namePart = (m ? topic.slice(0, m.index) : topic).replace(/\s+/g, ' ').trim();
       const tail = m ? topic.slice(m.index as number) : '';
+      // Squash repeated name words ("Eva Longoria Longoria", "Chris Rock Chris",
+      // "Mustaine Dave Mustaine") — the duplicate poisons the Wikipedia match.
+      {
+        const words = namePart.split(/\s+/).filter(Boolean);
+        const seen = new Set<string>();
+        const dedup: string[] = [];
+        for (const w of words) {
+          const k = w.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z]/g, '');
+          if (k && seen.has(k)) continue;
+          if (k) seen.add(k);
+          dedup.push(w);
+        }
+        if (dedup.length !== words.length) {
+          const squashed = dedup.join(' ');
+          console.log(`Name fix: squashed repeated words "${namePart}" → "${squashed}"`);
+          namePart = squashed;
+          const rebuilt = `${namePart}${tail ? ' ' + tail : ''}`.replace(/\s+/g, ' ').trim();
+          nameCorrection = { from: topic, to: rebuilt };
+          topic = rebuilt;
+          resetProgress(request.jobId || null, topic);
+        }
+      }
       if (namePart && namePart.split(/\s+/).length >= 2) {
+
         const canonical = await resolveCanonicalSubjectName(namePart);
         if (canonical && canonical.toLowerCase() !== namePart.toLowerCase()) {
           const fixed = `${canonical}${tail ? ' ' + tail : ''}`.replace(/\s+/g, ' ').trim();

@@ -8121,7 +8121,7 @@ TASK:
       // Read a net-worth figure out of research text we already have (free).
       // Only sentences that mention this subject (or are clearly about them) AND
       // state a net worth are considered; the median candidate wins.
-      const extractNetWorthFromResearchText = (text: string, name: string, minUsd = 10_000): string => {
+      const extractNetWorthFromResearchText = (text: string, name: string, minUsd = 10_000, preferMax = false): string => {
         if (!text || !name) return '';
         const nm = name.toLowerCase().trim();
         const toks = nm.split(/\s+/).filter(t => t.length > 2);

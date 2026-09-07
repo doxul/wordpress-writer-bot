@@ -1785,14 +1785,19 @@ async function searchSocialsViaSearlo(name: string): Promise<{
   }
 }
 
-// Free net-worth snippet scrape (Bing + DuckDuckGo HTML). Used to resolve an
-// actor's own figure without spending a paid search credit. Returns plain text.
+// Free net-worth snippet scrape (Bing + DuckDuckGo + Yahoo HTML, plus a Bing
+// site-search for the subject's Forbes profile and rich-list pages). Used to
+// resolve a figure without spending a paid search credit. Returns plain text.
 async function freeNetWorthSnippets(name: string): Promise<string> {
   const q = `${name} net worth`;
+  const qForbes = `${name} net worth site:forbes.com OR site:wealthrank.in OR site:celebritynetworth.com`;
   const urls = [
-    `https://www.bing.com/search?q=${encodeURIComponent(q)}&setlang=en-US&cc=US`,
+    `https://www.bing.com/search?q=${encodeURIComponent(q)}&setlang=en-US&cc=US&count=30`,
     `https://html.duckduckgo.com/html/?q=${encodeURIComponent(q)}`,
+    `https://search.yahoo.com/search?p=${encodeURIComponent(q)}`,
+    `https://www.bing.com/search?q=${encodeURIComponent(qForbes)}&setlang=en-US&cc=US&count=20`,
   ];
+
   const chunks: string[] = [];
   await Promise.all(urls.map(async (u) => {
     try {

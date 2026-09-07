@@ -3644,7 +3644,7 @@ async function searloBuyQuery(query: string, limit = 20, timeoutMs = 12000): Pro
     return null;
   }
   if (!searloBudgetLeft()) {
-    console.log(`Evidence pool: per-post budget (${SEARLO_TOTAL_BUDGET}) reached, no purchase`);
+    console.log(`Evidence pool: per-post budget (${searloBudgetMax}) reached, no purchase`);
     return null;
   }
   const url = `https://api.searlo.tech/api/v1/search/web?q=${encodeURIComponent(query)}&limit=${limit}&gl=us&safe=off`;
@@ -9649,7 +9649,7 @@ TASK:
       // ========== 5. SEARLO.TECH (gated by SEARLO_API_KEY) ==========
       const SEARLO_API_KEY = Deno.env.get('SEARLO_API_KEY');
       let searloCallCount = 0;
-      // Bio-cascade share of the global SEARLO_TOTAL_BUDGET. Kept below the global
+      // Bio-cascade share of the global Searlo. Kept below the global
       // budget so data-critical net-worth/research queries always keep room; the
       // free cascade (Wikipedia/Wikidata/IMDb/FamousBirthdays/Bing/DDG) runs first.
       const SEARLO_MAX_CALLS = 4;

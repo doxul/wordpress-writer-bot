@@ -1,46 +1,55 @@
 # Fix wrongly renamed and wrongly "already exists" topics
 
-## What went wrong
+## What the 12 skipped topics show
 
-All six topics were skipped because the run decided a post with the same web address already existed. Two of those were genuine duplicates; four were not — the name-correction step changed the person's name before the check ran.
+Every skip was "a post with this web address already exists". Only 3 of the 12 were genuine duplicates — the other 9 were skipped because the name-correction step changed the person's name (or an accent was dropped) before the check ran.
 
-Confirmed from the stored name-correction cache:
-
-| Topic | Changed to | Verdict |
+| Topic | Address it checked | Verdict |
 |---|---|---|
-| Mariel Hemingway's Net Worth | Mariel Hemingway | correct — real duplicate |
-| Bebe Roxa Net Worth | Bebe Rexha | correct — real duplicate |
-| Avi Rothman Net Worth | David Rothman | wrong person |
-| Charlie Barnett Comedian Net Worth | Charles Barnett Comedian | wrong — nickname swapped for legal name |
-| Jake Sully Net Worth | James Sully | wrong — nickname swapped |
-| Janelle Monáe Net Worth | Janelle Mon | wrong — accent cut the name short |
+| Mariel Hemingway's Net Worth | mariel-hemingway | correct — real duplicate |
+| Bebe Roxa Net Worth | bebe-rexha | correct — real duplicate |
+| Sidney Sweeney Net Worth | sydney-sweeney | correct — real duplicate |
+| Avi Rothman Net Worth | david-rothman | wrong person |
+| Charlie Barnett Comedian Net Worth | charles-barnett-comedian | nickname swapped for legal name |
+| Jake Sully Net Worth | james-sully | nickname swapped |
+| Mustaine Dave Mustaine Net Worth | mustaine-david-mustaine | nickname swapped (Dave to David) |
+| Eva Longoria Longoria Net Worth | evan-longoria-longoria | wrong person (Eva to Evan) |
+| Chris Rock Chris Net Worth | chris-rocks-chris | wrong (Rock to Rocks) |
+| Janelle Monáe Net Worth | janelle-mon | accent cut the name short |
+| Ciarán Hinds Net Worth | ciar-hinds | accent cut the name short |
+| Emily Bronte Net Worth | emily-bront | accent cut the name short |
 
-Two separate causes:
+Three distinct causes:
 
-1. The typo-fixer treats short nicknames as misspellings, so Charlie becomes Charles and Jake becomes James. Avi becoming David comes from the same loose word-matching rule.
-2. Accented letters are dropped instead of converted, so "Monáe" becomes "Mon" both in the name fix and in the web-address used for the duplicate check ("janelle-mon-net-worth" instead of "janelle-monae-net-worth").
+1. **Nicknames treated as typos.** Charlie to Charles, Jake to James, Dave to David, and Avi to David all come from a word-similarity rule that is too loose.
+2. **Trailing letters added.** Eva became Evan and Rock became Rocks — the rule allows an extra letter on the end, which turns one real name into a different one.
+3. **Accents dropped instead of converted.** Accented letters are deleted rather than turned into their plain equivalents, so "Monáe" becomes "Mon", "Ciarán" becomes "Ciar", "Brontë" becomes "Bront". That happens both while reading the encyclopedia text and while building the web address, so these names get matched against posts that aren't theirs.
+
+Three topics also arrive with a repeated surname ("Eva Longoria Longoria", "Chris Rock Chris", "Mustaine Dave Mustaine"), which makes the wrong-name matching more likely.
 
 ## The fix
 
-1. **Tighten the name fixer.** Only accept a word replacement when it is a genuine spelling slip: same first letter, same last letter, and a single-character difference for short words. This rejects Charlie→Charles, Jake→James and Avi→David while still accepting Roxa→Rexha and Hemingways→Hemingway.
-2. **Handle accents properly.** Convert accented letters to their plain equivalents (á→a, é→e, ñ→n…) before reading names out of the encyclopedia text and before building the web address. "Janelle Monáe" then stays intact and matches WordPress's own address, so it is no longer mistaken for an existing post.
-3. **Never rename across a different first name.** Add a guard so the first name can only be corrected by a near-identical spelling, never replaced by an unrelated name found on a similar page.
-4. **Clear the bad remembered corrections** so the four wrong renames don't come back from cache, and bump the cache version so any other bad entries stored under the old rules are ignored.
-5. **Re-check the four wrongly skipped topics** after the fix, so they generate under their real names.
+1. **Only accept real spelling slips.** A word may be corrected only when it starts and ends with the same letter and is within a two-character difference — plus the existing allowance for dropping a possessive "'s" or trailing "s". This keeps Roxa to Rexha and Hemingways to Hemingway, and rejects Charlie to Charles, Jake to James, Dave to David, Avi to David, Eva to Evan and Rock to Rocks.
+2. **Never swap in a different first name.** Refuse any replacement whose first letter differs from the word being replaced.
+3. **Convert accents properly.** Turn accented letters into their plain equivalents (á to a, ë to e, ñ to n) before reading names out of the encyclopedia text and before building the web address, so Monáe, Ciarán and Brontë stay whole and match WordPress's own address.
+4. **Tidy repeated name words** in a topic before anything else runs, so "Eva Longoria Longoria" is treated as "Eva Longoria" and "Chris Rock Chris" as "Chris Rock".
+5. **Clear the bad remembered corrections** so the wrong renames don't come back from cache, and bump the cache version so anything stored under the old rules is ignored.
+6. **Re-queue the 9 wrongly skipped topics** so they generate under their real names. The 3 genuine duplicates stay skipped.
 
 ## Technical notes
 
 - `supabase/functions/generate-post/index.ts`
-  - `resolveCanonicalNameVariant`: add an ASCII-folding step (NFD + strip combining marks) before tokenising the Wikipedia lead, so "Monáe" tokenises as one word; tighten `closeVariant` (equal first and last letter, distance 1 for words ≤ 6 chars, distance ≤ 2 only for longer words); refuse a replacement whose first letter differs from the source word.
-  - Bump `NAME_FIX_SOURCE` to `namefix-v3` so old cached decisions are ignored.
-- Slug parity (accent folding added to all three, keeping current apostrophe handling):
+  - `resolveCanonicalNameVariant`: ASCII-fold (NFD + strip combining marks) before tokenising the Wikipedia lead so accented names tokenise as one word; tighten `closeVariant` to require matching first and last letters with Damerau-Levenshtein distance <= 2, and reject pure trailing-character additions; keep the existing possessive/plural trim path.
+  - Add a repeated-word squash on the clean name part before `resolveCanonicalSubjectName` runs.
+  - Bump `NAME_FIX_SOURCE` to `namefix-v3`.
+- Slug parity — add accent folding to all three, keeping current apostrophe handling:
   - `slugify` in `supabase/functions/bulk-generate/index.ts`
   - `slugifyTopic` in `src/lib/slugify.ts`
-  - `public.topic_slugify` via migration (`unaccent`-style translate or explicit character map; no extension added to `public`).
-- Delete the four incorrect `bio_facts` rows (`field = 'canonical_name'`) for Avi Rothman, Charlie Barnett Comedian, Jake Sully, Janelle Monáe.
+  - `public.topic_slugify` via migration (explicit character translate; no new extension in `public`).
+- Delete the incorrect `bio_facts` rows (`field = 'canonical_name'`) for Avi Rothman, Charlie Barnett Comedian, Jake Sully, Mustaine Dave Mustaine, Eva Longoria Longoria, Chris Rock Chris, Janelle Monáe, Ciarán Hinds, Emily Bronte.
 - Redeploy `generate-post` and `bulk-generate` with a bumped `BUILD_TAG`.
 - No prompt, template, or WordPress-format changes.
 
 ## Note on Jake Sully
 
-Jake Sully is the Avatar character, so even with the name fix he will be handled by the existing fictional-character path (no invented net worth) rather than published as a real person.
+Jake Sully is the Avatar character, so after the name fix he is handled by the existing fictional-character path (no invented net worth) rather than published as a real person.

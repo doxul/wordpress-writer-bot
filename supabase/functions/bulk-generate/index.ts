@@ -2074,13 +2074,21 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       console.log(`\n=== Processing ${nonDuplicateTopics.length} topic(s) starting at index ${scanIndex} ===`);
     }
 
-    // === PHASE 2: GENERATE non-duplicate topics in batches of PARALLEL_BATCH_SIZE ===
-    // Joke posts now finish in ~10s (round-1 early exit + 45s per-call timeout) — safe to run 2 in parallel.
-    const effectiveBatchSize = useBatch
-      ? Math.max(1, Math.min(BATCH_WINDOW_SIZE, nonDuplicateTopics.length))
-      : (job.ai_provider === 'zai' ? 2 : (template.type === 'joke' ? 4 : PARALLEL_BATCH_SIZE));
+    // === PHASE 2: GENERATE non-duplicate topics with adaptive parallelism ===
+    // Concurrency starts at the provider ceiling and steps down on rate limits,
+    // stepping back up after two clean batches. Same work per post — just overlapped.
+    const CONCURRENCY_LADDER = [2, 3, 4, 6];
+    const providerCeiling = job.ai_provider === 'zai' ? 6 : (template.type === 'joke' ? 4 : 4);
+    let ladderIndex = Math.max(0, CONCURRENCY_LADDER.indexOf(providerCeiling));
+    if (CONCURRENCY_LADDER.indexOf(providerCeiling) === -1) ladderIndex = CONCURRENCY_LADDER.length - 1;
+    let cleanBatchStreak = 0;
     const effectiveInterBatchDelay = template.type === 'joke' ? 500 : INTER_BATCH_DELAY;
+    let effectiveBatchSize = useBatch
+      ? Math.max(1, Math.min(BATCH_WINDOW_SIZE, nonDuplicateTopics.length))
+      : CONCURRENCY_LADDER[ladderIndex];
     for (let genStart = 0; genStart < nonDuplicateTopics.length; genStart += effectiveBatchSize) {
+      if (!useBatch) effectiveBatchSize = CONCURRENCY_LADDER[ladderIndex];
+
       // Check time again before each generation batch
       const genElapsed = Date.now() - startTime;
       if (genElapsed > MAX_EXECUTION_TIME || topicsProcessedThisRun >= MAX_TOPICS_PER_RUN) {

@@ -1,7 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-const BUILD_TAG = 'v2026-09-07-profiles-brave-yahoo-consensus';
+const BUILD_TAG = 'v2026-09-07-profiles-verified-aliases';
 
 // ===== Mistral batch mode (50% pricing) =====
 // 'prepare'  : run all research/bio/image work live, capture the three writer
@@ -5177,6 +5177,7 @@ export type SubjectClass = {
   franchiseQid?: string;      // Wikidata QID of the work/franchise (official accounts)
   creator?: string;
   wikiTitle?: string;
+  aliases?: string[];          // verified public/stage names from Wikipedia/Wikidata
   firstAppearance?: string;   // "John Wick (2014)" / "2014"
   occupationInStory?: string; // "Hitman", "Student", ...
   actorNetWorth?: string;     // real actor's net worth (labelled as the actor's)
@@ -5273,9 +5274,16 @@ async function classifySubject(rawName: string): Promise<SubjectClass> {
       jget(`https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(name)}&srlimit=5&format=json&origin=*&redirects=1`),
       jget(`https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(`${name} fictional character`)}&srlimit=5&format=json&origin=*&redirects=1`),
     ]);
-    const hits: Array<{ title: string }> = [...(sJson?.query?.search || []), ...(cJson?.query?.search || [])];
+    const hits: Array<{ title: string; snippet?: string }> = [...(sJson?.query?.search || []), ...(cJson?.query?.search || [])];
     const tokens = normName(name).split(/\s+/).filter(t => t.length > 2);
-    const matches = hits.filter(h => tokens.length > 0 && tokens.every(t => normName(h.title).includes(t)));
+    // A duo or performer may live under a stage-name page whose title shares no
+    // tokens with the entered names (Laurent and Larry Bourgeois → Les Twins).
+    // Wikipedia's own result snippet still contains the full legal names, making
+    // it a free, strong alias signal without relaxing matching to unrelated pages.
+    const matches = hits.filter(h => {
+      const searchable = `${h.title} ${String(h.snippet || '').replace(/<[^>]+>/g, ' ')}`;
+      return tokens.length > 0 && tokens.every(t => normName(searchable).includes(t));
+    });
     // Prefer an explicit character page, then an exact-name page, then any match.
     const chosen = matches.find(h => /\((?:[^)]*\b)?character[^)]*\)/i.test(h.title))
       || matches.find(h => normName(h.title) === normName(name))
@@ -5287,6 +5295,7 @@ async function classifySubject(rawName: string): Promise<SubjectClass> {
     }
     out.hasRecord = true;
     out.wikiTitle = chosen.title;
+    if (normName(chosen.title) !== normName(name)) out.aliases = [chosen.title];
     if (/\((?:[^)]*\b)?character[^)]*\)/i.test(chosen.title)) {
       out.isFictional = true;
       out.confidence = Math.max(out.confidence, 0.9);
@@ -5300,6 +5309,13 @@ async function classifySubject(rawName: string): Promise<SubjectClass> {
     const desc: string = String(summary?.description || '');
     const extract: string = String(summary?.extract || '');
     out.description = desc || extract.slice(0, 200);
+    const publicName = extract.slice(0, 500).match(/\b(?:professionally\s+)?known\s+as\s+(?:the\s+)?["“']?([A-Z][A-Za-z0-9&'’.-]*(?:\s+[A-Z][A-Za-z0-9&'’.-]*){0,4})["”']?/);
+    if (publicName?.[1]) {
+      const alias = publicName[1].trim();
+      if (alias && normName(alias) !== normName(name) && !(out.aliases || []).some(v => normName(v) === normName(alias))) {
+        out.aliases = [...(out.aliases || []), alias];
+      }
+    }
 
     // 2) Text signals (short description + lead sentence).
     const lead = `${desc}. ${extract.slice(0, 400)}`;
@@ -5714,6 +5730,15 @@ async function imdbNameUrl(name: string): Promise<string> {
       || list.find((d: any) => typeof d?.id === 'string' && /^nm\d+$/.test(d.id));
     return hit ? `https://www.imdb.com/name/${hit.id}/` : '';
   } catch { return ''; }
+}
+
+async function imdbNameUrlForNames(names: string[]): Promise<string> {
+  const unique = [...new Set(names.map(v => (v || '').trim()).filter(Boolean))].slice(0, 3);
+  for (const name of unique) {
+    const url = await imdbNameUrl(name);
+    if (url) return url;
+  }
+  return '';
 }
 
 
@@ -11897,16 +11922,31 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
           console.log(`Real profiles: Wikidata (${subjectClass.subjectQid}) gave ${countReal()} accounts (0 credits)`);
         }
 
-        // 2) FREE: Bing + DuckDuckGo + Yahoo scrape on the subject's name.
+        // 2) FREE: Bing + DuckDuckGo + Yahoo scrape on the subject's name and
+        // verified stage/group aliases. This finds official accounts such as
+        // @officiallestwins while retaining strict lookalike protection.
         if (countReal() < 2) {
-          const freeSoc = (await freeSocialScrape(bioSearchName).catch(() => [] as FreeSocialHit[]))
-            .sort((a, b) => (Number(handleMatchesRealName(b.url, bioSearchName)) - Number(handleMatchesRealName(a.url, bioSearchName))) || (b.engines - a.engines));
+          const profileNames = [...new Set([
+            bioSearchName,
+            ...(subjectClass.aliases || []),
+            subjectClass.wikiTitle || '',
+          ].map(v => v.trim()).filter(Boolean))].slice(0, 3);
+          const aliasMatches = (url: string) => profileNames.some(name => handleMatchesRealName(url, name));
+          const batches = await Promise.all(profileNames.map(name => freeSocialScrape(name).catch(() => [] as FreeSocialHit[])));
+          const merged = new Map<string, FreeSocialHit>();
+          for (const hit of batches.flat()) {
+            const id = `${hit.key}|${hit.url}`;
+            const previous = merged.get(id);
+            if (!previous || hit.engines > previous.engines) merged.set(id, hit);
+          }
+          const freeSoc = [...merged.values()]
+            .sort((a, b) => (Number(aliasMatches(b.url)) - Number(aliasMatches(a.url))) || (b.engines - a.engines));
           for (const hit of freeSoc) {
             const k = hit.key;
             if (bioData[k] && bioData[k] !== 'Unknown') continue;
             // Accept when the handle plausibly matches the name, or when two or more
             // independent engines returned the same account for this subject.
-            if (handleMatchesRealName(hit.url, bioSearchName) || hit.engines >= 2) {
+            if (aliasMatches(hit.url) || hit.engines >= 2) {
               bioData[k] = hit.url;
               console.log(`Bio: using free-scrape ${k} = ${hit.url} (engines=${hit.engines})`);
             } else {
@@ -13533,7 +13573,12 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       let refTiles = '';
       if (visibleSocials.length < 2 && !subjectClass.isFictional) {
         const refName = (bioSearchName || topic || '').trim();
-        const imdbUrl = await imdbNameUrl(refName).catch(() => '');
+        const refNames = [...new Set([
+          ...(subjectClass.aliases || []),
+          subjectClass.wikiTitle || '',
+          refName,
+        ].map(v => v.trim()).filter(Boolean))];
+        const imdbUrl = await imdbNameUrlForNames(refNames).catch(() => '');
         const wikiUrl = subjectClass.wikiTitle
           ? `https://en.wikipedia.org/wiki/${encodeURIComponent(subjectClass.wikiTitle.replace(/\s+/g, '_'))}`
           : '';

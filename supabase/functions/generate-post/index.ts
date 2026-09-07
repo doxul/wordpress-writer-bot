@@ -1788,8 +1788,33 @@ async function searchSocialsViaSearlo(name: string): Promise<{
 // Free net-worth snippet scrape (Bing + DuckDuckGo + Yahoo HTML, plus a Bing
 // site-search for the subject's Forbes profile and rich-list pages). Used to
 // resolve a figure without spending a paid search credit. Returns plain text.
-async function freeNetWorthSnippets(name: string): Promise<string> {
-  const q = `${name} net worth`;
+// Canonical money formatter: always prints an amount in the largest sensible
+// unit, so a source that lists "2107 Million" becomes "$2.11 Billion".
+function formatUsdFigure(v: number): string {
+  if (!isFinite(v) || v <= 0) return '';
+  if (v >= 1e9) return `$${+(v / 1e9).toFixed(2)} Billion`;
+  if (v >= 1e6) return `$${+(v / 1e6).toFixed(2)} Million`;
+  if (v >= 1e3) return `$${+(v / 1e3).toFixed(2)} Thousand`;
+  return `$${Math.round(v)}`;
+}
+
+// Rewrite out-of-scale wording: "$2107 Million" -> "$2.11 Billion",
+// "$1500 Thousand" -> "$1.5 Million". Leaves in-scale amounts untouched.
+function rollUpMoneyUnits(s: string): string {
+  if (!s) return s;
+  return s.replace(/\$\s*([\d,]+(?:\.\d+)?)\s*(million|billion|thousand|k)\b/gi, (full, num: string, unit: string) => {
+    const n = parseFloat(num.replace(/,/g, ''));
+    if (!isFinite(n) || n < 1000) return full;
+    const u = unit.toLowerCase();
+    const mult = u.startsWith('b') ? 1e9 : u.startsWith('m') ? 1e6 : 1e3;
+    return formatUsdFigure(n * mult) || full;
+  });
+}
+
+// Free net-worth snippet scrape (Bing + DuckDuckGo + Yahoo HTML, plus a Bing
+// site-search for the subject's Forbes profile and rich-list pages). Used to
+// resolve a figure without spending a paid search credit. Returns plain text.
+
   const qForbes = `${name} net worth site:forbes.com OR site:wealthrank.in OR site:celebritynetworth.com`;
   const urls = [
     `https://www.bing.com/search?q=${encodeURIComponent(q)}&setlang=en-US&cc=US&count=30`,

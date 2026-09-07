@@ -7960,7 +7960,7 @@ TASK:
         }
         // Pull just the dollar amount
         const fig = finalLine.match(/\$[\d.,]+\s*(?:million|billion|thousand|k|m|b)?/i);
-        let picked = (fig ? fig[0] : finalLine).replace(/\bk\b/i, 'Thousand').replace(/\bm\b/i, 'Million').replace(/\bb\b/i, 'Billion');
+        let picked = rollUpMoneyUnits((fig ? fig[0] : finalLine).replace(/\bk\b/i, 'Thousand').replace(/\bm\b/i, 'Million').replace(/\bb\b/i, 'Billion'));
         console.log(`Net worth extractor candidates:\n${text.substring(0, 600)}`);
         console.log(`Net worth extractor picked (pre-sanity): ${picked}`);
 

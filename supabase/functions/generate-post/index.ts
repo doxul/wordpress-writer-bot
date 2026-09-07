@@ -1,7 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-const BUILD_TAG = 'v2026-09-07-real-person-classify';
+const BUILD_TAG = 'v2026-09-07-money-unit-rollup';
 
 // ===== Mistral batch mode (50% pricing) =====
 // 'prepare'  : run all research/bio/image work live, capture the three writer
@@ -1785,11 +1785,36 @@ async function searchSocialsViaSearlo(name: string): Promise<{
   }
 }
 
+// Canonical money formatter: always prints an amount in the largest sensible
+
+// unit, so a source that lists "2107 Million" becomes "$2.11 Billion".
+function formatUsdFigure(v: number): string {
+  if (!isFinite(v) || v <= 0) return '';
+  if (v >= 1e9) return `$${+(v / 1e9).toFixed(2)} Billion`;
+  if (v >= 1e6) return `$${+(v / 1e6).toFixed(2)} Million`;
+  if (v >= 1e3) return `$${+(v / 1e3).toFixed(2)} Thousand`;
+  return `$${Math.round(v)}`;
+}
+
+// Rewrite out-of-scale wording: "$2107 Million" -> "$2.11 Billion",
+// "$1500 Thousand" -> "$1.5 Million". Leaves in-scale amounts untouched.
+function rollUpMoneyUnits(s: string): string {
+  if (!s) return s;
+  return s.replace(/\$\s*([\d,]+(?:\.\d+)?)\s*(million|billion|thousand|k)\b/gi, (full, num: string, unit: string) => {
+    const n = parseFloat(num.replace(/,/g, ''));
+    if (!isFinite(n) || n < 1000) return full;
+    const u = unit.toLowerCase();
+    const mult = u.startsWith('b') ? 1e9 : u.startsWith('m') ? 1e6 : 1e3;
+    return formatUsdFigure(n * mult) || full;
+  });
+}
+
 // Free net-worth snippet scrape (Bing + DuckDuckGo + Yahoo HTML, plus a Bing
 // site-search for the subject's Forbes profile and rich-list pages). Used to
 // resolve a figure without spending a paid search credit. Returns plain text.
 async function freeNetWorthSnippets(name: string): Promise<string> {
   const q = `${name} net worth`;
+
   const qForbes = `${name} net worth site:forbes.com OR site:wealthrank.in OR site:celebritynetworth.com`;
   const urls = [
     `https://www.bing.com/search?q=${encodeURIComponent(q)}&setlang=en-US&cc=US&count=30`,
@@ -7935,7 +7960,7 @@ TASK:
         }
         // Pull just the dollar amount
         const fig = finalLine.match(/\$[\d.,]+\s*(?:million|billion|thousand|k|m|b)?/i);
-        let picked = (fig ? fig[0] : finalLine).replace(/\bk\b/i, 'Thousand').replace(/\bm\b/i, 'Million').replace(/\bb\b/i, 'Billion');
+        let picked = rollUpMoneyUnits((fig ? fig[0] : finalLine).replace(/\bk\b/i, 'Thousand').replace(/\bm\b/i, 'Million').replace(/\bb\b/i, 'Billion'));
         console.log(`Net worth extractor candidates:\n${text.substring(0, 600)}`);
         console.log(`Net worth extractor picked (pre-sanity): ${picked}`);
 
@@ -8172,7 +8197,7 @@ TASK:
             const usd = n * mult;
             if (usd < minUsd) continue;
             const unit = u.startsWith('b') ? 'Billion' : u.startsWith('m') ? 'Million' : 'Thousand';
-            vals.push({ usd, raw: `$${+n.toFixed(2)} ${unit}` });
+            vals.push({ usd, raw: formatUsdFigure(usd) || `$${+n.toFixed(2)} ${unit}` });
           }
         }
         if (vals.length === 0) return '';
@@ -13879,6 +13904,12 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
           if (v >= 1e3) return `$${+(v / 1e3).toFixed(0)} Thousand`;
           return `$${v}`;
         });
+
+        // Roll up out-of-scale wording anywhere in the article, e.g.
+        // "$2107 Million" -> "$2.11 Billion", "$1500 Thousand" -> "$1.5 Million".
+        content = rollUpMoneyUnits(content);
+        if (headingFigure) headingFigure = rollUpMoneyUnits(headingFigure);
+
 
         if (headingFigure) {
           // Force every $X (Million|Billion|Thousand) figure and every "$X – $Y unit"

@@ -8151,10 +8151,30 @@ TASK:
         }
         if (vals.length === 0) return '';
         vals.sort((a, b) => a.usd - b.usd);
-        const pick = vals[Math.floor((vals.length - 1) / 2)];
-        console.log(`Net worth from research text: ${pick.raw} (from ${vals.length} candidate${vals.length === 1 ? '' : 's'})`);
+        // Scrape artefact guard: when any source reports a million/billion-scale
+        // figure for this subject, thousand-scale candidates are junk lines from
+        // unrelated snippets — drop them before choosing.
+        let pool = vals;
+        if (vals.some(v => v.usd >= 1_000_000)) {
+          const big = vals.filter(v => v.usd >= 1_000_000);
+          if (big.length) pool = big;
+        }
+        const pick = preferMax ? pool[pool.length - 1] : pool[Math.floor((pool.length - 1) / 2)];
+        console.log(`Net worth from research text: ${pick.raw} (from ${pool.length}/${vals.length} candidate${vals.length === 1 ? '' : 's'}${preferMax ? ', preferMax' : ''})`);
         return pick.raw;
       };
+
+      // Rich-list / billionaire signal from free evidence about this subject.
+      // When present, the subject is definitely not an obscure person, so the
+      // placeholder pool must never be used and a thousand-scale figure is junk.
+      const richListSignal = (text: string, name: string): boolean => {
+        if (!text || !name) return false;
+        const low = text.toLowerCase();
+        const last = name.toLowerCase().split(/\s+/).filter(Boolean).pop() || '';
+        if (last && !low.includes(last)) return false;
+        return /\bbillionaire\b|forbes\.com\/profile|real\s*time\s*net\s*worth|world'?s billionaires|bloomberg billionaires|richest\s+(?:people|person)/.test(low);
+      };
+
 
       let isUnknownNetWorth = false;
       let netWorthSource = 'none';

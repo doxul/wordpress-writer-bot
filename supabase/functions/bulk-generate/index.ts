@@ -82,7 +82,7 @@ function stripAsterisks(s: string | null | undefined): string {
 // in WordPress content as <img class="hotlinked-featured">.
 
 // Maximum time to run before self-continuing (raised from 50s — edge functions have headroom)
-const MAX_EXECUTION_TIME = 120000;
+const MAX_EXECUTION_TIME = 150000;
 // Maximum topics to process per invocation
 const MAX_TOPICS_PER_RUN = 30;
 // Timeout for generate-post calls. Raised to 180s — net-worth research mode
@@ -96,7 +96,7 @@ const RATE_LIMIT_MAX_RETRIES = 5;
 // so a single stalled Mistral call doesn't drag siblings down with it.
 const PARALLEL_BATCH_SIZE = 3;
 // Delay between parallel topics in a batch (ms) to stagger API calls
-const INTER_TOPIC_DELAY = 200;
+const INTER_TOPIC_DELAY = 350;
 // Cooldown between generation batches when a rate-limit was hit in the previous batch (ms).
 // On healthy batches (zero 429s) we skip this entirely — see adaptive logic below.
 const INTER_BATCH_DELAY = 1500;
@@ -2074,13 +2074,21 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       console.log(`\n=== Processing ${nonDuplicateTopics.length} topic(s) starting at index ${scanIndex} ===`);
     }
 
-    // === PHASE 2: GENERATE non-duplicate topics in batches of PARALLEL_BATCH_SIZE ===
-    // Joke posts now finish in ~10s (round-1 early exit + 45s per-call timeout) — safe to run 2 in parallel.
-    const effectiveBatchSize = useBatch
-      ? Math.max(1, Math.min(BATCH_WINDOW_SIZE, nonDuplicateTopics.length))
-      : (job.ai_provider === 'zai' ? 2 : (template.type === 'joke' ? 4 : PARALLEL_BATCH_SIZE));
+    // === PHASE 2: GENERATE non-duplicate topics with adaptive parallelism ===
+    // Concurrency starts at the provider ceiling and steps down on rate limits,
+    // stepping back up after two clean batches. Same work per post — just overlapped.
+    const CONCURRENCY_LADDER = [2, 3, 4, 6];
+    const providerCeiling = job.ai_provider === 'zai' ? 6 : (template.type === 'joke' ? 4 : 4);
+    let ladderIndex = Math.max(0, CONCURRENCY_LADDER.indexOf(providerCeiling));
+    if (CONCURRENCY_LADDER.indexOf(providerCeiling) === -1) ladderIndex = CONCURRENCY_LADDER.length - 1;
+    let cleanBatchStreak = 0;
     const effectiveInterBatchDelay = template.type === 'joke' ? 500 : INTER_BATCH_DELAY;
+    let effectiveBatchSize = useBatch
+      ? Math.max(1, Math.min(BATCH_WINDOW_SIZE, nonDuplicateTopics.length))
+      : CONCURRENCY_LADDER[ladderIndex];
     for (let genStart = 0; genStart < nonDuplicateTopics.length; genStart += effectiveBatchSize) {
+      if (!useBatch) effectiveBatchSize = CONCURRENCY_LADDER[ladderIndex];
+
       // Check time again before each generation batch
       const genElapsed = Date.now() - startTime;
       if (genElapsed > MAX_EXECUTION_TIME || topicsProcessedThisRun >= MAX_TOPICS_PER_RUN) {
@@ -2128,8 +2136,9 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         continue;
       }
 
-      console.log(`\n=== Generating batch: ${genBatch.length} topic(s) ===`);
-      await setActivity(`Generating: ${genBatch.map(t => t.name).join(', ')}`);
+      console.log(`\n=== Generating batch: ${genBatch.length} topic(s) (parallel=${effectiveBatchSize}) ===`);
+      await setActivity(`Generating ${genBatch.length} in parallel: ${genBatch.map(t => t.name).join(', ')}`);
+
       let batchHadRateLimit = false;
       
       // Pipeline: generate + save/publish in one parallel pass per topic
@@ -2284,6 +2293,25 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         }
       }
 
+      // Adaptive concurrency: step down one rung on a rate limit, step back up after two clean batches.
+      if (!useBatch) {
+        if (batchHadRateLimit) {
+          cleanBatchStreak = 0;
+          if (ladderIndex > 0) {
+            ladderIndex--;
+            console.log(`Rate limit hit — stepping parallelism down to ${CONCURRENCY_LADDER[ladderIndex]}`);
+          }
+        } else {
+          cleanBatchStreak++;
+          const ceilingIndex = Math.max(0, CONCURRENCY_LADDER.indexOf(providerCeiling));
+          if (cleanBatchStreak >= 2 && ladderIndex < ceilingIndex) {
+            ladderIndex++;
+            cleanBatchStreak = 0;
+            console.log(`Two clean batches — stepping parallelism up to ${CONCURRENCY_LADDER[ladderIndex]}`);
+          }
+        }
+      }
+
       // Adaptive cooldown: only sleep between batches if the just-finished batch had a rate-limit hit.
       // Healthy batches continue immediately to save wall time.
       if (batchHadRateLimit && template.type !== 'joke' && genStart + effectiveBatchSize < nonDuplicateTopics.length) {
@@ -2292,6 +2320,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       } else if (template.type === 'joke' && effectiveInterBatchDelay > 0 && genStart + effectiveBatchSize < nonDuplicateTopics.length) {
         await new Promise(r => setTimeout(r, effectiveInterBatchDelay));
       }
+
     }
 
     // Update progress after processing the full scan batch

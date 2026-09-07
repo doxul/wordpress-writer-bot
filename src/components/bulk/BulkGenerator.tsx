@@ -1110,11 +1110,39 @@ function JobIssuesList({ skippedPosts, failedPosts }: { skippedPosts: any[]; fai
           </p>
           <div className="rounded border border-border/50 p-1.5">
             <div className="space-y-0.5">
-              {visibleSkipped.map((p: any, i: number) => (
-                <p key={i} className="text-xs text-muted-foreground pl-2 truncate">
-                  • {p.topic || p.title || 'Unknown'}
-                </p>
-              ))}
+              {visibleSkipped.map((p: any, i: number) => {
+                const corrected = p?.nameCorrection?.from && p?.nameCorrection?.to && p.nameCorrection.from !== p.nameCorrection.to
+                  ? `${p.nameCorrection.from} → ${p.nameCorrection.to}`
+                  : null;
+                const detail = p.reason || (p.matchedSlug ? `matched ${p.matchedSlug}` : '');
+                const link = p.existingWordpressPostId && siteUrl
+                  ? `${siteUrl.replace(/\/+$/, '')}/?p=${p.existingWordpressPostId}`
+                  : null;
+                return (
+                  <p
+                    key={i}
+                    className="text-xs text-muted-foreground pl-2 break-words"
+                    title={[p.topic, corrected, detail].filter(Boolean).join(' — ')}
+                  >
+                    • {p.topic || p.title || 'Unknown'}
+                    {corrected && <span className="text-foreground/70"> ({corrected})</span>}
+                    {detail && <span> — {detail}</span>}
+                    {link && (
+                      <>
+                        {' '}
+                        <a
+                          href={link}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-primary underline"
+                        >
+                          view post
+                        </a>
+                      </>
+                    )}
+                  </p>
+                );
+              })}
             </div>
           </div>
           {renderPager(reversedSkipped.length, skippedPage, skippedTotalPages, setSkippedPage)}

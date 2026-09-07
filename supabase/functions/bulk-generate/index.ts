@@ -1972,7 +1972,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       try {
         const { data: cached } = await supabase
           .from('wp_slug_cache')
-          .select('slug,status')
+          .select('slug,status,wp_post_id')
           .eq('site_id', job.site_id)
           .in('slug', topicSlugs);
         if (Array.isArray(cached)) {

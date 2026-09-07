@@ -8197,7 +8197,7 @@ TASK:
             const usd = n * mult;
             if (usd < minUsd) continue;
             const unit = u.startsWith('b') ? 'Billion' : u.startsWith('m') ? 'Million' : 'Thousand';
-            vals.push({ usd, raw: `$${+n.toFixed(2)} ${unit}` });
+            vals.push({ usd, raw: formatUsdFigure(usd) || `$${+n.toFixed(2)} ${unit}` });
           }
         }
         if (vals.length === 0) return '';

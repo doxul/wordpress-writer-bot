@@ -5606,19 +5606,30 @@ async function freeSocialScrape(name: string): Promise<FreeSocialHit[]> {
   const votes = new Map<string, { key: SocialKey; url: string; engines: Set<string> }>();
   await Promise.all(urls.map(async (u) => {
     const host = new URL(u).host;
+    let html = '';
+    for (let attempt = 0; attempt < 2 && !html; attempt++) {
+      if (attempt) await new Promise(res => setTimeout(res, 700));
+      try {
+        const ctl = new AbortController();
+        const timer = setTimeout(() => ctl.abort(), 12000);
+        const r = await fetch(u, {
+          signal: ctl.signal,
+          redirect: 'follow',
+          headers: {
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+            'Accept': 'text/html,application/xhtml+xml',
+            'Accept-Language': 'en-US,en;q=0.9',
+          },
+        });
+        clearTimeout(timer);
+        if (!r.ok) { console.log(`Free socials: ${host} HTTP ${r.status} (attempt ${attempt + 1})`); await r.body?.cancel(); continue; }
+        html = await r.text();
+      } catch (e) {
+        console.log(`Free socials: ${host} failed (attempt ${attempt + 1}): ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
+    if (!html) return;
     try {
-      const ctl = new AbortController();
-      const timer = setTimeout(() => ctl.abort(), 9000);
-      const r = await fetch(u, {
-        signal: ctl.signal,
-        headers: {
-          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-          'Accept-Language': 'en-US,en;q=0.9',
-        },
-      });
-      clearTimeout(timer);
-      if (!r.ok) { console.log(`Free socials: ${host} HTTP ${r.status}`); return; }
-      let html = await r.text();
       html = html.replace(/&amp;/g, '&').replace(/&#x2F;/gi, '/').replace(/&#47;/g, '/').replace(/&quot;/g, '"');
       const found: string[] = html.match(/https?:\/\/(?:[A-Za-z0-9-]+\.)*(?:instagram|facebook|twitter|x|youtube|tiktok)\.com\/[^\s"'<>\\)]{2,120}/gi) || [];
       // Redirector wrappers: DuckDuckGo (uddg=), Bing (u=), Yahoo (/RU=<enc>/RK=)

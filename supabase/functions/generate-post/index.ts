@@ -1,7 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-const BUILD_TAG = 'v2026-09-07-free-networth-first';
+const BUILD_TAG = 'v2026-09-07-real-person-classify';
 
 // ===== Mistral batch mode (50% pricing) =====
 // 'prepare'  : run all research/bio/image work live, capture the three writer
@@ -5279,29 +5279,45 @@ async function classifySubject(rawName: string): Promise<SubjectClass> {
       jget(`https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(name)}&srlimit=5&format=json&origin=*&redirects=1`),
       jget(`https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(`${name} fictional character`)}&srlimit=5&format=json&origin=*&redirects=1`),
     ]);
-    const hits: Array<{ title: string; snippet?: string }> = [...(sJson?.query?.search || []), ...(cJson?.query?.search || [])];
+    const plainHits: Array<{ title: string; snippet?: string }> = sJson?.query?.search || [];
+    const charHits: Array<{ title: string; snippet?: string }> = cJson?.query?.search || [];
     const tokens = normName(name).split(/\s+/).filter(t => t.length > 2);
     // A duo or performer may live under a stage-name page whose title shares no
     // tokens with the entered names (Laurent and Larry Bourgeois → Les Twins).
     // Wikipedia's own result snippet still contains the full legal names, making
     // it a free, strong alias signal without relaxing matching to unrelated pages.
-    const matches = hits.filter(h => {
-      const searchable = `${h.title} ${String(h.snippet || '').replace(/<[^>]+>/g, ' ')}`;
-      return tokens.length > 0 && tokens.every(t => normName(searchable).includes(t));
-    });
-    // Prefer an explicit character page, then an exact-name page, then any match.
-    const chosen = matches.find(h => /\((?:[^)]*\b)?character[^)]*\)/i.test(h.title))
+    // But a CAST mention ("portrayed by Keanu Reeves") must never count: that is
+    // how real actors were being replaced by the characters they play.
+    const CAST_MENTION_RE = /\b(?:portrayed|played|voiced|starring|stars|acted)\s+by\b[^.;]*/gi;
+    const plainMatch = (h: { title: string; snippet?: string }) => {
+      const snippet = String(h.snippet || '').replace(/<[^>]+>/g, ' ').replace(CAST_MENTION_RE, ' ');
+      const searchable = normName(`${h.title} ${snippet}`);
+      return tokens.length > 0 && tokens.every(t => searchable.includes(t));
+    };
+    // The character page must BE the subject, not merely mention it.
+    const isSubjectTitle = (title: string) => {
+      const a = normName(title), b = normName(name);
+      return a === b || a.startsWith(`${b} `) || a.startsWith(b);
+    };
+    const matches = plainHits.filter(plainMatch);
+    const charMatches = charHits.filter(h => isSubjectTitle(h.title));
+    // Prefer an explicit character page (only when it is the subject itself),
+    // then an exact-name page, then any match.
+    const chosen = charMatches.find(h => /\((?:[^)]*\b)?character[^)]*\)/i.test(h.title))
       || matches.find(h => normName(h.title) === normName(name))
+      || charMatches[0]
       || matches[0]
       || null;
     if (!chosen) {
       console.log(`Subject class: no matching Wikipedia page for "${name}"`);
       return out;
     }
+    const chosenFromCharSearch = charMatches.some(h => h.title === chosen.title);
+    console.log(`Subject class: chose page "${chosen.title}" for "${name}" via ${chosenFromCharSearch ? 'character search' : 'plain-name search'}`);
     out.hasRecord = true;
     out.wikiTitle = chosen.title;
     if (normName(chosen.title) !== normName(name)) out.aliases = [chosen.title];
-    if (/\((?:[^)]*\b)?character[^)]*\)/i.test(chosen.title)) {
+    if (isSubjectTitle(chosen.title) && /\((?:[^)]*\b)?character[^)]*\)/i.test(chosen.title)) {
       out.isFictional = true;
       out.confidence = Math.max(out.confidence, 0.9);
     }
@@ -5373,10 +5389,15 @@ async function classifySubject(rawName: string): Promise<SubjectClass> {
         }
         console.log(`Subject class: "${name}" resolved to the work "${chosen.title}" → treating as its title character`);
       }
-      // Real human (P31 = Q5) overrides weaker fiction guesses.
-      if (p31.includes('Q5') && out.confidence < 1) {
+      // Real human (P31 = Q5) is the strongest evidence there is — it always wins.
+      if (p31.includes('Q5')) {
+        if (out.isFictional) console.log(`Subject class: "${name}" page "${chosen.title}" is a real human (Q5) — clearing fiction flag`);
         out.isFictional = false;
         out.confidence = 0;
+        if (out.aliases && out.aliases.some(a => normName(a) === normName(chosen.title))) {
+          out.aliases = out.aliases.filter(a => normName(a) !== normName(chosen.title));
+          if (out.aliases.length === 0) out.aliases = undefined;
+        }
       }
 
       // present in work (P1441) / from narrative universe (P1080) — franchise name.

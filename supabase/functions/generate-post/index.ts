@@ -8248,7 +8248,33 @@ TASK:
           console.log('Research-text net worth pass failed:', err instanceof Error ? err.message : err);
         }
 
-        // ===== STEP 2 (PAID) — only if the free pass found nothing =====
+        // ===== STEP 1b (FREE) — dedicated "<name> net worth" web pass =====
+        // Wikipedia articles rarely contain the phrase "net worth", so a
+        // genuinely well-known subject can fall through STEP 1. Scrape the free
+        // engines (Bing + DuckDuckGo + Yahoo, plus a Forbes/rich-list site
+        // search) before spending a single paid credit.
+        let richListHit = false;
+        if (batchMode !== 'assemble') {
+          try {
+            const freeWeb = await freeNetWorthSnippets(classifyName).catch(() => '');
+            if (freeWeb) {
+              richListHit = richListSignal(freeWeb, classifyName);
+              const fromWeb = extractNetWorthFromResearchText(classifyName ? freeWeb : '', classifyName, richListHit ? 1_000_000 : 10_000, richListHit);
+              if (!figure && fromWeb && !isJunkFigure(fromWeb)) {
+                figure = fromWeb;
+                netWorthSource = 'free-web';
+                console.log(`PHASE 1: figure taken from FREE web pass: ${figure} (richList=${richListHit})`);
+              } else if (!figure) {
+                console.log(`PHASE 1: free web pass produced no usable figure (richList=${richListHit})`);
+              }
+            }
+          } catch (err) {
+            console.log('Free web net worth pass failed:', err instanceof Error ? err.message : err);
+          }
+        }
+
+        // ===== STEP 2 (PAID) — only if the free passes found nothing =====
+
         if (!figure && searloCreditsExhausted) {
           console.log('PHASE 1: search credits exhausted (HTTP 402) — skipping paid net-worth lookups entirely');
         } else if (!figure) {

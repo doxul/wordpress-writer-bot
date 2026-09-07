@@ -1,7 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-const BUILD_TAG = 'v2026-09-06-one-shared-paid-search';
+const BUILD_TAG = 'v2026-09-07-never-skip-real-person';
 
 // ===== Mistral batch mode (50% pricing) =====
 // 'prepare'  : run all research/bio/image work live, capture the three writer
@@ -3499,8 +3499,19 @@ function resetCachedResearchCitations() { cachedResearchCitations = []; }
 // article research, net-worth rounds, data calls). 1 credit = 1 /search/web
 // HTTP call. Every subsystem already degrades gracefully on an empty result,
 // so exceeding the budget trims the long tail instead of failing the post.
-const SEARLO_TOTAL_BUDGET = 2;
-function searloBudgetLeft(): boolean { return searloApiCalls < SEARLO_TOTAL_BUDGET; }
+const SEARLO_BASE_BUDGET = 2;
+const SEARLO_THIN_SUBJECT_BUDGET = 4; // lesser-known real people only
+let searloBudgetMax = SEARLO_BASE_BUDGET;
+function searloBudgetLeft(): boolean { return searloApiCalls < searloBudgetMax; }
+function resetSearloBudget() { searloBudgetMax = SEARLO_BASE_BUDGET; }
+// Unlocked once per post for a genuinely obscure REAL subject (no encyclopedia
+// record / empty core bio fields) while "scrape Google for lesser-known people"
+// is on. Well-known names never reach this, so typical cost stays at 1-2.
+function unlockThinSubjectBudget(reason: string) {
+  if (searloBudgetMax >= SEARLO_THIN_SUBJECT_BUDGET) return;
+  searloBudgetMax = SEARLO_THIN_SUBJECT_BUDGET;
+  console.log(`Searlo budget: raised to ${SEARLO_THIN_SUBJECT_BUDGET} for thin subject (${reason})`);
+}
 // Per-request result cache. Identical (normalized) queries fired by different
 // subsystems reuse the cached payload and cost 0 extra credits.
 const searloQueryCache = new Map<string, any>();
@@ -3526,7 +3537,7 @@ function putSocialLinks(name: string, links: string[]) {
 function getSocialLinks(name: string): string[] {
   return socialLinksCache.get(socialLinksKey(name)) || [];
 }
-function resetSearloCaches() { searloQueryCache.clear(); socialLinksCache.clear(); resetEvidencePool(); }
+function resetSearloCaches() { searloQueryCache.clear(); socialLinksCache.clear(); resetEvidencePool(); resetSearloBudget(); }
 
 // ---- Shared paid-search evidence pool ------------------------------------
 // ONE paid Searlo query per post. Every subsystem (net-worth figure, bio gaps,
@@ -3633,7 +3644,7 @@ async function searloBuyQuery(query: string, limit = 20, timeoutMs = 12000): Pro
     return null;
   }
   if (!searloBudgetLeft()) {
-    console.log(`Evidence pool: per-post budget (${SEARLO_TOTAL_BUDGET}) reached, no purchase`);
+    console.log(`Evidence pool: per-post budget (${searloBudgetMax}) reached, no purchase`);
     return null;
   }
   const url = `https://api.searlo.tech/api/v1/search/web?q=${encodeURIComponent(query)}&limit=${limit}&gl=us&safe=off`;
@@ -7568,6 +7579,11 @@ Answer concisely and factually, based strictly on the evidence above.`;
         if (batchMode === 'prepare') batchPrepared.subjectClass = subjectClass;
       }
       const fictionalRule = subjectClass.isFictional ? buildFictionalRule(classifyName, subjectClass) : '';
+      // Lesser-known REAL person with no encyclopedia record: allow the extra
+      // targeted paid searches the "scrape Google" toggle exists for.
+      if (useResearch && !subjectClass.isFictional && !subjectClass.hasRecord) {
+        unlockThinSubjectBudget('no encyclopedia record');
+      }
 
       const headingPrompt = request.headingPrompt?.trim();
       let headingFigure = '';
@@ -9638,7 +9654,7 @@ TASK:
       // ========== 5. SEARLO.TECH (gated by SEARLO_API_KEY) ==========
       const SEARLO_API_KEY = Deno.env.get('SEARLO_API_KEY');
       let searloCallCount = 0;
-      // Bio-cascade share of the global SEARLO_TOTAL_BUDGET. Kept below the global
+      // Bio-cascade share of the global Searlo. Kept below the global
       // budget so data-critical net-worth/research queries always keep room; the
       // free cascade (Wikipedia/Wikidata/IMDb/FamousBirthdays/Bing/DDG) runs first.
       const SEARLO_MAX_CALLS = 4;
@@ -10675,6 +10691,12 @@ TASK:
           const factKeys = ['spouse','children','parents','height','gender'];
           const missingFacts = factKeys.filter(k => !merged[k]);
           const missingSocials = ['instagram','facebook','twitter','youtube','tiktok'].filter(k => !merged[k]);
+          // Core facts still empty after every free source: this is a lesser-known
+          // real subject, so allow the extra targeted paid searches.
+          const coreEmpty = ['birthDate','profession','birthPlace'].filter(k => !merged[k]).length >= 2;
+          if (!subjectClass.isFictional && (coreEmpty || missingFacts.length >= 4)) {
+            unlockThinSubjectBudget('core bio fields still empty after free sources');
+          }
 
           // Accumulate raw snippet text across every Searlo call so we can do
           // an LLM extraction pass at the end for fields the regex missed.
@@ -13496,30 +13518,48 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
 
       const excerpt = articleContent.substring(0, 160).replace(/\n/g, ' ').replace(/<[^>]*>/g, '').trim() + '...';
 
-      // ===== QUALITY GATE (balanced) =====
-      // Reject rather than publish a thin or hedge-filled article. bulk-generate
-      // records the rejection so the name appears in the History download list.
+      // ===== HEDGE SCRUB + QUALITY GATE =====
+      // Real people are NEVER rejected. Thin research is handled by removing the
+      // "no information available" filler sentences and publishing what we have.
+      // Rejection exists for exactly one case: a fictional character with no
+      // encyclopedia record and no usable research.
+      const HEDGE_RE = /(no (?:publicly )?(?:available|reliable|verified|confirmed) information|not publicly (?:known|available|disclosed|documented)|information (?:is|was) (?:not|un)available|as of my (?:knowledge|last update)|there (?:is|are) no (?:public|reliable) (?:records?|sources?|details?)|cannot be (?:verified|confirmed)|little(?: to no)? information|remains? unknown)/i;
       try {
-        const plainBody = content.replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
-        const HEDGE_RE = /(no (?:publicly )?(?:available|reliable|verified|confirmed) information|not publicly (?:known|available|disclosed|documented)|information (?:is|was) (?:not|un)available|as of my (?:knowledge|last update)|there (?:is|are) no (?:public|reliable) (?:records?|sources?|details?)|cannot be (?:verified|confirmed)|little(?: to no)? information|remains? unknown|unclear|unverified)/gi;
-        const hedgeHits = (plainBody.match(HEDGE_RE) || []).length;
-        const unknownHits = (plainBody.match(/\bunknown\b/gi) || []).length;
-        const reasons: string[] = [];
-        if (plainBody.length < 1800) reasons.push(`article too short (${plainBody.length} chars)`);
-        if (hedgeHits >= 5) reasons.push(`too many "no information available" statements (${hedgeHits})`);
-        if (unknownHits >= 12) reasons.push(`too many unknown fields (${unknownHits})`);
-        if (!subjectClass.hasRecord && !researchBlock && hedgeHits >= 2) {
-          reasons.push('no encyclopedia record and no usable research sources');
-        }
-        if (reasons.length) {
-          const rejectReason = reasons.join('; ');
+        let scrubbed = 0;
+        content = content.replace(
+          /<!--\s*wp:paragraph[\s\S]*?<!--\s*\/wp:paragraph\s*-->/g,
+          (block) => {
+            const out = block.replace(/(<p\b[^>]*>)([\s\S]*?)(<\/p>)/gi, (_m, open, inner, close) => {
+              const sentences = String(inner).match(/[^.!?]*[.!?]+|[^.!?]+$/g) || [String(inner)];
+              const kept = sentences.filter((s) => {
+                const plain = s.replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').trim();
+                if (!plain) return true;
+                // Only drop filler: hedge phrase and no concrete number in it.
+                if (HEDGE_RE.test(plain) && !/\d/.test(plain)) { scrubbed++; return false; }
+                return true;
+              });
+              return `${open}${kept.join('').trim()}${close}`;
+            });
+            // Paragraph left empty after the scrub → drop the whole block.
+            const plainLeft = out.replace(/<!--[\s\S]*?-->/g, '').replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').trim();
+            return plainLeft ? out : '';
+          }
+        );
+        if (scrubbed) console.log(`Hedge scrub: removed ${scrubbed} filler sentence(s) from "${topic}"`);
+      } catch (e) {
+        console.log('Hedge scrub error (publishing anyway):', e instanceof Error ? e.message : e);
+      }
+
+      try {
+        if (subjectClass.isFictional && !subjectClass.hasRecord && !researchBlock) {
+          const rejectReason = 'fictional character with no encyclopedia record and no usable research sources';
           console.log(`QUALITY GATE: rejecting "${topic}" — ${rejectReason}`);
           return new Response(
             JSON.stringify({
               success: true,
               rejected: true,
               rejectReason,
-              isFictional: subjectClass.isFictional,
+              isFictional: true,
               topic,
               usage: tokenUsage,
               searloCalls: searloApiCalls,

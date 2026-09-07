@@ -3537,7 +3537,7 @@ function putSocialLinks(name: string, links: string[]) {
 function getSocialLinks(name: string): string[] {
   return socialLinksCache.get(socialLinksKey(name)) || [];
 }
-function resetSearloCaches() { searloQueryCache.clear(); socialLinksCache.clear(); resetEvidencePool(); }
+function resetSearloCaches() { searloQueryCache.clear(); socialLinksCache.clear(); resetEvidencePool(); resetSearloBudget(); }
 
 // ---- Shared paid-search evidence pool ------------------------------------
 // ONE paid Searlo query per post. Every subsystem (net-worth figure, bio gaps,

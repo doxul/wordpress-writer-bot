@@ -226,8 +226,9 @@ serve(async (req) => {
         { global: { headers: { Authorization: authHeader } } });
       const { data: { user } } = await userClient.auth.getUser();
       if (!user) return json({ error: 'Unauthorized' }, 401);
-      const { data: site } = await supabase.from('wordpress_sites').select('*').eq('id', siteId).eq('user_id', user.id).maybeSingle();
+      const { data: site } = await supabase.from('wordpress_sites').select('*').eq('id', siteId).maybeSingle();
       if (!site) return json({ error: 'Site not found' }, 404);
+      const ownerId = site.user_id || user.id;
 
       const { data: existing } = await supabase.from('name_audit_jobs').select('*')
         .eq('site_id', siteId).in('status', ['pending', 'running', 'paused'])

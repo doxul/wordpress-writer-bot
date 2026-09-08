@@ -14266,6 +14266,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
 
       console.log('Article generation complete!');
       console.log(`Searlo credits used for "${topic}": ${searloApiCalls}`);
+      console.log(`Z.ai paid-model fallbacks for "${topic}": ${ZAI_PAID_FALLBACKS}`);
       console.log('Article image URL:', articleImageUrl || 'none found');
       
       const articleImageAlternates: string[] = Array.isArray((searchFeaturedImage as any)._lastAlternates)

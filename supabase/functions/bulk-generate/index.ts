@@ -10,7 +10,7 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
 
-const BULK_BUILD_TAG = 'v2026-09-08-durable-worker-lease';
+const BULK_BUILD_TAG = 'v2026-09-08-pause-wins-over-handoff';
 console.log(`bulk-generate BUILD=${BULK_BUILD_TAG} (module load)`);
 
 // Wrap the source URL through images.weserv.nl so hotlink-protected hosts
@@ -376,6 +376,67 @@ async function processJob(jobId: string, supabaseUrl: string, serviceRoleKey: st
   const completedPosts: any[] = job.completed_posts || [];
   const failedPosts: any[] = job.failed_posts || [];
   let currentIndex = job.current_index || 0;
+
+  const readJobStatus = async (): Promise<string | null> => {
+    const { data } = await supabase
+      .from('bulk_generation_jobs')
+      .select('status')
+      .eq('id', jobId)
+      .maybeSingle();
+    return data?.status ?? null;
+  };
+
+  // A manual pause (or cancel) always wins over an automatic handoff. Previously a
+  // handoff wrote status='pending' unconditionally, so a pause landing mid-batch was
+  // overwritten and the watchdog picked the job straight back up. The status guard is
+  // applied inside the UPDATE, so a pause that lands during the write still wins, and
+  // the next worker is only invoked when the handoff row actually changed.
+  const handOffOrStop = async (
+    saveIndex: number,
+    activity = 'Handing off automatically to the next worker',
+  ): Promise<void> => {
+    const progress = {
+      current_index: saveIndex,
+      completed_posts: completedPosts,
+      failed_posts: failedPosts,
+    };
+    const status = await readJobStatus();
+    if (status === 'paused' || status === 'cancelled' || status === 'completed') {
+      console.log(`Job ${jobId} is ${status} — saving progress and stopping instead of handing off`);
+      await fencedJobUpdate({
+        ...progress,
+        worker_token: null,
+        lease_expires_at: null,
+        current_activity: null,
+      });
+      return;
+    }
+    const { data: handed, error: handErr } = await supabase
+      .from('bulk_generation_jobs')
+      .update({
+        status: 'pending',
+        ...progress,
+        worker_token: null,
+        lease_expires_at: null,
+        heartbeat_at: new Date().toISOString(),
+        current_activity: activity,
+      })
+      .eq('id', jobId)
+      .eq('worker_token', workerToken)
+      .not('status', 'in', '("paused","cancelled","completed")')
+      .select('id');
+    if (handErr) {
+      console.error(`Handoff write failed for job ${jobId}:`, handErr);
+      return;
+    }
+    if (!handed || handed.length === 0) {
+      console.log(`Job ${jobId} was paused/cancelled or re-claimed during handoff — not self-continuing`);
+      return;
+    }
+    await new Promise(resolve => setTimeout(resolve, 100));
+    await selfContinue(jobId, supabaseUrl, anonKey);
+  };
+
 
   console.log(`Job ${jobId}: Starting from index ${currentIndex}, total topics: ${topics.length}`);
 
@@ -1821,20 +1882,9 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       }
 
       if (leaseLost) return;
-      await fencedJobUpdate({
-          status: 'pending',
-          current_index: scanIndex,
-          completed_posts: completedPosts,
-          failed_posts: failedPosts,
-          worker_token: null,
-          lease_expires_at: null,
-          heartbeat_at: new Date().toISOString(),
-          current_activity: 'Handing off automatically to the next worker',
-        });
-      
-      await new Promise(resolve => setTimeout(resolve, 100));
-      await selfContinue(jobId, supabaseUrl, anonKey);
+      await handOffOrStop(scanIndex);
       return;
+
     }
 
     // === CHECK PAUSE/CANCEL ===
@@ -2074,38 +2124,36 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         console.log(`Time/batch limit reached during generation (${genElapsed}ms). lastCompletedIndex=${lastCompletedIndex}, saving current_index=${saveIndex}`);
         
         if (leaseLost) return;
-        await fencedJobUpdate({
-            status: 'pending',
-            current_index: saveIndex,
-            completed_posts: completedPosts,
-            failed_posts: failedPosts,
-            worker_token: null,
-            lease_expires_at: null,
-            heartbeat_at: new Date().toISOString(),
-            current_activity: 'Handing off automatically to the next worker',
-          });
-        
-        await new Promise(resolve => setTimeout(resolve, 100));
-        await selfContinue(jobId, supabaseUrl, anonKey);
+        await handOffOrStop(saveIndex);
         return;
       }
 
       if (MAX_EXECUTION_TIME - genElapsed < MIN_BATCH_START_BUDGET_MS) {
         const saveIndex = Math.max(scanIndex, lastCompletedIndex + 1);
         console.log(`Only ${MAX_EXECUTION_TIME - genElapsed}ms remains — handing off before another generation batch`);
-        await fencedJobUpdate({
-          status: 'pending',
-          current_index: saveIndex,
-          completed_posts: completedPosts,
-          failed_posts: failedPosts,
-          worker_token: null,
-          lease_expires_at: null,
-          heartbeat_at: new Date().toISOString(),
-          current_activity: 'Handing off automatically to the next worker',
-        });
-        await selfContinue(jobId, supabaseUrl, anonKey);
+        await handOffOrStop(saveIndex);
         return;
       }
+
+      // A manual pause must stop generation promptly, not only at the top of the
+      // outer loop — check once per parallel batch (one cheap read per ~6 posts).
+      {
+        const batchStatus = await readJobStatus();
+        if (batchStatus === 'paused' || batchStatus === 'cancelled') {
+          const saveIndex = Math.max(scanIndex, lastCompletedIndex + 1);
+          console.log(`Job ${jobId} was ${batchStatus} mid-run — saving current_index=${saveIndex} and stopping`);
+          await fencedJobUpdate({
+            current_index: saveIndex,
+            completed_posts: completedPosts,
+            failed_posts: failedPosts,
+            worker_token: null,
+            lease_expires_at: null,
+            current_activity: null,
+          });
+          return;
+        }
+      }
+
 
       const genEnd = Math.min(genStart + effectiveBatchSize, nonDuplicateTopics.length);
       let genBatch = nonDuplicateTopics.slice(genStart, genEnd);
@@ -2164,18 +2212,8 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         if (windowResult.kind === 'continue') {
           const saveIndex = Math.max(scanIndex, lastCompletedIndex + 1);
           console.log(`Batch mode: pausing this invocation, saving current_index=${saveIndex} and self-continuing`);
-          await fencedJobUpdate({
-              status: 'pending',
-              current_index: saveIndex,
-              completed_posts: completedPosts,
-              failed_posts: failedPosts,
-              worker_token: null,
-              lease_expires_at: null,
-              heartbeat_at: new Date().toISOString(),
-              current_activity: 'Handing off automatically to the next worker',
-            });
-          await new Promise((resolve) => setTimeout(resolve, 100));
-          await selfContinue(jobId, supabaseUrl, anonKey);
+          await handOffOrStop(saveIndex);
+
           return;
         }
         saveResults = windowResult.results;

@@ -50,6 +50,8 @@ export const NameAuditButton = ({ siteId, siteName }: Props) => {
   const [downloading, setDownloading] = useState(false);
   const [autoRestarts, setAutoRestarts] = useState(0);
   const lastAutoRef = useRef(0);
+  const samplesRef = useRef<{ t: number; n: number }[]>([]);
+  const [rate, setRate] = useState<number | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -63,6 +65,17 @@ export const NameAuditButton = ({ siteId, siteName }: Props) => {
       if (cancelled) return;
       const j = (data?.[0] as AuditJob) || null;
       setJob(j);
+
+      // Live throughput over the last ~2 minutes, so the ETA reflects the
+      // current parallel pace rather than the whole run's average.
+      if (j && j.stage === 'checking') {
+        const s = samplesRef.current;
+        s.push({ t: Date.now(), n: j.processed_names });
+        while (s.length > 2 && Date.now() - s[0].t > 120000) s.shift();
+        const first = s[0], last = s[s.length - 1];
+        const mins = (last.t - first.t) / 60000;
+        setRate(mins > 0.3 ? Math.round((last.n - first.n) / mins) : null);
+      }
 
       // Auto-restart a stalled scan so it keeps going without manual clicks.
       if (j && (j.status === 'running' || j.status === 'pending')) {
@@ -182,9 +195,12 @@ export const NameAuditButton = ({ siteId, siteName }: Props) => {
     return h ? `${h}h ${m}m` : m ? `${m}m ${s % 60}s` : `${s}s`;
   };
   const elapsed = job ? fmtDur((isDone ? new Date(job.updated_at).getTime() : Date.now()) - new Date(job.created_at).getTime()) : '';
-  const remaining = job && job.stage === 'checking' && job.processed_names > 5
-    ? fmtDur(((Date.now() - new Date(job.created_at).getTime()) / job.processed_names) * (job.distinct_names - job.processed_names))
-    : null;
+  const left = job ? Math.max(0, job.distinct_names - job.processed_names) : 0;
+  const remaining = job && job.stage === 'checking' && rate && rate > 0
+    ? fmtDur((left / rate) * 60000)
+    : job && job.stage === 'checking' && job.processed_names > 5
+      ? fmtDur(((Date.now() - new Date(job.created_at).getTime()) / job.processed_names) * left)
+      : null;
 
   const stageLabel = isDone ? 'Finished'
     : job?.stage === 'grouping' ? 'Step 1 of 2 — grouping posts by person'
@@ -247,8 +263,10 @@ export const NameAuditButton = ({ siteId, siteName }: Props) => {
                 {job.stage === 'grouping'
                   ? `Loaded ${job.total_slugs.toLocaleString()} posts so far…`
                   : `${job.processed_names.toLocaleString()} done · ${Math.max(0, job.distinct_names - job.processed_names).toLocaleString()} remaining of ${job.distinct_names.toLocaleString()} names (${pct}%)`}
+                {rate !== null && ` · ${rate.toLocaleString()} names/min`}
                 {remaining && ` · about ${remaining} left`}
               </div>
+
 
             </>
           )}

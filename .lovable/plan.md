@@ -11,7 +11,7 @@ Today the check only fixes small spelling slips against the encyclopedia (Roxa t
 
 1. **Free stage (unchanged):** encyclopedia lookup for a genuine spelling slip.
 2. **New search-consensus stage** (only when stage 1 finds nothing solid):
-   - Run one paid web search for the topic as typed ("gal bardot net worth"), plus free suggestion results.
+   - Run one paid web search for the name only ("gal bardot"), without the "net worth" keyword, plus free suggestion results.
    - Pull the person names out of the result titles and snippets and count them.
    - Accept a correction only when one person clearly dominates: named in most of the top results, across at least three different sites, sharing at least one exact word with the typed name ("Gal", "Eddie"), and confirmed as a real person page in the encyclopedia.
    - Anything murkier is left as typed and logged, so we never swap in a random celebrity.
@@ -40,7 +40,7 @@ Nothing on your site is changed by the audit — report only, as you chose. Once
 
 ## Technical notes
 
-- `supabase/functions/generate-post/index.ts`: add `resolveSubjectIdentity()` after the existing `resolveCanonicalSubjectName()` returns nothing. It reuses `searloBuyQuery` (one purchase, counted in the per-post budget with an allowance bump), extracts capitalised 2-3 word candidate names from titles/snippets, scores by document frequency + distinct domains, requires one shared exact token with the typed name and a person-page confirmation via the existing Wikipedia person heuristic. Cache under `NAME_FIX_SOURCE = 'namefix-v4'` in `bio_facts`. Corrected name flows into `effectiveTopic` exactly like the current fix, so title, slug, research, socials and image search all follow.
+- `supabase/functions/generate-post/index.ts`: add `resolveSubjectIdentity()` after the existing `resolveCanonicalSubjectName()` returns nothing. It reuses `searloBuyQuery` with a name-only query (the person's name, no "net worth"/article words — one purchase, counted in the per-post budget with an allowance bump), extracts capitalised 2-3 word candidate names from titles/snippets, scores by document frequency + distinct domains, requires one shared exact token with the typed name and a person-page confirmation via the existing Wikipedia person heuristic. Cache under `NAME_FIX_SOURCE = 'namefix-v4'` in `bio_facts`. Corrected name flows into `effectiveTopic` exactly like the current fix, so title, slug, research, socials and image search all follow.
 - `supabase/functions/bulk-generate/index.ts`: re-run the existing `slugVariants` duplicate check against the corrected name returned by `generate-post` before publishing; report `corrected` + `matchedSlug` in the skip report (fields already exist).
 - New tables via migration, with GRANTs to `authenticated` and `service_role` and owner-scoped RLS:
   - `name_audit_jobs` (site_id, status, stage, cursor, counts, searches_used, error, timestamps)

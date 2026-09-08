@@ -1499,7 +1499,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
 
   async function setBatchPhase(phase: string | null) {
     try {
-      await supabase.from('bulk_generation_jobs').update({ batch_phase: phase }).eq('id', jobId);
+      await fencedJobUpdate({ batch_phase: phase });
     } catch (e) {
       console.warn('setBatchPhase failed:', e);
     }
@@ -1794,7 +1794,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
   while (scanIndex < topics.length) {
     // === TIME/BATCH LIMIT CHECK ===
     const elapsedTime = Date.now() - startTime;
-    if (elapsedTime > MAX_EXECUTION_TIME || topicsProcessedThisRun >= MAX_TOPICS_PER_RUN) {
+    if (leaseLost || elapsedTime > MAX_EXECUTION_TIME || topicsProcessedThisRun >= MAX_TOPICS_PER_RUN) {
       console.log(`Time/batch limit reached (${elapsedTime}ms, ${topicsProcessedThisRun} topics). Checking status before self-continue...`);
       
       const { data: checkJob } = await supabase
@@ -1810,27 +1810,27 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       
       if (checkJob?.status === 'paused') {
         console.log(`Job ${jobId} was paused during processing, saving progress and stopping`);
-        await supabase
-          .from('bulk_generation_jobs')
-          .update({
+        await fencedJobUpdate({
             current_index: scanIndex,
             completed_posts: completedPosts,
             failed_posts: failedPosts,
-          })
-          .eq('id', jobId);
+            worker_token: null,
+            lease_expires_at: null,
+          });
         return;
       }
-      
-      await supabase
-        .from('bulk_generation_jobs')
-        .update({
+
+      if (leaseLost) return;
+      await fencedJobUpdate({
           status: 'pending',
           current_index: scanIndex,
           completed_posts: completedPosts,
           failed_posts: failedPosts,
-        })
-        .eq('id', jobId)
-        .eq('status', 'running');
+          worker_token: null,
+          lease_expires_at: null,
+          heartbeat_at: new Date().toISOString(),
+          current_activity: 'Handing off automatically to the next worker',
+        });
       
       await new Promise(resolve => setTimeout(resolve, 100));
       await selfContinue(jobId, supabaseUrl, anonKey);
@@ -1851,14 +1851,13 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
     
     if (currentJob?.status === 'paused') {
       console.log(`Job ${jobId} was paused at index ${scanIndex}, saving progress and stopping`);
-      await supabase
-        .from('bulk_generation_jobs')
-        .update({
+      await fencedJobUpdate({
           current_index: scanIndex,
           completed_posts: completedPosts,
           failed_posts: failedPosts,
-        })
-        .eq('id', jobId);
+          worker_token: null,
+          lease_expires_at: null,
+        });
       return;
     }
 
@@ -1923,15 +1922,12 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
     if (scanBatch.length === 0) {
       scanIndex = scanEnd;
       topicsProcessedThisRun += rawScanBatch.length;
-      await supabase
-        .from('bulk_generation_jobs')
-        .update({
+      await fencedJobUpdate({
           current_index: scanEnd,
           completed_posts: completedPosts,
           failed_posts: failedPosts,
           updated_at: new Date().toISOString(),
-        })
-        .eq('id', jobId);
+        });
       continue;
     }
 
@@ -2025,13 +2021,10 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
 
       // Persist duplicates to DB immediately so they aren't lost if the function is killed during generation
       if (duplicates.length > 0) {
-        await supabase
-          .from('bulk_generation_jobs')
-          .update({
+        await fencedJobUpdate({
             completed_posts: completedPosts,
             updated_at: new Date().toISOString(),
-          })
-          .eq('id', jobId);
+          });
       }
 
       // FAST-SKIP: If ALL topics in scan batch are duplicates, update index and loop immediately
@@ -2041,15 +2034,12 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         scanIndex = scanEnd;
         topicsProcessedThisRun += scanBatch.length;
         
-        await supabase
-          .from('bulk_generation_jobs')
-          .update({
+        await fencedJobUpdate({
             current_index: scanEnd,
             completed_posts: completedPosts,
             failed_posts: failedPosts,
             updated_at: new Date().toISOString(),
-          })
-          .eq('id', jobId);
+          });
         
         continue; // Skip time check — go straight to next scan batch
       }

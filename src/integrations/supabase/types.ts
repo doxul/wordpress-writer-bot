@@ -584,6 +584,143 @@ export type Database = {
           },
         ]
       }
+      name_audit_findings: {
+        Row: {
+          confidence: string
+          created_at: string
+          evidence: string | null
+          finding_type: string
+          group_key: string
+          group_members: Json
+          id: string
+          job_id: string
+          post_url: string | null
+          site_id: string
+          slug: string
+          suggested_name: string | null
+          title: string | null
+          wp_post_id: number | null
+        }
+        Insert: {
+          confidence?: string
+          created_at?: string
+          evidence?: string | null
+          finding_type: string
+          group_key: string
+          group_members?: Json
+          id?: string
+          job_id: string
+          post_url?: string | null
+          site_id: string
+          slug: string
+          suggested_name?: string | null
+          title?: string | null
+          wp_post_id?: number | null
+        }
+        Update: {
+          confidence?: string
+          created_at?: string
+          evidence?: string | null
+          finding_type?: string
+          group_key?: string
+          group_members?: Json
+          id?: string
+          job_id?: string
+          post_url?: string | null
+          site_id?: string
+          slug?: string
+          suggested_name?: string | null
+          title?: string | null
+          wp_post_id?: number | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "name_audit_findings_job_id_fkey"
+            columns: ["job_id"]
+            isOneToOne: false
+            referencedRelation: "name_audit_jobs"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "name_audit_findings_site_id_fkey"
+            columns: ["site_id"]
+            isOneToOne: false
+            referencedRelation: "wordpress_sites"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      name_audit_jobs: {
+        Row: {
+          created_at: string
+          distinct_names: number
+          error: string | null
+          findings_count: number
+          groups: Json
+          groups_found: number
+          heartbeat_at: string | null
+          id: string
+          lease_expires_at: string | null
+          processed_names: number
+          searches_used: number
+          site_id: string
+          stage: string
+          status: string
+          total_slugs: number
+          updated_at: string
+          user_id: string
+          worker_token: string | null
+        }
+        Insert: {
+          created_at?: string
+          distinct_names?: number
+          error?: string | null
+          findings_count?: number
+          groups?: Json
+          groups_found?: number
+          heartbeat_at?: string | null
+          id?: string
+          lease_expires_at?: string | null
+          processed_names?: number
+          searches_used?: number
+          site_id: string
+          stage?: string
+          status?: string
+          total_slugs?: number
+          updated_at?: string
+          user_id: string
+          worker_token?: string | null
+        }
+        Update: {
+          created_at?: string
+          distinct_names?: number
+          error?: string | null
+          findings_count?: number
+          groups?: Json
+          groups_found?: number
+          heartbeat_at?: string | null
+          id?: string
+          lease_expires_at?: string | null
+          processed_names?: number
+          searches_used?: number
+          site_id?: string
+          stage?: string
+          status?: string
+          total_slugs?: number
+          updated_at?: string
+          user_id?: string
+          worker_token?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "name_audit_jobs_site_id_fkey"
+            columns: ["site_id"]
+            isOneToOne: false
+            referencedRelation: "wordpress_sites"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       posts: {
         Row: {
           ai_model: string

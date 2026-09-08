@@ -942,6 +942,44 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         console.log(`Name check: no correction for "${topic.name}" (published as typed)`);
       }
 
+      // Corrected-name duplicate check: if the name fix renamed the subject
+      // ("Charli Kirk" -> "Charlie Kirk"), the article it is ABOUT may already
+      // exist on the site even though the typed topic's slug was unique.
+      if (nc?.from && nc?.to && job.site_id && !job.skip_duplicate_check) {
+        const helpers = getDupCheckHelpers();
+        if (helpers) {
+          const correctedVariants = helpers.slugVariants(nc.to);
+          let correctedMatch: { slug: string; wp_post_id: number | null; status: string | null } | null = null;
+          for (let i = 0; i < correctedVariants.length && !correctedMatch; i += 200) {
+            const chunk = correctedVariants.slice(i, i + 200);
+            const { data: slugRows } = await supabase
+              .from('wp_slug_cache')
+              .select('slug, wp_post_id, status')
+              .eq('site_id', job.site_id)
+              .in('slug', chunk);
+            const hit = (slugRows || []).find((r: any) => r?.slug);
+            if (hit) correctedMatch = hit as any;
+          }
+          if (correctedMatch) {
+            console.log(`Corrected name "${nc.to}" already exists as slug "${correctedMatch.slug}" — skipping duplicate`);
+            return {
+              success: true,
+              completedPost: {
+                topic: topic.name,
+                corrected: nc.to,
+                published: false,
+                skipped: true,
+                isDuplicate: true,
+                matchedSlug: correctedMatch.slug,
+                wpPostId: correctedMatch.wp_post_id,
+                reason: `Corrected name "${nc.to}" already exists on the site (slug "${correctedMatch.slug}")`,
+              },
+            };
+          }
+        }
+      }
+
+
 
       const insertPayload = {
         user_id: job.user_id,

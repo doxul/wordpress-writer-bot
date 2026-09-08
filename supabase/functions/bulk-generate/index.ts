@@ -2067,24 +2067,42 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
 
       // Check time again before each generation batch
       const genElapsed = Date.now() - startTime;
-      if (genElapsed > MAX_EXECUTION_TIME || topicsProcessedThisRun >= MAX_TOPICS_PER_RUN) {
+      if (leaseLost || genElapsed > MAX_EXECUTION_TIME - HANDOFF_RESERVE_MS || topicsProcessedThisRun >= MAX_TOPICS_PER_RUN) {
         // Resume AFTER the last topic that was successfully published to WordPress in this run.
         // This prevents duplicate WP posts from being created on the next self-continue.
         const saveIndex = Math.max(scanIndex, lastCompletedIndex + 1);
         console.log(`Time/batch limit reached during generation (${genElapsed}ms). lastCompletedIndex=${lastCompletedIndex}, saving current_index=${saveIndex}`);
         
-        await supabase
-          .from('bulk_generation_jobs')
-          .update({
+        if (leaseLost) return;
+        await fencedJobUpdate({
             status: 'pending',
             current_index: saveIndex,
             completed_posts: completedPosts,
             failed_posts: failedPosts,
-          })
-          .eq('id', jobId)
-          .eq('status', 'running');
+            worker_token: null,
+            lease_expires_at: null,
+            heartbeat_at: new Date().toISOString(),
+            current_activity: 'Handing off automatically to the next worker',
+          });
         
         await new Promise(resolve => setTimeout(resolve, 100));
+        await selfContinue(jobId, supabaseUrl, anonKey);
+        return;
+      }
+
+      if (MAX_EXECUTION_TIME - genElapsed < MIN_BATCH_START_BUDGET_MS) {
+        const saveIndex = Math.max(scanIndex, lastCompletedIndex + 1);
+        console.log(`Only ${MAX_EXECUTION_TIME - genElapsed}ms remains — handing off before another generation batch`);
+        await fencedJobUpdate({
+          status: 'pending',
+          current_index: saveIndex,
+          completed_posts: completedPosts,
+          failed_posts: failedPosts,
+          worker_token: null,
+          lease_expires_at: null,
+          heartbeat_at: new Date().toISOString(),
+          current_activity: 'Handing off automatically to the next worker',
+        });
         await selfContinue(jobId, supabaseUrl, anonKey);
         return;
       }
@@ -2146,16 +2164,16 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         if (windowResult.kind === 'continue') {
           const saveIndex = Math.max(scanIndex, lastCompletedIndex + 1);
           console.log(`Batch mode: pausing this invocation, saving current_index=${saveIndex} and self-continuing`);
-          await supabase
-            .from('bulk_generation_jobs')
-            .update({
+          await fencedJobUpdate({
               status: 'pending',
               current_index: saveIndex,
               completed_posts: completedPosts,
               failed_posts: failedPosts,
-            })
-            .eq('id', jobId)
-            .eq('status', 'running');
+              worker_token: null,
+              lease_expires_at: null,
+              heartbeat_at: new Date().toISOString(),
+              current_activity: 'Handing off automatically to the next worker',
+            });
           await new Promise((resolve) => setTimeout(resolve, 100));
           await selfContinue(jobId, supabaseUrl, anonKey);
           return;
@@ -2254,17 +2272,16 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
             ? 'Paused: AI Gateway rate limits exceeded repeatedly. Wait a few minutes and click Restart.'
             : 'Paused: 5 consecutive non-rate-limit failures. Check API credentials, WordPress, or template.';
           console.log(`Auto-pausing job ${jobId}: ${consecutiveFailures} consecutive failures (rateLimit=${consecutiveRateLimitFailures}) at index ${pauseIndex}`);
-          await supabase
-            .from('bulk_generation_jobs')
-            .update({
+          await fencedJobUpdate({
               status: 'paused',
               current_index: pauseIndex,
               completed_posts: completedPosts,
               failed_posts: failedPosts,
               error: pauseMsg,
               updated_at: new Date().toISOString(),
-            })
-            .eq('id', jobId);
+              worker_token: null,
+              lease_expires_at: null,
+            });
           return;
         }
       }
@@ -2302,31 +2319,27 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
     // Update progress after processing the full scan batch
     scanIndex = scanEnd;
     
-    await supabase
-      .from('bulk_generation_jobs')
-      .update({
+    await fencedJobUpdate({
         current_index: scanEnd,
         completed_posts: completedPosts,
         failed_posts: failedPosts,
         updated_at: new Date().toISOString(),
-      })
-      .eq('id', jobId);
+      });
     
     console.log(`Scan batch complete. Processed up to ${scanEnd}/${topics.length} topics total.`);
   }
   
   // Mark job as completed - ATOMIC: only if still running (prevents overwriting if another instance already completed)
   try {
-    const { data: completionResult } = await supabase
-      .from('bulk_generation_jobs')
-      .update({
+    const { data: completionResult } = await fencedJobUpdate({
         status: 'completed',
         current_index: topics.length,
         completed_posts: completedPosts,
         failed_posts: failedPosts,
         current_activity: null,
+        worker_token: null,
+        lease_expires_at: null,
       })
-      .eq('id', jobId)
       .eq('status', 'running') // Only complete if WE are still the owner
       .select('id')
       .maybeSingle();

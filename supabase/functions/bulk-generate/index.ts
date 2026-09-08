@@ -10,7 +10,7 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
 
-const BULK_BUILD_TAG = 'v2026-09-08-free-tier-pacing';
+const BULK_BUILD_TAG = 'v2026-09-08-paid-default-dupe-variants';
 console.log(`bulk-generate BUILD=${BULK_BUILD_TAG} (module load)`);
 
 // Wrap the source URL through images.weserv.nl so hotlink-protected hosts
@@ -1540,7 +1540,69 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         .replace(/(^-|-$)/g, '');
     };
 
-    return { wpUrl, wpCredentials, normalize, slugify };
+    // Words that describe the ARTICLE, not the person. "Charlie Kirk Biography
+    // Net Worth", "CharlieKirk Net Worth" and "Charli Kirk Net Worth" are all the
+    // same subject, so the duplicate check must see through this noise.
+    const FILLER = new Set([
+      'net', 'worth', 'networth', 'biography', 'bio', 'birthday', 'age', 'height',
+      'wiki', 'wikipedia', 'career', 'salary', 'income', 'earnings', 'wealth',
+      'comedian', 'actor', 'actress', 'singer', 'rapper', 'author', 'model',
+      'football', 'basketball', 'the', 'a', 'an', 'of', 'and', 'is', 'his', 'her',
+      'in', 'us', 'usa', 'uk', 'jr', 'sr',
+    ]);
+
+    // Person tokens only, filler removed, duplicated words collapsed.
+    const personTokens = (name: string): string[] => {
+      const raw = slugify(name).split('-').filter(Boolean);
+      const out: string[] = [];
+      for (const t of raw) {
+        if (FILLER.has(t)) continue;
+        if (out[out.length - 1] === t) continue; // "Eva Longoria Longoria"
+        out.push(t);
+      }
+      return out.length ? out : raw;
+    };
+
+    // Near-miss spellings of a single token that mean the same person in practice:
+    // a dropped or doubled trailing letter, y/ie swaps, and a missing inner letter.
+    const tokenVariants = (t: string): string[] => {
+      const v = new Set<string>([t]);
+      if (t.length > 3) {
+        v.add(t.slice(0, -1));                    // charlie -> charli
+        for (const c of ['e', 'a', 'y', 'i', 's']) v.add(t + c); // charli -> charlie
+        if (t.endsWith('y')) v.add(t.slice(0, -1) + 'ie');
+        if (t.endsWith('ie')) v.add(t.slice(0, -2) + 'y');
+      }
+      return [...v];
+    };
+
+    // Bounded set of slugs that would all be "the same article" for this topic.
+    const slugVariants = (name: string): string[] => {
+      const tokens = personTokens(name);
+      const out = new Set<string>([slugify(name)]);
+      if (!tokens.length) return [...out];
+      const base = tokens.join('-');
+      out.add(base);
+      out.add(`${base}-net-worth`);
+      // Vary one token at a time, so the variant count stays linear.
+      for (let i = 0; i < tokens.length; i++) {
+        for (const alt of tokenVariants(tokens[i])) {
+          if (alt === tokens[i]) continue;
+          const swapped = tokens.map((t, j) => (j === i ? alt : t)).join('-');
+          out.add(swapped);
+          out.add(`${swapped}-net-worth`);
+        }
+      }
+      // Also match the same tokens in the other order (First Last / Last First).
+      if (tokens.length === 2) {
+        const rev = `${tokens[1]}-${tokens[0]}`;
+        out.add(rev);
+        out.add(`${rev}-net-worth`);
+      }
+      return [...out];
+    };
+
+    return { wpUrl, wpCredentials, normalize, slugify, personTokens, slugVariants };
   };
 
 
@@ -1986,21 +2048,49 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       await setActivity(`Checking for duplicates: topics ${scanIndex + 1}–${scanEnd} of ${topics.length}`);
 
       // PHASE A: Local wp_slug_cache lookup — instant, no WP REST traffic.
-      const topicSlugs = scanBatch.map((t) => dupHelpers.slugify(t.name));
-      const cacheHits = new Map<string, { status: string; wpPostId: number | null }>();
+      // We look up not just the exact slug but every "same subject" variant
+      // (filler words stripped, one-letter name slips, swapped name order), so
+      // "Charli Kirk Net Worth" matches the existing "charlie-kirk-net-worth".
+      const variantsByTopic = new Map<string, string[]>();
+      const allVariants = new Set<string>();
+      for (const t of scanBatch) {
+        const vs = dupHelpers.slugVariants(t.name);
+        variantsByTopic.set(t.name, vs);
+        for (const v of vs) allVariants.add(v);
+      }
+      const cacheRows = new Map<string, { status: string; wpPostId: number | null }>();
       try {
-        const { data: cached } = await supabase
-          .from('wp_slug_cache')
-          .select('slug,status,wp_post_id')
-          .eq('site_id', job.site_id)
-          .in('slug', topicSlugs);
-        if (Array.isArray(cached)) {
-          for (const row of cached) {
-            cacheHits.set(String(row.slug).toLowerCase(), { status: row.status || 'unknown', wpPostId: row.wp_post_id ?? null });
+        const variantList = [...allVariants];
+        // Chunk so a wide scan batch cannot build an oversized query.
+        for (let i = 0; i < variantList.length; i += 200) {
+          const { data: cached } = await supabase
+            .from('wp_slug_cache')
+            .select('slug,status,wp_post_id')
+            .eq('site_id', job.site_id)
+            .in('slug', variantList.slice(i, i + 200));
+          if (Array.isArray(cached)) {
+            for (const row of cached) {
+              cacheRows.set(String(row.slug).toLowerCase(), { status: row.status || 'unknown', wpPostId: row.wp_post_id ?? null });
+            }
           }
         }
       } catch (cacheErr) {
         console.warn('wp_slug_cache lookup failed (continuing with WP fallback):', cacheErr);
+      }
+
+      // topic name -> matched existing slug
+      const cacheHits = new Map<string, { slug: string; status: string; wpPostId: number | null }>();
+      for (const t of scanBatch) {
+        const exact = dupHelpers.slugify(t.name);
+        const ordered = [exact, ...(variantsByTopic.get(t.name) || [])];
+        for (const v of ordered) {
+          const row = cacheRows.get(v);
+          if (row) {
+            cacheHits.set(t.name, { slug: v, status: row.status, wpPostId: row.wpPostId });
+            if (v !== exact) console.log(`Dup-scan (variant): "${t.name}" matches existing slug "${v}"`);
+            break;
+          }
+        }
       }
       if (cacheHits.size > 0) {
         console.log(`Local cache hit: ${cacheHits.size}/${scanBatch.length} topics already in wp_slug_cache`);
@@ -2008,7 +2098,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
 
       // PHASE B: WP slug check only for topics NOT in the cache (catches posts
       // published since the last sync, and works for sites with no cache yet).
-      const uncachedBatch = scanBatch.filter((t) => !cacheHits.has(dupHelpers.slugify(t.name)));
+      const uncachedBatch = scanBatch.filter((t) => !cacheHits.has(t.name));
 
       const dupCheckResults = await Promise.all(
         uncachedBatch.map(async (topic) => {
@@ -2044,9 +2134,8 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
 
       // Merge local-cache hits as duplicates
       for (const t of scanBatch) {
-        const s = dupHelpers.slugify(t.name);
-        const hit = cacheHits.get(s);
-        if (hit) dupCheckResults.push({ topic: t, isDuplicate: true, status: hit.status, matchedSlug: s, existingWordpressPostId: hit.wpPostId });
+        const hit = cacheHits.get(t.name);
+        if (hit) dupCheckResults.push({ topic: t, isDuplicate: true, status: hit.status, matchedSlug: hit.slug, existingWordpressPostId: hit.wpPostId });
       }
 
       const duplicates = dupCheckResults.filter(r => r.isDuplicate);
@@ -2101,24 +2190,21 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
     }
 
     // === PHASE 2: GENERATE non-duplicate topics with adaptive parallelism ===
-    // On Z.ai's FREE models we pace to stay under the free limit instead of
-    // fighting it: start at 1, climb only while the free tier answers cleanly,
-    // ceiling 3. Any refusal steps down and holds for a cooldown window.
-    const ZAI_FREE_MODELS = ['glm-4.7-flash', 'glm-4.5-flash', 'glm-4.6v-flash'];
-    const isZaiFree = job.ai_provider === 'zai'
-      && ZAI_FREE_MODELS.includes(String(job.ai_model || '').toLowerCase());
-    const CONCURRENCY_LADDER = isZaiFree ? [1, 2, 3] : [2, 3, 4, 6];
-    const providerCeiling = isZaiFree ? 3 : (job.ai_provider === 'zai' ? 6 : 4);
-    // Free tier: start at the bottom rung and earn the way up.
-    let ladderIndex = isZaiFree ? 0 : Math.max(0, CONCURRENCY_LADDER.indexOf(providerCeiling));
-    if (!isZaiFree && CONCURRENCY_LADDER.indexOf(providerCeiling) === -1) ladderIndex = CONCURRENCY_LADDER.length - 1;
+    // Paid tier pacing (restored): the paid Z.ai model handled 2 → 6 comfortably.
+    // Free GLM models are throttle-prone; they only get the gentler pacing when
+    // explicitly selected. Paid GLM-5.3 is the default and runs the full ladder.
+    const isZaiFree = job.ai_provider === 'zai' && /^glm-4\.[57]-flash$/.test(String(job.ai_model || ''));
+    const CONCURRENCY_LADDER = [2, 3, 4, 6];
+    const providerCeiling = job.ai_provider === 'zai' ? 6 : 4;
+    let ladderIndex = Math.max(0, CONCURRENCY_LADDER.indexOf(providerCeiling));
+    if (CONCURRENCY_LADDER.indexOf(providerCeiling) === -1) ladderIndex = CONCURRENCY_LADDER.length - 1;
     let cleanBatchStreak = 0;
     // While cooling off after a refusal we neither step up nor rush topics.
     let cooldownUntil = 0;
-    const COOLDOWN_MS = isZaiFree ? 90_000 : 0;
-    const CLEAN_BATCHES_TO_STEP_UP = isZaiFree ? 3 : 2;
+    const COOLDOWN_MS = 0;
+    const CLEAN_BATCHES_TO_STEP_UP = 2;
     const effectiveInterBatchDelay = template.type === 'joke' ? 500 : INTER_BATCH_DELAY;
-    console.log(`Pacing: ${isZaiFree ? 'Z.ai FREE tier' : 'standard'} ladder=[${CONCURRENCY_LADDER.join(',')}] start=${CONCURRENCY_LADDER[ladderIndex]} ceiling=${providerCeiling}`);
+    console.log(`Pacing: standard ladder=[${CONCURRENCY_LADDER.join(',')}] start=${CONCURRENCY_LADDER[ladderIndex]} ceiling=${providerCeiling}`);
     let effectiveBatchSize = useBatch
       ? Math.max(1, Math.min(BATCH_WINDOW_SIZE, nonDuplicateTopics.length))
       : CONCURRENCY_LADDER[ladderIndex];

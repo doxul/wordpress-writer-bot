@@ -1,7 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-const BUILD_TAG = 'v2026-09-08-zai-free-models-paid-fallback';
+const BUILD_TAG = 'v2026-09-08-paid-default-quality-gate';
 
 // ===== Mistral batch mode (50% pricing) =====
 // 'prepare'  : run all research/bio/image work live, capture the three writer
@@ -2270,10 +2270,10 @@ let LAST_VISION_ERROR = '';
 // verdict costs photo quality, passes are re-checked by the name guard below.
 const VISION_MODEL_CHEAP = 'google/gemini-3.1-flash-lite';
 // Multimodal Z.ai model used for photo checking when the run's provider is Z.ai.
-// GLM-4.6V-Flash is Z.ai's FREE vision model ($0 in/out). If it errors or is
-// unavailable we fall back to the paid multimodal model before leaving Z.ai.
-const ZAI_VISION_MODEL = 'glm-4.6v-flash';
-const ZAI_VISION_FALLBACK = 'glm-5.3-flash';
+// Paid GLM-5.3-Flash is the primary again (quality); the free vision model stays
+// as a secondary attempt before we leave Z.ai for the Lovable AI fallback.
+const ZAI_VISION_MODEL = 'glm-5.3-flash';
+const ZAI_VISION_FALLBACK = 'glm-4.6v-flash';
 // Count of paid-model fallbacks used in this invocation (surfaced in diagnostics).
 let ZAI_PAID_FALLBACKS = 0;
 const VISION_MODEL_STRONG = 'google/gemini-3-flash-preview';
@@ -3486,9 +3486,9 @@ let currentTemplateType: string = '';
 // a cheaper model, in which case an unusable answer is retried once on the
 // provider-native fallback.
 const FACTS_MODEL_FALLBACK = 'mistral-large-2512';
-// GLM-4.7-Flash is free ($0 in/out on Z.ai's pricing page); GLM-5.3-Flash is the
-// paid model kept as a last-resort quality/rate-limit safety net.
-const ZAI_FACTS_FALLBACK = 'glm-4.7-flash';
+// Paid GLM-5.3-Flash is the default helper model again — the free models produced
+// weaker fact extraction, so they are only used when explicitly selected.
+const ZAI_FACTS_FALLBACK = 'glm-5.3-flash';
 const ZAI_PAID_MODEL = 'glm-5.3-flash';
 let currentFactsModel = FACTS_MODEL_FALLBACK;
 // A Z.ai job must never cross over to Mistral for helper calls: keep both the
@@ -12405,6 +12405,35 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         bioData[key] = v;
       };
       (['instagram','facebook','twitter','youtube','tiktok'] as const).forEach(validateSocial);
+
+      // VERIFICATION GATE: a profile is only published when the handle itself
+      // points at this subject (shares a name token) or the exact URL appears in
+      // the gathered evidence. Search engines and paid lookups sometimes return a
+      // plausible-but-wrong account; an unverified link is worse than no link.
+      {
+        const subjForSocial = (typeof bioSearchName === 'string' && bioSearchName) ? bioSearchName : classifyName;
+        const nameTokens = String(subjForSocial || '')
+          .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+          .toLowerCase().split(/[^a-z0-9]+/).filter(t => t.length >= 3);
+        const evidence = (typeof cleanedSnippets === 'string' ? cleanedSnippets : '').toLowerCase();
+        (['instagram','facebook','twitter','youtube','tiktok'] as const).forEach((key) => {
+          const v = (bioData[key] || '').trim();
+          if (!v || v === 'Unknown') return;
+          const m = v.match(platformDomains[key]);
+          const handle = (m?.[1] || '').replace(/^@/, '').replace(/^(?:c|user|channel)\//, '').toLowerCase();
+          const flat = handle.replace(/[^a-z0-9]/g, '');
+          const nameMatch = nameTokens.some(t => flat.includes(t));
+          const inEvidence = evidence.includes(v.toLowerCase()) || (flat.length >= 4 && evidence.includes(flat));
+          if (!nameMatch && !inEvidence) {
+            console.log(`Bio social DROPPED ${key} (unverified — handle "${handle}" does not match "${subjForSocial}" and is absent from evidence):`, v);
+            bioData[key] = 'Unknown';
+          }
+        });
+        console.log('Bio socials VERIFIED:', JSON.stringify({
+          instagram: bioData.instagram, facebook: bioData.facebook, twitter: bioData.twitter,
+          youtube: bioData.youtube, tiktok: bioData.tiktok,
+        }));
+      }
       console.log('Bio socials FINAL:', JSON.stringify({
         instagram: bioData.instagram, facebook: bioData.facebook, twitter: bioData.twitter,
         youtube: bioData.youtube, tiktok: bioData.tiktok,
@@ -14243,15 +14272,47 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       }
 
       try {
+        const plainForGate = String(content || '')
+          .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+          .replace(/<[^>]*>/g, ' ')
+          .replace(/&nbsp;/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim();
+        const gateReasons: string[] = [];
+
         if (subjectClass.isFictional && !subjectClass.hasRecord && !researchBlock) {
-          const rejectReason = 'fictional character with no encyclopedia record and no usable research sources';
+          gateReasons.push('fictional character with no encyclopedia record and no usable research sources');
+        }
+
+        // The article itself says the subject does not exist, but it was written
+        // with the full real-person structure (Early Life, Assets, personal net
+        // worth). That is the Debbie Gallagher failure: detection missed the
+        // character, so the shortened fictional layout never kicked in.
+        const declaresFictional = /\b(is|was)\s+(?:a|an)\s+(?:[a-z\- ]{0,30})?fictional\s+(?:character|figure|person)\b/i.test(plainForGate)
+          || /\bfictional\s+character\s+(?:from|in|on)\b/i.test(plainForGate);
+        if (declaresFictional && !subjectClass.isFictional) {
+          const h2Count = (String(content || '').match(/<h2\b/gi) || []).length;
+          if (h2Count > 3 || plainForGate.length > 6000) {
+            gateReasons.push('article states the subject is fictional but was written as a full real-person biography (missed fictional detection)');
+          }
+        }
+
+        // Leftover prompt scaffolding or model artifacts must never be published.
+        const artifact = plainForGate.match(/\b(as an ai(?: language model)?|i cannot|i'm sorry, but|lorem ipsum|todo:|insert [a-z ]{3,20} here|\{topic\}|\{\{TOPIC\}\}|\[insert)\b/i);
+        if (artifact) gateReasons.push(`model/placeholder artifact in body: "${artifact[0]}"`);
+
+        // Far-too-short bodies are always broken output, not a style choice.
+        if (plainForGate.length < 2500) gateReasons.push(`article body far too short (${plainForGate.length} characters)`);
+
+        if (gateReasons.length) {
+          const rejectReason = gateReasons.join('; ');
           console.log(`QUALITY GATE: rejecting "${topic}" — ${rejectReason}`);
           return new Response(
             JSON.stringify({
               success: true,
               rejected: true,
               rejectReason,
-              isFictional: true,
+              isFictional: subjectClass.isFictional,
               topic,
               usage: tokenUsage,
               searloCalls: searloApiCalls,

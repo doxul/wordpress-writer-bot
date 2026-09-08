@@ -5274,10 +5274,121 @@ async function resolveCanonicalNameVariant(rawName: string, ctx: NameFixCtx): Pr
   }
 }
 
+// ============= SEARCH-CONSENSUS IDENTITY RESOLUTION (stage 2 of the name fix) =============
+// Runs only when the free Wikipedia spelling pass found nothing. Handles the
+// cases stage 1 deliberately refuses — the typed name is not a small typo of a
+// real person, it is a *different* name that search clearly maps to one
+// celebrity: "Gal Bardot" -> "Gal Gadot", "Eddie Glanville" -> "Eddie Cibrian".
+// Costs one paid Searlo search (name only, never "net worth") and accepts a
+// correction only when one person dominates the results across multiple
+// domains, shares at least one exact word with the typed name, and is
+// confirmed as a person page in the encyclopedia. Anything murkier returns
+// null and the topic is written as typed.
+async function resolveSubjectIdentity(name: string): Promise<string | null> {
+  const started = Date.now();
+  try {
+    const data = await searloBuyQuery(name, 10, 12000);
+    if (!data) { console.log(`Identity fix: no search results for "${name}"`); return null; }
+    const pools = [data?.items, data?.results, data?.organic, data?.organic_results,
+      data?.data?.items, data?.data?.results, data?.data?.organic];
+    const items: any[] = (pools.find((p) => Array.isArray(p) && p.length) || []) as any[];
+    if (items.length < 4) { console.log(`Identity fix: too few results for "${name}" (${items.length})`); return null; }
+
+    // Normaliser shared with the stage-1 pass.
+    const norm = (w: string) => w.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z]/g, '');
+    const STOP = new Set(['the','a','an','of','and','or','in','on','at','to','for','with','is','are','was','were',
+      'net','worth','networth','wiki','wikipedia','biography','bio','age','height','weight','salary','income',
+      'career','lifestyle','family','wife','husband','spouse','children','parents','facts','profile','who',
+      'how','much','what','did','does','now','today','news','latest','update','2024','2025','2026','actor',
+      'actress','singer','rapper','model','comedian','american','british','canadian']);
+    const typedTokens = new Set(name.split(/\s+/).map(norm).filter((t) => t && !STOP.has(t)));
+
+    // Pull 2-3 word capitalised name candidates out of every title+snippet and
+    // count, per candidate, how many documents and distinct domains name them.
+    const stats = new Map<string, { display: string; docs: number; domains: Set<string> }>();
+    const nameRe = /\b([A-ZÀ-Þ][a-zà-ÿ'’-]{1,20}(?:\s+[A-ZÀ-Þ][a-zà-ÿ'’-]{1,20}){1,2})\b/g;
+    for (const it of items.slice(0, 10)) {
+      const text = `${it?.title || ''} ${it?.snippet || it?.description || ''}`;
+      let host = '';
+      try { host = new URL(it?.link || it?.url || '').hostname.replace(/^www\./, ''); } catch { /* ignore */ }
+      const seenInDoc = new Set<string>();
+      let m: RegExpExecArray | null;
+      nameRe.lastIndex = 0;
+      while ((m = nameRe.exec(text)) !== null) {
+        const cand = m[1].trim();
+        const words = cand.split(/\s+/);
+        if (words.some((w) => STOP.has(norm(w)) || norm(w).length < 2)) continue;
+        const key = words.map(norm).join(' ');
+        if (!key || seenInDoc.has(key)) continue;
+        // The typed name itself appearing everywhere is not evidence.
+        if (key === [...typedTokens].join(' ')) continue;
+        seenInDoc.add(key);
+        const s = stats.get(key) || { display: cand, docs: 0, domains: new Set<string>() };
+        s.docs++;
+        if (host) s.domains.add(host);
+        stats.set(key, s);
+      }
+    }
+    if (stats.size === 0) { console.log(`Identity fix: no name candidates for "${name}"`); return null; }
+    const ranked = [...stats.entries()].sort((a, b) => b[1].docs - a[1].docs || b[1].domains.size - a[1].domains.size);
+    const top = ranked[0];
+    const runnerUp = ranked[1];
+    const totalDocs = Math.min(items.length, 10);
+    const [candKey, cand] = top;
+    const sharesToken = candKey.split(' ').some((t) => typedTokens.has(t));
+    const dominant = cand.docs >= Math.max(3, Math.ceil(totalDocs * 0.5))
+      && cand.domains.size >= 3
+      && (!runnerUp || cand.docs >= runnerUp[1].docs + 2);
+    console.log(`Identity fix: candidates for "${name}": ${ranked.slice(0, 4).map(([k, s]) => `"${s.display}" ${s.docs}d/${s.domains.size}dom`).join(' | ')}`);
+    if (!sharesToken || !dominant) {
+      console.log(`Identity fix: no dominant shared-token candidate for "${name}" — left as typed`);
+      return null;
+    }
+
+    // Confirm the winner is a real person via the encyclopedia (free).
+    const ua = { 'User-Agent': 'Mozilla/5.0 (compatible; CineNetWorthBot/1.0)' };
+    const wikiGet = async (url: string): Promise<any | null> => {
+      const ctl = new AbortController();
+      const t = setTimeout(() => ctl.abort(), 6000);
+      try {
+        const r = await fetch(url, { signal: ctl.signal, headers: ua });
+        if (!r.ok) return null;
+        return await r.json();
+      } catch { return null; } finally { clearTimeout(t); }
+    };
+    const sJson = await wikiGet(`https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(cand.display)}&srlimit=3&format=json&origin=*`);
+    const hits: Array<{ title: string }> = sJson?.query?.search || [];
+    const pageCands = hits.map((h) => (h.title || '').trim()).filter((t) => t && !/^(list of|index of)/i.test(t)).slice(0, 2);
+    if (!pageCands.length) { console.log(`Identity fix: no encyclopedia page for "${cand.display}"`); return null; }
+    const eJson = await wikiGet(`https://en.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1&exintro=1&redirects=1&titles=${encodeURIComponent(pageCands.join('|'))}&format=json&origin=*`);
+    const pages: any[] = Object.values(eJson?.query?.pages || {});
+    for (const p of pages) {
+      const ex = String(p?.extract || '');
+      const pt = String(p?.title || '').trim();
+      if (!ex || ex.length < 120 || !pt) continue;
+      const looksLikePerson = /\b(born|is an?|was an?)\b/i.test(ex.slice(0, 700))
+        && /(actor|actress|singer|rapper|model|director|producer|writer|athlete|player|comedian|dancer|entrepreneur|businessman|businesswoman|youtuber|influencer|presenter|host|musician|songwriter|politician|chef)/i.test(ex.slice(0, 1400));
+      if (!looksLikePerson) continue;
+      // The page must actually be about the winning candidate.
+      const leadNorm = new Set(ex.slice(0, 1200).split(/[^A-Za-zÀ-ɏ'’-]+/).filter(Boolean).map(norm));
+      const candWords = candKey.split(' ');
+      const matched = candWords.filter((w) => leadNorm.has(w)).length;
+      if (matched < candWords.length) continue;
+      console.log(`Identity fix: ACCEPTED "${name}" → "${pt}" (search consensus ${cand.docs} docs / ${cand.domains.size} domains, confirmed by "${pt}", ${Date.now() - started}ms)`);
+      return pt;
+    }
+    console.log(`Identity fix: "${cand.display}" failed person-page confirmation — left as typed`);
+    return null;
+  } catch (e) {
+    console.log('Identity fix: failed:', (e as Error)?.message || e);
+    return null;
+  }
+}
+
 // Persistent cache for name resolution, so a repeat topic never depends on the
 // encyclopedia being reachable within the time budget. Stored in bio_facts with
 // a versioned source, so improving the rules invalidates old rows.
-const NAME_FIX_SOURCE = 'namefix-v3';
+const NAME_FIX_SOURCE = 'namefix-v4';
 
 async function loadNameFix(rawName: string): Promise<string | null | undefined> {
   const cfg = bioCacheRest();

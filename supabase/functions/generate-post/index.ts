@@ -3848,12 +3848,22 @@ const ZAI_LOW_EFFORT_LABELS = new Set([
 
 function zaiTuning(label: string, jsonMode: boolean, effortOverride?: 'low' | 'high' | 'max') {
   const mechanical = jsonMode || ZAI_LOW_EFFORT_LABELS.has(label);
+  // Strict-JSON extraction needs no chain of thought — hidden reasoning tokens on
+  // these calls are pure cost. Writing calls keep thinking enabled. An explicit
+  // effort override (a retry escalation) re-enables thinking.
+  if (jsonMode && !effortOverride) {
+    return {
+      thinking: { type: 'disabled' as const },
+      max_tokens: 2048,
+    };
+  }
   return {
     thinking: { type: 'enabled' as const },
     reasoning_effort: effortOverride || (mechanical ? 'low' : 'high'),
     max_tokens: mechanical ? 4096 : 16384,
   };
 }
+
 
 async function zaiFetchWithRetry(
   body: any,
@@ -3942,7 +3952,14 @@ async function factsJsonCall(opts: {
   };
   const isUsable = usable || defaultUsable;
 
-  const attempt = async (model: string, effort?: 'low' | 'high' | 'max'): Promise<any | null> => {
+  // `failed` marks a call that never produced an answer (missing key, HTTP error,
+  // timeout, unparsable JSON). A well-formed answer that simply says "Unknown" is
+  // NOT a failure — the facts genuinely are not in the evidence, and retrying it
+  // resends the whole evidence blob for nothing.
+  const attempt = async (
+    model: string,
+    effort?: 'low' | 'high' | 'max',
+  ): Promise<{ failed: boolean; parsed: any | null }> => {
     const ctrl = new AbortController();
     const to = setTimeout(() => ctrl.abort(), timeoutMs);
     // GLM models are served by Z.ai's OpenAI-compatible endpoint with their own key.
@@ -3953,7 +3970,7 @@ async function factsJsonCall(opts: {
     const callKey = isZai ? (Deno.env.get('ZAI_API_KEY') || '') : apiKey;
     if (!callKey) {
       console.log(`Facts call [${label}] on ${model}: missing API key`);
-      return null;
+      return { failed: true, parsed: null };
     }
     try {
       const r = await fetch(endpoint, {
@@ -3973,19 +3990,19 @@ async function factsJsonCall(opts: {
       });
       if (!r.ok) {
         console.log(`Facts call [${label}] on ${model}: HTTP ${r.status}`);
-        return null;
+        return { failed: true, parsed: null };
       }
       const j = await r.json();
       recordUsage(j, 'openai-like', label, model);
       try {
-        return JSON.parse(j?.choices?.[0]?.message?.content || '{}');
+        return { failed: false, parsed: JSON.parse(j?.choices?.[0]?.message?.content || '{}') };
       } catch {
         console.log(`Facts call [${label}] on ${model}: unparsable JSON`);
-        return null;
+        return { failed: true, parsed: null };
       }
     } catch (e) {
       console.log(`Facts call [${label}] on ${model} error:`, e instanceof Error ? e.message : e);
-      return null;
+      return { failed: true, parsed: null };
     } finally {
       clearTimeout(to);
     }
@@ -3994,21 +4011,25 @@ async function factsJsonCall(opts: {
   const fallback = factsFallbackModel();
   const primary = currentFactsModel || fallback;
   const first = await attempt(primary);
-  if (first && isUsable(first)) {
-    console.log(`Facts call [${label}]: served by ${primary}`);
-    return first;
+  if (!first.failed) {
+    // Answered cleanly — usable or an honest "Unknown". Either way, no retry.
+    console.log(
+      `Facts call [${label}]: served by ${primary}${isUsable(first.parsed) ? '' : ' (nothing found in evidence — no retry)'}`,
+    );
+    return first.parsed;
   }
   if (primary === fallback && /^glm-/i.test(primary)) {
-    // Z.ai run: stay on the same vendor and escalate reasoning effort once.
-    console.log(`Facts call [${label}]: ${primary} returned nothing usable — retrying once on ${primary} at high effort`);
+    // Z.ai run: the call itself failed, so retry once on the same vendor.
+    console.log(`Facts call [${label}]: ${primary} call failed — retrying once on ${primary} at high effort`);
     const retry = await attempt(primary, 'high');
-    if (retry) return retry;
+    if (!retry.failed) return retry.parsed;
   } else if (primary !== fallback) {
-    console.log(`Facts call [${label}]: ${primary} returned nothing usable — retrying once on ${fallback}`);
+    console.log(`Facts call [${label}]: ${primary} call failed — retrying once on ${fallback}`);
     const retry = await attempt(fallback);
-    if (retry) return retry;
+    if (!retry.failed) return retry.parsed;
   }
-  return first;
+  return first.parsed;
+
 }
 
 // OpenAI multi-key rotation state (set per request)

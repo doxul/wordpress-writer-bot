@@ -191,7 +191,7 @@ export const NameAuditButton = ({ siteId, siteName }: Props) => {
     : job?.stage === 'checking' ? 'Step 2 of 2 — checking each name'
     : job?.stage || '';
 
-  const statusChip = isStalled ? { text: 'Stalled', cls: 'bg-amber-100 text-amber-800' }
+  const statusChip = isStalled ? { text: 'Auto-restarting…', cls: 'bg-amber-100 text-amber-800' }
     : isActive ? { text: 'Running', cls: 'bg-blue-100 text-blue-800' }
     : isPaused ? { text: 'Paused', cls: 'bg-muted text-muted-foreground' }
     : isDone ? { text: 'Complete', cls: 'bg-emerald-100 text-emerald-800' }

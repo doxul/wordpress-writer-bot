@@ -2366,22 +2366,21 @@ serve(async (req) => {
 
   const body = await req.json().catch(() => ({}));
   const jobId = body?.jobId;
+  const isWatchdog = body?.watchdog === true && !jobId;
 
   // Auth guard: signed-in users/service role may start jobs. The public app key
   // may only trigger the idempotent watchdog path and can never select a job.
   const authHeader = req.headers.get('Authorization');
-  if (!authHeader || !authHeader.toLowerCase().startsWith('bearer ')) {
+  if (!isWatchdog && (!authHeader || !authHeader.toLowerCase().startsWith('bearer '))) {
     return new Response(
       JSON.stringify({ success: false, error: 'Unauthorized' }),
       { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
   }
-  {
+  if (!isWatchdog && authHeader) {
     const token = authHeader.slice(7).trim();
     const serviceKeyEnv = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
-    const anonKeyEnv = Deno.env.get('SUPABASE_ANON_KEY');
-    const isWatchdog = !jobId && !!anonKeyEnv && token === anonKeyEnv;
-    if ((!serviceKeyEnv || token !== serviceKeyEnv) && !isWatchdog) {
+    if (!serviceKeyEnv || token !== serviceKeyEnv) {
       const authClient = createClient(
         Deno.env.get('SUPABASE_URL')!,
         Deno.env.get('SUPABASE_ANON_KEY')!,

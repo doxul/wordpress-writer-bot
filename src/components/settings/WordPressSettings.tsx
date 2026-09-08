@@ -10,6 +10,7 @@ import { useToast } from '@/hooks/use-toast';
 import type { WordPressSite } from '@/types';
 import { CleanupWpMediaButton } from './CleanupWpMediaButton';
 import { SyncWpSlugsButton } from './SyncWpSlugsButton';
+import { NameAuditButton } from './NameAuditButton';
 import { BlockifyPostsButton } from './BlockifyPostsButton';
 
 export function WordPressSettings() {

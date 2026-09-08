@@ -247,8 +247,10 @@ export const NameAuditButton = ({ siteId, siteName }: Props) => {
                 {job.stage === 'grouping'
                   ? `Loaded ${job.total_slugs.toLocaleString()} posts so far…`
                   : `${job.processed_names.toLocaleString()} done · ${Math.max(0, job.distinct_names - job.processed_names).toLocaleString()} remaining of ${job.distinct_names.toLocaleString()} names (${pct}%)`}
+                {rate !== null && ` · ${rate.toLocaleString()} names/min`}
                 {remaining && ` · about ${remaining} left`}
               </div>
+
 
             </>
           )}

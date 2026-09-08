@@ -2270,7 +2270,12 @@ let LAST_VISION_ERROR = '';
 // verdict costs photo quality, passes are re-checked by the name guard below.
 const VISION_MODEL_CHEAP = 'google/gemini-3.1-flash-lite';
 // Multimodal Z.ai model used for photo checking when the run's provider is Z.ai.
-const ZAI_VISION_MODEL = 'glm-5.3-flash';
+// GLM-4.6V-Flash is Z.ai's FREE vision model ($0 in/out). If it errors or is
+// unavailable we fall back to the paid multimodal model before leaving Z.ai.
+const ZAI_VISION_MODEL = 'glm-4.6v-flash';
+const ZAI_VISION_FALLBACK = 'glm-5.3-flash';
+// Count of paid-model fallbacks used in this invocation (surfaced in diagnostics).
+let ZAI_PAID_FALLBACKS = 0;
 const VISION_MODEL_STRONG = 'google/gemini-3-flash-preview';
 // Per-invocation counters surfaced in image_diag.
 let VISION_CACHE_HITS = 0;
@@ -2408,21 +2413,33 @@ async function visionAttempt(imageUrl: string, subjectName: string, model: strin
 
     let resp: Response | null = null;
     if (useZaiFirst) {
-      try {
-        const zr = await zaiFetchWithRetry(
-          { model: ZAI_VISION_MODEL, messages: visionMessages, response_format: { type: 'json_object' }, ...zaiTuning('vision', true) },
-          zaiKey!,
-          ctl.signal,
-          2,
-        );
-        if (zr.ok) resp = zr;
-        else {
+      // Free vision model first, paid multimodal model second, Lovable AI last.
+      for (const visionModel of [ZAI_VISION_MODEL, ZAI_VISION_FALLBACK]) {
+        try {
+          const zr = await zaiFetchWithRetry(
+            {
+              model: visionModel,
+              messages: visionMessages,
+              response_format: { type: 'json_object' },
+              temperature: 0,
+              max_tokens: 1024,
+            },
+            zaiKey!,
+            ctl.signal,
+            2,
+          );
+          if (zr.ok) {
+            if (visionModel !== ZAI_VISION_MODEL) ZAI_PAID_FALLBACKS++;
+            resp = zr;
+            break;
+          }
           const t = await zr.text().catch(() => '');
-          console.log(`Vision (Z.ai) http ${zr.status}: ${t.slice(0, 160)} — falling back to Lovable AI`);
+          console.log(`Vision (Z.ai ${visionModel}) http ${zr.status}: ${t.slice(0, 160)}`);
+        } catch (e) {
+          console.log(`Vision (Z.ai ${visionModel}) failed: ${e instanceof Error ? e.message : e}`);
         }
-      } catch (e) {
-        console.log(`Vision (Z.ai) failed, falling back: ${e instanceof Error ? e.message : e}`);
       }
+      if (!resp) console.log('Vision (Z.ai) exhausted both models — falling back to Lovable AI');
     }
 
     if (!resp) {

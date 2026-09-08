@@ -519,8 +519,9 @@ serve(async (req) => {
           findings_count: dupFindings, processed_names: 0, groups: {},
         }).eq('id', job.id);
         await heartbeat();
-        await invokeWorker(job.id);
+        for (let i = 0; i < WORKER_FANOUT; i++) await invokeWorker(job.id);
         return json({ ok: true, stage: 'checking', names: nextIdx, dupGroups });
+
       }
 
 

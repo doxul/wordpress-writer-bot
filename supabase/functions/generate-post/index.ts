@@ -11233,7 +11233,12 @@ TASK:
           const stillMissingBio = bioKeys.filter(k => !merged[k]);
           const MISTRAL_API_KEY = Deno.env.get('MISTRAL_API_KEY');
           if (stillMissingBio.length > 0 && searloRawSnippets.length > 0 && MISTRAL_API_KEY) {
-            const blob = searloRawSnippets.join('\n\n').slice(0, 7000);
+            // Keep only bio-relevant, de-duplicated snippet sentences. Same signal,
+            // roughly half the input tokens.
+            const rawBlob = searloRawSnippets.join('\n\n');
+            const trimmedBlob = trimEvidenceForFacts(rawBlob, name, 4000);
+            const blob = trimmedBlob.length >= 400 ? trimmedBlob : rawBlob.slice(0, 4000);
+
             const sys = `You extract biographical facts about a public figure. Reply with ONLY a JSON object. Use ONLY what the provided snippets explicitly state about THIS subject. Do NOT use training-memory or guesses for ANY field, especially spouse, children, or parents — hallucinating family is the #1 failure mode. If a snippet mentions a name but does not clearly tie it to this subject as their spouse/child/parent, return "Unknown" for that field. CRITICAL: "spouse", "children", and "parents" must NEVER equal or contain the subject's own name. If the only candidate is the subject themselves, return "Unknown". CRITICAL: "spouse", "parents", and "children" must be PROPER-NOUN PERSON NAMES ONLY. NEVER return status descriptions like "Legally Married to Another", "Separated", "Currently Single", "Undisclosed", "Reportedly Married", "Not Disclosed", "Private", or generic words. If snippets are about a different person with a similar name, return "Unknown" for everything. When in doubt, return "Unknown".`;
             const usr = `Subject: ${name}\n\nMissing fields: ${stillMissingBio.join(', ')}\n\nReturn JSON with exactly these keys (only the missing ones above):\n- fullName: legal/full name (snippets only)\n- birthDate: "Month DD, YYYY" (snippets only)\n- birthPlace: "City, Region/Country" (snippets only)\n- nationality: demonym (e.g. "American", "British"). If snippets state a country/region/state, infer the demonym. Use "Unknown" only if no country/region is mentioned.\n- height: "X'Y\\" (Z cm)" (snippets only)\n- profession: short comma list, lowercase (snippets only)\n- spouse: ONLY if the snippets explicitly identify a spouse of THIS subject by name. Otherwise "Unknown". No training memory.\n- children: ONLY if the snippets explicitly identify children of THIS subject (number or names). Otherwise "Unknown". No training memory.\n- parents: ONLY if the snippets explicitly identify a parent of THIS subject by name. Otherwise "Unknown". No training memory.\n- gender: "Male" or "Female" (snippets or obvious from context)\n\nSnippets:\n${blob}`;
             try {
@@ -12545,14 +12550,18 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
           const stillMissingBody = bioFieldKeys.filter(k => isMissingBio((bioData as Record<string, string>)[k]));
           const MISTRAL_BODY_KEY = Deno.env.get('MISTRAL_API_KEY');
           const filledByMistral: string[] = [];
-          if (stillMissingBody.length > 0 && MISTRAL_BODY_KEY) {
+          // Only the sentences that can carry a bio fact go to the model; the full
+          // article was ~3.4k input tokens for a ~60 token answer.
+          const bodyEvidence = trimEvidenceForFacts(bodyText, bioSearchName, 1200);
+          if (stillMissingBody.length > 0 && MISTRAL_BODY_KEY && bodyEvidence.length >= 60) {
             try {
               const parsed = await factsJsonCall({
                 label: 'body-mine',
                 apiKey: MISTRAL_BODY_KEY,
                 timeoutMs: 8000,
                 system: `Extract biographical facts about the subject using ONLY the article text provided. Reply with ONLY a JSON object. Do not invent. Use "Unknown" if the article text does not state the fact. CRITICAL: "spouse", "children", and "parents" must NEVER equal or contain the subject's own name. "parents" must be the subject's mother/father, NEVER their spouse, partner, or child. "children" must be the subject's son/daughter, NEVER their spouse or parent. If the only candidate is the subject themselves, or if the article does not explicitly identify a parent's name (e.g. "son of X", "born to X and Y"), return "Unknown".`,
-                user: `Subject: ${bioSearchName}\n\nReturn JSON with exactly these keys: ${stillMissingBody.join(', ')}.\n\nARTICLE:\n${bodyText}`,
+                user: `Subject: ${bioSearchName}\n\nReturn JSON with exactly these keys: ${stillMissingBody.join(', ')}.\n\nARTICLE EXCERPTS:\n${bodyEvidence}`,
+
               });
               if (parsed) {
                 for (const k of stillMissingBody) {

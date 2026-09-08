@@ -14,12 +14,12 @@ const BATCH_NAMES = 120;
 const TIME_BUDGET_MS = 34000;
 const LEASE_MS = 90000;
 const WORKER_MAX_MS = 40000;
-const WORKER_FANOUT = 8;      // parallel scan workers
+const WORKER_FANOUT = 3;      // parallel scan workers (paid pool is shared)
 const NAME_CACHE_SOURCE = 'nameaudit-v1';
 
 const WIKI_BULK = 40;         // names per bulk encyclopedia request
 const WIKI_CONC = 12;         // per-name encyclopedia fallback pool
-const SEARLO_CONC = 6;        // paid consensus pool
+const SEARLO_CONC = 4;        // paid consensus pool per worker (3 x 4 = 12 in flight)
 
 
 const FILLER = new Set([
@@ -215,26 +215,35 @@ async function wikiBulkExact(keys: string[], signal?: AbortSignal): Promise<Map<
 // dominant person only when they share a token with the typed name, dominate
 // the results across domains, and are confirmed by an encyclopedia page.
 async function searloConsensus(nameTokens: string[], signal?: AbortSignal): Promise<{ suggestion: string; evidence: string } | { error: string } | null> {
-  const apiKey = Deno.env.get('SEARLO_API_KEY');
-  if (!apiKey) return { error: 'SEARLO_API_KEY missing' };
   const name = display(nameTokens);
-  const url = `https://api.searlo.tech/api/v1/search/web?q=${encodeURIComponent(name)}&limit=10&gl=us&safe=off`;
+  const liteKey = Deno.env.get('LITESCRAPE_API_KEY');
+  const searloKey = Deno.env.get('SEARLO_API_KEY');
+  if (!liteKey && !searloKey) return { error: 'no_search_api_key' };
+
+  const url = liteKey
+    ? `https://api.litescrape.com/api/google/search?q=${encodeURIComponent(name)}&hl=en&gl=us&num=10&device=desktop`
+    : `https://api.searlo.tech/api/v1/search/web?q=${encodeURIComponent(name)}&limit=10&gl=us&safe=off`;
+  const headers: Record<string, string> = liteKey
+    ? { Authorization: `Bearer ${liteKey}`, Accept: 'application/json' }
+    : { 'x-api-key': searloKey as string, Accept: 'application/json' };
+
   let resp: Response | null = null;
   try {
-    resp = await fetchWithTimeout(url, {
-      headers: { 'x-api-key': apiKey, 'Accept': 'application/json' },
-    }, 10000, signal);
+    resp = await fetchWithTimeout(url, { headers }, 26000, signal);
   } catch (e) { return { error: `searlo_error_${(e as Error)?.message || e}` }; }
-  if (resp?.status === 402) return { error: 'searlo_credits_exhausted' };
+  if (resp?.status === 402 || resp?.status === 403) return { error: 'searlo_credits_exhausted' };
   if (!resp) return { error: 'searlo_timeout' };
   if (!resp.ok) return { error: `searlo_http_${resp.status}` };
   let data: any = null;
   try { data = await resp.json(); } catch { return null; }
 
-  const pools = [data?.items, data?.results, data?.organic, data?.organic_results,
+  const pools = [data?.organic_results, data?.items, data?.results, data?.organic,
     data?.data?.items, data?.data?.results, data?.data?.organic];
   const items: any[] = (pools.find((p) => Array.isArray(p) && p.length) || []) as any[];
-  if (items.length < 4) return null;
+  // Google's own knowledge panel is the strongest single signal for "who did
+  // you mean" — count it like a well-sourced result rather than one snippet.
+  const kgTitle = String(data?.knowledge_graph?.title || '').trim();
+  if (items.length < 4 && !kgTitle) return null;
 
   const STOP = new Set([...FILLER, 'who', 'how', 'much', 'what', 'did', 'does', 'news', 'latest', 'update',
     '2023', '2024', '2025', '2026', 'american', 'british', 'canadian']);
@@ -281,6 +290,20 @@ async function searloConsensus(nameTokens: string[], signal?: AbortSignal): Prom
       s.docs++;
       if (host) s.domains.add(host);
       stats.set(key, s);
+    }
+  }
+  if (kgTitle) {
+    const kgWords = kgTitle.split(/\s+/).filter(Boolean);
+    if (kgWords.length >= 2 && kgWords.length <= 3) {
+      const kgKey = kgWords.map(normTok).join(' ');
+      if (kgKey !== [...typedTokens].join(' ')) {
+        const s0 = stats.get(kgKey) || { display: kgTitle, docs: 0, domains: new Set<string>() };
+        s0.docs += 4;
+        s0.domains.add('google-knowledge-panel');
+        s0.domains.add('google-kg-2');
+        s0.domains.add('google-kg-3');
+        stats.set(kgKey, s0);
+      }
     }
   }
   if (!stats.size) return null;
@@ -361,7 +384,37 @@ serve(async (req) => {
       return json({ job });
     }
 
-    // ---- start -------------------------------------------------------------
+    // ---- probe: measure how many searches the key allows at once ------------
+    if (action === 'probe') {
+      const key = Deno.env.get('LITESCRAPE_API_KEY');
+      if (!key) return json({ error: 'LITESCRAPE_API_KEY missing' }, 400);
+      const conc = Math.max(1, Math.min(12, Number(body?.concurrency ?? 1)));
+      const names: string[] = Array.isArray(body?.names) && body.names.length
+        ? body.names.slice(0, 12)
+        : ['gal bardot', 'eddie glanville', 'sidney sweeney', 'dwane johnson'];
+      const call = async (q: string) => {
+        const t0 = Date.now();
+        const r = await fetch(
+          `https://api.litescrape.com/api/google/search?q=${encodeURIComponent(q)}&hl=en&gl=us&num=10&device=desktop`,
+          { headers: { Authorization: `Bearer ${key}`, Accept: 'application/json' } },
+        );
+        const txt = await r.text();
+        let kg = '', organic = 0;
+        try {
+          const d = JSON.parse(txt);
+          kg = String(d?.knowledge_graph?.title || '');
+          organic = Array.isArray(d?.organic_results) ? d.organic_results.length : 0;
+        } catch { /* keep raw */ }
+        return { q, status: r.status, ms: Date.now() - t0, kg, organic, body: r.ok ? undefined : txt.slice(0, 300) };
+      };
+      const out: any[] = [];
+      for (let i = 0; i < names.length; i += conc) {
+        out.push(...await Promise.all(names.slice(i, i + conc).map(call)));
+      }
+      return json({ concurrency: conc, results: out });
+    }
+
+
     if (action === 'start') {
       const siteId = String(body?.siteId || '');
       if (!siteId) return json({ error: 'siteId required' }, 400);
@@ -665,7 +718,7 @@ serve(async (req) => {
 
         // Stage C — paid consensus, wider pool with step-down on rate limits.
         let searloConc = SEARLO_CONC;
-        await pool(unresolved, searloConc, 8000, async (g) => {
+        await pool(unresolved, searloConc, 28000, async (g) => {
           if (exhausted || workerAbort.aborted) return;
           const nameTokens = g.k.split(' ');
           searchesUsed++;
@@ -673,9 +726,9 @@ serve(async (req) => {
           if (consensus && 'error' in consensus) {
             if (consensus.error === 'searlo_credits_exhausted') { exhausted = true; return; }
             if (/searlo_http_(429|5\d\d)/.test(consensus.error)) {
-              searloConc = Math.max(2, searloConc - 1);
-              console.log('searlo throttled, stepping down to', searloConc);
-              await new Promise((r) => setTimeout(r, 1200));
+              searloConc = Math.max(1, searloConc - 1);
+              console.log('search provider throttled', consensus.error, 'stepping down to', searloConc);
+              await new Promise((r) => setTimeout(r, 3000));
               return; // retried in a later batch
             }
             console.log(`searlo issue for "${g.k}": ${consensus.error}`);

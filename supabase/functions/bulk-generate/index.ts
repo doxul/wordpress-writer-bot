@@ -10,7 +10,7 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
 
-const BULK_BUILD_TAG = 'v2026-09-08-pause-wins-over-handoff';
+const BULK_BUILD_TAG = 'v2026-09-08-free-tier-pacing';
 console.log(`bulk-generate BUILD=${BULK_BUILD_TAG} (module load)`);
 
 // Wrap the source URL through images.weserv.nl so hotlink-protected hosts
@@ -2101,14 +2101,24 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
     }
 
     // === PHASE 2: GENERATE non-duplicate topics with adaptive parallelism ===
-    // Concurrency starts at the provider ceiling and steps down on rate limits,
-    // stepping back up after two clean batches. Same work per post — just overlapped.
-    const CONCURRENCY_LADDER = [2, 3, 4, 6];
-    const providerCeiling = job.ai_provider === 'zai' ? 6 : (template.type === 'joke' ? 4 : 4);
-    let ladderIndex = Math.max(0, CONCURRENCY_LADDER.indexOf(providerCeiling));
-    if (CONCURRENCY_LADDER.indexOf(providerCeiling) === -1) ladderIndex = CONCURRENCY_LADDER.length - 1;
+    // On Z.ai's FREE models we pace to stay under the free limit instead of
+    // fighting it: start at 1, climb only while the free tier answers cleanly,
+    // ceiling 3. Any refusal steps down and holds for a cooldown window.
+    const ZAI_FREE_MODELS = ['glm-4.7-flash', 'glm-4.5-flash', 'glm-4.6v-flash'];
+    const isZaiFree = job.ai_provider === 'zai'
+      && ZAI_FREE_MODELS.includes(String(job.ai_model || '').toLowerCase());
+    const CONCURRENCY_LADDER = isZaiFree ? [1, 2, 3] : [2, 3, 4, 6];
+    const providerCeiling = isZaiFree ? 3 : (job.ai_provider === 'zai' ? 6 : 4);
+    // Free tier: start at the bottom rung and earn the way up.
+    let ladderIndex = isZaiFree ? 0 : Math.max(0, CONCURRENCY_LADDER.indexOf(providerCeiling));
+    if (!isZaiFree && CONCURRENCY_LADDER.indexOf(providerCeiling) === -1) ladderIndex = CONCURRENCY_LADDER.length - 1;
     let cleanBatchStreak = 0;
+    // While cooling off after a refusal we neither step up nor rush topics.
+    let cooldownUntil = 0;
+    const COOLDOWN_MS = isZaiFree ? 90_000 : 0;
+    const CLEAN_BATCHES_TO_STEP_UP = isZaiFree ? 3 : 2;
     const effectiveInterBatchDelay = template.type === 'joke' ? 500 : INTER_BATCH_DELAY;
+    console.log(`Pacing: ${isZaiFree ? 'Z.ai FREE tier' : 'standard'} ladder=[${CONCURRENCY_LADDER.join(',')}] start=${CONCURRENCY_LADDER[ladderIndex]} ceiling=${providerCeiling}`);
     let effectiveBatchSize = useBatch
       ? Math.max(1, Math.min(BATCH_WINDOW_SIZE, nonDuplicateTopics.length))
       : CONCURRENCY_LADDER[ladderIndex];
@@ -2221,7 +2231,10 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       const pipelinePromises = genBatch.map((topic, idx) => {
         const originalIdx = topics.findIndex(t => t.name === topic.name);
         const topicIndex = scanIndex + genStart + idx;
-        const delay = idx * INTER_TOPIC_DELAY;
+        // Steady gap between topics so a burst never trips the free limit;
+        // widened while cooling off after a refusal.
+        const perTopicGap = Date.now() < cooldownUntil ? INTER_TOPIC_DELAY * 4 : (isZaiFree ? INTER_TOPIC_DELAY * 2 : INTER_TOPIC_DELAY);
+        const delay = idx * perTopicGap;
         return new Promise<{ topic: TopicItem; topicIndex: number; success: boolean; completedPost?: any; failedPost?: any }>(resolve => {
           setTimeout(async () => {
             const genResult = await processSingleTopic(originalIdx >= 0 ? originalIdx : topicIndex, topic);
@@ -2324,21 +2337,26 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         }
       }
 
-      // Adaptive concurrency: step down one rung on a rate limit, step back up after two clean batches.
+      // Adaptive concurrency: step down one rung on a rate limit and hold there
+      // for a cooldown window; step back up only after N consecutive clean batches.
       if (!useBatch) {
         if (batchHadRateLimit) {
           cleanBatchStreak = 0;
+          cooldownUntil = Date.now() + COOLDOWN_MS;
           if (ladderIndex > 0) {
             ladderIndex--;
-            console.log(`Rate limit hit — stepping parallelism down to ${CONCURRENCY_LADDER[ladderIndex]}`);
+            console.log(`Rate limit hit — stepping parallelism down to ${CONCURRENCY_LADDER[ladderIndex]}${COOLDOWN_MS ? ` (holding ${COOLDOWN_MS / 1000}s)` : ''}`);
           }
         } else {
           cleanBatchStreak++;
           const ceilingIndex = Math.max(0, CONCURRENCY_LADDER.indexOf(providerCeiling));
-          if (cleanBatchStreak >= 2 && ladderIndex < ceilingIndex) {
+          const coolingDown = Date.now() < cooldownUntil;
+          if (!coolingDown && cleanBatchStreak >= CLEAN_BATCHES_TO_STEP_UP && ladderIndex < ceilingIndex) {
             ladderIndex++;
             cleanBatchStreak = 0;
-            console.log(`Two clean batches — stepping parallelism up to ${CONCURRENCY_LADDER[ladderIndex]}`);
+            console.log(`${CLEAN_BATCHES_TO_STEP_UP} clean batches — stepping parallelism up to ${CONCURRENCY_LADDER[ladderIndex]}`);
+          } else if (coolingDown) {
+            console.log(`Cooling off after a rate limit — holding parallelism at ${CONCURRENCY_LADDER[ladderIndex]}`);
           }
         }
       }

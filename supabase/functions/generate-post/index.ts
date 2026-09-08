@@ -3522,6 +3522,9 @@ let tokenUsage: LabelUsage & { by_label: Record<string, LabelUsage>; models: Rec
   { prompt_tokens: 0, completion_tokens: 0, cached_prompt_tokens: 0, calls: 0, by_label: {}, models: {} };
 function resetTokenUsage() {
   tokenUsage = { prompt_tokens: 0, completion_tokens: 0, cached_prompt_tokens: 0, calls: 0, by_label: {}, models: {} };
+  // Paid-model safety-net usage is per post; recordUsage already logs which model
+  // served each call, so the count is only for the summary log line.
+  ZAI_PAID_FALLBACKS = 0;
 }
 // Per-request Searlo /search/web HTTP call counter (= 1 credit per call).
 // Counts every HTTP attempt — retries count too, since each is billed.

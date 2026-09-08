@@ -48,6 +48,8 @@ export const NameAuditButton = ({ siteId, siteName }: Props) => {
   const [job, setJob] = useState<AuditJob | null>(null);
   const [starting, setStarting] = useState(false);
   const [downloading, setDownloading] = useState(false);
+  const [autoRestarts, setAutoRestarts] = useState(0);
+  const lastAutoRef = useRef(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -58,12 +60,28 @@ export const NameAuditButton = ({ siteId, siteName }: Props) => {
         .eq('site_id', siteId)
         .order('created_at', { ascending: false })
         .limit(1);
-      if (!cancelled) setJob((data?.[0] as AuditJob) || null);
+      if (cancelled) return;
+      const j = (data?.[0] as AuditJob) || null;
+      setJob(j);
+
+      // Auto-restart a stalled scan so it keeps going without manual clicks.
+      if (j && (j.status === 'running' || j.status === 'pending')) {
+        const beat = j.heartbeat_at || j.updated_at;
+        const stale = (Date.now() - new Date(beat).getTime()) / 1000;
+        if (stale > 100 && Date.now() - lastAutoRef.current > 60000) {
+          lastAutoRef.current = Date.now();
+          try {
+            await supabase.functions.invoke('name-audit', { body: { action: 'resume', jobId: j.id } });
+            if (!cancelled) setAutoRestarts((n) => n + 1);
+          } catch { /* retry on next poll */ }
+        }
+      }
     };
     poll();
     const t = setInterval(poll, 3000);
     return () => { cancelled = true; clearInterval(t); };
   }, [siteId]);
+
 
   const invoke = async (body: Record<string, unknown>) => {
     const { data, error } = await supabase.functions.invoke('name-audit', { body });

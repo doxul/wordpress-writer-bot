@@ -159,6 +159,7 @@ export function WordPressSettings() {
                     <div className="mt-3 space-y-2">
                       <CleanupWpMediaButton siteId={site.id} siteName={site.name} />
                       <SyncWpSlugsButton siteId={site.id} siteName={site.name} />
+                      <NameAuditButton siteId={site.id} siteName={site.name} />
                       <BlockifyPostsButton siteId={site.id} siteName={site.name} />
                     </div>
                   </div>

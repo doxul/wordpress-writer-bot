@@ -1,7 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-const BUILD_TAG = 'v2026-09-07-name-fix-v3-accents';
+const BUILD_TAG = 'v2026-09-08-token-diet';
 
 // ===== Mistral batch mode (50% pricing) =====
 // 'prepare'  : run all research/bio/image work live, capture the three writer
@@ -3818,10 +3818,50 @@ function recordUsage(data: any, provider: 'openai-like' | 'claude' | 'gemini', l
   } catch { /* never let metrics break generation */ }
 }
 
+// --- Evidence trimming ------------------------------------------------------
+// Fact calls used to be fed the whole snippet pile (7k chars) or the whole
+// finished article. Input tokens are ~80% of the token bill, and these calls
+// only ever look for a handful of bio facts, so we keep the sentences that can
+// plausibly carry those facts and drop the rest. Nothing here touches the
+// article-writing prompts.
+const BIO_CUE_RE = /\b(born|birth|birthday|age\s+\d|native of|hails from|grew up|wife|husband|spouse|married|marriage|wed|divorc|partner|son|daughter|children|kids|mother|father|parents|dad|mom|siblings?|height|tall|feet|cm\b|nationality|citizen|american|british|canadian|australian|indian|nigerian|profession|actor|actress|singer|rapper|author|athlete|politician|full name|real name|legal name)\b/i;
+
+function splitIntoSentences(text: string): string[] {
+  return (text || '')
+    .replace(/\s+/g, ' ')
+    .split(/(?<=[.!?])\s+/)
+    .map(s => s.trim())
+    .filter(Boolean);
+}
+
+// Keeps sentences that mention the subject or a bio cue, de-duplicated, capped.
+function trimEvidenceForFacts(text: string, subject: string, maxChars: number): string {
+  const nameParts = (subject || '')
+    .split(/\s+/)
+    .map(p => p.replace(/[^\p{L}\p{N}'’-]/gu, ''))
+    .filter(p => p.length > 2);
+  const mentionsSubject = (s: string) => nameParts.some(p => s.toLowerCase().includes(p.toLowerCase()));
+  const seen = new Set<string>();
+  const kept: string[] = [];
+  let size = 0;
+  for (const raw of splitIntoSentences(text)) {
+    const s = raw.length > 400 ? raw.slice(0, 400) : raw;
+    if (!(BIO_CUE_RE.test(s) || mentionsSubject(s))) continue;
+    const key = s.toLowerCase().replace(/[^a-z0-9]+/g, '').slice(0, 120);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    if (size + s.length + 1 > maxChars) break;
+    kept.push(s);
+    size += s.length + 1;
+  }
+  return kept.join(' ');
+}
+
 // One Mistral JSON fact call on the configured facts model. When that model is not
 // Mistral Large and the answer is empty/unusable, the same call is retried once on
 // Large — accuracy of names, dates and family is preserved, Large is only paid for
 // when the cheaper model actually fails.
+
 // Z.ai chat endpoint with bounded retry. 429/5xx back off (honouring Retry-After
 // when present); 401/402 are terminal and returned as-is for the caller to surface.
 const ZAI_ENDPOINT = 'https://api.z.ai/api/paas/v4/chat/completions';
@@ -3848,12 +3888,22 @@ const ZAI_LOW_EFFORT_LABELS = new Set([
 
 function zaiTuning(label: string, jsonMode: boolean, effortOverride?: 'low' | 'high' | 'max') {
   const mechanical = jsonMode || ZAI_LOW_EFFORT_LABELS.has(label);
+  // Strict-JSON extraction needs no chain of thought — hidden reasoning tokens on
+  // these calls are pure cost. Writing calls keep thinking enabled. An explicit
+  // effort override (a retry escalation) re-enables thinking.
+  if (jsonMode && !effortOverride) {
+    return {
+      thinking: { type: 'disabled' as const },
+      max_tokens: 2048,
+    };
+  }
   return {
     thinking: { type: 'enabled' as const },
     reasoning_effort: effortOverride || (mechanical ? 'low' : 'high'),
     max_tokens: mechanical ? 4096 : 16384,
   };
 }
+
 
 async function zaiFetchWithRetry(
   body: any,
@@ -3942,7 +3992,14 @@ async function factsJsonCall(opts: {
   };
   const isUsable = usable || defaultUsable;
 
-  const attempt = async (model: string, effort?: 'low' | 'high' | 'max'): Promise<any | null> => {
+  // `failed` marks a call that never produced an answer (missing key, HTTP error,
+  // timeout, unparsable JSON). A well-formed answer that simply says "Unknown" is
+  // NOT a failure — the facts genuinely are not in the evidence, and retrying it
+  // resends the whole evidence blob for nothing.
+  const attempt = async (
+    model: string,
+    effort?: 'low' | 'high' | 'max',
+  ): Promise<{ failed: boolean; parsed: any | null }> => {
     const ctrl = new AbortController();
     const to = setTimeout(() => ctrl.abort(), timeoutMs);
     // GLM models are served by Z.ai's OpenAI-compatible endpoint with their own key.
@@ -3953,7 +4010,7 @@ async function factsJsonCall(opts: {
     const callKey = isZai ? (Deno.env.get('ZAI_API_KEY') || '') : apiKey;
     if (!callKey) {
       console.log(`Facts call [${label}] on ${model}: missing API key`);
-      return null;
+      return { failed: true, parsed: null };
     }
     try {
       const r = await fetch(endpoint, {
@@ -3973,19 +4030,19 @@ async function factsJsonCall(opts: {
       });
       if (!r.ok) {
         console.log(`Facts call [${label}] on ${model}: HTTP ${r.status}`);
-        return null;
+        return { failed: true, parsed: null };
       }
       const j = await r.json();
       recordUsage(j, 'openai-like', label, model);
       try {
-        return JSON.parse(j?.choices?.[0]?.message?.content || '{}');
+        return { failed: false, parsed: JSON.parse(j?.choices?.[0]?.message?.content || '{}') };
       } catch {
         console.log(`Facts call [${label}] on ${model}: unparsable JSON`);
-        return null;
+        return { failed: true, parsed: null };
       }
     } catch (e) {
       console.log(`Facts call [${label}] on ${model} error:`, e instanceof Error ? e.message : e);
-      return null;
+      return { failed: true, parsed: null };
     } finally {
       clearTimeout(to);
     }
@@ -3994,21 +4051,25 @@ async function factsJsonCall(opts: {
   const fallback = factsFallbackModel();
   const primary = currentFactsModel || fallback;
   const first = await attempt(primary);
-  if (first && isUsable(first)) {
-    console.log(`Facts call [${label}]: served by ${primary}`);
-    return first;
+  if (!first.failed) {
+    // Answered cleanly — usable or an honest "Unknown". Either way, no retry.
+    console.log(
+      `Facts call [${label}]: served by ${primary}${isUsable(first.parsed) ? '' : ' (nothing found in evidence — no retry)'}`,
+    );
+    return first.parsed;
   }
   if (primary === fallback && /^glm-/i.test(primary)) {
-    // Z.ai run: stay on the same vendor and escalate reasoning effort once.
-    console.log(`Facts call [${label}]: ${primary} returned nothing usable — retrying once on ${primary} at high effort`);
+    // Z.ai run: the call itself failed, so retry once on the same vendor.
+    console.log(`Facts call [${label}]: ${primary} call failed — retrying once on ${primary} at high effort`);
     const retry = await attempt(primary, 'high');
-    if (retry) return retry;
+    if (!retry.failed) return retry.parsed;
   } else if (primary !== fallback) {
-    console.log(`Facts call [${label}]: ${primary} returned nothing usable — retrying once on ${fallback}`);
+    console.log(`Facts call [${label}]: ${primary} call failed — retrying once on ${fallback}`);
     const retry = await attempt(fallback);
-    if (retry) return retry;
+    if (!retry.failed) return retry.parsed;
   }
-  return first;
+  return first.parsed;
+
 }
 
 // OpenAI multi-key rotation state (set per request)
@@ -11172,7 +11233,12 @@ TASK:
           const stillMissingBio = bioKeys.filter(k => !merged[k]);
           const MISTRAL_API_KEY = Deno.env.get('MISTRAL_API_KEY');
           if (stillMissingBio.length > 0 && searloRawSnippets.length > 0 && MISTRAL_API_KEY) {
-            const blob = searloRawSnippets.join('\n\n').slice(0, 7000);
+            // Keep only bio-relevant, de-duplicated snippet sentences. Same signal,
+            // roughly half the input tokens.
+            const rawBlob = searloRawSnippets.join('\n\n');
+            const trimmedBlob = trimEvidenceForFacts(rawBlob, name, 4000);
+            const blob = trimmedBlob.length >= 400 ? trimmedBlob : rawBlob.slice(0, 4000);
+
             const sys = `You extract biographical facts about a public figure. Reply with ONLY a JSON object. Use ONLY what the provided snippets explicitly state about THIS subject. Do NOT use training-memory or guesses for ANY field, especially spouse, children, or parents — hallucinating family is the #1 failure mode. If a snippet mentions a name but does not clearly tie it to this subject as their spouse/child/parent, return "Unknown" for that field. CRITICAL: "spouse", "children", and "parents" must NEVER equal or contain the subject's own name. If the only candidate is the subject themselves, return "Unknown". CRITICAL: "spouse", "parents", and "children" must be PROPER-NOUN PERSON NAMES ONLY. NEVER return status descriptions like "Legally Married to Another", "Separated", "Currently Single", "Undisclosed", "Reportedly Married", "Not Disclosed", "Private", or generic words. If snippets are about a different person with a similar name, return "Unknown" for everything. When in doubt, return "Unknown".`;
             const usr = `Subject: ${name}\n\nMissing fields: ${stillMissingBio.join(', ')}\n\nReturn JSON with exactly these keys (only the missing ones above):\n- fullName: legal/full name (snippets only)\n- birthDate: "Month DD, YYYY" (snippets only)\n- birthPlace: "City, Region/Country" (snippets only)\n- nationality: demonym (e.g. "American", "British"). If snippets state a country/region/state, infer the demonym. Use "Unknown" only if no country/region is mentioned.\n- height: "X'Y\\" (Z cm)" (snippets only)\n- profession: short comma list, lowercase (snippets only)\n- spouse: ONLY if the snippets explicitly identify a spouse of THIS subject by name. Otherwise "Unknown". No training memory.\n- children: ONLY if the snippets explicitly identify children of THIS subject (number or names). Otherwise "Unknown". No training memory.\n- parents: ONLY if the snippets explicitly identify a parent of THIS subject by name. Otherwise "Unknown". No training memory.\n- gender: "Male" or "Female" (snippets or obvious from context)\n\nSnippets:\n${blob}`;
             try {
@@ -11267,7 +11333,25 @@ TASK:
           // (e.g. "Ron Paul" -> "Ronald Ernest Paul", "Pittsburgh" -> "Pittsburgh, Pennsylvania",
           // "Carol" -> "Carol Wells", "5" -> "5 (Ronald, Lori, Rand, Robert, Joy)").
           const isPublicFigure = !!(merged.birthDate || merged.nationality || merged.profession);
-          if (isPublicFigure && MISTRAL_API_KEY) {
+          // Nothing to refine = no call. A field only needs the pass when it is
+          // missing or still in a partial/unformatted shape.
+          const needsRefinement = (() => {
+            const fn = (merged.fullName || '').trim();
+            if (!fn || fn.split(/\s+/).length < 2) return true;
+            const bp = (merged.birthPlace || '').trim();
+            if (!bp || !bp.includes(',')) return true;
+            const ht = (merged.height || '').trim();
+            if (!ht || !/\d\s*cm/i.test(ht)) return true;
+            for (const k of ['spouse', 'children', 'parents'] as const) {
+              const v = (merged[k] || '').trim();
+              if (!v) return true;
+              if (k === 'children' && /^\d+\s*\(/.test(v)) continue;
+              if (!isCanonicalFamilyValue(k, v)) return true;
+            }
+            return false;
+          })();
+          if (isPublicFigure && MISTRAL_API_KEY && needsRefinement) {
+
             try {
               const current = {
                 fullName: merged.fullName || 'Unknown',
@@ -12484,14 +12568,18 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
           const stillMissingBody = bioFieldKeys.filter(k => isMissingBio((bioData as Record<string, string>)[k]));
           const MISTRAL_BODY_KEY = Deno.env.get('MISTRAL_API_KEY');
           const filledByMistral: string[] = [];
-          if (stillMissingBody.length > 0 && MISTRAL_BODY_KEY) {
+          // Only the sentences that can carry a bio fact go to the model; the full
+          // article was ~3.4k input tokens for a ~60 token answer.
+          const bodyEvidence = trimEvidenceForFacts(bodyText, bioSearchName, 1200);
+          if (stillMissingBody.length > 0 && MISTRAL_BODY_KEY && bodyEvidence.length >= 60) {
             try {
               const parsed = await factsJsonCall({
                 label: 'body-mine',
                 apiKey: MISTRAL_BODY_KEY,
                 timeoutMs: 8000,
                 system: `Extract biographical facts about the subject using ONLY the article text provided. Reply with ONLY a JSON object. Do not invent. Use "Unknown" if the article text does not state the fact. CRITICAL: "spouse", "children", and "parents" must NEVER equal or contain the subject's own name. "parents" must be the subject's mother/father, NEVER their spouse, partner, or child. "children" must be the subject's son/daughter, NEVER their spouse or parent. If the only candidate is the subject themselves, or if the article does not explicitly identify a parent's name (e.g. "son of X", "born to X and Y"), return "Unknown".`,
-                user: `Subject: ${bioSearchName}\n\nReturn JSON with exactly these keys: ${stillMissingBody.join(', ')}.\n\nARTICLE:\n${bodyText}`,
+                user: `Subject: ${bioSearchName}\n\nReturn JSON with exactly these keys: ${stillMissingBody.join(', ')}.\n\nARTICLE EXCERPTS:\n${bodyEvidence}`,
+
               });
               if (parsed) {
                 for (const k of stillMissingBody) {

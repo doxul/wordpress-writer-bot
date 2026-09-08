@@ -226,8 +226,9 @@ serve(async (req) => {
         { global: { headers: { Authorization: authHeader } } });
       const { data: { user } } = await userClient.auth.getUser();
       if (!user) return json({ error: 'Unauthorized' }, 401);
-      const { data: site } = await supabase.from('wordpress_sites').select('*').eq('id', siteId).eq('user_id', user.id).maybeSingle();
+      const { data: site } = await supabase.from('wordpress_sites').select('*').eq('id', siteId).maybeSingle();
       if (!site) return json({ error: 'Site not found' }, 404);
+      const ownerId = site.user_id || user.id;
 
       const { data: existing } = await supabase.from('name_audit_jobs').select('*')
         .eq('site_id', siteId).in('status', ['pending', 'running', 'paused'])
@@ -235,7 +236,7 @@ serve(async (req) => {
       if (existing) return json({ job: existing, resumed: true });
 
       const { data: job, error } = await supabase.from('name_audit_jobs')
-        .insert({ user_id: user.id, site_id: siteId, status: 'pending', stage: 'grouping' })
+        .insert({ user_id: ownerId, site_id: siteId, status: 'pending', stage: 'grouping' })
         .select().single();
       if (error) return json({ error: error.message }, 500);
       await invokeWorker(job.id);

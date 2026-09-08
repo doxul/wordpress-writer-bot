@@ -10,9 +10,10 @@ import { corsHeaders } from 'npm:@supabase/supabase-js@2/cors'
 // stage could confirm. Runs in small self-invoking batches behind a lease.
 // ============================================================================
 
-const BATCH_NAMES = 300;
-const TIME_BUDGET_MS = 45000;
+const BATCH_NAMES = 40;
+const TIME_BUDGET_MS = 32000;
 const LEASE_MS = 90000;
+const WORKER_MAX_MS = 40000;
 
 const FILLER = new Set([
   'net', 'worth', 'networth', 'biography', 'bio', 'birthday', 'age', 'height',
@@ -22,6 +23,23 @@ const FILLER = new Set([
   'is', 'his', 'her', 'in', 'us', 'usa', 'uk', 'jr', 'sr', 'now', 'today',
   'girlfriend', 'boyfriend', 'dating', 'married', 'wife', 'husband', 'death',
   'died', 'cause', 'house', 'cars', 'lifestyle', 'instagram', 'twitter',
+  // Sentence noise that often leaks into slugs
+  'was', 'were', 'how', 'much', 'what', 'when', 'where', 'why', 'who', 'whom',
+  'did', 'does', 'do', 'doing', 'done', 'had', 'has', 'have', 'having', 'been',
+  'being', 'be', 'am', 'are', 'mom', 'mother', 'dad', 'father', 'daughter',
+  'brother', 'sister', 'children', 'kids', 'parents', 'relatives', 'siblings',
+  'members', 'divorce', 'spouse', 'partner', 'ex', 'about', 'with', 'without',
+  'for', 'from', 'by', 'at', 'to', 'over', 'under', 'after', 'before',
+  'between', 'through', 'during', 'like', 'as', 'because', 'since', 'until',
+  'while', 'although', 'though', 'if', 'unless', 'whether', 'or', 'nor', 'not',
+  'all', 'some', 'any', 'each', 'every', 'both', 'either', 'neither', 'few',
+  'several', 'such', 'own', 'same', 'other', 'another', 'last', 'first',
+  'next', 'previous', 'new', 'old', 'long', 'short', 'high', 'low', 'big',
+  'small', 'large', 'little', 'good', 'bad', 'better', 'best', 'great', 'real',
+  'true', 'false', 'sure', 'free', 'full', 'empty', 'whole', 'part', 'half',
+  'year', 'years', 'month', 'months', 'day', 'days', 'week', 'weeks', 'hour',
+  'hours', 'minute', 'minutes', 'second', 'seconds', 'time', 'times', 'ago',
+  'yesterday', 'tomorrow', 'here', 'there', 'everywhere', 'somewhere',
 ]);
 
 const normTok = (w: string) =>
@@ -74,27 +92,62 @@ const display = (tokens: string[]) =>
 const titleFromSlug = (slug: string) =>
   slug.split('-').filter(Boolean).map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
 
-async function wikiGet(url: string): Promise<any | null> {
-  const ctl = new AbortController();
-  const t = setTimeout(() => ctl.abort(), 6000);
-  try {
-    const r = await fetch(url, {
-      signal: ctl.signal,
-      headers: { 'User-Agent': 'Mozilla/5.0 (compatible; CineNetWorthBot/1.0)' },
-    });
-    if (!r.ok) return null;
-    return await r.json();
-  } catch { return null; } finally { clearTimeout(t); }
+// Combine an internal timeout with an optional parent abort signal so the
+// worker can kill all outstanding fetches before the edge function hard limit.
+async function fetchWithTimeout(url: string, options: RequestInit, timeoutMs: number, parentSignal?: AbortSignal): Promise<Response | null> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const ac = new AbortController();
+    const onParentAbort = () => {
+      if (settled) return;
+      settled = true;
+      ac.abort();
+      resolve(null);
+    };
+    if (parentSignal) {
+      if (parentSignal.aborted) { onParentAbort(); return; }
+      parentSignal.addEventListener('abort', onParentAbort, { once: true });
+    }
+    const t = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      ac.abort();
+      resolve(null);
+    }, timeoutMs);
+    fetch(url, { ...options, signal: ac.signal })
+      .then((r) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(t);
+        if (parentSignal) parentSignal.removeEventListener('abort', onParentAbort);
+        resolve(r);
+      })
+      .catch(() => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(t);
+        if (parentSignal) parentSignal.removeEventListener('abort', onParentAbort);
+        resolve(null);
+      });
+  });
+}
+
+async function wikiGet(url: string, signal?: AbortSignal): Promise<any | null> {
+  const resp = await fetchWithTimeout(url, {
+    headers: { 'User-Agent': 'Mozilla/5.0 (compatible; CineNetWorthBot/1.0)' },
+  }, 4000, signal);
+  if (!resp) return null;
+  try { return await resp.json(); } catch { return null; }
 }
 
 // Free encyclopedia check: exact person page, close-spelling person page, or null.
-async function wikiCheck(nameTokens: string[]): Promise<{ kind: 'clean' } | { kind: 'misspelling'; suggestion: string } | { kind: 'unknown' }> {
+async function wikiCheck(nameTokens: string[], signal?: AbortSignal): Promise<{ kind: 'clean' } | { kind: 'misspelling'; suggestion: string } | { kind: 'unknown' }> {
   const name = display(nameTokens);
-  const sJson = await wikiGet(`https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(name)}&srlimit=3&format=json&origin=*`);
+  const sJson = await wikiGet(`https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(name)}&srlimit=3&format=json&origin=*`, signal);
   const hits: Array<{ title: string }> = sJson?.query?.search || [];
   const cands = hits.map((h) => (h.title || '').trim()).filter((t) => t && !/^(list of|index of)/i.test(t)).slice(0, 3);
   if (!cands.length) return { kind: 'unknown' };
-  const eJson = await wikiGet(`https://en.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1&exintro=1&redirects=1&titles=${encodeURIComponent(cands.join('|'))}&format=json&origin=*`);
+  const eJson = await wikiGet(`https://en.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1&exintro=1&redirects=1&titles=${encodeURIComponent(cands.join('|'))}&format=json&origin=*`, signal);
   const pages: any[] = Object.values(eJson?.query?.pages || {});
   for (const p of pages) {
     const ex = String(p?.extract || '');
@@ -117,20 +170,22 @@ async function wikiCheck(nameTokens: string[]): Promise<{ kind: 'clean' } | { ki
 // Paid Searlo consensus check (name only, never "net worth"). Returns the
 // dominant person only when they share a token with the typed name, dominate
 // the results across domains, and are confirmed by an encyclopedia page.
-async function searloConsensus(nameTokens: string[]): Promise<{ suggestion: string; evidence: string } | { error: string } | null> {
+async function searloConsensus(nameTokens: string[], signal?: AbortSignal): Promise<{ suggestion: string; evidence: string } | { error: string } | null> {
   const apiKey = Deno.env.get('SEARLO_API_KEY');
   if (!apiKey) return { error: 'SEARLO_API_KEY missing' };
   const name = display(nameTokens);
   const url = `https://api.searlo.tech/api/v1/search/web?q=${encodeURIComponent(name)}&limit=10&gl=us&safe=off`;
-  const ctl = new AbortController();
-  const t = setTimeout(() => ctl.abort(), 25000);
-  let data: any = null;
+  let resp: Response | null = null;
   try {
-    const resp = await fetch(url, { signal: ctl.signal, headers: { 'x-api-key': apiKey, 'Accept': 'application/json' } });
-    if (resp.status === 402) return { error: 'searlo_credits_exhausted' };
-    if (!resp.ok) return { error: `searlo_http_${resp.status}` };
-    data = await resp.json();
-  } catch (e) { return { error: `searlo_error_${(e as Error)?.message || e}` }; } finally { clearTimeout(t); }
+    resp = await fetchWithTimeout(url, {
+      headers: { 'x-api-key': apiKey, 'Accept': 'application/json' },
+    }, 10000, signal);
+  } catch (e) { return { error: `searlo_error_${(e as Error)?.message || e}` }; }
+  if (resp?.status === 402) return { error: 'searlo_credits_exhausted' };
+  if (!resp) return { error: 'searlo_timeout' };
+  if (!resp.ok) return { error: `searlo_http_${resp.status}` };
+  let data: any = null;
+  try { data = await resp.json(); } catch { return null; }
 
   const pools = [data?.items, data?.results, data?.organic, data?.organic_results,
     data?.data?.items, data?.data?.results, data?.data?.organic];
@@ -141,20 +196,42 @@ async function searloConsensus(nameTokens: string[]): Promise<{ suggestion: stri
     '2023', '2024', '2025', '2026', 'american', 'british', 'canadian']);
   const typedTokens = new Set(nameTokens.map(normTok).filter((x) => x && !STOP.has(x)));
   const stats = new Map<string, { display: string; docs: number; domains: Set<string> }>();
-  const nameRe = /\b([A-ZÀ-Þ][a-zà-ÿ'’-]{1,20}(?:\s+[A-ZÀ-Þ][a-zà-ÿ'’-]{1,20}){1,2})\b/g;
+  // Non-backtracking name extraction; capped text to avoid pathological inputs.
+  function extractNames(text: string): Array<{ cand: string; key: string }> {
+    const out: Array<{ cand: string; key: string }> = [];
+    const seen = new Set<string>();
+    const words = text.slice(0, 2500).split(/\s+/);
+    for (let i = 0; i < words.length - 1; i++) {
+      const w1 = words[i].replace(/[^A-Za-zÀ-ÿ'’-]/g, '');
+      if (!/^[A-ZÀ-Þ][a-zà-ÿ'’-]{1,20}$/.test(w1)) continue;
+      for (let len = 2; len <= 3 && i + len - 1 < words.length; len++) {
+        const seq = [w1];
+        let ok = true;
+        for (let j = 1; j < len; j++) {
+          const w = words[i + j].replace(/[^A-Za-zÀ-ÿ'’-]/g, '');
+          if (!/^[A-ZÀ-Þ][a-zà-ÿ'’-]{1,20}$/.test(w)) { ok = false; break; }
+          seq.push(w);
+        }
+        if (!ok) break;
+        const cand = seq.join(' ');
+        const key = seq.map(normTok).join(' ');
+        if (!key || seen.has(key)) continue;
+        seen.add(key);
+        out.push({ cand, key });
+      }
+    }
+    return out;
+  }
   for (const it of items.slice(0, 10)) {
-    const text = `${it?.title || ''} ${it?.snippet || it?.description || ''}`;
+    const text = `${String(it?.title || '').slice(0, 500)} ${String(it?.snippet || it?.description || '').slice(0, 1000)}`;
     let host = '';
     try { host = new URL(it?.link || it?.url || '').hostname.replace(/^www\./, ''); } catch { /* ignore */ }
     const seenInDoc = new Set<string>();
-    let m: RegExpExecArray | null;
-    nameRe.lastIndex = 0;
-    while ((m = nameRe.exec(text)) !== null) {
-      const cand = m[1].trim();
+    for (const { cand, key } of extractNames(text)) {
       const words = cand.split(/\s+/);
       if (words.some((w) => STOP.has(normTok(w)) || normTok(w).length < 2)) continue;
-      const key = words.map(normTok).join(' ');
-      if (!key || seenInDoc.has(key) || key === [...typedTokens].join(' ')) continue;
+      if (key === [...typedTokens].join(' ')) continue;
+      if (seenInDoc.has(key)) continue;
       seenInDoc.add(key);
       const s = stats.get(key) || { display: cand, docs: 0, domains: new Set<string>() };
       s.docs++;
@@ -174,11 +251,11 @@ async function searloConsensus(nameTokens: string[]): Promise<{ suggestion: stri
   if (!sharesToken || !dominant) return null;
 
   // Confirm the winner is a real person.
-  const sJson = await wikiGet(`https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(cand.display)}&srlimit=3&format=json&origin=*`);
+  const sJson = await wikiGet(`https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(cand.display)}&srlimit=3&format=json&origin=*`, signal);
   const hits: Array<{ title: string }> = sJson?.query?.search || [];
   const pageCands = hits.map((h) => (h.title || '').trim()).filter((x) => x && !/^(list of|index of)/i.test(x)).slice(0, 2);
   if (!pageCands.length) return null;
-  const eJson = await wikiGet(`https://en.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1&exintro=1&redirects=1&titles=${encodeURIComponent(pageCands.join('|'))}&format=json&origin=*`);
+  const eJson = await wikiGet(`https://en.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1&exintro=1&redirects=1&titles=${encodeURIComponent(pageCands.join('|'))}&format=json&origin=*`, signal);
   const pages: any[] = Object.values(eJson?.query?.pages || {});
   for (const p of pages) {
     const ex = String(p?.extract || '');
@@ -307,6 +384,12 @@ serve(async (req) => {
         .update({ heartbeat_at: new Date().toISOString(), lease_expires_at: new Date(Date.now() + LEASE_MS).toISOString() })
         .eq('id', job.id).eq('worker_token', token);
 
+      // Global worker signal: aborts all outstanding fetches before the edge
+      // function's hard 50s limit, so we can always save progress and hand off.
+      const workerCtl = new AbortController();
+      const workerAbort = workerCtl.signal;
+      setTimeout(() => workerCtl.abort(), WORKER_MAX_MS);
+
       // ===== Stage A: grouping, chunked in the database (no CPU blowup) =====
       if (job.stage === 'grouping') {
         let after: string | null = (job.groups as any)?.afterSlug ?? null;
@@ -415,13 +498,16 @@ serve(async (req) => {
           }));
 
         // Run a worker pool over items with bounded concurrency.
-        async function pool<T>(items: T[], limit: number, fn: (item: T) => Promise<void>) {
+        async function pool<T>(items: T[], limit: number, fn: (item: T) => Promise<void>, tick?: () => void) {
           let i = 0;
+          let completed = 0;
           await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
             while (i < items.length) {
               if (Date.now() - started > TIME_BUDGET_MS) return;
               const item = items[i++];
               try { await fn(item); } catch (e) { console.log('check error', (e as Error).message); }
+              completed++;
+              if (tick && completed % 5 === 0) tick();
             }
           }));
         }
@@ -437,7 +523,8 @@ serve(async (req) => {
         const unresolved: { pos: number; k: string; s: Member[] }[] = [];
         await pool(candidates, 12, async (g) => {
           const nameTokens = g.k.split(' ');
-          const wiki = await wikiCheck(nameTokens);
+          const wiki = await wikiCheck(nameTokens, workerAbort);
+          if (workerAbort.aborted) return;
           if (wiki.kind === 'clean') { doneFlags[g.pos] = true; return; }
           if (wiki.kind === 'misspelling') {
             findingRows.push(...mkRows(g, 'misspelling', wiki.suggestion, 'high',
@@ -446,14 +533,14 @@ serve(async (req) => {
             return;
           }
           unresolved.push({ pos: g.pos, k: g.k, s: g.s });
-        });
+        }, () => { heartbeat().then(() => {}, () => {}); });
 
         // Stage C — paid consensus, 3 at a time, only for unknown names.
         await pool(unresolved, 3, async (g) => {
-          if (exhausted) return;
+          if (exhausted || workerAbort.aborted) return;
           const nameTokens = g.k.split(' ');
           searches++;
-          const consensus = await searloConsensus(nameTokens);
+          const consensus = await searloConsensus(nameTokens, workerAbort);
           if (consensus && 'error' in consensus) {
             if (consensus.error === 'searlo_credits_exhausted') { exhausted = true; return; }
             console.log(`searlo issue for "${g.k}": ${consensus.error}`);
@@ -461,7 +548,7 @@ serve(async (req) => {
             findingRows.push(...mkRows(g, 'wrong_person', consensus.suggestion, 'medium', consensus.evidence));
           }
           doneFlags[g.pos] = true;
-        });
+        }, () => { heartbeat().then(() => {}, () => {}); });
 
         if (findingRows.length) {
           for (let i = 0; i < findingRows.length; i += 500) {

@@ -64,6 +64,13 @@
       "when": 1788778955661,
       "tag": "0008_topic_slugify_accent_fold_and_clear_bad_namefix",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1788830003344,
+      "tag": "0009_add_bulk_job_worker_leases",
+      "breakpoints": true
     }
   ]
 }

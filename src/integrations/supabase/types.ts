@@ -181,8 +181,11 @@ export type Database = {
           error: string | null
           facts_model: string | null
           failed_posts: Json
+          heartbeat_at: string | null
           id: string
+          lease_expires_at: string | null
           prompt_tokens: number
+          recovery_count: number
           schedule_first_immediate: boolean | null
           schedule_interval_hours: number | null
           schedule_interval_minutes: number
@@ -198,6 +201,8 @@ export type Database = {
           use_batch: boolean
           use_research: boolean
           user_id: string
+          worker_attempt: number
+          worker_token: string | null
         }
         Insert: {
           ai_calls_count?: number
@@ -213,8 +218,11 @@ export type Database = {
           error?: string | null
           facts_model?: string | null
           failed_posts?: Json
+          heartbeat_at?: string | null
           id?: string
+          lease_expires_at?: string | null
           prompt_tokens?: number
+          recovery_count?: number
           schedule_first_immediate?: boolean | null
           schedule_interval_hours?: number | null
           schedule_interval_minutes?: number
@@ -230,6 +238,8 @@ export type Database = {
           use_batch?: boolean
           use_research?: boolean
           user_id: string
+          worker_attempt?: number
+          worker_token?: string | null
         }
         Update: {
           ai_calls_count?: number
@@ -245,8 +255,11 @@ export type Database = {
           error?: string | null
           facts_model?: string | null
           failed_posts?: Json
+          heartbeat_at?: string | null
           id?: string
+          lease_expires_at?: string | null
           prompt_tokens?: number
+          recovery_count?: number
           schedule_first_immediate?: boolean | null
           schedule_interval_hours?: number | null
           schedule_interval_minutes?: number
@@ -262,6 +275,8 @@ export type Database = {
           use_batch?: boolean
           use_research?: boolean
           user_id?: string
+          worker_attempt?: number
+          worker_token?: string | null
         }
         Relationships: [
           {
@@ -861,6 +876,56 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      claim_bulk_generation_job: {
+        Args: {
+          p_job_id: string
+          p_lease_seconds?: number
+          p_worker_token: string
+        }
+        Returns: {
+          ai_calls_count: number
+          ai_model: string | null
+          ai_provider: string | null
+          auto_publish: boolean
+          batch_phase: string | null
+          completed_posts: Json
+          completion_tokens: number
+          created_at: string
+          current_activity: string | null
+          current_index: number
+          error: string | null
+          facts_model: string | null
+          failed_posts: Json
+          heartbeat_at: string | null
+          id: string
+          lease_expires_at: string | null
+          prompt_tokens: number
+          recovery_count: number
+          schedule_first_immediate: boolean | null
+          schedule_interval_hours: number | null
+          schedule_interval_minutes: number
+          schedule_start_at: string | null
+          site_id: string | null
+          skip_duplicate_check: boolean
+          status: string
+          template_id: string
+          topics: Json
+          total_count: number
+          total_tokens: number
+          updated_at: string
+          use_batch: boolean
+          use_research: boolean
+          user_id: string
+          worker_attempt: number
+          worker_token: string | null
+        }[]
+        SetofOptions: {
+          from: "*"
+          to: "bulk_generation_jobs"
+          isOneToOne: false
+          isSetofReturn: true
+        }
+      }
       delete_all_topics_for_site: {
         Args: { p_site_id: string }
         Returns: number
@@ -885,6 +950,12 @@ export type Database = {
           p_prompt_tokens: number
         }
         Returns: undefined
+      }
+      recover_expired_bulk_generation_jobs: {
+        Args: never
+        Returns: {
+          job_id: string
+        }[]
       }
       topic_slugify: { Args: { p_name: string }; Returns: string }
     }

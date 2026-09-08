@@ -6,5 +6,6 @@
 
 ## Name audit search provider swap (2026-09-08)
 - [x] Speed up name audit (parallel workers, bulk encyclopedia lookups)
-- [ ] Add LiteScrape API key + use it instead of Searlo for the audit's paid checks
-- [ ] Test 400-500 names at full speed on LiteScrape, report results
+- [x] Add LiteScrape API key + use it instead of Searlo for the audit's paid checks
+- [x] Test ~500 names on LiteScrape: works, accurate, ~15-20s/search, safe at ~12 in flight
+- [ ] Tighten consensus so non-person page titles (TV shows, games) are never suggested

@@ -1,7 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-const BUILD_TAG = 'v2026-09-08-safe-fact-cuts';
+const BUILD_TAG = 'v2026-09-08-zai-free-models';
 
 // ===== Mistral batch mode (50% pricing) =====
 // 'prepare'  : run all research/bio/image work live, capture the three writer
@@ -3486,7 +3486,10 @@ let currentTemplateType: string = '';
 // a cheaper model, in which case an unusable answer is retried once on the
 // provider-native fallback.
 const FACTS_MODEL_FALLBACK = 'mistral-large-2512';
-const ZAI_FACTS_FALLBACK = 'glm-5.3-flash';
+// GLM-4.7-Flash is free ($0 in/out on Z.ai's pricing page); GLM-5.3-Flash is the
+// paid model kept as a last-resort quality/rate-limit safety net.
+const ZAI_FACTS_FALLBACK = 'glm-4.7-flash';
+const ZAI_PAID_MODEL = 'glm-5.3-flash';
 let currentFactsModel = FACTS_MODEL_FALLBACK;
 // A Z.ai job must never cross over to Mistral for helper calls: keep both the
 // primary and the safety retry inside Z.ai (the retry escalates reasoning effort

@@ -11,7 +11,7 @@ Today the check only fixes small spelling slips against the encyclopedia (Roxa t
 
 1. **Free stage (unchanged):** encyclopedia lookup for a genuine spelling slip.
 2. **New search-consensus stage** (only when stage 1 finds nothing solid):
-   - Run one paid web search for the topic as typed ("gal bardot net worth"), plus free suggestion results.
+   - Run one paid web search for the name only ("gal bardot"), without the "net worth" keyword, plus free suggestion results.
    - Pull the person names out of the result titles and snippets and count them.
    - Accept a correction only when one person clearly dominates: named in most of the top results, across at least three different sites, sharing at least one exact word with the typed name ("Gal", "Eddie"), and confirmed as a real person page in the encyclopedia.
    - Anything murkier is left as typed and logged, so we never swap in a random celebrity.

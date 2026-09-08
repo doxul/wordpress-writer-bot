@@ -10,7 +10,7 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
 
-const BULK_BUILD_TAG = 'v2026-09-07-skip-reason-detail';
+const BULK_BUILD_TAG = 'v2026-09-08-durable-worker-lease';
 console.log(`bulk-generate BUILD=${BULK_BUILD_TAG} (module load)`);
 
 // Wrap the source URL through images.weserv.nl so hotlink-protected hosts
@@ -2364,7 +2364,11 @@ serve(async (req) => {
     return new Response(null, { headers: corsHeaders });
   }
 
-  // Auth guard: require a real Supabase session or the service-role key (for self-invocation).
+  const body = await req.json().catch(() => ({}));
+  const jobId = body?.jobId;
+
+  // Auth guard: signed-in users/service role may start jobs. The public app key
+  // may only trigger the idempotent watchdog path and can never select a job.
   const authHeader = req.headers.get('Authorization');
   if (!authHeader || !authHeader.toLowerCase().startsWith('bearer ')) {
     return new Response(
@@ -2375,7 +2379,9 @@ serve(async (req) => {
   {
     const token = authHeader.slice(7).trim();
     const serviceKeyEnv = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
-    if (!serviceKeyEnv || token !== serviceKeyEnv) {
+    const anonKeyEnv = Deno.env.get('SUPABASE_ANON_KEY');
+    const isWatchdog = !jobId && !!anonKeyEnv && token === anonKeyEnv;
+    if ((!serviceKeyEnv || token !== serviceKeyEnv) && !isWatchdog) {
       const authClient = createClient(
         Deno.env.get('SUPABASE_URL')!,
         Deno.env.get('SUPABASE_ANON_KEY')!,
@@ -2393,9 +2399,6 @@ serve(async (req) => {
 
 
   try {
-    const body = await req.json().catch(() => ({}));
-    const jobId = body?.jobId;
-    
     const supabaseUrl = Deno.env.get('SUPABASE_URL');
     const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
     const anonKey = Deno.env.get('SUPABASE_ANON_KEY');

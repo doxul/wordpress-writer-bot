@@ -1,35 +1,74 @@
-# Go back to paid GLM-5.3-Flash and redo the free-model articles
+# Go back to paid GLM-5.3-Flash, fix the real causes, and gate weak articles before publishing
 
-## What I found
+## What I checked
 
-The paused run (topic 1,802 of 10,521) is set to the free model for both writing and facts. It produced **24 live articles** between 08:36 and 10:36 today, WordPress IDs 125959–125984 — which includes all three you flagged (125962 Debbie Gallagher, 125949 is from an earlier run, 125972 Anya Banerjee). Everything before 08:36 was written on paid GLM-5.3-Flash.
+The paused run (topic 1,802 of 10,521) is on the free model for writing and facts. It produced **24 live articles** today between 08:36 and 10:36, WordPress IDs 125959–125984.
 
-One honest caveat: I have not proven the free model caused those three defects. Fictional-character detection, the name-correction/skip check and the social-profile lookup are all separate research steps that run before writing, and they are the same code on either model — a weaker model can garble the output of those steps, but it can't be the whole story for a missed duplicate. So the plan reverts the model as you asked *and* verifies each of the three defects on the regenerated articles, rather than assuming they disappear.
+Two things the data shows clearly:
+
+- **The "Charli Kirk" article you flagged (125949) was written on the paid model**, at 08:19 — before the free switch. So the missed correction-and-skip is **not** a free-model problem. The database already holds "CharlieKirk", "Charlie Kirk Birthday", "Charles Kirk", "Charlie Kirk Biography" and now "Charli Kirk" as separate published articles, all from paid runs. This is the duplicate/name-matching logic, and it will keep happening on the paid model unless it's fixed.
+- **Debbie Gallagher (125962) was correctly identified as fictional** — its first line reads "does not have a net worth because she is not a real person… fictional character from the Showtime series Shameless". What went wrong is that it then still ran the full ~20,000-character real-person article shape around that. So detection worked; the *article form* for a fictional subject didn't.
+
+Anya Banerjee's profile links: the diagnostics on that post carry no social data at all, which means the links shown were produced by the generic guess-from-search path rather than a verified account.
 
 ## What changes
 
-1. **Writing and fact extraction go back to paid GLM-5.3-Flash** — the default in the bulk generator, the single-post generator, and the paused job itself.
-2. **Photo checking goes back to the paid vision model** as it was before, with the Lovable fallback behind it.
-3. **The free models stay selectable** in the dropdowns, clearly labelled as free/experimental, but nothing selects them automatically.
-4. **The pacing goes back to the faster ladder** (2 → 3 → 4 → 6) that the paid tier handled comfortably, so the run returns to roughly 40 seconds per article instead of 110.
-5. **The 24 free-model articles are regenerated on paid and replaced in place** — same WordPress post IDs, same URLs, same scheduled state. Nothing new is created and nothing is deleted, so no duplicate URLs appear.
-6. **The run resumes from 1,802** on the paid model afterwards.
+### 1. Back to the paid model (as asked)
 
-## Checking the three defects you named
+- Writing and fact extraction return to paid GLM-5.3-Flash in the bulk generator, the single-post generator, and the paused job.
+- Photo checking returns to the paid vision model, Lovable AI behind it.
+- The free models stay selectable but clearly marked experimental; nothing picks them automatically.
+- Pacing returns to the faster ladder (2 → 3 → 4 → 6), so roughly 40 seconds per article instead of 110.
 
-After the regeneration I'll report, per article:
+### 2. Fix the duplicate / near-name misses
 
-- **Debbie Gallagher (125962)** — must come back as a fictional character: character-style fact box, no invented personal net worth, article about the character and the actress who plays her.
-- **The Charlie Kirk one (125949-adjacent topic)** — must either be corrected to Charlie Kirk and skipped as an existing article, or, if the correction rules deliberately refuse it, I'll tell you exactly which rule refused it and why.
-- **Anya Banerjee (125972)** — social profile links must resolve to that person, or be omitted rather than guessed.
+- The duplicate check compares the topic against existing articles after stripping filler words ("biography", "birthday", "comedian", "actor", "net worth") and after collapsing spacing, so "CharlieKirk", "Charlie Kirk Biography" and "Charlie Kirk Birthday" all resolve to the same person as "Charlie Kirk".
+- A one-letter difference in a first name ("Charli" vs "Charlie") counts as the same person for the *duplicate* check even when the name-correction rules refuse to rewrite it. The two decisions are separated: correcting a title and detecting we already covered someone are different questions, and the second should be the more suspicious one.
+- Every skip keeps showing its reason and the matched article, as it does now.
 
-If any of the three is still wrong on the paid model, that's a research-logic bug rather than the model, and I'll come back with a separate fix for it instead of quietly leaving it.
+### 3. Fictional subjects get a fictional-shaped article
+
+- When the subject is fictional, the article stops using the real-person section plan: no personal earnings/assets/lifestyle sections, no invented figures, no real-person fact rows. It becomes a shorter character piece — the character, the work, and the real actor's actual career and earnings — with the character fact box.
+- Profile links for a fictional subject come only from the actor's or the show's verified accounts, or are omitted.
+
+### 4. Real profile links, or none
+
+- A social link is published only when it can be tied to the subject (verified account claim from the encyclopedia record, or a handle that matches the subject's name tokens *and* a page whose text names the subject).
+- Anything that can't be tied is dropped rather than shown. An empty Profiles box is removed instead of filled with strangers.
+
+### 5. A quality gate before anything reaches the site
+
+A check runs on the finished article; a failure means the article is **not published and not scheduled**, and the topic is recorded on the run with its reason so you can see and re-run it:
+
+- A net-worth figure that appears nowhere in the research (invented number).
+- A fictional subject with a personal net worth, salary, house or car claim anywhere in the text.
+- Repeated hedging ("no information available", "not publicly known") above a threshold, or a fact box where most rows are empty.
+- Placeholder or model-artifact text ("as an AI", unresolved `{topic}`, empty section bodies).
+- Social links that failed verification.
+- Length far below the template's normal range.
+
+Real people are still never rejected merely for being obscure — that rule stays. The gate targets articles that are wrong, not articles that are thin.
+
+The failures appear in Bulk Job History with the reason and are included in the CSV export, so nothing disappears silently.
+
+### 6. Redo the free-model articles
+
+The 24 articles from today's free run are regenerated on the paid model with the fixes above and replaced **in place** — same WordPress IDs, same URLs, same scheduled state. Nothing new is created, nothing deleted, no duplicate URLs. Then the run resumes from 1,802.
+
+I'll also re-check the earlier "Charli Kirk" article (125949): with the duplicate fix it becomes a duplicate of the existing Charlie Kirk article, so I'll report it for you to decide whether to unpublish it rather than deleting it myself.
 
 ## Technical notes
 
-- `supabase/functions/generate-post/index.ts`: `ZAI_VISION_MODEL` back to `glm-5.3-flash` (Lovable AI stays as the final fallback); `ZAI_FACTS_FALLBACK` back to `glm-5.3-flash`. Keep `zaiFetchWithRetry` and the reasoning-escalation ladder — they help on the paid tier too — and keep the paid-fallback counters (they'll simply read zero).
-- `src/components/bulk/BulkGenerator.tsx`, `src/components/generate/GenerateForm.tsx`: default for `provider === 'zai'` back to `glm-5.3-flash`, labelled Recommended; GLM-4.7-Flash / GLM-4.5-Flash remain in the list marked free/experimental.
-- `supabase/functions/bulk-generate/index.ts`: restore `CONCURRENCY_LADDER = [2, 3, 4, 6]` with the provider ceiling for Z.ai, drop the free-tier-only start-at-1 / cooldown-doubling branch; keep the lease/fencing/watchdog recovery work untouched.
+- `supabase/functions/generate-post/index.ts`: `ZAI_VISION_MODEL` and `ZAI_FACTS_FALLBACK` back to `glm-5.3-flash`; keep `zaiFetchWithRetry` and the reasoning-escalation ladder; keep the paid-fallback counters (they'll read zero).
+- Fictional path: branch the section plan on `subjectClass.isFictional` before the writer builds its prompts, so the character shape is chosen rather than post-filtered; profile links via the actor/franchise entity claims only.
+- Quality gate: extend the existing post-write gate so it applies the wrong-content checks to every subject (invented figure, fictional money claim, placeholder text, unverified socials, fact-box emptiness) while the thin-research rejection stays fictional-only. Return `rejected: true` + `rejectReason`; `bulk-generate` already records that shape into `completed_posts` and skips publishing.
+- Duplicate check in `supabase/functions/bulk-generate/index.ts`: normalise against `wp_slug_cache` with a filler-word strip plus a Damerau-Levenshtein ≤1 match on the person tokens, independent of the name-correction accept/reject rules.
+- `src/components/bulk/BulkGenerator.tsx`, `src/components/generate/GenerateForm.tsx`: default `provider === 'zai'` back to `glm-5.3-flash` (Recommended); free models labelled experimental.
+- `supabase/functions/bulk-generate/index.ts`: restore `CONCURRENCY_LADDER = [2, 3, 4, 6]` with the Z.ai ceiling; drop the free-tier start-at-1/cooldown-doubling branch; leave lease/fencing/watchdog recovery untouched.
 - Job `988d5ba4-867f-477d-a12f-17dd1cad47aa`: set `ai_model` and `facts_model` to `glm-5.3-flash` before resuming.
-- Regeneration: call `generate-post` for each of the 24 posts with its existing `wordpress_post_id`, then update the same WordPress post via the existing update path in `publish-post` (no new post creation), and overwrite the matching `posts` row.
-- Bump `BUILD_TAG` and `BULK_BUILD_TAG`; redeploy `generate-post` and `bulk-generate`. No template, prompt, layout, schema or Searlo-cascade changes.
+- Regeneration reuses each post's existing `wordpress_post_id` through the update path in `publish-post`; no new WordPress posts.
+- Bump `BUILD_TAG` and `BULK_BUILD_TAG`; redeploy `generate-post` and `bulk-generate`. No template layout, prompt-text, schema or Searlo-cascade changes beyond the fictional section plan.
+
+## Verification
+
+After the 24 regenerations I'll report per article: fictional subjects in character form with no money claims, profile links verified or absent, any article stopped by the quality gate with its reason, plus tokens, Searlo credits and seconds per article on the paid model.

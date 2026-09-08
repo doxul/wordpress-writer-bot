@@ -1158,6 +1158,15 @@ export type Database = {
         }
         Returns: undefined
       }
+      name_audit_bump: {
+        Args: {
+          p_findings: number
+          p_job_id: string
+          p_processed: number
+          p_searches: number
+        }
+        Returns: undefined
+      }
       name_audit_claim_batch: {
         Args: {
           p_job_id: string

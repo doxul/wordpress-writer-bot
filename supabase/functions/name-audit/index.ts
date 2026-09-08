@@ -525,9 +525,12 @@ serve(async (req) => {
           candidates.push({ ...b, pos });
         });
 
-        // Stage B — free encyclopedia checks, 12 at a time.
+        await heartbeat();
+        console.log('checking batch', startIdx, 'size', batch.length, 'candidates', candidates.length);
+
+        // Stage B — free encyclopedia checks, 6 at a time, 6s per item.
         const unresolved: { pos: number; k: string; s: Member[] }[] = [];
-        await pool(candidates, 12, async (g) => {
+        await pool(candidates, 6, 6000, async (g) => {
           const nameTokens = g.k.split(' ');
           const wiki = await wikiCheck(nameTokens, workerAbort);
           if (workerAbort.aborted) return;

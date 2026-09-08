@@ -4518,17 +4518,19 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
       const apiKey = Deno.env.get("ZAI_API_KEY");
       if (!apiKey) throw new Error("ZAI_API_KEY is not configured. Please add your Z.ai API key.");
 
-      const zaiModel = effectiveModel || "glm-5.3-flash";
+      const zaiModel = effectiveModel || ZAI_FACTS_FALLBACK;
       const zaiMessages = withZaiCachePreamble(messages);
 
       // One attempt at the tuned reasoning level; if a writing call comes back
       // suspiciously short, retry once at the deepest reasoning level so we
-      // never ship weaker text than the old always-"max" behaviour.
-      const runZai = async (effort: 'low' | 'high' | 'max'): Promise<string> => {
-        progress(`Writing with Z.ai (${zaiModel}, reasoning ${effort}) — waiting for streamed text`);
+      // never ship weaker text than the old always-"max" behaviour. If the free
+      // model still cannot deliver (or the free tier throttles us), the very
+      // same call is re-run on the PAID model — an article never ships weaker.
+      const runZai = async (effort: 'low' | 'high' | 'max', model = zaiModel): Promise<string> => {
+        progress(`Writing with Z.ai (${model}, reasoning ${effort}) — waiting for streamed text`);
         const response = await zaiFetchWithRetry(
           {
-            model: zaiModel,
+            model,
             messages: zaiMessages,
             temperature,
             stream: true,
@@ -4552,14 +4554,32 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
         return await readZaiStream(response, label);
       };
 
+      // Last resort: re-run the call on the paid model. Only used when the free
+      // model has already failed twice (or is being rate-limited).
+      const runPaid = async (why: string): Promise<string> => {
+        ZAI_PAID_FALLBACKS++;
+        console.warn(`Z.ai [${label}] falling back to paid ${ZAI_PAID_MODEL} (${why})`);
+        return await runZai('high', ZAI_PAID_MODEL);
+      };
+
       const tuned = zaiTuning(label, jsonMode);
+      const isFreeModel = zaiModel !== ZAI_PAID_MODEL;
       let out = '';
       try {
         out = await runZai(tuned.reasoning_effort as 'low' | 'high' | 'max');
       } catch (e) {
-        if (tuned.reasoning_effort === 'max') throw e;
-        console.warn(`Z.ai [${label}] failed at reasoning ${tuned.reasoning_effort} — escalating to max: ${e instanceof Error ? e.message : e}`);
-        return await runZai('max');
+        const firstErr = e instanceof Error ? e.message : String(e);
+        if (tuned.reasoning_effort === 'max') {
+          if (isFreeModel) return await runPaid(firstErr);
+          throw e;
+        }
+        console.warn(`Z.ai [${label}] failed at reasoning ${tuned.reasoning_effort} — escalating to max: ${firstErr}`);
+        try {
+          return await runZai('max');
+        } catch (e2) {
+          if (isFreeModel) return await runPaid(e2 instanceof Error ? e2.message : String(e2));
+          throw e2;
+        }
       }
 
       const tooShort = !jsonMode
@@ -4571,11 +4591,20 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
           const deep = await runZai('max');
           if (deep.trim().length > out.trim().length) return deep;
         } catch (e) {
-          console.warn(`Z.ai [${label}] max-effort retry failed, keeping first result: ${e instanceof Error ? e.message : e}`);
+          console.warn(`Z.ai [${label}] max-effort retry failed: ${e instanceof Error ? e.message : e}`);
+        }
+        if (isFreeModel) {
+          try {
+            const paid = await runPaid('free model returned short text twice');
+            if (paid.trim().length > out.trim().length) return paid;
+          } catch (e) {
+            console.warn(`Z.ai [${label}] paid fallback failed, keeping first result: ${e instanceof Error ? e.message : e}`);
+          }
         }
       }
       return out;
     }
+
 
 
     if (currentProvider === "openai") {

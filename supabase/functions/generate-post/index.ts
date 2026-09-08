@@ -11333,7 +11333,25 @@ TASK:
           // (e.g. "Ron Paul" -> "Ronald Ernest Paul", "Pittsburgh" -> "Pittsburgh, Pennsylvania",
           // "Carol" -> "Carol Wells", "5" -> "5 (Ronald, Lori, Rand, Robert, Joy)").
           const isPublicFigure = !!(merged.birthDate || merged.nationality || merged.profession);
-          if (isPublicFigure && MISTRAL_API_KEY) {
+          // Nothing to refine = no call. A field only needs the pass when it is
+          // missing or still in a partial/unformatted shape.
+          const needsRefinement = (() => {
+            const fn = (merged.fullName || '').trim();
+            if (!fn || fn.split(/\s+/).length < 2) return true;
+            const bp = (merged.birthPlace || '').trim();
+            if (!bp || !bp.includes(',')) return true;
+            const ht = (merged.height || '').trim();
+            if (!ht || !/\d\s*cm/i.test(ht)) return true;
+            for (const k of ['spouse', 'children', 'parents'] as const) {
+              const v = (merged[k] || '').trim();
+              if (!v) return true;
+              if (k === 'children' && /^\d+\s*\(/.test(v)) continue;
+              if (!isCanonicalFamilyValue(k, v)) return true;
+            }
+            return false;
+          })();
+          if (isPublicFigure && MISTRAL_API_KEY && needsRefinement) {
+
             try {
               const current = {
                 fullName: merged.fullName || 'Unknown',

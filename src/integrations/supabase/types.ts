@@ -723,18 +723,27 @@ export type Database = {
       }
       name_audit_names: {
         Row: {
+          claimed_at: string | null
+          claimed_by: string | null
+          done_at: string | null
           idx: number
           job_id: string
           members: Json
           person_key: string
         }
         Insert: {
+          claimed_at?: string | null
+          claimed_by?: string | null
+          done_at?: string | null
           idx: number
           job_id: string
           members?: Json
           person_key: string
         }
         Update: {
+          claimed_at?: string | null
+          claimed_by?: string | null
+          done_at?: string | null
           idx?: number
           job_id?: string
           members?: Json
@@ -1149,6 +1158,19 @@ export type Database = {
         }
         Returns: undefined
       }
+      name_audit_claim_batch: {
+        Args: {
+          p_job_id: string
+          p_limit: number
+          p_stale_seconds?: number
+          p_worker: string
+        }
+        Returns: {
+          idx: number
+          members: Json
+          person_key: string
+        }[]
+      }
       name_audit_dupes_chunk: {
         Args: {
           p_after_key: string
@@ -1167,6 +1189,10 @@ export type Database = {
         }
         Returns: Json
       }
+      name_audit_mark_done: {
+        Args: { p_idxs: number[]; p_job_id: string }
+        Returns: number
+      }
       name_audit_names_chunk: {
         Args: {
           p_after_key: string
@@ -1175,6 +1201,13 @@ export type Database = {
           p_start_idx: number
         }
         Returns: Json
+      }
+      name_audit_progress: {
+        Args: { p_job_id: string }
+        Returns: {
+          done: number
+          remaining: number
+        }[]
       }
       recover_expired_bulk_generation_jobs: {
         Args: never

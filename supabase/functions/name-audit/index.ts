@@ -14,8 +14,9 @@ const BATCH_NAMES = 120;
 const TIME_BUDGET_MS = 34000;
 const LEASE_MS = 90000;
 const WORKER_MAX_MS = 40000;
-const WORKER_FANOUT = 8;
-const NAME_CACHE_SOURCE = 'nameaudit-v1';      // parallel scan workers
+const WORKER_FANOUT = 8;      // parallel scan workers
+const NAME_CACHE_SOURCE = 'nameaudit-v1';
+
 const WIKI_BULK = 40;         // names per bulk encyclopedia request
 const WIKI_CONC = 12;         // per-name encyclopedia fallback pool
 const SEARLO_CONC = 6;        // paid consensus pool

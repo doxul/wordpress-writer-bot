@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Progress } from '@/components/ui/progress';
-import { UserCheck, Loader2, Download, Pause, Play } from 'lucide-react';
+import { UserCheck, Loader2, Download, Pause, Play, RotateCw } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
 import { toast } from '@/hooks/use-toast';
 
@@ -16,6 +16,9 @@ interface AuditJob {
   searches_used: number;
   findings_count: number;
   error: string | null;
+  created_at: string;
+  updated_at: string;
+  heartbeat_at: string | null;
 }
 
 interface FindingRow {
@@ -51,7 +54,7 @@ export const NameAuditButton = ({ siteId, siteName }: Props) => {
     const poll = async () => {
       const { data } = await supabase
         .from('name_audit_jobs')
-        .select('id, status, stage, total_slugs, distinct_names, groups_found, processed_names, searches_used, findings_count, error')
+        .select('id, status, stage, total_slugs, distinct_names, groups_found, processed_names, searches_used, findings_count, error, created_at, updated_at, heartbeat_at')
         .eq('site_id', siteId)
         .order('created_at', { ascending: false })
         .limit(1);
@@ -89,6 +92,18 @@ export const NameAuditButton = ({ siteId, siteName }: Props) => {
       toast({ title: 'Action failed', description: e instanceof Error ? e.message : String(e), variant: 'destructive' });
     }
   };
+
+  const handleNudge = async () => {
+    if (!job) return;
+    try {
+      await invoke({ action: 'resume', jobId: job.id });
+      toast({ title: 'Scan restarted', description: 'It continues from where it stopped.' });
+    } catch (e) {
+      toast({ title: 'Restart failed', description: e instanceof Error ? e.message : String(e), variant: 'destructive' });
+    }
+  };
+
+
 
   const handleDownload = async () => {
     if (!job) return;
@@ -139,9 +154,42 @@ export const NameAuditButton = ({ siteId, siteName }: Props) => {
     ? Math.min(100, Math.round((job.processed_names / job.distinct_names) * 100))
     : 0;
 
+  const lastBeat = job ? new Date(job.heartbeat_at || job.updated_at).getTime() : 0;
+  const secsSinceBeat = job ? Math.round((Date.now() - lastBeat) / 1000) : 0;
+  const isStalled = !!isActive && secsSinceBeat > 150;
+
+  const fmtDur = (ms: number) => {
+    const s = Math.max(0, Math.round(ms / 1000));
+    const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
+    return h ? `${h}h ${m}m` : m ? `${m}m ${s % 60}s` : `${s}s`;
+  };
+  const elapsed = job ? fmtDur((isDone ? new Date(job.updated_at).getTime() : Date.now()) - new Date(job.created_at).getTime()) : '';
+  const remaining = job && job.stage === 'checking' && job.processed_names > 5
+    ? fmtDur(((Date.now() - new Date(job.created_at).getTime()) / job.processed_names) * (job.distinct_names - job.processed_names))
+    : null;
+
+  const stageLabel = isDone ? 'Finished'
+    : job?.stage === 'grouping' ? 'Step 1 of 2 — grouping posts by person'
+    : job?.stage === 'checking' ? 'Step 2 of 2 — checking each name'
+    : job?.stage || '';
+
+  const statusChip = isStalled ? { text: 'Stalled', cls: 'bg-amber-100 text-amber-800' }
+    : isActive ? { text: 'Running', cls: 'bg-blue-100 text-blue-800' }
+    : isPaused ? { text: 'Paused', cls: 'bg-muted text-muted-foreground' }
+    : isDone ? { text: 'Complete', cls: 'bg-emerald-100 text-emerald-800' }
+    : job?.status === 'failed' ? { text: 'Failed', cls: 'bg-destructive/10 text-destructive' }
+    : null;
+
+  const Stat = ({ label, value }: { label: string; value: string }) => (
+    <div className="rounded-md border bg-background px-2 py-1.5">
+      <div className="text-[10px] uppercase tracking-wide text-muted-foreground">{label}</div>
+      <div className="text-sm font-medium text-foreground">{value}</div>
+    </div>
+  );
+
   return (
     <div className="space-y-2">
-      <div className="flex items-center gap-2">
+      <div className="flex items-center gap-2 flex-wrap">
         <Button variant="outline" size="sm" onClick={handleStart} disabled={!!isActive || starting}>
           {isActive || starting ? <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" /> : <UserCheck className="w-3.5 h-3.5 mr-1.5" />}
           {isActive ? 'Auditing names…' : isDone ? 'Re-run name audit' : 'Name audit'}
@@ -150,6 +198,11 @@ export const NameAuditButton = ({ siteId, siteName }: Props) => {
           <Button variant="ghost" size="sm" onClick={handlePauseResume}>
             {isPaused ? <Play className="w-3.5 h-3.5 mr-1" /> : <Pause className="w-3.5 h-3.5 mr-1" />}
             {isPaused ? 'Resume' : 'Pause'}
+          </Button>
+        )}
+        {isStalled && (
+          <Button variant="secondary" size="sm" onClick={handleNudge}>
+            <RotateCw className="w-3.5 h-3.5 mr-1" /> Restart scan
           </Button>
         )}
         {job && (job.findings_count > 0 || isDone) && (
@@ -161,31 +214,50 @@ export const NameAuditButton = ({ siteId, siteName }: Props) => {
       </div>
 
       {job && (
-        <div className="text-xs text-muted-foreground space-y-1">
-          {isActive && (
+        <div className="rounded-lg border bg-muted/30 p-3 space-y-2">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="text-xs font-medium text-foreground">{stageLabel}</div>
+            {statusChip && (
+              <span className={`text-[10px] px-2 py-0.5 rounded-full font-medium ${statusChip.cls}`}>{statusChip.text}</span>
+            )}
+          </div>
+
+          {(isActive || isPaused) && (
             <>
-              <Progress value={job.stage === 'checking' ? pct : 0} className="h-1.5" />
-              <div>
+              <Progress value={job.stage === 'checking' ? pct : job.total_slugs ? 8 : 3} className="h-1.5" />
+              <div className="text-xs text-muted-foreground">
                 {job.stage === 'grouping'
-                  ? `Grouping ${job.total_slugs ? job.total_slugs.toLocaleString() + ' ' : ''}posts…`
-                  : `Checking names: ${job.processed_names.toLocaleString()} / ${job.distinct_names.toLocaleString()} (${pct}%)`}
-                {job.searches_used > 0 && ` · ${job.searches_used.toLocaleString()} searches used`}
-                {` · ${job.findings_count.toLocaleString()} findings so far`}
+                  ? `Loaded ${job.total_slugs.toLocaleString()} posts so far…`
+                  : `${job.processed_names.toLocaleString()} / ${job.distinct_names.toLocaleString()} names checked (${pct}%)`}
+                {remaining && ` · about ${remaining} left`}
               </div>
             </>
           )}
-          {isPaused && (
-            <div>Paused at {job.processed_names.toLocaleString()} / {job.distinct_names.toLocaleString()} names · {job.searches_used.toLocaleString()} searches used{job.error ? ` · ${job.error}` : ''}</div>
-          )}
-          {isDone && (
-            <div>
-              ✓ Done — {job.total_slugs.toLocaleString()} posts, {job.distinct_names.toLocaleString()} names checked,{' '}
-              {job.findings_count.toLocaleString()} findings ({job.searches_used.toLocaleString()} paid searches used)
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            <Stat label="Posts" value={job.total_slugs.toLocaleString()} />
+            <Stat label="Distinct people" value={job.distinct_names.toLocaleString()} />
+            <Stat label="Findings" value={job.findings_count.toLocaleString()} />
+            <Stat label="Paid searches" value={job.searches_used.toLocaleString()} />
+          </div>
+
+          <div className="text-[11px] text-muted-foreground">
+            Duplicate groups: {job.groups_found.toLocaleString()} · Running for {elapsed}
+            {isActive && ` · last activity ${secsSinceBeat}s ago`}
+          </div>
+
+          {isStalled && (
+            <div className="text-[11px] text-amber-700">
+              No activity for {Math.round(secsSinceBeat / 60)} min — press “Restart scan” to pick up where it left off.
             </div>
           )}
-          {job.status === 'failed' && <div className="text-destructive">Failed: {job.error || 'unknown error'}</div>}
+          {isDone && (
+            <div className="text-[11px] text-emerald-700">✓ Scan complete — download the CSV to review every match.</div>
+          )}
+          {job.error && <div className="text-[11px] text-destructive">{job.error}</div>}
         </div>
       )}
     </div>
   );
 };
+

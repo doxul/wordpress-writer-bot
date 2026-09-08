@@ -721,6 +721,67 @@ export type Database = {
           },
         ]
       }
+      name_audit_names: {
+        Row: {
+          idx: number
+          job_id: string
+          members: Json
+          person_key: string
+        }
+        Insert: {
+          idx: number
+          job_id: string
+          members?: Json
+          person_key: string
+        }
+        Update: {
+          idx?: number
+          job_id?: string
+          members?: Json
+          person_key?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "name_audit_names_job_id_fkey"
+            columns: ["job_id"]
+            isOneToOne: false
+            referencedRelation: "name_audit_jobs"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      name_audit_slug_keys: {
+        Row: {
+          job_id: string
+          person_key: string
+          slug: string
+          status: string | null
+          wp_post_id: number | null
+        }
+        Insert: {
+          job_id: string
+          person_key: string
+          slug: string
+          status?: string | null
+          wp_post_id?: number | null
+        }
+        Update: {
+          job_id?: string
+          person_key?: string
+          slug?: string
+          status?: string | null
+          wp_post_id?: number | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "name_audit_slug_keys_job_id_fkey"
+            columns: ["job_id"]
+            isOneToOne: false
+            referencedRelation: "name_audit_jobs"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       posts: {
         Row: {
           ai_model: string
@@ -1087,6 +1148,33 @@ export type Database = {
           p_prompt_tokens: number
         }
         Returns: undefined
+      }
+      name_audit_dupes_chunk: {
+        Args: {
+          p_after_key: string
+          p_job_id: string
+          p_limit?: number
+          p_site_id: string
+        }
+        Returns: Json
+      }
+      name_audit_group_chunk: {
+        Args: {
+          p_after_slug: string
+          p_job_id: string
+          p_limit?: number
+          p_site_id: string
+        }
+        Returns: Json
+      }
+      name_audit_names_chunk: {
+        Args: {
+          p_after_key: string
+          p_job_id: string
+          p_limit?: number
+          p_start_idx: number
+        }
+        Returns: Json
       }
       recover_expired_bulk_generation_jobs: {
         Args: never

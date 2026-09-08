@@ -535,7 +535,7 @@ serve(async (req) => {
           unresolved.push({ pos: g.pos, k: g.k, s: g.s });
         }, () => { heartbeat().then(() => {}, () => {}); });
 
-        // Stage C — paid consensus, 3 at a time, only for unknown names.
+        // Stage C — paid consensus, 2 at a time, only for unknown names.
         await pool(unresolved, 3, async (g) => {
           if (exhausted || workerAbort.aborted) return;
           const nameTokens = g.k.split(' ');

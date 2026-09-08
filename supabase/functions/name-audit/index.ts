@@ -394,25 +394,33 @@ serve(async (req) => {
         await supabase.from('name_audit_jobs').update({ status: 'paused' }).eq('id', job.id);
       } else {
         await supabase.from('name_audit_jobs').update({ status: 'pending', error: null }).eq('id', job.id);
-        await invokeWorker(job.id);
+        const fan = job.stage === 'checking' ? WORKER_FANOUT : 1;
+        for (let i = 0; i < fan; i++) await invokeWorker(job.id);
       }
       const { data: updated } = await supabase.from('name_audit_jobs').select('*').eq('id', job.id).single();
       return json({ job: updated });
     }
 
-    // ---- work (self-invoked, guarded by the worker token) ------------------
+    // ---- work (self-invoked) ----------------------------------------------
+    // Grouping runs single-file behind a lease. Checking runs in parallel:
+    // each worker claims its own block of names (FOR UPDATE SKIP LOCKED), so
+    // many workers never overlap or overwrite each other's progress.
     if (action === 'work') {
       const { data: job } = await supabase.from('name_audit_jobs').select('*').eq('id', body.jobId).maybeSingle();
       if (!job) return json({ error: 'Job not found' }, 404);
       if (job.status === 'paused' || job.status === 'done') return json({ ok: true, stopped: job.status });
       const now = Date.now();
-      const leaseActive = job.lease_expires_at && new Date(job.lease_expires_at).getTime() > now;
-      if (leaseActive && job.worker_token && job.worker_token !== body.token) {
-        return json({ ok: true, busy: true });
+      const parallelStage = job.stage === 'checking';
+      if (!parallelStage) {
+        const leaseActive = job.lease_expires_at && new Date(job.lease_expires_at).getTime() > now;
+        if (leaseActive && job.worker_token && job.worker_token !== body.token) {
+          return json({ ok: true, busy: true });
+        }
       }
       const token = crypto.randomUUID();
       await supabase.from('name_audit_jobs').update({
-        status: 'running', worker_token: token,
+        status: 'running',
+        ...(parallelStage ? {} : { worker_token: token }),
         lease_expires_at: new Date(now + LEASE_MS).toISOString(),
         heartbeat_at: new Date(now).toISOString(),
       }).eq('id', job.id);
@@ -422,9 +430,13 @@ serve(async (req) => {
       const siteUrl = (site?.site_url || '').replace(/\/+$/, '');
       const postUrl = (slug: string, id: number | null) =>
         id ? `${siteUrl}/?p=${id}` : `${siteUrl}/${slug}/`;
-      const heartbeat = () => supabase.from('name_audit_jobs')
-        .update({ heartbeat_at: new Date().toISOString(), lease_expires_at: new Date(Date.now() + LEASE_MS).toISOString() })
-        .eq('id', job.id).eq('worker_token', token);
+      const heartbeat = () => {
+        const q = supabase.from('name_audit_jobs')
+          .update({ heartbeat_at: new Date().toISOString(), lease_expires_at: new Date(Date.now() + LEASE_MS).toISOString() })
+          .eq('id', job.id);
+        return parallelStage ? q : q.eq('worker_token', token);
+      };
+
 
       // Global worker signal: aborts all outstanding fetches before the edge
       // function's hard 50s limit, so we can always save progress and hand off.

@@ -3818,10 +3818,50 @@ function recordUsage(data: any, provider: 'openai-like' | 'claude' | 'gemini', l
   } catch { /* never let metrics break generation */ }
 }
 
+// --- Evidence trimming ------------------------------------------------------
+// Fact calls used to be fed the whole snippet pile (7k chars) or the whole
+// finished article. Input tokens are ~80% of the token bill, and these calls
+// only ever look for a handful of bio facts, so we keep the sentences that can
+// plausibly carry those facts and drop the rest. Nothing here touches the
+// article-writing prompts.
+const BIO_CUE_RE = /\b(born|birth|birthday|age\s+\d|native of|hails from|grew up|wife|husband|spouse|married|marriage|wed|divorc|partner|son|daughter|children|kids|mother|father|parents|dad|mom|siblings?|height|tall|feet|cm\b|nationality|citizen|american|british|canadian|australian|indian|nigerian|profession|actor|actress|singer|rapper|author|athlete|politician|full name|real name|legal name)\b/i;
+
+function splitIntoSentences(text: string): string[] {
+  return (text || '')
+    .replace(/\s+/g, ' ')
+    .split(/(?<=[.!?])\s+/)
+    .map(s => s.trim())
+    .filter(Boolean);
+}
+
+// Keeps sentences that mention the subject or a bio cue, de-duplicated, capped.
+function trimEvidenceForFacts(text: string, subject: string, maxChars: number): string {
+  const nameParts = (subject || '')
+    .split(/\s+/)
+    .map(p => p.replace(/[^\p{L}\p{N}'’-]/gu, ''))
+    .filter(p => p.length > 2);
+  const mentionsSubject = (s: string) => nameParts.some(p => s.toLowerCase().includes(p.toLowerCase()));
+  const seen = new Set<string>();
+  const kept: string[] = [];
+  let size = 0;
+  for (const raw of splitIntoSentences(text)) {
+    const s = raw.length > 400 ? raw.slice(0, 400) : raw;
+    if (!(BIO_CUE_RE.test(s) || mentionsSubject(s))) continue;
+    const key = s.toLowerCase().replace(/[^a-z0-9]+/g, '').slice(0, 120);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    if (size + s.length + 1 > maxChars) break;
+    kept.push(s);
+    size += s.length + 1;
+  }
+  return kept.join(' ');
+}
+
 // One Mistral JSON fact call on the configured facts model. When that model is not
 // Mistral Large and the answer is empty/unusable, the same call is retried once on
 // Large — accuracy of names, dates and family is preserved, Large is only paid for
 // when the cheaper model actually fails.
+
 // Z.ai chat endpoint with bounded retry. 429/5xx back off (honouring Retry-After
 // when present); 401/402 are terminal and returned as-is for the caller to surface.
 const ZAI_ENDPOINT = 'https://api.z.ai/api/paas/v4/chat/completions';

@@ -426,9 +426,16 @@ serve(async (req) => {
           }));
         }
 
+        // Skip topic/list pages outright — free, instant, no searches.
+        const candidates: { idx: number; k: string; s: Member[]; pos: number }[] = [];
+        batch.forEach((b, pos) => {
+          if (!isPersonLike(b.k.split(' '))) { doneFlags[pos] = true; return; }
+          candidates.push({ ...b, pos });
+        });
+
         // Stage B — free encyclopedia checks, 12 at a time.
         const unresolved: { pos: number; k: string; s: Member[] }[] = [];
-        await pool(batch.map((b, pos) => ({ ...b, pos })), 12, async (g) => {
+        await pool(candidates, 12, async (g) => {
           const nameTokens = g.k.split(' ');
           const wiki = await wikiCheck(nameTokens);
           if (wiki.kind === 'clean') { doneFlags[g.pos] = true; return; }

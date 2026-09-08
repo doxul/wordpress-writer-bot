@@ -4782,9 +4782,15 @@ async function generateWithAIMessages(messages: Array<{ role: string; content: s
     if (currentProvider === "zai") {
       const apiKey = Deno.env.get("ZAI_API_KEY");
       if (!apiKey) throw new Error("ZAI_API_KEY is not configured");
-      progress(`Writing with Z.ai (${currentModel || "glm-5.3-flash"}, reasoning high) — waiting for streamed text`);
-      const r = await zaiFetchWithRetry(
-        { model: currentModel || "glm-5.3-flash", messages: withZaiCachePreamble(messages), temperature, stream: true, stream_options: { include_usage: true }, ...zaiTuning(label, false) }, apiKey, requestSignal);
+      const secondaryModel = currentModel || ZAI_FACTS_FALLBACK;
+      progress(`Writing with Z.ai (${secondaryModel}, reasoning high) — waiting for streamed text`);
+      const zBody = (m: string) => ({ model: m, messages: withZaiCachePreamble(messages), temperature, stream: true, stream_options: { include_usage: true }, ...zaiTuning(label, false) });
+      let r = await zaiFetchWithRetry(zBody(secondaryModel), apiKey, requestSignal);
+      if (!r.ok && secondaryModel !== ZAI_PAID_MODEL) {
+        console.warn(`Z.ai [${label}] ${secondaryModel} failed (${r.status}) — falling back to paid ${ZAI_PAID_MODEL}`);
+        ZAI_PAID_FALLBACKS++;
+        r = await zaiFetchWithRetry(zBody(ZAI_PAID_MODEL), apiKey, requestSignal);
+      }
       if (!r.ok) throw new Error(`Z.ai failed: ${await r.text()}`);
       return await readZaiStream(r, label);
     }

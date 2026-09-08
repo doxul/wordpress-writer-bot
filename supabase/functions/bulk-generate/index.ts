@@ -10,7 +10,7 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
 
-const BULK_BUILD_TAG = 'v2026-09-08-pause-wins-over-handoff';
+const BULK_BUILD_TAG = 'v2026-09-08-free-tier-pacing';
 console.log(`bulk-generate BUILD=${BULK_BUILD_TAG} (module load)`);
 
 // Wrap the source URL through images.weserv.nl so hotlink-protected hosts
@@ -2337,21 +2337,26 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         }
       }
 
-      // Adaptive concurrency: step down one rung on a rate limit, step back up after two clean batches.
+      // Adaptive concurrency: step down one rung on a rate limit and hold there
+      // for a cooldown window; step back up only after N consecutive clean batches.
       if (!useBatch) {
         if (batchHadRateLimit) {
           cleanBatchStreak = 0;
+          cooldownUntil = Date.now() + COOLDOWN_MS;
           if (ladderIndex > 0) {
             ladderIndex--;
-            console.log(`Rate limit hit — stepping parallelism down to ${CONCURRENCY_LADDER[ladderIndex]}`);
+            console.log(`Rate limit hit — stepping parallelism down to ${CONCURRENCY_LADDER[ladderIndex]}${COOLDOWN_MS ? ` (holding ${COOLDOWN_MS / 1000}s)` : ''}`);
           }
         } else {
           cleanBatchStreak++;
           const ceilingIndex = Math.max(0, CONCURRENCY_LADDER.indexOf(providerCeiling));
-          if (cleanBatchStreak >= 2 && ladderIndex < ceilingIndex) {
+          const coolingDown = Date.now() < cooldownUntil;
+          if (!coolingDown && cleanBatchStreak >= CLEAN_BATCHES_TO_STEP_UP && ladderIndex < ceilingIndex) {
             ladderIndex++;
             cleanBatchStreak = 0;
-            console.log(`Two clean batches — stepping parallelism up to ${CONCURRENCY_LADDER[ladderIndex]}`);
+            console.log(`${CLEAN_BATCHES_TO_STEP_UP} clean batches — stepping parallelism up to ${CONCURRENCY_LADDER[ladderIndex]}`);
+          } else if (coolingDown) {
+            console.log(`Cooling off after a rate limit — holding parallelism at ${CONCURRENCY_LADDER[ladderIndex]}`);
           }
         }
       }

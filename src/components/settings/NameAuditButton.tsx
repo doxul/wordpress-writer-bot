@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Progress } from '@/components/ui/progress';
 import { UserCheck, Loader2, Download, Pause, Play, RotateCw } from 'lucide-react';
@@ -48,6 +48,8 @@ export const NameAuditButton = ({ siteId, siteName }: Props) => {
   const [job, setJob] = useState<AuditJob | null>(null);
   const [starting, setStarting] = useState(false);
   const [downloading, setDownloading] = useState(false);
+  const [autoRestarts, setAutoRestarts] = useState(0);
+  const lastAutoRef = useRef(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -58,12 +60,28 @@ export const NameAuditButton = ({ siteId, siteName }: Props) => {
         .eq('site_id', siteId)
         .order('created_at', { ascending: false })
         .limit(1);
-      if (!cancelled) setJob((data?.[0] as AuditJob) || null);
+      if (cancelled) return;
+      const j = (data?.[0] as AuditJob) || null;
+      setJob(j);
+
+      // Auto-restart a stalled scan so it keeps going without manual clicks.
+      if (j && (j.status === 'running' || j.status === 'pending')) {
+        const beat = j.heartbeat_at || j.updated_at;
+        const stale = (Date.now() - new Date(beat).getTime()) / 1000;
+        if (stale > 100 && Date.now() - lastAutoRef.current > 60000) {
+          lastAutoRef.current = Date.now();
+          try {
+            await supabase.functions.invoke('name-audit', { body: { action: 'resume', jobId: j.id } });
+            if (!cancelled) setAutoRestarts((n) => n + 1);
+          } catch { /* retry on next poll */ }
+        }
+      }
     };
     poll();
     const t = setInterval(poll, 3000);
     return () => { cancelled = true; clearInterval(t); };
   }, [siteId]);
+
 
   const invoke = async (body: Record<string, unknown>) => {
     const { data, error } = await supabase.functions.invoke('name-audit', { body });
@@ -173,7 +191,7 @@ export const NameAuditButton = ({ siteId, siteName }: Props) => {
     : job?.stage === 'checking' ? 'Step 2 of 2 — checking each name'
     : job?.stage || '';
 
-  const statusChip = isStalled ? { text: 'Stalled', cls: 'bg-amber-100 text-amber-800' }
+  const statusChip = isStalled ? { text: 'Auto-restarting…', cls: 'bg-amber-100 text-amber-800' }
     : isActive ? { text: 'Running', cls: 'bg-blue-100 text-blue-800' }
     : isPaused ? { text: 'Paused', cls: 'bg-muted text-muted-foreground' }
     : isDone ? { text: 'Complete', cls: 'bg-emerald-100 text-emerald-800' }
@@ -249,8 +267,11 @@ export const NameAuditButton = ({ siteId, siteName }: Props) => {
 
           {isStalled && (
             <div className="text-[11px] text-amber-700">
-              No activity for {Math.round(secsSinceBeat / 60)} min — press “Restart scan” to pick up where it left off.
+              Paused for {Math.round(secsSinceBeat / 60)} min — it is being restarted automatically and will carry on from where it stopped.
             </div>
+          )}
+          {autoRestarts > 0 && (
+            <div className="text-[11px] text-muted-foreground">Auto-restarts so far: {autoRestarts}</div>
           )}
           {isDone && (
             <div className="text-[11px] text-emerald-700">✓ Scan complete — download the CSV to review every match.</div>

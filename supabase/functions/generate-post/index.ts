@@ -1,7 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-const BUILD_TAG = 'v2026-09-08-token-diet';
+const BUILD_TAG = 'v2026-09-08-safe-fact-cuts';
 
 // ===== Mistral batch mode (50% pricing) =====
 // 'prepare'  : run all research/bio/image work live, capture the three writer
@@ -3977,6 +3977,18 @@ async function readZaiStream(response: Response, label: string): Promise<string>
   return content;
 }
 
+// Per-invocation memo for fact-extraction calls. The same subject can be asked
+// the same question twice within one run (a retried post, a related topic, a
+// second pass over the same gaps). Identical (label, system, user) pairs are
+// answered from memory instead of paying for the call again.
+const factsCallMemo = new Map<string, any | null>();
+function factsMemoKey(label: string, system: string, user: string): string {
+  let h = 5381;
+  const s = `${label}\u0000${system}\u0000${user}`;
+  for (let i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0;
+  return `${label}:${s.length}:${h.toString(36)}`;
+}
+
 async function factsJsonCall(opts: {
   label: string;
   apiKey: string;
@@ -3986,11 +3998,17 @@ async function factsJsonCall(opts: {
   usable?: (parsed: any) => boolean;
 }): Promise<any | null> {
   const { label, apiKey, system, user, timeoutMs = 12000, usable } = opts;
+  const memoKey = factsMemoKey(label, system, user);
+  if (factsCallMemo.has(memoKey)) {
+    console.log(`Facts call [${label}]: served from in-run cache (no tokens spent)`);
+    return factsCallMemo.get(memoKey) ?? null;
+  }
   const defaultUsable = (parsed: any): boolean => {
     if (!parsed || typeof parsed !== 'object') return false;
     return Object.values(parsed).some(v => typeof v === 'string' && v.trim() && !/^unknown$/i.test(v.trim()));
   };
   const isUsable = usable || defaultUsable;
+
 
   // `failed` marks a call that never produced an answer (missing key, HTTP error,
   // timeout, unparsable JSON). A well-formed answer that simply says "Unknown" is
@@ -4050,25 +4068,31 @@ async function factsJsonCall(opts: {
 
   const fallback = factsFallbackModel();
   const primary = currentFactsModel || fallback;
+  const memoize = (parsed: any | null): any | null => {
+    if (factsCallMemo.size < 200) factsCallMemo.set(memoKey, parsed);
+    return parsed;
+  };
   const first = await attempt(primary);
   if (!first.failed) {
     // Answered cleanly — usable or an honest "Unknown". Either way, no retry.
     console.log(
       `Facts call [${label}]: served by ${primary}${isUsable(first.parsed) ? '' : ' (nothing found in evidence — no retry)'}`,
     );
-    return first.parsed;
+    return memoize(first.parsed);
   }
   if (primary === fallback && /^glm-/i.test(primary)) {
     // Z.ai run: the call itself failed, so retry once on the same vendor.
     console.log(`Facts call [${label}]: ${primary} call failed — retrying once on ${primary} at high effort`);
     const retry = await attempt(primary, 'high');
-    if (!retry.failed) return retry.parsed;
+    if (!retry.failed) return memoize(retry.parsed);
   } else if (primary !== fallback) {
     console.log(`Facts call [${label}]: ${primary} call failed — retrying once on ${fallback}`);
     const retry = await attempt(fallback);
-    if (!retry.failed) return retry.parsed;
+    if (!retry.failed) return memoize(retry.parsed);
   }
+  // A failed call is not cached — the next attempt may succeed.
   return first.parsed;
+
 
 }
 
@@ -11147,6 +11171,13 @@ TASK:
           // result sets, so the same snippet text was previously sent to the LLM
           // several times. Keeping one copy of each line loses no facts.
           const seenSnippetLines = new Set<string>();
+          // Two snippets that differ only in punctuation, word order or a trailing
+          // "... - Wikipedia" carry the same facts. A sorted-word fingerprint of the
+          // longest words catches those near-duplicates, not just exact repeats.
+          const snippetFingerprint = (line: string): string => {
+            const words = line.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/).filter(w => w.length > 3);
+            return Array.from(new Set(words)).sort().slice(0, 18).join(' ');
+          };
           const collectSnippets = (j: any, label: string) => {
             try {
               const items: any[] = (j as any)?.__items || [];
@@ -11155,15 +11186,18 @@ TASK:
                 .map((r: any) => `${r?.title || ''}. ${r?.snippet || r?.description || ''}`.trim())
                 .filter(Boolean)
                 .filter((line: string) => {
-                  const key = line.toLowerCase().replace(/\s+/g, ' ').slice(0, 180);
-                  if (seenSnippetLines.has(key)) return false;
-                  seenSnippetLines.add(key);
+                  const exact = line.toLowerCase().replace(/\s+/g, ' ').slice(0, 180);
+                  const fp = snippetFingerprint(line);
+                  if (seenSnippetLines.has(exact) || (fp.length > 30 && seenSnippetLines.has(fp))) return false;
+                  seenSnippetLines.add(exact);
+                  if (fp.length > 30) seenSnippetLines.add(fp);
                   return true;
                 });
               const block = lines.join('\n');
               if (block) searloRawSnippets.push(`[${label}]\n${block}`);
             } catch { /* ignore */ }
           };
+
 
 
           // Step 5a: Dedicated socials probe FIRST (Step 1 already used the bare-name call).
@@ -11240,7 +11274,22 @@ TASK:
             const blob = trimmedBlob.length >= 400 ? trimmedBlob : rawBlob.slice(0, 4000);
 
             const sys = `You extract biographical facts about a public figure. Reply with ONLY a JSON object. Use ONLY what the provided snippets explicitly state about THIS subject. Do NOT use training-memory or guesses for ANY field, especially spouse, children, or parents — hallucinating family is the #1 failure mode. If a snippet mentions a name but does not clearly tie it to this subject as their spouse/child/parent, return "Unknown" for that field. CRITICAL: "spouse", "children", and "parents" must NEVER equal or contain the subject's own name. If the only candidate is the subject themselves, return "Unknown". CRITICAL: "spouse", "parents", and "children" must be PROPER-NOUN PERSON NAMES ONLY. NEVER return status descriptions like "Legally Married to Another", "Separated", "Currently Single", "Undisclosed", "Reportedly Married", "Not Disclosed", "Private", or generic words. If snippets are about a different person with a similar name, return "Unknown" for everything. When in doubt, return "Unknown".`;
-            const usr = `Subject: ${name}\n\nMissing fields: ${stillMissingBio.join(', ')}\n\nReturn JSON with exactly these keys (only the missing ones above):\n- fullName: legal/full name (snippets only)\n- birthDate: "Month DD, YYYY" (snippets only)\n- birthPlace: "City, Region/Country" (snippets only)\n- nationality: demonym (e.g. "American", "British"). If snippets state a country/region/state, infer the demonym. Use "Unknown" only if no country/region is mentioned.\n- height: "X'Y\\" (Z cm)" (snippets only)\n- profession: short comma list, lowercase (snippets only)\n- spouse: ONLY if the snippets explicitly identify a spouse of THIS subject by name. Otherwise "Unknown". No training memory.\n- children: ONLY if the snippets explicitly identify children of THIS subject (number or names). Otherwise "Unknown". No training memory.\n- parents: ONLY if the snippets explicitly identify a parent of THIS subject by name. Otherwise "Unknown". No training memory.\n- gender: "Male" or "Female" (snippets or obvious from context)\n\nSnippets:\n${blob}`;
+            // Only the still-missing fields get a spec line. Asking for all ten
+            // every time paid for instructions (and returned JSON) we discard.
+            const BIO_FIELD_SPECS: Record<string, string> = {
+              fullName: `- fullName: legal/full name (snippets only)`,
+              birthDate: `- birthDate: "Month DD, YYYY" (snippets only)`,
+              birthPlace: `- birthPlace: "City, Region/Country" (snippets only)`,
+              nationality: `- nationality: demonym (e.g. "American", "British"). If snippets state a country/region/state, infer the demonym. Use "Unknown" only if no country/region is mentioned.`,
+              height: `- height: "X'Y\\" (Z cm)" (snippets only)`,
+              profession: `- profession: short comma list, lowercase (snippets only)`,
+              spouse: `- spouse: ONLY if the snippets explicitly identify a spouse of THIS subject by name. Otherwise "Unknown". No training memory.`,
+              children: `- children: ONLY if the snippets explicitly identify children of THIS subject (number or names). Otherwise "Unknown". No training memory.`,
+              parents: `- parents: ONLY if the snippets explicitly identify a parent of THIS subject by name. Otherwise "Unknown". No training memory.`,
+              gender: `- gender: "Male" or "Female" (snippets or obvious from context)`,
+            };
+            const specLines = stillMissingBio.map(k => BIO_FIELD_SPECS[k]).filter(Boolean).join('\n');
+            const usr = `Subject: ${name}\n\nReturn JSON with exactly these keys:\n${specLines}\n\nSnippets:\n${blob}`;
             try {
               const parsed = await factsJsonCall({
                 label: 'bio-extract',
@@ -11353,14 +11402,29 @@ TASK:
           if (isPublicFigure && MISTRAL_API_KEY && needsRefinement) {
 
             try {
-              const current = {
-                fullName: merged.fullName || 'Unknown',
-                birthPlace: merged.birthPlace || 'Unknown',
-                height: merged.height || 'Unknown',
-                spouse: merged.spouse || 'Unknown',
-                children: merged.children || 'Unknown',
-                parents: merged.parents || 'Unknown',
+              // Only the fields that are missing or still unformatted go to the
+              // model. Fields already in final shape cost tokens to send and are
+              // never upgraded anyway.
+              const REFINE_SPECS: Record<string, string> = {
+                fullName: `- fullName: full legal name (First Middle Last). Upgrade if you know the middle name(s).`,
+                birthPlace: `- birthPlace: "City, State/Region, Country" (e.g. "Pittsburgh, Pennsylvania, United States").`,
+                height: `- height: "X'Y\\" (Z cm)" (e.g. "6'1\\" (185 cm)").`,
+                spouse: `- spouse: full name(s) of all spouses, comma-separated (e.g. "Carol Wells").`,
+                children: `- children: "<count> (Name1, Name2, ...)" if names are publicly known, else just "<count>", else "Unknown".`,
+                parents: `- parents: "Father Full Name, Mother Full Name" if widely known, else "Unknown". Never return prose like "both were activists".`,
               };
+              const fieldNeedsRefine = (k: string): boolean => {
+                const v = (merged[k] || '').trim();
+                if (!v) return true;
+                if (k === 'fullName') return v.split(/\s+/).length < 2;
+                if (k === 'birthPlace') return !v.includes(',');
+                if (k === 'height') return !/\d\s*cm/i.test(v);
+                if (k === 'children' && /^\d+\s*\(/.test(v)) return false;
+                return !isCanonicalFamilyValue(k as 'spouse' | 'children' | 'parents', v);
+              };
+              const refineFields = Object.keys(REFINE_SPECS).filter(fieldNeedsRefine);
+              const current: Record<string, string> = {};
+              for (const k of refineFields) current[k] = merged[k] || 'Unknown';
               const sysR = `You refine biographical fields for a notable public figure using widely-reported public information. Reply with ONLY a JSON object. Do not invent obscure facts, but for famous figures (musicians, actors, athletes, politicians, well-known personalities) you may use widely-reported public knowledge from your training even if not present in the current values. If a current value looks like a sentence fragment or prose rather than a clean fact, replace it with the correct value or "Unknown". Format strictly as requested.`;
               const usrR = `Subject: ${name}${merged.profession ? ` (${merged.profession})` : ''}${merged.birthDate ? `, born ${merged.birthDate}` : ''}.
 
@@ -11369,12 +11433,7 @@ ${JSON.stringify(current, null, 2)}
 
 Return JSON with these EXACT keys, refined to the format below.
 
-- fullName: full legal name (First Middle Last). Upgrade if you know the middle name(s).
-- birthPlace: "City, State/Region, Country" (e.g. "Pittsburgh, Pennsylvania, United States").
-- height: "X'Y\\" (Z cm)" (e.g. "6'1\\" (185 cm)").
-- spouse: full name(s) of all spouses, comma-separated (e.g. "Carol Wells").
-- children: "<count> (Name1, Name2, ...)" if names are publicly known, else just "<count>", else "Unknown".
-- parents: "Father Full Name, Mother Full Name" if widely known, else "Unknown". Never return prose like "both were activists".
+${refineFields.map(k => REFINE_SPECS[k]).join('\n')}
 
 Return JSON only.`;
               const parsedR = (await factsJsonCall({
@@ -11386,7 +11445,7 @@ Return JSON only.`;
               })) || {};
               {
                 const upgrades: Record<string, string> = {};
-                const refineKeys = ['fullName','birthPlace','height','spouse','children','parents'];
+                const refineKeys = refineFields;
                 const proseWords = /\b(both|highly|political|activists?|professors?|teachers?|was|were|became|raised|known|famous|prominent|popular)\b/i;
                 const isInvalid = (k: string, v: string): boolean => {
                   if (!v) return true;

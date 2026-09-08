@@ -317,19 +317,27 @@ async function searloConsensus(nameTokens: string[], signal?: AbortSignal): Prom
     && (!runnerUp || cand.docs >= runnerUp[1].docs + 2);
   if (!sharesToken || !dominant) return null;
 
+  // Reject non-person suggestions: titles that look like products, games, shows,
+  // or any other work rather than a human name.
+  const NON_PERSON = /\b(game|card game|hunter|hunts|adventures|adventure|show|series|movie|film|tour|company|school|university|album|band|book|podcast|season|episode|channel|network|magazine|app|sport|sports|league|team|match|event|festival|award|trophy|car|brand|product|restaurant|hotel|place|city|country|state|park|mountain|river|building|toy|doll|board|console|video|online|multiplayer|single-player|role-playing|fps|rpg|mmo|strategy|puzzle|racing|shooter|simulation|action)\b/i;
+  const looksLikeTitle = (t: string) => /[():\-0-9]/.test(t) || NON_PERSON.test(t);
+  if (looksLikeTitle(cand.display) || (kgTitle && normTok(kgTitle) !== candKey)) return null;
+  // If the top candidate is exactly the typed name, no correction is needed.
+  if (candKey === [...typedTokens].join(' ')) return null;
+
   // Confirm the winner is a real person.
   const sJson = await wikiGet(`https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(cand.display)}&srlimit=3&format=json&origin=*`, signal);
   const hits: Array<{ title: string }> = sJson?.query?.search || [];
-  const pageCands = hits.map((h) => (h.title || '').trim()).filter((x) => x && !/^(list of|index of)/i.test(x)).slice(0, 2);
+  const pageCands = hits.map((h) => (h.title || '').trim()).filter((x) => x && !/^(list of|index of)/i.test(x) && !looksLikeTitle(x)).slice(0, 2);
   if (!pageCands.length) return null;
   const eJson = await wikiGet(`https://en.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1&exintro=1&redirects=1&titles=${encodeURIComponent(pageCands.join('|'))}&format=json&origin=*`, signal);
   const pages: any[] = Object.values(eJson?.query?.pages || {});
   for (const p of pages) {
     const ex = String(p?.extract || '');
     const pt = String(p?.title || '').trim();
-    if (!ex || ex.length < 120 || !pt) continue;
+    if (!ex || ex.length < 120 || !pt || looksLikeTitle(pt)) continue;
     const looksLikePerson = /\b(born|is an?|was an?)\b/i.test(ex.slice(0, 700))
-      && /(actor|actress|singer|rapper|model|director|producer|writer|athlete|player|comedian|dancer|entrepreneur|businessman|businesswoman|youtuber|influencer|presenter|host|musician|songwriter|politician|chef)/i.test(ex.slice(0, 1400));
+      && /(actor|actress|singer|rapper|musician|songwriter|director|producer|writer|author|comedian|host|presenter|model|athlete|player|coach|manager|agent|lawyer|doctor|politician|businessman|businesswoman|entrepreneur|influencer|youtuber|content creator|streamer|journalist|reporter|anchor|chef|scientist|engineer|teacher|professor|researcher|pilot|soldier|officer|detective|artist|painter|designer|photographer|dancer|choreographer|personality|spokesperson|activist|philanthropist|investor|banker|trader|consultant|analyst|advisor|realtor|broker|salesperson|nurse|therapist|psychologist|counselor|social worker|minister|pastor|rabbi|priest|bishop|imam|monk|nun|pornographic actor|pornographic actress|adult film actor|adult film actress|escort|webcam model|OnlyFans|stunt performer|voice actor|voice actress|fashion designer|makeup artist|hair stylist|film editor|cinematographer|screenwriter|novelist|poet|playwright|composer|conductor|dj|vlogger|blogger|podcaster|radio host|television host|talk show host|news anchor|correspondent|columnist|editor|publisher|explorer|astronaut|diver|surfer|skier|climber|cyclist|racer|driver|gamer|esports|tiktok|instagram|snapchat|x\.com|twitch|kick|onlyfans|fansly|patron|substack|medium|beauty pageant|pageant|wrestler|boxer|fighter|golfer|tennis player|basketball player|footballer|baseball player|soccer player|swimmer|olympian|gymnast|runner|member|teammate|captain|referee|official|judge|broadcaster|play-by-play|commentator|pundit|panelist|moderator|interviewer|contestant|reality show|reality tv|reality television|reality star|reality personality|cast member|housemate|bachelor|bachelorette|love island|big brother|dancing with the stars|the amazing race|american idol|the voice|x factor|got talent|masterchef|top chef|hell's kitchen|event planner|wedding planner|coordinator|stylist|esthetician|aesthetician|cosmetologist|barber|salon|spa|tattoo|piercing|lash|brow|facial|skincare|dermatologist|plastic surgeon|dentist|orthodontist|pharmacist|optometrist|ophthalmologist|audiologist|speech therapist|occupational therapist|physical therapist|dietitian|nutritionist|naturopath|acupuncturist|chiropractor|osteopath|massage|reflexology|reiki|comedian|stand-up|improv|cartoonist|animator|comic|voice dub|parody|spoof|illusionist|mentalist|hypnotist|magician|performer|entertainer|show|act|concert|tour|festival|theater|theatre|broadway|west end|off-broadway|band|group|duo|trio|quartet|ensemble|orchestra|choir|chorus|opera|musical|residency|vegas|las vegas|atlantic city|university|college|institute|academy|school|studio|lab|workshop|company|troupe|ensemble|crew|team|squad|agency|bureau|firm|practice|partnership|llp|llc|inc|ltd|plc|gmbh|sarl|sa|spa|bv|nv|pty|ab|oy|kg|kft|zrt|rt|se|aps|ivs|as|asa|ltda|sac|srl|snc|scs|scop|sca|sarl|eurl|sasu|scs|sca|sa|sas|sasu|scop|sca|sc|S\.p\.A|B\.V|N\.V|P\.T\.Y|A\.B|A\/S|K\/S|I\/S|ApS|Oy|Kft|Zrt|Rt|SE|Aps|IVS|AS|ASA|Ltda|SAC|SRL|SNC|SCS|SCOP|SCA|SARL|EURL|SASU|SCS|SCA|SA|SAS|SASU|SCOP|SCA|SC)\b/i.test(ex.slice(0, 1400));
     if (!looksLikePerson) continue;
     const leadNorm = new Set(ex.slice(0, 1200).split(/[^A-Za-zÀ-ɏ'’-]+/).filter(Boolean).map(normTok));
     if (candKey.split(' ').every((w) => leadNorm.has(w))) {

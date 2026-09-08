@@ -10,7 +10,7 @@ import { corsHeaders } from 'npm:@supabase/supabase-js@2/cors'
 // stage could confirm. Runs in small self-invoking batches behind a lease.
 // ============================================================================
 
-const BATCH_NAMES = 35;
+const BATCH_NAMES = 300;
 const TIME_BUDGET_MS = 45000;
 const LEASE_MS = 90000;
 
@@ -195,7 +195,31 @@ async function searloConsensus(nameTokens: string[]): Promise<{ suggestion: stri
   return null;
 }
 
-type Group = { k: string; s: { slug: string; id: number | null; status: string | null }[] };
+type Member = { slug: string; id: number | null; status: string | null };
+type Group = { k: string; s: Member[] };
+
+// Topic pages ("top 10 richest actors", "formula 1 drivers") are not people —
+// they must never reach an encyclopedia or a paid search.
+const NON_PERSON = new Set([
+  'top', 'richest', 'poorest', 'list', 'ranking', 'ranked', 'best', 'worst', 'players',
+  'drivers', 'stars', 'celebrities', 'celebs', 'people', 'youtubers', 'streamers',
+  'rappers', 'singers', 'actors', 'actresses', 'athletes', 'billionaires', 'millionaires',
+  'families', 'companies', 'brands', 'teams', 'cast', 'members', 'winners', 'formula',
+  'tank', 'shark', 'season', 'episode', 'show', 'series', 'movie', 'movies', 'film',
+  'films', 'songs', 'album', 'albums', 'quotes', 'facts', 'tips', 'guide', 'review',
+  'vs', 'compared', 'comparison', 'how', 'why', 'what', 'when', 'where', 'who',
+  'schedule', 'lockdown', 'percent', 'per', 'million', 'billion', 'dollar', 'dollars',
+]);
+
+function isPersonLike(tokens: string[]): boolean {
+  if (tokens.length < 2 || tokens.length > 4) return false;
+  for (const t of tokens) {
+    if (!/^[a-z]{2,}$/.test(t)) return false;   // digits or single letters → not a name
+    if (NON_PERSON.has(t)) return false;
+  }
+  return true;
+}
+
 
 serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
@@ -283,153 +307,178 @@ serve(async (req) => {
         .update({ heartbeat_at: new Date().toISOString(), lease_expires_at: new Date(Date.now() + LEASE_MS).toISOString() })
         .eq('id', job.id).eq('worker_token', token);
 
-      // ===== Stage A: grouping (once) =====
+      // ===== Stage A: grouping, chunked in the database (no CPU blowup) =====
       if (job.stage === 'grouping') {
-        const rows: { slug: string; wp_post_id: number | null; status: string | null }[] = [];
-        let from = 0;
+        let after: string | null = (job.groups as any)?.afterSlug ?? null;
+        let loaded = job.total_slugs || 0;
         for (;;) {
-          const { data, error } = await supabase.from('wp_slug_cache')
-            .select('slug, wp_post_id, status').eq('site_id', job.site_id)
-            .order('slug', { ascending: true }).range(from, from + 999);
-          if (error) throw new Error(`slug load: ${error.message}`);
-          rows.push(...(data || []));
-          if (!data || data.length < 1000) break;
-          from += 1000;
+          const { data: chunk, error: cErr } = await supabase.rpc('name_audit_group_chunk', {
+            p_job_id: job.id, p_site_id: job.site_id, p_after_slug: after, p_limit: 4000,
+          });
+          if (cErr) throw new Error(`grouping chunk: ${cErr.message}`);
+          const c = (chunk || {}) as { inserted: number; last_slug: string | null };
+          if (!c.last_slug) break;
+          loaded += c.inserted || 0;
+          after = c.last_slug;
+          await supabase.from('name_audit_jobs')
+            .update({ total_slugs: loaded, groups: { afterSlug: after } }).eq('id', job.id);
+          await heartbeat();
           if (Date.now() - started > TIME_BUDGET_MS) {
-            // Hand off mid-load: remember how far we got via a marker column on groups.
-            await supabase.from('name_audit_jobs').update({ groups: { partialOffset: from + 1000 } }).eq('id', job.id);
-            await heartbeat();
             await invokeWorker(job.id);
-            return json({ ok: true, handedOff: 'grouping-load' });
+            return json({ ok: true, handedOff: 'grouping', loaded });
           }
         }
-        // Resume-aware: if a previous invocation saved a partial offset we
-        // simply restart the load — grouping itself is cheap once rows are in.
-        const byKey = new Map<string, Group>();
-        for (const r of rows) {
-          const tokens = personKey(r.slug);
-          const k = tokens.join(' ');
-          const g = byKey.get(k) || { k, s: [] };
-          if (!g.s.some((x) => x.slug === r.slug)) g.s.push({ slug: r.slug, id: r.wp_post_id, status: r.status });
-          byKey.set(k, g);
-        }
-        const keys = [...byKey.keys()];
-        // Union-find near-variant clustering, blocked by surname prefix.
-        const parent = new Map<string, string>(keys.map((k) => [k, k]));
-        const find = (x: string): string => { while (parent.get(x) !== x) { parent.set(x, find(parent.get(x)!)); } return parent.get(x)!; };
-        const union = (a: string, b: string) => { const ra = find(a), rb = find(b); if (ra !== rb) parent.set(ra, rb); };
-        const blocks = new Map<string, string[]>();
-        for (const k of keys) {
-          const toks = k.split(' ');
-          const bk = toks[toks.length - 1].slice(0, 3);
-          const arr = blocks.get(bk) || [];
-          arr.push(k);
-          blocks.set(bk, arr);
-        }
-        for (const arr of blocks.values()) {
-          if (arr.length > 400) continue; // oversized block: skip fuzzy merge, stay safe
-          for (let i = 0; i < arr.length; i++) {
-            for (let j = i + 1; j < arr.length; j++) {
-              if (tokensSamePerson(arr[i].split(' '), arr[j].split(' '))) union(arr[i], arr[j]);
-            }
+        // Phase 2: build the name queue in cursor chunks.
+        const cur = (job.groups || {}) as any;
+        let nameCursor: string | null = cur.afterKey ?? null;
+        let nextIdx: number = cur.nextIdx ?? 0;
+        for (;;) {
+          const { data: nc, error: nErr } = await supabase.rpc('name_audit_names_chunk', {
+            p_job_id: job.id, p_after_key: nameCursor, p_start_idx: nextIdx, p_limit: 3000,
+          });
+          if (nErr) throw new Error(`queue chunk: ${nErr.message}`);
+          const n = (nc || {}) as { inserted: number; last_key: string | null };
+          if (!n.last_key) break;
+          nextIdx += n.inserted || 0;
+          nameCursor = n.last_key;
+          await supabase.from('name_audit_jobs').update({
+            distinct_names: nextIdx,
+            groups: { afterSlug: after, afterKey: nameCursor, nextIdx, dupeKey: cur.dupeKey ?? null },
+          }).eq('id', job.id);
+          await heartbeat();
+          if (Date.now() - started > TIME_BUDGET_MS) {
+            await invokeWorker(job.id);
+            return json({ ok: true, handedOff: 'queue', names: nextIdx });
           }
-        }
-        const clusters = new Map<string, Group>();
-        for (const k of keys) {
-          const root = find(k);
-          const g = clusters.get(root) || { k: root, s: [] };
-          for (const m of byKey.get(k)!.s) if (!g.s.some((x) => x.slug === m.slug)) g.s.push(m);
-          clusters.set(root, g);
         }
 
-        // Duplicate/variant findings: clusters covering more than one slug.
-        const findings: any[] = [];
-        let dupGroups = 0;
-        for (const g of clusters.values()) {
-          if (g.s.length < 2) continue;
-          dupGroups++;
-          const suggestion = titleFromSlug(g.s[0].slug).replace(/\s+(Net Worth|Biography|Bio|Wiki)$/i, '');
-          const members = g.s.map((m) => ({ slug: m.slug, url: postUrl(m.slug, m.id), status: m.status }));
-          for (const m of g.s) {
-            findings.push({
-              job_id: job.id, site_id: job.site_id, group_key: g.k,
-              finding_type: 'duplicate_variant', slug: m.slug, wp_post_id: m.id,
-              title: titleFromSlug(m.slug), post_url: postUrl(m.slug, m.id),
-              suggested_name: suggestion, confidence: 'high',
-              evidence: `${g.s.length} posts share the same person key "${display(g.k.split(' '))}"`,
-              group_members: members,
-            });
+        // Phase 3: duplicate-variant findings in cursor chunks.
+        let dupeCursor: string | null = cur.dupeKey ?? null;
+        let dupGroups: number = job.groups_found || 0;
+        let dupFindings: number = job.findings_count || 0;
+        for (;;) {
+          const { data: dc, error: dErr } = await supabase.rpc('name_audit_dupes_chunk', {
+            p_job_id: job.id, p_site_id: job.site_id, p_after_key: dupeCursor, p_limit: 400,
+          });
+          if (dErr) throw new Error(`dupes chunk: ${dErr.message}`);
+          const d = (dc || {}) as { findings: number; groups: number; last_key: string | null };
+          if (!d.last_key) break;
+          dupeCursor = d.last_key;
+          dupGroups += d.groups || 0;
+          dupFindings += d.findings || 0;
+          await supabase.from('name_audit_jobs').update({
+            groups_found: dupGroups, findings_count: dupFindings,
+            groups: { afterSlug: after, afterKey: nameCursor, nextIdx, dupeKey: dupeCursor },
+          }).eq('id', job.id);
+          await heartbeat();
+          if (Date.now() - started > TIME_BUDGET_MS) {
+            await invokeWorker(job.id);
+            return json({ ok: true, handedOff: 'dupes', groups: dupGroups });
           }
         }
-        for (let i = 0; i < findings.length; i += 500) {
-          const { error } = await supabase.from('name_audit_findings').insert(findings.slice(i, i + 500));
-          if (error) console.error('finding insert:', error.message);
-        }
-        // Queue: distinct person keys in stable order for stages B/C.
-        const queue = keys.map((k) => ({ k, s: byKey.get(k)!.s }));
+
         await supabase.from('name_audit_jobs').update({
-          stage: 'checking', total_slugs: rows.length, distinct_names: keys.length,
-          groups_found: dupGroups, findings_count: findings.length, groups: queue,
-          processed_names: 0,
+          stage: 'checking', distinct_names: nextIdx, groups_found: dupGroups,
+          findings_count: dupFindings, processed_names: 0, groups: {},
         }).eq('id', job.id);
         await heartbeat();
         await invokeWorker(job.id);
-        return json({ ok: true, stage: 'checking', distinct: keys.length, dupGroups });
+        return json({ ok: true, stage: 'checking', names: nextIdx, dupGroups });
       }
 
-      // ===== Stages B/C: encyclopedia then paid consensus =====
+
+
+
+      // ===== Stages B/C: encyclopedia then paid consensus (parallel pools) =====
       if (job.stage === 'checking') {
-        const queue = (job.groups || []) as Group[];
+        const total = job.distinct_names || 0;
         let processed = job.processed_names || 0;
         let searches = job.searches_used || 0;
         let findingsAdded = 0;
-        const batch = queue.slice(processed, processed + BATCH_NAMES);
-        for (const g of batch) {
-          if (Date.now() - started > TIME_BUDGET_MS) break;
+        let exhausted = false;
+        const findingRows: any[] = [];
+
+        const { data: batchRows } = await supabase.from('name_audit_names')
+          .select('idx, person_key, members').eq('job_id', job.id)
+          .gte('idx', processed).order('idx', { ascending: true }).limit(BATCH_NAMES);
+        const batch = (batchRows || []).map((r: any) => ({ idx: r.idx as number, k: r.person_key as string, s: (r.members || []) as Member[] }));
+        const startIdx = processed;
+        const doneFlags = new Array(batch.length).fill(false);
+
+        const mkRows = (g: { k: string; s: Member[] }, type: string, suggestion: string, confidence: string, evidence: string) =>
+          g.s.map((m) => ({
+            job_id: job.id, site_id: job.site_id, group_key: g.k,
+            finding_type: type, slug: m.slug, wp_post_id: m.id,
+            title: titleFromSlug(m.slug), post_url: postUrl(m.slug, m.id),
+            suggested_name: suggestion, confidence, evidence,
+            group_members: g.s.map((x) => ({ slug: x.slug, url: postUrl(x.slug, x.id), status: x.status })),
+          }));
+
+        // Run a worker pool over items with bounded concurrency.
+        async function pool<T>(items: T[], limit: number, fn: (item: T) => Promise<void>) {
+          let i = 0;
+          await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
+            while (i < items.length) {
+              if (Date.now() - started > TIME_BUDGET_MS) return;
+              const item = items[i++];
+              try { await fn(item); } catch (e) { console.log('check error', (e as Error).message); }
+            }
+          }));
+        }
+
+        // Stage B — free encyclopedia checks, 12 at a time.
+        const unresolved: { pos: number; k: string; s: Member[] }[] = [];
+        await pool(batch.map((b, pos) => ({ ...b, pos })), 12, async (g) => {
           const nameTokens = g.k.split(' ');
           const wiki = await wikiCheck(nameTokens);
-          if (wiki.kind === 'clean') { processed++; continue; }
+          if (wiki.kind === 'clean') { doneFlags[g.pos] = true; return; }
           if (wiki.kind === 'misspelling') {
-            const rows = g.s.map((m) => ({
-              job_id: job.id, site_id: job.site_id, group_key: g.k,
-              finding_type: 'misspelling', slug: m.slug, wp_post_id: m.id,
-              title: titleFromSlug(m.slug), post_url: postUrl(m.slug, m.id),
-              suggested_name: wiki.suggestion, confidence: 'high',
-              evidence: `Wikipedia person page "${wiki.suggestion}" is a close spelling of "${display(nameTokens)}"`,
-              group_members: g.s.map((x) => ({ slug: x.slug, url: postUrl(x.slug, x.id), status: x.status })),
-            }));
-            const { error } = await supabase.from('name_audit_findings').insert(rows);
-            if (!error) findingsAdded += rows.length;
-            processed++;
-            continue;
+            findingRows.push(...mkRows(g, 'misspelling', wiki.suggestion, 'high',
+              `Wikipedia person page "${wiki.suggestion}" is a close spelling of "${display(nameTokens)}"`));
+            doneFlags[g.pos] = true;
+            return;
           }
-          // Unknown to the encyclopedia — paid consensus check.
+          unresolved.push({ pos: g.pos, k: g.k, s: g.s });
+        });
+
+        // Stage C — paid consensus, 3 at a time, only for unknown names.
+        await pool(unresolved, 3, async (g) => {
+          if (exhausted) return;
+          const nameTokens = g.k.split(' ');
           searches++;
           const consensus = await searloConsensus(nameTokens);
           if (consensus && 'error' in consensus) {
-            if (consensus.error === 'searlo_credits_exhausted') {
-              await supabase.from('name_audit_jobs').update({
-                status: 'paused', error: 'Searlo credits exhausted — top up and resume',
-                processed_names: processed, searches_used: searches,
-              }).eq('id', job.id);
-              return json({ ok: false, error: consensus.error });
-            }
+            if (consensus.error === 'searlo_credits_exhausted') { exhausted = true; return; }
             console.log(`searlo issue for "${g.k}": ${consensus.error}`);
           } else if (consensus && 'suggestion' in consensus) {
-            const rows = g.s.map((m) => ({
-              job_id: job.id, site_id: job.site_id, group_key: g.k,
-              finding_type: 'wrong_person', slug: m.slug, wp_post_id: m.id,
-              title: titleFromSlug(m.slug), post_url: postUrl(m.slug, m.id),
-              suggested_name: consensus.suggestion, confidence: 'medium',
-              evidence: consensus.evidence,
-              group_members: g.s.map((x) => ({ slug: x.slug, url: postUrl(x.slug, x.id), status: x.status })),
-            }));
-            const { error } = await supabase.from('name_audit_findings').insert(rows);
-            if (!error) findingsAdded += rows.length;
+            findingRows.push(...mkRows(g, 'wrong_person', consensus.suggestion, 'medium', consensus.evidence));
           }
-          processed++;
+          doneFlags[g.pos] = true;
+        });
+
+        if (findingRows.length) {
+          for (let i = 0; i < findingRows.length; i += 500) {
+            const { error } = await supabase.from('name_audit_findings').insert(findingRows.slice(i, i + 500));
+            if (!error) findingsAdded += Math.min(500, findingRows.length - i);
+          }
         }
-        const done = processed >= queue.length || batch.length === 0;
+        // Advance the cursor only across the leading run of finished names.
+        let advanced = 0;
+        while (advanced < doneFlags.length && doneFlags[advanced]) advanced++;
+        if (advanced === 0 && batch.length > 0 && !exhausted) advanced = 1; // never stall
+        processed = startIdx + advanced;
+
+
+        if (exhausted) {
+          await supabase.from('name_audit_jobs').update({
+            status: 'paused', error: 'Searlo credits exhausted — top up and resume',
+            processed_names: processed, searches_used: searches,
+            findings_count: (job.findings_count || 0) + findingsAdded,
+          }).eq('id', job.id);
+          return json({ ok: false, error: 'searlo_credits_exhausted' });
+        }
+
+        const done = processed >= total || batch.length === 0;
         await supabase.from('name_audit_jobs').update({
           processed_names: processed,
           searches_used: searches,
@@ -439,8 +488,9 @@ serve(async (req) => {
         }).eq('id', job.id);
         await heartbeat();
         if (!done) await invokeWorker(job.id);
-        return json({ ok: true, processed, total: queue.length, done });
+        return json({ ok: true, processed, total, done, searches });
       }
+
 
       return json({ ok: true, stage: job.stage });
     }

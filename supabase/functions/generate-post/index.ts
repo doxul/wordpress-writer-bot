@@ -1,7 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-const BUILD_TAG = 'v2026-09-08-safe-fact-cuts';
+const BUILD_TAG = 'v2026-09-08-zai-free-models-paid-fallback';
 
 // ===== Mistral batch mode (50% pricing) =====
 // 'prepare'  : run all research/bio/image work live, capture the three writer
@@ -2270,7 +2270,12 @@ let LAST_VISION_ERROR = '';
 // verdict costs photo quality, passes are re-checked by the name guard below.
 const VISION_MODEL_CHEAP = 'google/gemini-3.1-flash-lite';
 // Multimodal Z.ai model used for photo checking when the run's provider is Z.ai.
-const ZAI_VISION_MODEL = 'glm-5.3-flash';
+// GLM-4.6V-Flash is Z.ai's FREE vision model ($0 in/out). If it errors or is
+// unavailable we fall back to the paid multimodal model before leaving Z.ai.
+const ZAI_VISION_MODEL = 'glm-4.6v-flash';
+const ZAI_VISION_FALLBACK = 'glm-5.3-flash';
+// Count of paid-model fallbacks used in this invocation (surfaced in diagnostics).
+let ZAI_PAID_FALLBACKS = 0;
 const VISION_MODEL_STRONG = 'google/gemini-3-flash-preview';
 // Per-invocation counters surfaced in image_diag.
 let VISION_CACHE_HITS = 0;
@@ -2408,21 +2413,33 @@ async function visionAttempt(imageUrl: string, subjectName: string, model: strin
 
     let resp: Response | null = null;
     if (useZaiFirst) {
-      try {
-        const zr = await zaiFetchWithRetry(
-          { model: ZAI_VISION_MODEL, messages: visionMessages, response_format: { type: 'json_object' }, ...zaiTuning('vision', true) },
-          zaiKey!,
-          ctl.signal,
-          2,
-        );
-        if (zr.ok) resp = zr;
-        else {
+      // Free vision model first, paid multimodal model second, Lovable AI last.
+      for (const visionModel of [ZAI_VISION_MODEL, ZAI_VISION_FALLBACK]) {
+        try {
+          const zr = await zaiFetchWithRetry(
+            {
+              model: visionModel,
+              messages: visionMessages,
+              response_format: { type: 'json_object' },
+              temperature: 0,
+              max_tokens: 1024,
+            },
+            zaiKey!,
+            ctl.signal,
+            2,
+          );
+          if (zr.ok) {
+            if (visionModel !== ZAI_VISION_MODEL) ZAI_PAID_FALLBACKS++;
+            resp = zr;
+            break;
+          }
           const t = await zr.text().catch(() => '');
-          console.log(`Vision (Z.ai) http ${zr.status}: ${t.slice(0, 160)} — falling back to Lovable AI`);
+          console.log(`Vision (Z.ai ${visionModel}) http ${zr.status}: ${t.slice(0, 160)}`);
+        } catch (e) {
+          console.log(`Vision (Z.ai ${visionModel}) failed: ${e instanceof Error ? e.message : e}`);
         }
-      } catch (e) {
-        console.log(`Vision (Z.ai) failed, falling back: ${e instanceof Error ? e.message : e}`);
       }
+      if (!resp) console.log('Vision (Z.ai) exhausted both models — falling back to Lovable AI');
     }
 
     if (!resp) {
@@ -3469,7 +3486,10 @@ let currentTemplateType: string = '';
 // a cheaper model, in which case an unusable answer is retried once on the
 // provider-native fallback.
 const FACTS_MODEL_FALLBACK = 'mistral-large-2512';
-const ZAI_FACTS_FALLBACK = 'glm-5.3-flash';
+// GLM-4.7-Flash is free ($0 in/out on Z.ai's pricing page); GLM-5.3-Flash is the
+// paid model kept as a last-resort quality/rate-limit safety net.
+const ZAI_FACTS_FALLBACK = 'glm-4.7-flash';
+const ZAI_PAID_MODEL = 'glm-5.3-flash';
 let currentFactsModel = FACTS_MODEL_FALLBACK;
 // A Z.ai job must never cross over to Mistral for helper calls: keep both the
 // primary and the safety retry inside Z.ai (the retry escalates reasoning effort
@@ -3502,6 +3522,9 @@ let tokenUsage: LabelUsage & { by_label: Record<string, LabelUsage>; models: Rec
   { prompt_tokens: 0, completion_tokens: 0, cached_prompt_tokens: 0, calls: 0, by_label: {}, models: {} };
 function resetTokenUsage() {
   tokenUsage = { prompt_tokens: 0, completion_tokens: 0, cached_prompt_tokens: 0, calls: 0, by_label: {}, models: {} };
+  // Paid-model safety-net usage is per post; recordUsage already logs which model
+  // served each call, so the count is only for the summary log line.
+  ZAI_PAID_FALLBACKS = 0;
 }
 // Per-request Searlo /search/web HTTP call counter (= 1 credit per call).
 // Counts every HTTP attempt — retries count too, since each is billed.
@@ -4085,6 +4108,13 @@ async function factsJsonCall(opts: {
     console.log(`Facts call [${label}]: ${primary} call failed — retrying once on ${primary} at high effort`);
     const retry = await attempt(primary, 'high');
     if (!retry.failed) return memoize(retry.parsed);
+    if (primary !== ZAI_PAID_MODEL) {
+      // Free model failed twice — pay for this one call rather than lose the facts.
+      ZAI_PAID_FALLBACKS++;
+      console.log(`Facts call [${label}]: falling back to paid ${ZAI_PAID_MODEL}`);
+      const paid = await attempt(ZAI_PAID_MODEL, 'high');
+      if (!paid.failed) return memoize(paid.parsed);
+    }
   } else if (primary !== fallback) {
     console.log(`Facts call [${label}]: ${primary} call failed — retrying once on ${fallback}`);
     const retry = await attempt(fallback);
@@ -4498,17 +4528,19 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
       const apiKey = Deno.env.get("ZAI_API_KEY");
       if (!apiKey) throw new Error("ZAI_API_KEY is not configured. Please add your Z.ai API key.");
 
-      const zaiModel = effectiveModel || "glm-5.3-flash";
+      const zaiModel = effectiveModel || ZAI_FACTS_FALLBACK;
       const zaiMessages = withZaiCachePreamble(messages);
 
       // One attempt at the tuned reasoning level; if a writing call comes back
       // suspiciously short, retry once at the deepest reasoning level so we
-      // never ship weaker text than the old always-"max" behaviour.
-      const runZai = async (effort: 'low' | 'high' | 'max'): Promise<string> => {
-        progress(`Writing with Z.ai (${zaiModel}, reasoning ${effort}) — waiting for streamed text`);
+      // never ship weaker text than the old always-"max" behaviour. If the free
+      // model still cannot deliver (or the free tier throttles us), the very
+      // same call is re-run on the PAID model — an article never ships weaker.
+      const runZai = async (effort: 'low' | 'high' | 'max', model = zaiModel): Promise<string> => {
+        progress(`Writing with Z.ai (${model}, reasoning ${effort}) — waiting for streamed text`);
         const response = await zaiFetchWithRetry(
           {
-            model: zaiModel,
+            model,
             messages: zaiMessages,
             temperature,
             stream: true,
@@ -4532,14 +4564,32 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
         return await readZaiStream(response, label);
       };
 
+      // Last resort: re-run the call on the paid model. Only used when the free
+      // model has already failed twice (or is being rate-limited).
+      const runPaid = async (why: string): Promise<string> => {
+        ZAI_PAID_FALLBACKS++;
+        console.warn(`Z.ai [${label}] falling back to paid ${ZAI_PAID_MODEL} (${why})`);
+        return await runZai('high', ZAI_PAID_MODEL);
+      };
+
       const tuned = zaiTuning(label, jsonMode);
+      const isFreeModel = zaiModel !== ZAI_PAID_MODEL;
       let out = '';
       try {
         out = await runZai(tuned.reasoning_effort as 'low' | 'high' | 'max');
       } catch (e) {
-        if (tuned.reasoning_effort === 'max') throw e;
-        console.warn(`Z.ai [${label}] failed at reasoning ${tuned.reasoning_effort} — escalating to max: ${e instanceof Error ? e.message : e}`);
-        return await runZai('max');
+        const firstErr = e instanceof Error ? e.message : String(e);
+        if (tuned.reasoning_effort === 'max') {
+          if (isFreeModel) return await runPaid(firstErr);
+          throw e;
+        }
+        console.warn(`Z.ai [${label}] failed at reasoning ${tuned.reasoning_effort} — escalating to max: ${firstErr}`);
+        try {
+          return await runZai('max');
+        } catch (e2) {
+          if (isFreeModel) return await runPaid(e2 instanceof Error ? e2.message : String(e2));
+          throw e2;
+        }
       }
 
       const tooShort = !jsonMode
@@ -4551,11 +4601,20 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
           const deep = await runZai('max');
           if (deep.trim().length > out.trim().length) return deep;
         } catch (e) {
-          console.warn(`Z.ai [${label}] max-effort retry failed, keeping first result: ${e instanceof Error ? e.message : e}`);
+          console.warn(`Z.ai [${label}] max-effort retry failed: ${e instanceof Error ? e.message : e}`);
+        }
+        if (isFreeModel) {
+          try {
+            const paid = await runPaid('free model returned short text twice');
+            if (paid.trim().length > out.trim().length) return paid;
+          } catch (e) {
+            console.warn(`Z.ai [${label}] paid fallback failed, keeping first result: ${e instanceof Error ? e.message : e}`);
+          }
         }
       }
       return out;
     }
+
 
 
     if (currentProvider === "openai") {
@@ -4726,9 +4785,15 @@ async function generateWithAIMessages(messages: Array<{ role: string; content: s
     if (currentProvider === "zai") {
       const apiKey = Deno.env.get("ZAI_API_KEY");
       if (!apiKey) throw new Error("ZAI_API_KEY is not configured");
-      progress(`Writing with Z.ai (${currentModel || "glm-5.3-flash"}, reasoning high) — waiting for streamed text`);
-      const r = await zaiFetchWithRetry(
-        { model: currentModel || "glm-5.3-flash", messages: withZaiCachePreamble(messages), temperature, stream: true, stream_options: { include_usage: true }, ...zaiTuning(label, false) }, apiKey, requestSignal);
+      const secondaryModel = currentModel || ZAI_FACTS_FALLBACK;
+      progress(`Writing with Z.ai (${secondaryModel}, reasoning high) — waiting for streamed text`);
+      const zBody = (m: string) => ({ model: m, messages: withZaiCachePreamble(messages), temperature, stream: true, stream_options: { include_usage: true }, ...zaiTuning(label, false) });
+      let r = await zaiFetchWithRetry(zBody(secondaryModel), apiKey, requestSignal);
+      if (!r.ok && secondaryModel !== ZAI_PAID_MODEL) {
+        console.warn(`Z.ai [${label}] ${secondaryModel} failed (${r.status}) — falling back to paid ${ZAI_PAID_MODEL}`);
+        ZAI_PAID_FALLBACKS++;
+        r = await zaiFetchWithRetry(zBody(ZAI_PAID_MODEL), apiKey, requestSignal);
+      }
       if (!r.ok) throw new Error(`Z.ai failed: ${await r.text()}`);
       return await readZaiStream(r, label);
     }
@@ -14201,6 +14266,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
 
       console.log('Article generation complete!');
       console.log(`Searlo credits used for "${topic}": ${searloApiCalls}`);
+      console.log(`Z.ai paid-model fallbacks for "${topic}": ${ZAI_PAID_FALLBACKS}`);
       console.log('Article image URL:', articleImageUrl || 'none found');
       
       const articleImageAlternates: string[] = Array.isArray((searchFeaturedImage as any)._lastAlternates)

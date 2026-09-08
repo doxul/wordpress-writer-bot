@@ -303,8 +303,9 @@ export function GenerateForm() {
                     <SelectItem value="mistral-small-latest">Mistral Small</SelectItem>
                     <SelectItem value="ministral-8b-latest">Ministral 8B</SelectItem>
                     <SelectItem value="ministral-3b-latest">Ministral 3B</SelectItem>
-                    <SelectItem value="glm-5.3-flash">Z.ai GLM 5.3 Flash</SelectItem>
-                    <SelectItem value="glm-4.7-flash">Z.ai GLM 4.7 Flash</SelectItem>
+                    <SelectItem value="glm-4.7-flash">Z.ai GLM 4.7 Flash (Free)</SelectItem>
+                    <SelectItem value="glm-4.5-flash">Z.ai GLM 4.5 Flash (Free)</SelectItem>
+                    <SelectItem value="glm-5.3-flash">Z.ai GLM 5.3 Flash (Paid)</SelectItem>
                   </SelectContent>
                 </Select>
               </div>

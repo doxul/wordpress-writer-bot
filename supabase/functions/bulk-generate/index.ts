@@ -10,7 +10,7 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
 
-const BULK_BUILD_TAG = 'v2026-09-07-skip-reason-detail';
+const BULK_BUILD_TAG = 'v2026-09-08-durable-worker-lease';
 console.log(`bulk-generate BUILD=${BULK_BUILD_TAG} (module load)`);
 
 // Wrap the source URL through images.weserv.nl so hotlink-protected hosts
@@ -90,9 +90,9 @@ const MIN_BATCH_START_BUDGET_MS = 45000;
 const WORKER_LEASE_SECONDS = 150;
 // Maximum topics to process per invocation
 const MAX_TOPICS_PER_RUN = 30;
-// Timeout for generate-post calls. Raised to 180s — net-worth research mode
-// (Searlo + bio cascade + multi-engine image search) commonly takes 2–3 min.
-const GENERATE_POST_TIMEOUT = 180000;
+// A child request must finish while the coordinator still has time to save a
+// checkpoint. Slow requests retry from the saved topic instead of killing the chain.
+const GENERATE_POST_TIMEOUT = 85000;
 // Maximum retries per topic for non-rate-limit errors (one immediate + retries)
 const MAX_RETRIES = 2;
 // Maximum retries per topic specifically for AI Gateway rate-limit errors
@@ -365,7 +365,6 @@ async function processJob(jobId: string, supabaseUrl: string, serviceRoleKey: st
       console.warn(`Worker ${workerToken} lost lease for job ${jobId}`);
     }
   };
-  const heartbeatTimer = setInterval(() => void renewLease(), 20000);
   
   const topics: TopicItem[] = ((job.topics as any[]) || [])
     .map((t: any) =>
@@ -437,10 +436,7 @@ async function processJob(jobId: string, supabaseUrl: string, serviceRoleKey: st
   // Check if already done
   if (currentIndex >= topics.length) {
     console.log(`Job ${jobId} already processed all topics`);
-    await supabase
-      .from('bulk_generation_jobs')
-      .update({ status: 'completed' })
-      .eq('id', jobId);
+    await fencedJobUpdate({ status: 'completed', worker_token: null, lease_expires_at: null, current_activity: null });
     return;
   }
   
@@ -618,10 +614,7 @@ async function processJob(jobId: string, supabaseUrl: string, serviceRoleKey: st
         console.log(`Republish phase complete: ${republishedCount}/${publishErrorPosts.length} posts republished`);
         
         // Save updated completed_posts
-        await supabase
-          .from('bulk_generation_jobs')
-          .update({ completed_posts: completedPosts, updated_at: new Date().toISOString() })
-          .eq('id', jobId);
+        await fencedJobUpdate({ completed_posts: completedPosts, updated_at: new Date().toISOString() });
       }
     }
   }
@@ -696,10 +689,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
   
   if (!template) {
     console.error('Template not found:', job.template_id);
-    await supabase
-      .from('bulk_generation_jobs')
-      .update({ status: 'failed', error: 'Template not found' })
-      .eq('id', jobId);
+    await fencedJobUpdate({ status: 'failed', error: 'Template not found', worker_token: null, lease_expires_at: null });
     return;
   }
   
@@ -707,6 +697,8 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
   
   // Helper function to process a single topic
   async function processSingleTopic(topicIndex: number, topic: TopicItem, extraBody: Record<string, unknown> = {}): Promise<{ success: boolean; result?: any; error?: string }> {
+    if (leaseLost) return { success: false, error: 'Worker lease lost before topic start' };
+    await renewLease();
     console.log(`Processing topic ${topicIndex + 1}/${topics.length}: ${topic.name}`);
     console.log(`Template type: ${template.type}, has content_prompt: ${!!template.content_prompt}`);
     
@@ -1507,7 +1499,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
 
   async function setBatchPhase(phase: string | null) {
     try {
-      await supabase.from('bulk_generation_jobs').update({ batch_phase: phase }).eq('id', jobId);
+      await fencedJobUpdate({ batch_phase: phase });
     } catch (e) {
       console.warn('setBatchPhase failed:', e);
     }
@@ -1802,7 +1794,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
   while (scanIndex < topics.length) {
     // === TIME/BATCH LIMIT CHECK ===
     const elapsedTime = Date.now() - startTime;
-    if (elapsedTime > MAX_EXECUTION_TIME || topicsProcessedThisRun >= MAX_TOPICS_PER_RUN) {
+    if (leaseLost || elapsedTime > MAX_EXECUTION_TIME || topicsProcessedThisRun >= MAX_TOPICS_PER_RUN) {
       console.log(`Time/batch limit reached (${elapsedTime}ms, ${topicsProcessedThisRun} topics). Checking status before self-continue...`);
       
       const { data: checkJob } = await supabase
@@ -1818,27 +1810,27 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       
       if (checkJob?.status === 'paused') {
         console.log(`Job ${jobId} was paused during processing, saving progress and stopping`);
-        await supabase
-          .from('bulk_generation_jobs')
-          .update({
+        await fencedJobUpdate({
             current_index: scanIndex,
             completed_posts: completedPosts,
             failed_posts: failedPosts,
-          })
-          .eq('id', jobId);
+            worker_token: null,
+            lease_expires_at: null,
+          });
         return;
       }
-      
-      await supabase
-        .from('bulk_generation_jobs')
-        .update({
+
+      if (leaseLost) return;
+      await fencedJobUpdate({
           status: 'pending',
           current_index: scanIndex,
           completed_posts: completedPosts,
           failed_posts: failedPosts,
-        })
-        .eq('id', jobId)
-        .eq('status', 'running');
+          worker_token: null,
+          lease_expires_at: null,
+          heartbeat_at: new Date().toISOString(),
+          current_activity: 'Handing off automatically to the next worker',
+        });
       
       await new Promise(resolve => setTimeout(resolve, 100));
       await selfContinue(jobId, supabaseUrl, anonKey);
@@ -1859,14 +1851,13 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
     
     if (currentJob?.status === 'paused') {
       console.log(`Job ${jobId} was paused at index ${scanIndex}, saving progress and stopping`);
-      await supabase
-        .from('bulk_generation_jobs')
-        .update({
+      await fencedJobUpdate({
           current_index: scanIndex,
           completed_posts: completedPosts,
           failed_posts: failedPosts,
-        })
-        .eq('id', jobId);
+          worker_token: null,
+          lease_expires_at: null,
+        });
       return;
     }
 
@@ -1931,15 +1922,12 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
     if (scanBatch.length === 0) {
       scanIndex = scanEnd;
       topicsProcessedThisRun += rawScanBatch.length;
-      await supabase
-        .from('bulk_generation_jobs')
-        .update({
+      await fencedJobUpdate({
           current_index: scanEnd,
           completed_posts: completedPosts,
           failed_posts: failedPosts,
           updated_at: new Date().toISOString(),
-        })
-        .eq('id', jobId);
+        });
       continue;
     }
 
@@ -2033,13 +2021,10 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
 
       // Persist duplicates to DB immediately so they aren't lost if the function is killed during generation
       if (duplicates.length > 0) {
-        await supabase
-          .from('bulk_generation_jobs')
-          .update({
+        await fencedJobUpdate({
             completed_posts: completedPosts,
             updated_at: new Date().toISOString(),
-          })
-          .eq('id', jobId);
+          });
       }
 
       // FAST-SKIP: If ALL topics in scan batch are duplicates, update index and loop immediately
@@ -2049,15 +2034,12 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         scanIndex = scanEnd;
         topicsProcessedThisRun += scanBatch.length;
         
-        await supabase
-          .from('bulk_generation_jobs')
-          .update({
+        await fencedJobUpdate({
             current_index: scanEnd,
             completed_posts: completedPosts,
             failed_posts: failedPosts,
             updated_at: new Date().toISOString(),
-          })
-          .eq('id', jobId);
+          });
         
         continue; // Skip time check — go straight to next scan batch
       }
@@ -2085,24 +2067,42 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
 
       // Check time again before each generation batch
       const genElapsed = Date.now() - startTime;
-      if (genElapsed > MAX_EXECUTION_TIME || topicsProcessedThisRun >= MAX_TOPICS_PER_RUN) {
+      if (leaseLost || genElapsed > MAX_EXECUTION_TIME - HANDOFF_RESERVE_MS || topicsProcessedThisRun >= MAX_TOPICS_PER_RUN) {
         // Resume AFTER the last topic that was successfully published to WordPress in this run.
         // This prevents duplicate WP posts from being created on the next self-continue.
         const saveIndex = Math.max(scanIndex, lastCompletedIndex + 1);
         console.log(`Time/batch limit reached during generation (${genElapsed}ms). lastCompletedIndex=${lastCompletedIndex}, saving current_index=${saveIndex}`);
         
-        await supabase
-          .from('bulk_generation_jobs')
-          .update({
+        if (leaseLost) return;
+        await fencedJobUpdate({
             status: 'pending',
             current_index: saveIndex,
             completed_posts: completedPosts,
             failed_posts: failedPosts,
-          })
-          .eq('id', jobId)
-          .eq('status', 'running');
+            worker_token: null,
+            lease_expires_at: null,
+            heartbeat_at: new Date().toISOString(),
+            current_activity: 'Handing off automatically to the next worker',
+          });
         
         await new Promise(resolve => setTimeout(resolve, 100));
+        await selfContinue(jobId, supabaseUrl, anonKey);
+        return;
+      }
+
+      if (MAX_EXECUTION_TIME - genElapsed < MIN_BATCH_START_BUDGET_MS) {
+        const saveIndex = Math.max(scanIndex, lastCompletedIndex + 1);
+        console.log(`Only ${MAX_EXECUTION_TIME - genElapsed}ms remains — handing off before another generation batch`);
+        await fencedJobUpdate({
+          status: 'pending',
+          current_index: saveIndex,
+          completed_posts: completedPosts,
+          failed_posts: failedPosts,
+          worker_token: null,
+          lease_expires_at: null,
+          heartbeat_at: new Date().toISOString(),
+          current_activity: 'Handing off automatically to the next worker',
+        });
         await selfContinue(jobId, supabaseUrl, anonKey);
         return;
       }
@@ -2164,16 +2164,16 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         if (windowResult.kind === 'continue') {
           const saveIndex = Math.max(scanIndex, lastCompletedIndex + 1);
           console.log(`Batch mode: pausing this invocation, saving current_index=${saveIndex} and self-continuing`);
-          await supabase
-            .from('bulk_generation_jobs')
-            .update({
+          await fencedJobUpdate({
               status: 'pending',
               current_index: saveIndex,
               completed_posts: completedPosts,
               failed_posts: failedPosts,
-            })
-            .eq('id', jobId)
-            .eq('status', 'running');
+              worker_token: null,
+              lease_expires_at: null,
+              heartbeat_at: new Date().toISOString(),
+              current_activity: 'Handing off automatically to the next worker',
+            });
           await new Promise((resolve) => setTimeout(resolve, 100));
           await selfContinue(jobId, supabaseUrl, anonKey);
           return;
@@ -2272,17 +2272,16 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
             ? 'Paused: AI Gateway rate limits exceeded repeatedly. Wait a few minutes and click Restart.'
             : 'Paused: 5 consecutive non-rate-limit failures. Check API credentials, WordPress, or template.';
           console.log(`Auto-pausing job ${jobId}: ${consecutiveFailures} consecutive failures (rateLimit=${consecutiveRateLimitFailures}) at index ${pauseIndex}`);
-          await supabase
-            .from('bulk_generation_jobs')
-            .update({
+          await fencedJobUpdate({
               status: 'paused',
               current_index: pauseIndex,
               completed_posts: completedPosts,
               failed_posts: failedPosts,
               error: pauseMsg,
               updated_at: new Date().toISOString(),
-            })
-            .eq('id', jobId);
+              worker_token: null,
+              lease_expires_at: null,
+            });
           return;
         }
       }
@@ -2320,31 +2319,27 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
     // Update progress after processing the full scan batch
     scanIndex = scanEnd;
     
-    await supabase
-      .from('bulk_generation_jobs')
-      .update({
+    await fencedJobUpdate({
         current_index: scanEnd,
         completed_posts: completedPosts,
         failed_posts: failedPosts,
         updated_at: new Date().toISOString(),
-      })
-      .eq('id', jobId);
+      });
     
     console.log(`Scan batch complete. Processed up to ${scanEnd}/${topics.length} topics total.`);
   }
   
   // Mark job as completed - ATOMIC: only if still running (prevents overwriting if another instance already completed)
   try {
-    const { data: completionResult } = await supabase
-      .from('bulk_generation_jobs')
-      .update({
+    const { data: completionResult } = await fencedJobUpdate({
         status: 'completed',
         current_index: topics.length,
         completed_posts: completedPosts,
         failed_posts: failedPosts,
         current_activity: null,
+        worker_token: null,
+        lease_expires_at: null,
       })
-      .eq('id', jobId)
       .eq('status', 'running') // Only complete if WE are still the owner
       .select('id')
       .maybeSingle();
@@ -2369,15 +2364,20 @@ serve(async (req) => {
     return new Response(null, { headers: corsHeaders });
   }
 
-  // Auth guard: require a real Supabase session or the service-role key (for self-invocation).
+  const body = await req.json().catch(() => ({}));
+  const jobId = body?.jobId;
+  const isWatchdog = body?.watchdog === true && !jobId;
+
+  // Auth guard: signed-in users/service role may start jobs. The public app key
+  // may only trigger the idempotent watchdog path and can never select a job.
   const authHeader = req.headers.get('Authorization');
-  if (!authHeader || !authHeader.toLowerCase().startsWith('bearer ')) {
+  if (!isWatchdog && (!authHeader || !authHeader.toLowerCase().startsWith('bearer '))) {
     return new Response(
       JSON.stringify({ success: false, error: 'Unauthorized' }),
       { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
   }
-  {
+  if (!isWatchdog && authHeader) {
     const token = authHeader.slice(7).trim();
     const serviceKeyEnv = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
     if (!serviceKeyEnv || token !== serviceKeyEnv) {
@@ -2398,9 +2398,6 @@ serve(async (req) => {
 
 
   try {
-    const body = await req.json().catch(() => ({}));
-    const jobId = body?.jobId;
-    
     const supabaseUrl = Deno.env.get('SUPABASE_URL');
     const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
     const anonKey = Deno.env.get('SUPABASE_ANON_KEY');

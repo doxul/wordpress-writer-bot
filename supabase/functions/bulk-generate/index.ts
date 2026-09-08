@@ -2231,7 +2231,10 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       const pipelinePromises = genBatch.map((topic, idx) => {
         const originalIdx = topics.findIndex(t => t.name === topic.name);
         const topicIndex = scanIndex + genStart + idx;
-        const delay = idx * INTER_TOPIC_DELAY;
+        // Steady gap between topics so a burst never trips the free limit;
+        // widened while cooling off after a refusal.
+        const perTopicGap = Date.now() < cooldownUntil ? INTER_TOPIC_DELAY * 4 : (isZaiFree ? INTER_TOPIC_DELAY * 2 : INTER_TOPIC_DELAY);
+        const delay = idx * perTopicGap;
         return new Promise<{ topic: TopicItem; topicIndex: number; success: boolean; completedPost?: any; failedPost?: any }>(resolve => {
           setTimeout(async () => {
             const genResult = await processSingleTopic(originalIdx >= 0 ? originalIdx : topicIndex, topic);

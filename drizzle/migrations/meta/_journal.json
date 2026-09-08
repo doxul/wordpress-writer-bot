@@ -71,6 +71,13 @@
       "when": 1788830003344,
       "tag": "0009_add_bulk_job_worker_leases",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1788872245485,
+      "tag": "0010_create_name_audit_tables",
+      "breakpoints": true
     }
   ]
 }

@@ -14,7 +14,8 @@ const BATCH_NAMES = 120;
 const TIME_BUDGET_MS = 34000;
 const LEASE_MS = 90000;
 const WORKER_MAX_MS = 40000;
-const WORKER_FANOUT = 8;      // parallel scan workers
+const WORKER_FANOUT = 8;
+const NAME_CACHE_SOURCE = 'nameaudit-v1';      // parallel scan workers
 const WIKI_BULK = 40;         // names per bulk encyclopedia request
 const WIKI_CONC = 12;         // per-name encyclopedia fallback pool
 const SEARLO_CONC = 6;        // paid consensus pool
@@ -599,18 +600,18 @@ serve(async (req) => {
         }
 
         // Remembered decisions: any name checked before is free.
-        const cacheKeys = candidates.map((c) => c.k);
+        const cacheKeys = candidates.map((c) => `nameaudit:${c.k}`);
         const cached = new Map<string, { value: string }>();
         for (let i = 0; i < cacheKeys.length; i += 200) {
           const { data: rows } = await supabase.from('bio_facts')
-            .select('subject_key, value').eq('field', 'namefix').eq('source', NAME_CACHE_SOURCE)
+            .select('subject_key, value').eq('field', 'canonical_name').eq('source', NAME_CACHE_SOURCE)
             .in('subject_key', cacheKeys.slice(i, i + 200));
           for (const r of (rows || []) as any[]) cached.set(r.subject_key, { value: r.value });
         }
 
         const toCheck: { idx: number; k: string; s: Member[] }[] = [];
         for (const g of candidates) {
-          const hit = cached.get(g.k);
+          const hit = cached.get(`nameaudit:${g.k}`);
           if (!hit) { toCheck.push(g); continue; }
           if (hit.value && hit.value !== 'clean') {
             findingRows.push(...mkRows(g, 'misspelling', hit.value, 'high',
@@ -634,7 +635,7 @@ serve(async (req) => {
             findingRows.push(...mkRows(g, 'misspelling', v.suggestion, 'high',
               `Wikipedia person page "${v.suggestion}" is a close spelling of "${display(g.k.split(' '))}"`));
           }
-          cacheWrites.push({ subject_key: g.k, subject_name: display(g.k.split(' ')), field: 'namefix', source: NAME_CACHE_SOURCE, value: v.kind === 'misspelling' ? v.suggestion : 'clean' });
+          cacheWrites.push({ subject_key: `nameaudit:${g.k}`, subject_name: display(g.k.split(' ')), field: 'canonical_name', source: NAME_CACHE_SOURCE, value: v.kind === 'misspelling' ? v.suggestion : 'clean' });
           doneIdxs.push(g.idx);
         }
 
@@ -645,14 +646,14 @@ serve(async (req) => {
           const wiki = await wikiCheck(nameTokens, workerAbort);
           if (workerAbort.aborted) return;
           if (wiki.kind === 'clean') {
-            cacheWrites.push({ subject_key: g.k, subject_name: display(nameTokens), field: 'namefix', source: NAME_CACHE_SOURCE, value: 'clean' });
+            cacheWrites.push({ subject_key: `nameaudit:${g.k}`, subject_name: display(nameTokens), field: 'canonical_name', source: NAME_CACHE_SOURCE, value: 'clean' });
             doneIdxs.push(g.idx);
             return;
           }
           if (wiki.kind === 'misspelling') {
             findingRows.push(...mkRows(g, 'misspelling', wiki.suggestion, 'high',
               `Wikipedia person page "${wiki.suggestion}" is a close spelling of "${display(nameTokens)}"`));
-            cacheWrites.push({ subject_key: g.k, subject_name: display(nameTokens), field: 'namefix', source: NAME_CACHE_SOURCE, value: wiki.suggestion });
+            cacheWrites.push({ subject_key: `nameaudit:${g.k}`, subject_name: display(nameTokens), field: 'canonical_name', source: NAME_CACHE_SOURCE, value: wiki.suggestion });
             doneIdxs.push(g.idx);
             return;
           }
@@ -679,7 +680,7 @@ serve(async (req) => {
             console.log(`searlo issue for "${g.k}": ${consensus.error}`);
           } else if (consensus && 'suggestion' in consensus) {
             findingRows.push(...mkRows(g, 'wrong_person', consensus.suggestion, 'medium', consensus.evidence));
-            cacheWrites.push({ subject_key: g.k, subject_name: display(nameTokens), field: 'namefix', source: NAME_CACHE_SOURCE, value: consensus.suggestion });
+            cacheWrites.push({ subject_key: `nameaudit:${g.k}`, subject_name: display(nameTokens), field: 'canonical_name', source: NAME_CACHE_SOURCE, value: consensus.suggestion });
           }
           doneIdxs.push(g.idx);
         }, () => { heartbeat().then(() => {}, () => {}); });
@@ -691,7 +692,7 @@ serve(async (req) => {
         }
         if (cacheWrites.length) {
           for (let i = 0; i < cacheWrites.length; i += 300) {
-            await supabase.from('bio_facts').upsert(cacheWrites.slice(i, i + 300), { onConflict: 'subject_key,field,source' }).then(() => {}, () => {});
+            await supabase.from('bio_facts').upsert(cacheWrites.slice(i, i + 300), { onConflict: 'subject_key,field' }).then(() => {}, () => {});
           }
         }
         if (doneIdxs.length) {

@@ -267,8 +267,11 @@ export const NameAuditButton = ({ siteId, siteName }: Props) => {
 
           {isStalled && (
             <div className="text-[11px] text-amber-700">
-              No activity for {Math.round(secsSinceBeat / 60)} min — press “Restart scan” to pick up where it left off.
+              Paused for {Math.round(secsSinceBeat / 60)} min — it is being restarted automatically and will carry on from where it stopped.
             </div>
+          )}
+          {autoRestarts > 0 && (
+            <div className="text-[11px] text-muted-foreground">Auto-restarts so far: {autoRestarts}</div>
           )}
           {isDone && (
             <div className="text-[11px] text-emerald-700">✓ Scan complete — download the CSV to review every match.</div>

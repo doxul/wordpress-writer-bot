@@ -90,9 +90,9 @@ const MIN_BATCH_START_BUDGET_MS = 45000;
 const WORKER_LEASE_SECONDS = 150;
 // Maximum topics to process per invocation
 const MAX_TOPICS_PER_RUN = 30;
-// Timeout for generate-post calls. Raised to 180s — net-worth research mode
-// (Searlo + bio cascade + multi-engine image search) commonly takes 2–3 min.
-const GENERATE_POST_TIMEOUT = 180000;
+// A child request must finish while the coordinator still has time to save a
+// checkpoint. Slow requests retry from the saved topic instead of killing the chain.
+const GENERATE_POST_TIMEOUT = 85000;
 // Maximum retries per topic for non-rate-limit errors (one immediate + retries)
 const MAX_RETRIES = 2;
 // Maximum retries per topic specifically for AI Gateway rate-limit errors
@@ -365,7 +365,6 @@ async function processJob(jobId: string, supabaseUrl: string, serviceRoleKey: st
       console.warn(`Worker ${workerToken} lost lease for job ${jobId}`);
     }
   };
-  const heartbeatTimer = setInterval(() => void renewLease(), 20000);
   
   const topics: TopicItem[] = ((job.topics as any[]) || [])
     .map((t: any) =>
@@ -437,10 +436,7 @@ async function processJob(jobId: string, supabaseUrl: string, serviceRoleKey: st
   // Check if already done
   if (currentIndex >= topics.length) {
     console.log(`Job ${jobId} already processed all topics`);
-    await supabase
-      .from('bulk_generation_jobs')
-      .update({ status: 'completed' })
-      .eq('id', jobId);
+    await fencedJobUpdate({ status: 'completed', worker_token: null, lease_expires_at: null, current_activity: null });
     return;
   }
   
@@ -618,10 +614,7 @@ async function processJob(jobId: string, supabaseUrl: string, serviceRoleKey: st
         console.log(`Republish phase complete: ${republishedCount}/${publishErrorPosts.length} posts republished`);
         
         // Save updated completed_posts
-        await supabase
-          .from('bulk_generation_jobs')
-          .update({ completed_posts: completedPosts, updated_at: new Date().toISOString() })
-          .eq('id', jobId);
+        await fencedJobUpdate({ completed_posts: completedPosts, updated_at: new Date().toISOString() });
       }
     }
   }
@@ -696,10 +689,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
   
   if (!template) {
     console.error('Template not found:', job.template_id);
-    await supabase
-      .from('bulk_generation_jobs')
-      .update({ status: 'failed', error: 'Template not found' })
-      .eq('id', jobId);
+    await fencedJobUpdate({ status: 'failed', error: 'Template not found', worker_token: null, lease_expires_at: null });
     return;
   }
   
@@ -707,6 +697,8 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
   
   // Helper function to process a single topic
   async function processSingleTopic(topicIndex: number, topic: TopicItem, extraBody: Record<string, unknown> = {}): Promise<{ success: boolean; result?: any; error?: string }> {
+    if (leaseLost) return { success: false, error: 'Worker lease lost before topic start' };
+    await renewLease();
     console.log(`Processing topic ${topicIndex + 1}/${topics.length}: ${topic.name}`);
     console.log(`Template type: ${template.type}, has content_prompt: ${!!template.content_prompt}`);
     

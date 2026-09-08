@@ -236,7 +236,7 @@ serve(async (req) => {
       if (existing) return json({ job: existing, resumed: true });
 
       const { data: job, error } = await supabase.from('name_audit_jobs')
-        .insert({ user_id: user.id, site_id: siteId, status: 'pending', stage: 'grouping' })
+        .insert({ user_id: ownerId, site_id: siteId, status: 'pending', stage: 'grouping' })
         .select().single();
       if (error) return json({ error: error.message }, 500);
       await invokeWorker(job.id);

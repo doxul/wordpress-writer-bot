@@ -123,7 +123,7 @@ async function searloConsensus(nameTokens: string[]): Promise<{ suggestion: stri
   const name = display(nameTokens);
   const url = `https://api.searlo.tech/api/v1/search/web?q=${encodeURIComponent(name)}&limit=10&gl=us&safe=off`;
   const ctl = new AbortController();
-  const t = setTimeout(() => ctl.abort(), 12000);
+  const t = setTimeout(() => ctl.abort(), 25000);
   let data: any = null;
   try {
     const resp = await fetch(url, { signal: ctl.signal, headers: { 'x-api-key': apiKey, 'Accept': 'application/json' } });

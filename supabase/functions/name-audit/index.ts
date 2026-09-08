@@ -497,15 +497,21 @@ serve(async (req) => {
             group_members: g.s.map((x) => ({ slug: x.slug, url: postUrl(x.slug, x.id), status: x.status })),
           }));
 
-        // Run a worker pool over items with bounded concurrency.
-        async function pool<T>(items: T[], limit: number, fn: (item: T) => Promise<void>, tick?: () => void) {
+        // Run a worker pool over items with bounded concurrency and a per-item wall-clock limit.
+        // If an item exceeds its limit we move on; it will be retried in a later batch.
+        async function pool<T>(items: T[], limit: number, itemTimeoutMs: number, fn: (item: T) => Promise<void>, tick?: () => void) {
           let i = 0;
           let completed = 0;
           await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
             while (i < items.length) {
               if (Date.now() - started > TIME_BUDGET_MS) return;
               const item = items[i++];
-              try { await fn(item); } catch (e) { console.log('check error', (e as Error).message); }
+              const itemDeadline = new Promise<void>((_, reject) => setTimeout(() => reject(new Error('item_timeout')), itemTimeoutMs));
+              try {
+                await Promise.race([fn(item), itemDeadline]);
+              } catch (e) {
+                console.log('pool item timeout/error', (e as Error).message, i - 1);
+              }
               completed++;
               if (tick && completed % 5 === 0) tick();
             }

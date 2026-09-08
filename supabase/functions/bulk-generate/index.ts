@@ -82,7 +82,12 @@ function stripAsterisks(s: string | null | undefined): string {
 // in WordPress content as <img class="hotlinked-featured">.
 
 // Maximum time to run before self-continuing (raised from 50s — edge functions have headroom)
-const MAX_EXECUTION_TIME = 150000;
+// Leave enough room for a durable checkpoint + handoff before the edge runtime
+// starts terminating background work.
+const MAX_EXECUTION_TIME = 110000;
+const HANDOFF_RESERVE_MS = 15000;
+const MIN_BATCH_START_BUDGET_MS = 45000;
+const WORKER_LEASE_SECONDS = 150;
 // Maximum topics to process per invocation
 const MAX_TOPICS_PER_RUN = 30;
 // Timeout for generate-post calls. Raised to 180s — net-worth research mode
@@ -206,72 +211,34 @@ interface TopicItem {
   is_skip?: boolean;
 }
 
-// Time threshold for considering a job as stuck (3 minutes).
-// Tightened so flaky Mistral / runtime early_drop don't leave the batch frozen.
-const STUCK_JOB_THRESHOLD_MINUTES = 3;
-
 async function recoverStuckJobs(supabase: any, supabaseUrl: string, anonKey: string) {
   try {
-    // Find jobs that are stuck in 'running' status for more than 10 minutes
-    const stuckThreshold = new Date(Date.now() - STUCK_JOB_THRESHOLD_MINUTES * 60 * 1000).toISOString();
-    
-    const { data: stuckJobs, error } = await supabase
-      .from('bulk_generation_jobs')
-      .select('id, updated_at, current_index, total_count')
-      .eq('status', 'running')
-      .lt('updated_at', stuckThreshold);
-    
+    // Recovery is based only on an expired worker lease. General progress writes
+    // must never make a dead coordinator look alive.
+    const { data: stuckJobs, error } = await supabase.rpc('recover_expired_bulk_generation_jobs');
     if (error) {
       console.error('Error checking for stuck jobs:', error);
       return;
     }
-    
-    if (stuckJobs && stuckJobs.length > 0) {
-      console.log(`Found ${stuckJobs.length} stuck running job(s), recovering...`);
-      
-      for (const stuckJob of stuckJobs) {
-        console.log(`Recovering stuck running job ${stuckJob.id} (last updated: ${stuckJob.updated_at}, progress: ${stuckJob.current_index}/${stuckJob.total_count})`);
-        
-        // Reset job status to 'pending' so it can be claimed again
-        const { error: updateError } = await supabase
-          .from('bulk_generation_jobs')
-          .update({ 
-            status: 'pending', 
-            updated_at: new Date().toISOString() 
-          })
-          .eq('id', stuckJob.id)
-          .eq('status', 'running');
-        
-        if (updateError) {
-          console.error(`Failed to recover stuck job ${stuckJob.id}:`, updateError);
-          continue;
-        }
-        
-        console.log(`Successfully recovered stuck job ${stuckJob.id}, triggering continuation...`);
-        selfContinue(stuckJob.id, supabaseUrl, anonKey);
-      }
-    }
-    
-    // Also find jobs stuck in 'pending' status (selfContinue failed after timeout)
-    const { data: stuckPendingJobs, error: pendingError } = await supabase
+    const recoveredIds = new Set((stuckJobs || []).map((row: any) => row.job_id));
+
+    // Pending work is safe to invoke repeatedly because claim_bulk_generation_job
+    // grants a single, fenced lease to exactly one invocation.
+    const { data: pendingJobs, error: pendingError } = await supabase
       .from('bulk_generation_jobs')
-      .select('id, updated_at, current_index, total_count')
+      .select('id')
       .eq('status', 'pending')
-      .lt('updated_at', stuckThreshold)
-      .gt('current_index', 0); // Only recover jobs that have started processing
-    
+      .gt('current_index', 0)
+      .limit(20);
     if (pendingError) {
       console.error('Error checking for stuck pending jobs:', pendingError);
       return;
     }
-    
-    if (stuckPendingJobs && stuckPendingJobs.length > 0) {
-      console.log(`Found ${stuckPendingJobs.length} stuck pending job(s), restarting...`);
-      
-      for (const pendingJob of stuckPendingJobs) {
-        console.log(`Restarting stuck pending job ${pendingJob.id} (last updated: ${pendingJob.updated_at}, progress: ${pendingJob.current_index}/${pendingJob.total_count})`);
-        selfContinue(pendingJob.id, supabaseUrl, anonKey);
-      }
+
+    for (const pendingJob of pendingJobs || []) recoveredIds.add(pendingJob.id);
+    for (const jobId of recoveredIds) {
+      console.log(`Triggering leased continuation for job ${jobId}`);
+      await selfContinue(jobId, supabaseUrl, anonKey);
     }
   } catch (err) {
     console.error('Error in recoverStuckJobs:', err);
@@ -280,32 +247,33 @@ async function recoverStuckJobs(supabase: any, supabaseUrl: string, anonKey: str
 
 async function selfContinue(jobId: string, supabaseUrl: string, anonKey: string) {
   console.log(`Self-continuing job ${jobId}...`);
-  try {
-    const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
-    const response = await fetch(`${supabaseUrl}/functions/v1/bulk-generate`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        // Use service-role key in BOTH headers. Mixing the publishable `sb_` apikey with a
-        // service-role JWT in Authorization triggers "Conflicting API keys" (401) on the gateway.
-        'apikey': serviceRoleKey,
-        'Authorization': `Bearer ${serviceRoleKey}`,
-      },
-      body: JSON.stringify({ jobId }),
-    });
-    console.log(`Self-continue response status: ${response.status}`);
-    if (!response.ok) {
-      const text = await response.text();
-      console.error(`Self-continue error: ${text}`);
+  const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      const response = await fetch(`${supabaseUrl}/functions/v1/bulk-generate`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'apikey': serviceRoleKey,
+          'Authorization': `Bearer ${serviceRoleKey}`,
+        },
+        body: JSON.stringify({ jobId }),
+      });
+      console.log(`Self-continue response status: ${response.status} (attempt ${attempt})`);
+      if (response.ok) return true;
+      console.error(`Self-continue error: ${await response.text()}`);
+    } catch (error) {
+      console.error(`Self-continue attempt ${attempt} failed:`, error);
     }
-  } catch (error) {
-    console.error('Failed to self-continue:', error);
+    if (attempt < 3) await new Promise(resolve => setTimeout(resolve, attempt * 500));
   }
+  return false;
 }
 
 async function processJob(jobId: string, supabaseUrl: string, serviceRoleKey: string, anonKey: string) {
   const startTime = Date.now();
   const supabase = createClient(supabaseUrl, serviceRoleKey);
+  const workerToken = crypto.randomUUID();
   
   console.log(`Starting background processing for job: ${jobId}`);
   
@@ -354,15 +322,14 @@ async function processJob(jobId: string, supabaseUrl: string, serviceRoleKey: st
     return;
   }
   
-  // CRITICAL: Use atomic update to claim the job and prevent race conditions
-  // Accept 'pending' (normal start/resume) or 'running' (stuck job restart)
-  const { data: claimResult, error: claimError } = await supabase
-    .from('bulk_generation_jobs')
-    .update({ status: 'running', updated_at: new Date().toISOString() })
-    .eq('id', jobId)
-    .in('status', ['pending', 'running'])
-    .select('*')
-    .maybeSingle();
+  // The database grants one expiring lease. A second invocation cannot claim a
+  // healthy running job, and a replaced worker is fenced from future writes.
+  const { data: claimRows, error: claimError } = await supabase.rpc('claim_bulk_generation_job', {
+    p_job_id: jobId,
+    p_worker_token: workerToken,
+    p_lease_seconds: WORKER_LEASE_SECONDS,
+  });
+  const claimResult = Array.isArray(claimRows) ? claimRows[0] : claimRows;
   
   if (claimError) {
     console.error(`Failed to claim job ${jobId}:`, claimError);
@@ -379,6 +346,26 @@ async function processJob(jobId: string, supabaseUrl: string, serviceRoleKey: st
   job = claimResult;
   
   console.log(`Successfully claimed job ${jobId} for processing`);
+
+  const fencedJobUpdate = (values: Record<string, unknown>) => supabase
+    .from('bulk_generation_jobs')
+    .update(values)
+    .eq('id', jobId)
+    .eq('worker_token', workerToken);
+
+  let leaseLost = false;
+  const renewLease = async () => {
+    const now = new Date();
+    const { data, error } = await fencedJobUpdate({
+      heartbeat_at: now.toISOString(),
+      lease_expires_at: new Date(now.getTime() + WORKER_LEASE_SECONDS * 1000).toISOString(),
+    }).select('id').maybeSingle();
+    if (error || !data) {
+      leaseLost = true;
+      console.warn(`Worker ${workerToken} lost lease for job ${jobId}`);
+    }
+  };
+  const heartbeatTimer = setInterval(() => void renewLease(), 20000);
   
   const topics: TopicItem[] = ((job.topics as any[]) || [])
     .map((t: any) =>
@@ -396,10 +383,7 @@ async function processJob(jobId: string, supabaseUrl: string, serviceRoleKey: st
   // Live activity ticker — surfaced to UI via `current_activity` column.
   const setActivity = async (text: string) => {
     try {
-      await supabase
-        .from('bulk_generation_jobs')
-        .update({ current_activity: text, updated_at: new Date().toISOString() })
-        .eq('id', jobId);
+      await fencedJobUpdate({ current_activity: text, updated_at: new Date().toISOString() });
     } catch (e) {
       console.warn('setActivity failed:', e);
     }
@@ -408,14 +392,11 @@ async function processJob(jobId: string, supabaseUrl: string, serviceRoleKey: st
   // Incremental snapshot save of completed/failed arrays (for real-time counts).
   const persistCounts = async () => {
     try {
-      await supabase
-        .from('bulk_generation_jobs')
-        .update({
+      await fencedJobUpdate({
           completed_posts: completedPosts,
           failed_posts: failedPosts,
           updated_at: new Date().toISOString(),
-        })
-        .eq('id', jobId);
+        });
     } catch (e) {
       console.warn('persistCounts failed:', e);
     }

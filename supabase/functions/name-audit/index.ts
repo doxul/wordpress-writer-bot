@@ -172,6 +172,43 @@ async function wikiCheck(nameTokens: string[], signal?: AbortSignal): Promise<{ 
   return { kind: 'unknown' };
 }
 
+// Bulk encyclopedia check: up to WIKI_BULK names resolved in ONE request via
+// titles=A|B|C (with redirects). Names it cannot settle fall through to the
+// per-name search path. This is the main speed win — 40 names, 1 request.
+type BulkVerdict = { kind: 'clean' } | { kind: 'misspelling'; suggestion: string };
+async function wikiBulkExact(keys: string[], signal?: AbortSignal): Promise<Map<string, BulkVerdict>> {
+  const out = new Map<string, BulkVerdict>();
+  for (let i = 0; i < keys.length; i += WIKI_BULK) {
+    if (signal?.aborted) break;
+    const chunk = keys.slice(i, i + WIKI_BULK);
+    const titles = chunk.map((k) => display(k.split(' ')));
+    const j = await wikiGet(
+      `https://en.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1&exintro=1&redirects=1&format=json&origin=*&titles=${encodeURIComponent(titles.join('|'))}`,
+      signal,
+    );
+    const pages: any[] = Object.values(j?.query?.pages || {});
+    const resolved: { key: string; title: string }[] = [];
+    for (const p of pages) {
+      const ex = String(p?.extract || '');
+      const pt = String(p?.title || '').trim();
+      if (!pt || !ex || ex.length < 120) continue;
+      const looksLikePerson = /\b(born|is an?|was an?)\b/i.test(ex.slice(0, 700))
+        && /(actor|actress|singer|rapper|model|director|producer|writer|athlete|player|comedian|dancer|entrepreneur|businessman|businesswoman|youtuber|influencer|presenter|host|musician|songwriter|politician|chef)/i.test(ex.slice(0, 1400));
+      if (!looksLikePerson) continue;
+      resolved.push({ key: pt.toLowerCase().split(/[^a-z0-9]+/i).filter(Boolean).map(normTok).join(' '), title: pt });
+    }
+    for (const k of chunk) {
+      const exact = resolved.find((r) => r.key === k);
+      if (exact) { out.set(k, { kind: 'clean' }); continue; }
+      const near = resolved.find((r) => tokensSamePerson(k.split(' '), r.key.split(' ')));
+      if (near) out.set(k, { kind: 'misspelling', suggestion: near.title });
+    }
+  }
+  return out;
+}
+
+
+
 // Paid Searlo consensus check (name only, never "net worth"). Returns the
 // dominant person only when they share a token with the typed name, dominate
 // the results across domains, and are confirmed by an encyclopedia page.

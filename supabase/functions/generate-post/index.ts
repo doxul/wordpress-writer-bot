@@ -5456,6 +5456,10 @@ async function resolveCanonicalSubjectName(rawName: string): Promise<string | nu
   }
   const elapsed = Date.now() - started;
   if (!result) {
+    console.log(`Name fix: stage 1 found no correction for "${name}" — trying search-consensus identity check`);
+    result = await resolveSubjectIdentity(name);
+  }
+  if (!result) {
     console.log(`Name fix: NO CORRECTION for "${name}" (fetches=${ctx.fetched}, ${elapsed}ms${Date.now() > ctx.deadline - 900 ? ' — RAN OUT OF TIME, name left as typed' : ''})`);
   } else {
     console.log(`Name fix: resolved "${name}" → "${result}" (fetches=${ctx.fetched}, ${elapsed}ms)`);
@@ -6546,7 +6550,11 @@ async function handleRequest(req: Request): Promise<Response> {
       }
       if (namePart && namePart.split(/\s+/).length >= 2) {
 
+        // Allow one extra search credit on top of the per-post budget, reserved
+        // for the identity check (stage 2 only buys when stage 1 finds nothing).
+        searloBudgetMax += 1;
         const canonical = await resolveCanonicalSubjectName(namePart);
+        searloBudgetMax -= 1;
         if (canonical && canonical.toLowerCase() !== namePart.toLowerCase()) {
           const fixed = `${canonical}${tail ? ' ' + tail : ''}`.replace(/\s+/g, ' ').trim();
           console.log(`Name fix applied: topic "${topic}" → "${fixed}"`);

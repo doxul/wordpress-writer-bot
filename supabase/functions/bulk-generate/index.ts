@@ -2101,14 +2101,24 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
     }
 
     // === PHASE 2: GENERATE non-duplicate topics with adaptive parallelism ===
-    // Concurrency starts at the provider ceiling and steps down on rate limits,
-    // stepping back up after two clean batches. Same work per post — just overlapped.
-    const CONCURRENCY_LADDER = [2, 3, 4, 6];
-    const providerCeiling = job.ai_provider === 'zai' ? 6 : (template.type === 'joke' ? 4 : 4);
-    let ladderIndex = Math.max(0, CONCURRENCY_LADDER.indexOf(providerCeiling));
-    if (CONCURRENCY_LADDER.indexOf(providerCeiling) === -1) ladderIndex = CONCURRENCY_LADDER.length - 1;
+    // On Z.ai's FREE models we pace to stay under the free limit instead of
+    // fighting it: start at 1, climb only while the free tier answers cleanly,
+    // ceiling 3. Any refusal steps down and holds for a cooldown window.
+    const ZAI_FREE_MODELS = ['glm-4.7-flash', 'glm-4.5-flash', 'glm-4.6v-flash'];
+    const isZaiFree = job.ai_provider === 'zai'
+      && ZAI_FREE_MODELS.includes(String(job.ai_model || '').toLowerCase());
+    const CONCURRENCY_LADDER = isZaiFree ? [1, 2, 3] : [2, 3, 4, 6];
+    const providerCeiling = isZaiFree ? 3 : (job.ai_provider === 'zai' ? 6 : 4);
+    // Free tier: start at the bottom rung and earn the way up.
+    let ladderIndex = isZaiFree ? 0 : Math.max(0, CONCURRENCY_LADDER.indexOf(providerCeiling));
+    if (!isZaiFree && CONCURRENCY_LADDER.indexOf(providerCeiling) === -1) ladderIndex = CONCURRENCY_LADDER.length - 1;
     let cleanBatchStreak = 0;
+    // While cooling off after a refusal we neither step up nor rush topics.
+    let cooldownUntil = 0;
+    const COOLDOWN_MS = isZaiFree ? 90_000 : 0;
+    const CLEAN_BATCHES_TO_STEP_UP = isZaiFree ? 3 : 2;
     const effectiveInterBatchDelay = template.type === 'joke' ? 500 : INTER_BATCH_DELAY;
+    console.log(`Pacing: ${isZaiFree ? 'Z.ai FREE tier' : 'standard'} ladder=[${CONCURRENCY_LADDER.join(',')}] start=${CONCURRENCY_LADDER[ladderIndex]} ceiling=${providerCeiling}`);
     let effectiveBatchSize = useBatch
       ? Math.max(1, Math.min(BATCH_WINDOW_SIZE, nonDuplicateTopics.length))
       : CONCURRENCY_LADDER[ladderIndex];

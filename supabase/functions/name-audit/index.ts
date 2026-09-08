@@ -527,22 +527,40 @@ serve(async (req) => {
 
 
 
-      // ===== Stages B/C: encyclopedia then paid consensus (parallel pools) =====
+      // ===== Stages B/C: encyclopedia then paid consensus (parallel workers) =====
       if (job.stage === 'checking') {
         const total = job.distinct_names || 0;
-        let processed = job.processed_names || 0;
-        let searches = job.searches_used || 0;
-        let findingsAdded = 0;
+        let searchesUsed = 0;
         let exhausted = false;
         const findingRows: any[] = [];
+        const workerId = token.slice(0, 8);
 
-        const { data: batchRows } = await supabase.from('name_audit_names')
-          .select('idx, person_key, members').eq('job_id', job.id)
-          .gte('idx', processed).order('idx', { ascending: true }).limit(BATCH_NAMES);
-        const batch = (batchRows || []).map((r: any) => ({ idx: r.idx as number, k: r.person_key as string, s: (r.members || []) as Member[] }));
-        const startIdx = processed;
-        const doneFlags = new Array(batch.length).fill(false);
+        // Claim our own block of names — no other worker can take these.
+        const { data: claimed, error: claimErr } = await supabase.rpc('name_audit_claim_batch', {
+          p_job_id: job.id, p_worker: workerId, p_limit: BATCH_NAMES, p_stale_seconds: 180,
+        });
+        if (claimErr) throw new Error(`claim: ${claimErr.message}`);
+        const batch = ((claimed || []) as any[]).map((r) => ({
+          idx: r.idx as number, k: r.person_key as string, s: (r.members || []) as Member[],
+        }));
 
+        if (!batch.length) {
+          const { data: prog } = await supabase.rpc('name_audit_progress', { p_job_id: job.id });
+          const p = (Array.isArray(prog) ? prog[0] : prog) as { done: number; remaining: number } | null;
+          const remaining = Number(p?.remaining ?? 0);
+          const doneCount = Number(p?.done ?? 0);
+          if (remaining === 0) {
+            await supabase.from('name_audit_jobs').update({
+              status: 'done', stage: 'done', processed_names: doneCount,
+              heartbeat_at: new Date().toISOString(),
+            }).eq('id', job.id);
+            return json({ ok: true, done: true, processed: doneCount });
+          }
+          // Names are claimed by peers; nothing to do right now.
+          return json({ ok: true, idle: true, remaining });
+        }
+
+        const doneIdxs: number[] = [];
         const mkRows = (g: { k: string; s: Member[] }, type: string, suggestion: string, confidence: string, evidence: string) =>
           g.s.map((m) => ({
             job_id: job.id, site_id: job.site_id, group_key: g.k,
@@ -552,8 +570,8 @@ serve(async (req) => {
             group_members: g.s.map((x) => ({ slug: x.slug, url: postUrl(x.slug, x.id), status: x.status })),
           }));
 
-        // Run a worker pool over items with bounded concurrency and a per-item wall-clock limit.
-        // If an item exceeds its limit we move on; it will be retried in a later batch.
+        // Bounded-concurrency pool with a per-item wall-clock limit; a slow item
+        // is abandoned and simply re-claimed by a later batch.
         async function pool<T>(items: T[], limit: number, itemTimeoutMs: number, fn: (item: T) => Promise<void>, tick?: () => void) {
           let i = 0;
           let completed = 0;
@@ -568,86 +586,145 @@ serve(async (req) => {
                 console.log('pool item timeout/error', (e as Error).message, i - 1);
               }
               completed++;
-              if (tick && completed % 5 === 0) tick();
+              if (tick && completed % 10 === 0) tick();
             }
           }));
         }
 
-        // Skip topic/list pages outright — free, instant, no searches.
-        const candidates: { idx: number; k: string; s: Member[]; pos: number }[] = [];
-        batch.forEach((b, pos) => {
-          if (!isPersonLike(b.k.split(' '))) { doneFlags[pos] = true; return; }
-          candidates.push({ ...b, pos });
-        });
+        // Free, instant filters — no requests, no credits.
+        const candidates: { idx: number; k: string; s: Member[] }[] = [];
+        for (const b of batch) {
+          if (!isPersonLike(b.k.split(' '))) { doneIdxs.push(b.idx); continue; }
+          candidates.push(b);
+        }
+
+        // Remembered decisions: any name checked before is free.
+        const cacheKeys = candidates.map((c) => c.k);
+        const cached = new Map<string, { value: string }>();
+        for (let i = 0; i < cacheKeys.length; i += 200) {
+          const { data: rows } = await supabase.from('bio_facts')
+            .select('subject_key, value').eq('field', 'namefix').eq('source', NAME_CACHE_SOURCE)
+            .in('subject_key', cacheKeys.slice(i, i + 200));
+          for (const r of (rows || []) as any[]) cached.set(r.subject_key, { value: r.value });
+        }
+
+        const toCheck: { idx: number; k: string; s: Member[] }[] = [];
+        for (const g of candidates) {
+          const hit = cached.get(g.k);
+          if (!hit) { toCheck.push(g); continue; }
+          if (hit.value && hit.value !== 'clean') {
+            findingRows.push(...mkRows(g, 'misspelling', hit.value, 'high',
+              `Remembered earlier check: "${display(g.k.split(' '))}" resolves to "${hit.value}"`));
+          }
+          doneIdxs.push(g.idx);
+        }
 
         await heartbeat();
-        console.log('checking batch', startIdx, 'size', batch.length, 'candidates', candidates.length);
+        console.log('checking worker', workerId, 'claimed', batch.length, 'to check', toCheck.length, 'cached', cached.size);
 
-        // Stage B — free encyclopedia checks, 6 at a time, 6s per item.
-        const unresolved: { pos: number; k: string; s: Member[] }[] = [];
-        await pool(candidates, 6, 6000, async (g) => {
+        const cacheWrites: any[] = [];
+
+        // Stage B1 — bulk encyclopedia lookup: 40 names in one request.
+        const bulk = await wikiBulkExact(toCheck.map((g) => g.k), workerAbort);
+        const afterBulk: { idx: number; k: string; s: Member[] }[] = [];
+        for (const g of toCheck) {
+          const v = bulk.get(g.k);
+          if (!v) { afterBulk.push(g); continue; }
+          if (v.kind === 'misspelling') {
+            findingRows.push(...mkRows(g, 'misspelling', v.suggestion, 'high',
+              `Wikipedia person page "${v.suggestion}" is a close spelling of "${display(g.k.split(' '))}"`));
+          }
+          cacheWrites.push({ subject_key: g.k, subject_name: display(g.k.split(' ')), field: 'namefix', source: NAME_CACHE_SOURCE, value: v.kind === 'misspelling' ? v.suggestion : 'clean' });
+          doneIdxs.push(g.idx);
+        }
+
+        // Stage B2 — per-name encyclopedia search for whatever the bulk pass missed.
+        const unresolved: { idx: number; k: string; s: Member[] }[] = [];
+        await pool(afterBulk, WIKI_CONC, 6000, async (g) => {
           const nameTokens = g.k.split(' ');
           const wiki = await wikiCheck(nameTokens, workerAbort);
           if (workerAbort.aborted) return;
-          if (wiki.kind === 'clean') { doneFlags[g.pos] = true; return; }
+          if (wiki.kind === 'clean') {
+            cacheWrites.push({ subject_key: g.k, subject_name: display(nameTokens), field: 'namefix', source: NAME_CACHE_SOURCE, value: 'clean' });
+            doneIdxs.push(g.idx);
+            return;
+          }
           if (wiki.kind === 'misspelling') {
             findingRows.push(...mkRows(g, 'misspelling', wiki.suggestion, 'high',
               `Wikipedia person page "${wiki.suggestion}" is a close spelling of "${display(nameTokens)}"`));
-            doneFlags[g.pos] = true;
+            cacheWrites.push({ subject_key: g.k, subject_name: display(nameTokens), field: 'namefix', source: NAME_CACHE_SOURCE, value: wiki.suggestion });
+            doneIdxs.push(g.idx);
             return;
           }
-          unresolved.push({ pos: g.pos, k: g.k, s: g.s });
+          // Names already reported as duplicate variants don't need a paid search.
+          if (g.s.length > 1) { doneIdxs.push(g.idx); return; }
+          unresolved.push(g);
         }, () => { heartbeat().then(() => {}, () => {}); });
 
-        // Stage C — paid consensus, 2 at a time, 8s per item.
-        await pool(unresolved, 2, 8000, async (g) => {
+        // Stage C — paid consensus, wider pool with step-down on rate limits.
+        let searloConc = SEARLO_CONC;
+        await pool(unresolved, searloConc, 8000, async (g) => {
           if (exhausted || workerAbort.aborted) return;
           const nameTokens = g.k.split(' ');
-          searches++;
+          searchesUsed++;
           const consensus = await searloConsensus(nameTokens, workerAbort);
           if (consensus && 'error' in consensus) {
             if (consensus.error === 'searlo_credits_exhausted') { exhausted = true; return; }
+            if (/searlo_http_(429|5\d\d)/.test(consensus.error)) {
+              searloConc = Math.max(2, searloConc - 1);
+              console.log('searlo throttled, stepping down to', searloConc);
+              await new Promise((r) => setTimeout(r, 1200));
+              return; // retried in a later batch
+            }
             console.log(`searlo issue for "${g.k}": ${consensus.error}`);
           } else if (consensus && 'suggestion' in consensus) {
             findingRows.push(...mkRows(g, 'wrong_person', consensus.suggestion, 'medium', consensus.evidence));
+            cacheWrites.push({ subject_key: g.k, subject_name: display(nameTokens), field: 'namefix', source: NAME_CACHE_SOURCE, value: consensus.suggestion });
           }
-          doneFlags[g.pos] = true;
+          doneIdxs.push(g.idx);
         }, () => { heartbeat().then(() => {}, () => {}); });
 
         if (findingRows.length) {
           for (let i = 0; i < findingRows.length; i += 500) {
-            const { error } = await supabase.from('name_audit_findings').insert(findingRows.slice(i, i + 500));
-            if (!error) findingsAdded += Math.min(500, findingRows.length - i);
+            await supabase.from('name_audit_findings').insert(findingRows.slice(i, i + 500));
           }
         }
-        // Advance the cursor only across the leading run of finished names.
-        let advanced = 0;
-        while (advanced < doneFlags.length && doneFlags[advanced]) advanced++;
-        if (advanced === 0 && batch.length > 0 && !exhausted) advanced = 1; // never stall
-        processed = startIdx + advanced;
+        if (cacheWrites.length) {
+          for (let i = 0; i < cacheWrites.length; i += 300) {
+            await supabase.from('bio_facts').upsert(cacheWrites.slice(i, i + 300), { onConflict: 'subject_key,field,source' }).then(() => {}, () => {});
+          }
+        }
+        if (doneIdxs.length) {
+          await supabase.rpc('name_audit_mark_done', { p_job_id: job.id, p_idxs: doneIdxs });
+        }
 
+        const { data: prog } = await supabase.rpc('name_audit_progress', { p_job_id: job.id });
+        const p = (Array.isArray(prog) ? prog[0] : prog) as { done: number; remaining: number } | null;
+        const doneCount = Number(p?.done ?? 0);
+        const remaining = Number(p?.remaining ?? 0);
+        const { count: findingsTotal } = await supabase.from('name_audit_findings')
+          .select('*', { count: 'exact', head: true }).eq('job_id', job.id);
+
+        await supabase.rpc('name_audit_bump', {
+          p_job_id: job.id, p_searches: searchesUsed,
+          p_processed: doneCount, p_findings: findingsTotal || 0,
+        });
 
         if (exhausted) {
           await supabase.from('name_audit_jobs').update({
             status: 'paused', error: 'Searlo credits exhausted — top up and resume',
-            processed_names: processed, searches_used: searches,
-            findings_count: (job.findings_count || 0) + findingsAdded,
           }).eq('id', job.id);
           return json({ ok: false, error: 'searlo_credits_exhausted' });
         }
 
-        const done = processed >= total || batch.length === 0;
-        await supabase.from('name_audit_jobs').update({
-          processed_names: processed,
-          searches_used: searches,
-          findings_count: (job.findings_count || 0) + findingsAdded,
-          status: done ? 'done' : 'running',
-          stage: done ? 'done' : 'checking',
-        }).eq('id', job.id);
-        await heartbeat();
-        if (!done) await invokeWorker(job.id);
-        return json({ ok: true, processed, total, done, searches });
+        if (remaining === 0) {
+          await supabase.from('name_audit_jobs').update({ status: 'done', stage: 'done' }).eq('id', job.id);
+          return json({ ok: true, done: true, processed: doneCount });
+        }
+        await invokeWorker(job.id);   // one successor per worker keeps the pool alive
+        return json({ ok: true, processed: doneCount, total, remaining, searches: searchesUsed });
       }
+
 
 
       return json({ ok: true, stage: job.stage });

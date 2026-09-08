@@ -10,10 +10,15 @@ import { corsHeaders } from 'npm:@supabase/supabase-js@2/cors'
 // stage could confirm. Runs in small self-invoking batches behind a lease.
 // ============================================================================
 
-const BATCH_NAMES = 40;
-const TIME_BUDGET_MS = 32000;
+const BATCH_NAMES = 120;
+const TIME_BUDGET_MS = 34000;
 const LEASE_MS = 90000;
 const WORKER_MAX_MS = 40000;
+const WORKER_FANOUT = 8;      // parallel scan workers
+const WIKI_BULK = 40;         // names per bulk encyclopedia request
+const WIKI_CONC = 12;         // per-name encyclopedia fallback pool
+const SEARLO_CONC = 6;        // paid consensus pool
+
 
 const FILLER = new Set([
   'net', 'worth', 'networth', 'biography', 'bio', 'birthday', 'age', 'height',

@@ -4105,6 +4105,13 @@ async function factsJsonCall(opts: {
     console.log(`Facts call [${label}]: ${primary} call failed — retrying once on ${primary} at high effort`);
     const retry = await attempt(primary, 'high');
     if (!retry.failed) return memoize(retry.parsed);
+    if (primary !== ZAI_PAID_MODEL) {
+      // Free model failed twice — pay for this one call rather than lose the facts.
+      ZAI_PAID_FALLBACKS++;
+      console.log(`Facts call [${label}]: falling back to paid ${ZAI_PAID_MODEL}`);
+      const paid = await attempt(ZAI_PAID_MODEL, 'high');
+      if (!paid.failed) return memoize(paid.parsed);
+    }
   } else if (primary !== fallback) {
     console.log(`Facts call [${label}]: ${primary} call failed — retrying once on ${fallback}`);
     const retry = await attempt(fallback);

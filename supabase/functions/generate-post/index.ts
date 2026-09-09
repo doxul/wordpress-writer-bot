@@ -1,7 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-const BUILD_TAG = 'v2026-09-08-paid-default-quality-gate';
+const BUILD_TAG = 'v2026-09-09-shared-name-check';
 
 // ===== Mistral batch mode (50% pricing) =====
 // 'prepare'  : run all research/bio/image work live, capture the three writer
@@ -5284,15 +5284,56 @@ async function resolveCanonicalNameVariant(rawName: string, ctx: NameFixCtx): Pr
 // domains, shares at least one exact word with the typed name, and is
 // confirmed as a person page in the encyclopedia. Anything murkier returns
 // null and the topic is written as typed.
+// Rejects noisy corrections the same way the site-wide name audit does:
+// self-matches, surname-only or otherwise partial names, and titles of
+// films/shows/games/albums rather than people.
+function acceptNameSuggestion(typedName: string, suggestion: string): boolean {
+  const s = (suggestion || '').trim();
+  if (!s) return false;
+  if (/[()\[\]:!?"]|\b(film|movie|series|tv|season|episode|show|game|album|song|band|novel|book|franchise|character)\b/i.test(s)) return false;
+  const tok = (x: string) => x.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z\s'-]/g, ' ').split(/\s+/).filter(Boolean);
+  const sTok = tok(s);
+  const nTok = tok(typedName);
+  if (sTok.length < 2 || sTok.length > 4) return false;
+  const key = (a: string[]) => [...a].sort().join(' ');
+  if (key(sTok) === key(nTok)) return false;
+  if (sTok.length < nTok.length && sTok.every((t) => nTok.includes(t))) return false;
+  if (!sTok.some((t) => nTok.includes(t))) return false;
+  return true;
+}
+
+// Same search provider order as the audit: LiteScrape first (cheaper/faster),
+// Searlo as fallback.
+async function identitySearch(name: string): Promise<any | null> {
+  const liteKey = Deno.env.get('LITESCRAPE_API_KEY');
+  if (liteKey) {
+    const ctl = new AbortController();
+    const t = setTimeout(() => ctl.abort(), 14000);
+    try {
+      const r = await fetch(
+        `https://api.litescrape.com/api/google/search?q=${encodeURIComponent(name)}&hl=en&gl=us&num=10&device=desktop`,
+        { headers: { Authorization: `Bearer ${liteKey}`, Accept: 'application/json' }, signal: ctl.signal },
+      );
+      if (r.ok) return await r.json();
+      console.log(`Identity fix: LiteScrape http ${r.status} — falling back to Searlo`);
+    } catch (e) {
+      console.log('Identity fix: LiteScrape failed —', (e as Error)?.message || e);
+    } finally { clearTimeout(t); }
+  }
+  return await searloBuyQuery(name, 10, 12000);
+}
+
 async function resolveSubjectIdentity(name: string): Promise<string | null> {
   const started = Date.now();
   try {
-    const data = await searloBuyQuery(name, 10, 12000);
+    const data = await identitySearch(name);
     if (!data) { console.log(`Identity fix: no search results for "${name}"`); return null; }
-    const pools = [data?.items, data?.results, data?.organic, data?.organic_results,
+    const pools = [data?.organic_results, data?.items, data?.results, data?.organic,
       data?.data?.items, data?.data?.results, data?.data?.organic];
     const items: any[] = (pools.find((p) => Array.isArray(p) && p.length) || []) as any[];
     if (items.length < 4) { console.log(`Identity fix: too few results for "${name}" (${items.length})`); return null; }
+
 
     // Normaliser shared with the stage-1 pass.
     const norm = (w: string) => w.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z]/g, '');
@@ -5344,6 +5385,11 @@ async function resolveSubjectIdentity(name: string): Promise<string | null> {
       console.log(`Identity fix: no dominant shared-token candidate for "${name}" — left as typed`);
       return null;
     }
+    if (!acceptNameSuggestion(name, cand.display)) {
+      console.log(`Identity fix: candidate "${cand.display}" rejected by the audit filter — left as typed`);
+      return null;
+    }
+
 
     // Confirm the winner is a real person via the encyclopedia (free).
     const ua = { 'User-Agent': 'Mozilla/5.0 (compatible; CineNetWorthBot/1.0)' };
@@ -5374,8 +5420,13 @@ async function resolveSubjectIdentity(name: string): Promise<string | null> {
       const candWords = candKey.split(' ');
       const matched = candWords.filter((w) => leadNorm.has(w)).length;
       if (matched < candWords.length) continue;
+      if (!acceptNameSuggestion(name, pt)) {
+        console.log(`Identity fix: page title "${pt}" rejected by the audit filter — left as typed`);
+        return null;
+      }
       console.log(`Identity fix: ACCEPTED "${name}" → "${pt}" (search consensus ${cand.docs} docs / ${cand.domains.size} domains, confirmed by "${pt}", ${Date.now() - started}ms)`);
       return pt;
+
     }
     console.log(`Identity fix: "${cand.display}" failed person-page confirmation — left as typed`);
     return null;
@@ -5389,6 +5440,97 @@ async function resolveSubjectIdentity(name: string): Promise<string | null> {
 // encyclopedia being reachable within the time budget. Stored in bio_facts with
 // a versioned source, so improving the rules invalidates old rows.
 const NAME_FIX_SOURCE = 'namefix-v4';
+
+// ---- Shared memory with the site-wide name audit -------------------------
+// The audit (name-audit) stores one decision per distinct name under
+// `nameaudit:<key>` / source `nameaudit-v1`, value = corrected name or 'clean'.
+// The writer reads it before spending anything, and writes its own decisions
+// back there, so both paths agree and no name is ever paid for twice.
+const AUDIT_NAME_SOURCE = 'nameaudit-v1';
+const AUDIT_FILLER = new Set([
+  'net', 'worth', 'networth', 'biography', 'bio', 'birthday', 'age', 'height',
+  'weight', 'wiki', 'wikipedia', 'career', 'salary', 'income', 'earnings',
+  'wealth', 'fortune', 'comedian', 'actor', 'actress', 'singer', 'rapper',
+  'author', 'model', 'football', 'basketball', 'the', 'a', 'an', 'of', 'and',
+  'is', 'his', 'her', 'in', 'us', 'usa', 'uk', 'jr', 'sr', 'now', 'today',
+  'girlfriend', 'boyfriend', 'dating', 'married', 'wife', 'husband', 'death',
+  'died', 'cause', 'house', 'cars', 'lifestyle', 'instagram', 'twitter',
+  'was', 'were', 'how', 'much', 'what', 'when', 'where', 'why', 'who', 'whom',
+  'did', 'does', 'do', 'doing', 'done', 'had', 'has', 'have', 'having', 'been',
+  'being', 'be', 'am', 'are', 'mom', 'mother', 'dad', 'father', 'daughter',
+  'brother', 'sister', 'children', 'kids', 'parents', 'relatives', 'siblings',
+  'members', 'divorce', 'spouse', 'partner', 'ex', 'about', 'with', 'without',
+  'for', 'from', 'by', 'at', 'to', 'over', 'under', 'after', 'before',
+  'between', 'through', 'during', 'like', 'as', 'because', 'since', 'until',
+  'while', 'although', 'though', 'if', 'unless', 'whether', 'or', 'nor', 'not',
+  'all', 'some', 'any', 'each', 'every', 'both', 'either', 'neither', 'few',
+  'several', 'such', 'own', 'same', 'other', 'another', 'last', 'first',
+  'next', 'previous', 'new', 'old', 'long', 'short', 'high', 'low', 'big',
+  'small', 'large', 'little', 'good', 'bad', 'better', 'best', 'great', 'real',
+  'true', 'false', 'sure', 'free', 'full', 'empty', 'whole', 'part', 'half',
+  'year', 'years', 'month', 'months', 'day', 'days', 'week', 'weeks', 'hour',
+  'hours', 'minute', 'minutes', 'second', 'seconds', 'time', 'times', 'ago',
+  'yesterday', 'tomorrow', 'here', 'there', 'everywhere', 'somewhere',
+]);
+
+function auditNameKey(name: string): string {
+  const raw = (name || '').split(/[\s\-\u2013\u2014_]+/)
+    .map((w) => w.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, ''))
+    .filter(Boolean);
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const t of raw) {
+    if (AUDIT_FILLER.has(t) || seen.has(t)) continue;
+    seen.add(t);
+    out.push(t);
+  }
+  return (out.length ? out : raw).join(' ');
+}
+
+// undefined = unknown, null = checked and correct as typed, string = correction
+async function loadAuditNameFix(rawName: string): Promise<string | null | undefined> {
+  const cfg = bioCacheRest();
+  const k = auditNameKey(rawName);
+  if (!cfg || !k) return undefined;
+  try {
+    const r = await fetch(
+      `${cfg.url}/rest/v1/bio_facts?subject_key=eq.${encodeURIComponent(`nameaudit:${k}`)}&field=eq.canonical_name&source=eq.${AUDIT_NAME_SOURCE}&select=value`,
+      { headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` } },
+    );
+    if (!r.ok) return undefined;
+    const rows = await r.json();
+    const v = Array.isArray(rows) && rows[0]?.value ? String(rows[0].value) : '';
+    if (!v) return undefined;
+    if (v === 'clean' || v === '=') return null;
+    return acceptNameSuggestion(rawName, v) ? v : null;
+  } catch { return undefined; }
+}
+
+async function saveAuditNameFix(rawName: string, fixed: string | null): Promise<void> {
+  const cfg = bioCacheRest();
+  const k = auditNameKey(rawName);
+  if (!cfg || !k) return;
+  try {
+    await fetch(`${cfg.url}/rest/v1/bio_facts?on_conflict=subject_key,field`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        apikey: cfg.key,
+        Authorization: `Bearer ${cfg.key}`,
+        Prefer: 'resolution=merge-duplicates,return=minimal',
+      },
+      body: JSON.stringify([{
+        subject_key: `nameaudit:${k}`,
+        subject_name: rawName,
+        field: 'canonical_name',
+        value: fixed || 'clean',
+        source: AUDIT_NAME_SOURCE,
+        updated_at: new Date().toISOString(),
+      }]),
+    });
+  } catch { /* best-effort */ }
+}
+
 
 async function loadNameFix(rawName: string): Promise<string | null | undefined> {
   const cfg = bioCacheRest();
@@ -5442,6 +5584,14 @@ async function resolveCanonicalSubjectName(rawName: string): Promise<string | nu
     console.log(`Name fix: cache hit for "${name}" → ${cached ? `"${cached}"` : 'no correction needed'}`);
     return cached;
   }
+  // Free: reuse the decision the site-wide audit already paid for.
+  const audited = await loadAuditNameFix(name);
+  if (audited !== undefined) {
+    console.log(`Name fix: audit memory for "${name}" → ${audited ? `"${audited}"` : 'no correction needed'}`);
+    await saveNameFix(name, audited);
+    return audited;
+  }
+
   const variants: string[] = [];
   const dehyphen = name.replace(/[-\u2013\u2014]+/g, ' ').replace(/\s+/g, ' ').trim();
   if (dehyphen.toLowerCase() !== name.toLowerCase()) variants.push(dehyphen);
@@ -5465,7 +5615,9 @@ async function resolveCanonicalSubjectName(rawName: string): Promise<string | nu
     console.log(`Name fix: resolved "${name}" → "${result}" (fetches=${ctx.fetched}, ${elapsed}ms)`);
   }
   await saveNameFix(name, result);
+  await saveAuditNameFix(name, result);
   return result;
+
 }
 
 

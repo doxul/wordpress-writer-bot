@@ -99,6 +99,26 @@ const display = (tokens: string[]) =>
 const titleFromSlug = (slug: string) =>
   slug.split('-').filter(Boolean).map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
 
+// Reject noisy "wrong person" suggestions: self-matches, surname-only or other
+// partial names, and titles of films/shows/games rather than people.
+function acceptSuggestion(nameTokens: string[], suggestion: string): boolean {
+  const s = (suggestion || '').trim();
+  if (!s) return false;
+  if (/[()\[\]:!?"]|\b(film|movie|series|tv|season|episode|show|game|album|song|band|novel|book|franchise|character)\b/i.test(s)) return false;
+  const sTok = s.toLowerCase().replace(/[^a-z\s'-]/g, ' ').split(/\s+/).filter(Boolean);
+  if (sTok.length < 2 || sTok.length > 4) return false;
+  const nTok = nameTokens.map((t) => t.toLowerCase());
+  // self-match (same token multiset, any order)
+  const key = (a: string[]) => [...a].sort().join(' ');
+  if (key(sTok) === key(nTok)) return false;
+  // partial: suggestion is a strict subset of the existing name
+  if (sTok.length < nTok.length && sTok.every((t) => nTok.includes(t))) return false;
+  // must be about the same person: share at least one token
+  if (!sTok.some((t) => nTok.includes(t))) return false;
+  return true;
+}
+
+
 // Combine an internal timeout with an optional parent abort signal so the
 // worker can kill all outstanding fetches before the edge function hard limit.
 async function fetchWithTimeout(url: string, options: RequestInit, timeoutMs: number, parentSignal?: AbortSignal): Promise<Response | null> {
@@ -741,7 +761,9 @@ serve(async (req) => {
             }
             console.log(`searlo issue for "${g.k}": ${consensus.error}`);
           } else if (consensus && 'suggestion' in consensus) {
-            findingRows.push(...mkRows(g, 'wrong_person', consensus.suggestion, 'medium', consensus.evidence));
+            if (acceptSuggestion(nameTokens, consensus.suggestion)) {
+              findingRows.push(...mkRows(g, 'wrong_person', consensus.suggestion, 'medium', consensus.evidence));
+            }
             cacheWrites.push({ subject_key: `nameaudit:${g.k}`, subject_name: display(nameTokens), field: 'canonical_name', source: NAME_CACHE_SOURCE, value: consensus.suggestion });
           }
           doneIdxs.push(g.idx);

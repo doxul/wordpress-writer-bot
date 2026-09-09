@@ -81,10 +81,21 @@ const parseAnalyticsCsv = (text: string): Map<string, LocalTraffic> => {
   const map = new Map<string, LocalTraffic>();
   if (!lines.length) return map;
   const head = splitCsvLine(lines[0]).map((h) => h.toLowerCase());
-  const find = (...keys: string[]) => head.findIndex((h) => keys.some((k) => h.includes(k)));
-  const urlIdx = find('url', 'permalink', 'link', 'page', 'path', 'slug', 'title');
-  const viewsIdx = find('view', 'pageview', 'hit', 'impression');
-  const visIdx = find('visitor', 'unique', 'session');
+  const find = (keys: string[]) => {
+    for (const k of keys) {
+      const i = head.findIndex((h) => h === k);
+      if (i >= 0) return i;
+    }
+    for (const k of keys) {
+      const i = head.findIndex((h) => h.includes(k));
+      if (i >= 0) return i;
+    }
+    return -1;
+  };
+  const urlIdx = find(['url', 'permalink', 'link', 'path', 'slug', 'page', 'title']);
+  const viewsIdx = find(['views', 'pageviews', 'view', 'hits', 'impressions']);
+  const visIdx = find(['visitors', 'unique visitors', 'visitor', 'sessions']);
+
   if (urlIdx < 0 || viewsIdx < 0) return map;
   for (const line of lines.slice(1)) {
     const cells = splitCsvLine(line);

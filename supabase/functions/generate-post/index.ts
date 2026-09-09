@@ -5385,6 +5385,11 @@ async function resolveSubjectIdentity(name: string): Promise<string | null> {
       console.log(`Identity fix: no dominant shared-token candidate for "${name}" — left as typed`);
       return null;
     }
+    if (!acceptNameSuggestion(name, cand.display)) {
+      console.log(`Identity fix: candidate "${cand.display}" rejected by the audit filter — left as typed`);
+      return null;
+    }
+
 
     // Confirm the winner is a real person via the encyclopedia (free).
     const ua = { 'User-Agent': 'Mozilla/5.0 (compatible; CineNetWorthBot/1.0)' };

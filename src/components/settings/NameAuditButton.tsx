@@ -496,13 +496,18 @@ export const NameAuditButton = ({ siteId, siteName }: Props) => {
 
           {(isActive || isPaused) && (
             <>
-              <Progress value={job.stage === 'checking' ? pct : job.total_slugs ? 8 : 3} className="h-1.5" />
+              <Progress
+                value={job.stage === 'checking' ? pct : job.stage === 'linking' ? Math.max(3, alphaPct) : job.total_slugs ? 8 : 3}
+                className="h-1.5"
+              />
               <div className="text-xs text-muted-foreground">
                 {job.stage === 'grouping'
                   ? `Loaded ${job.total_slugs.toLocaleString()} posts so far…`
-                  : `${job.processed_names.toLocaleString()} done · ${Math.max(0, job.distinct_names - job.processed_names).toLocaleString()} remaining of ${job.distinct_names.toLocaleString()} names (${pct}%)`}
-                {rate !== null && ` · ${rate.toLocaleString()} names/min`}
-                {remaining && ` · about ${remaining} left`}
+                  : job.stage === 'linking'
+                    ? `${job.distinct_names.toLocaleString()} names being tidied up${sub?.cursor ? ` · currently around “${String(sub.cursor).slice(0, 18)}”` : ''} · name checks start after this step`
+                    : `${job.processed_names.toLocaleString()} done · ${Math.max(0, job.distinct_names - job.processed_names).toLocaleString()} remaining of ${job.distinct_names.toLocaleString()} names (${pct}%)`}
+                {job.stage === 'checking' && rate !== null && ` · ${rate.toLocaleString()} names/min`}
+                {job.stage === 'checking' && remaining && ` · about ${remaining} left`}
               </div>
 
 

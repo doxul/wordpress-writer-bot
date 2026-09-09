@@ -342,6 +342,184 @@ export type Database = {
         }
         Relationships: []
       }
+      content_audit_findings: {
+        Row: {
+          body_chars: number | null
+          confidence: string
+          created_at: string
+          evidence: string | null
+          grounding_ratio: number | null
+          id: string
+          job_id: string
+          missing: string | null
+          post_status: string | null
+          post_url: string | null
+          research_score: number | null
+          site_id: string
+          slug: string
+          title: string | null
+          verdict: string
+          wp_post_id: number | null
+        }
+        Insert: {
+          body_chars?: number | null
+          confidence?: string
+          created_at?: string
+          evidence?: string | null
+          grounding_ratio?: number | null
+          id?: string
+          job_id: string
+          missing?: string | null
+          post_status?: string | null
+          post_url?: string | null
+          research_score?: number | null
+          site_id: string
+          slug: string
+          title?: string | null
+          verdict: string
+          wp_post_id?: number | null
+        }
+        Update: {
+          body_chars?: number | null
+          confidence?: string
+          created_at?: string
+          evidence?: string | null
+          grounding_ratio?: number | null
+          id?: string
+          job_id?: string
+          missing?: string | null
+          post_status?: string | null
+          post_url?: string | null
+          research_score?: number | null
+          site_id?: string
+          slug?: string
+          title?: string | null
+          verdict?: string
+          wp_post_id?: number | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "content_audit_findings_job_id_fkey"
+            columns: ["job_id"]
+            isOneToOne: false
+            referencedRelation: "content_audit_jobs"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "content_audit_findings_site_id_fkey"
+            columns: ["site_id"]
+            isOneToOne: false
+            referencedRelation: "wordpress_sites"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      content_audit_jobs: {
+        Row: {
+          created_at: string
+          error: string | null
+          findings_count: number
+          heartbeat_at: string | null
+          id: string
+          last_slug: string | null
+          lease_expires_at: string | null
+          processed_posts: number
+          searches_used: number
+          site_id: string
+          stage: string
+          status: string
+          total_posts: number
+          updated_at: string
+          user_id: string
+          worker_token: string | null
+        }
+        Insert: {
+          created_at?: string
+          error?: string | null
+          findings_count?: number
+          heartbeat_at?: string | null
+          id?: string
+          last_slug?: string | null
+          lease_expires_at?: string | null
+          processed_posts?: number
+          searches_used?: number
+          site_id: string
+          stage?: string
+          status?: string
+          total_posts?: number
+          updated_at?: string
+          user_id: string
+          worker_token?: string | null
+        }
+        Update: {
+          created_at?: string
+          error?: string | null
+          findings_count?: number
+          heartbeat_at?: string | null
+          id?: string
+          last_slug?: string | null
+          lease_expires_at?: string | null
+          processed_posts?: number
+          searches_used?: number
+          site_id?: string
+          stage?: string
+          status?: string
+          total_posts?: number
+          updated_at?: string
+          user_id?: string
+          worker_token?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "content_audit_jobs_site_id_fkey"
+            columns: ["site_id"]
+            isOneToOne: false
+            referencedRelation: "wordpress_sites"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      content_audit_posts: {
+        Row: {
+          claimed_at: string | null
+          claimed_by: string | null
+          done_at: string | null
+          idx: number
+          job_id: string
+          slug: string
+          status: string | null
+          wp_post_id: number | null
+        }
+        Insert: {
+          claimed_at?: string | null
+          claimed_by?: string | null
+          done_at?: string | null
+          idx: number
+          job_id: string
+          slug: string
+          status?: string | null
+          wp_post_id?: number | null
+        }
+        Update: {
+          claimed_at?: string | null
+          claimed_by?: string | null
+          done_at?: string | null
+          idx?: number
+          job_id?: string
+          slug?: string
+          status?: string | null
+          wp_post_id?: number | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "content_audit_posts_job_id_fkey"
+            columns: ["job_id"]
+            isOneToOne: false
+            referencedRelation: "content_audit_jobs"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       content_templates: {
         Row: {
           conclusion_prompt: string | null
@@ -1250,6 +1428,50 @@ export type Database = {
           isOneToOne: false
           isSetofReturn: true
         }
+      }
+      content_audit_bump: {
+        Args: {
+          p_findings: number
+          p_job_id: string
+          p_processed: number
+          p_searches: number
+        }
+        Returns: undefined
+      }
+      content_audit_claim_batch: {
+        Args: {
+          p_job_id: string
+          p_limit: number
+          p_stale_seconds?: number
+          p_worker: string
+        }
+        Returns: {
+          idx: number
+          slug: string
+          status: string
+          wp_post_id: number
+        }[]
+      }
+      content_audit_mark_done: {
+        Args: { p_idxs: number[]; p_job_id: string }
+        Returns: number
+      }
+      content_audit_progress: {
+        Args: { p_job_id: string }
+        Returns: {
+          done: number
+          remaining: number
+        }[]
+      }
+      content_audit_stage_chunk: {
+        Args: {
+          p_after_slug: string
+          p_job_id: string
+          p_limit?: number
+          p_site_id: string
+          p_start_idx: number
+        }
+        Returns: Json
       }
       delete_all_topics_for_site: {
         Args: { p_site_id: string }

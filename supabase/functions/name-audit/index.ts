@@ -323,7 +323,10 @@ async function searloConsensus(nameTokens: string[], signal?: AbortSignal): Prom
   try {
     resp = await fetchWithTimeout(url, { headers }, 26000, signal);
   } catch (e) { return { error: `searlo_error_${(e as Error)?.message || e}` }; }
-  if (resp?.status === 402 || resp?.status === 403) return { error: 'searlo_credits_exhausted' };
+  // Only a hard payment error stops the run. A 403 is usually a transient
+  // block/throttle from the search provider, so treat it as a retryable error.
+  if (resp?.status === 402) return { error: 'search_credits_exhausted' };
+  if (resp?.status === 403) return { error: `${liteKey ? 'litescrape' : 'searlo'}_http_403` };
   if (!resp) return { error: 'searlo_timeout' };
   if (!resp.ok) return { error: `searlo_http_${resp.status}` };
   let data: any = null;
@@ -912,8 +915,8 @@ serve(async (req) => {
           searchesUsed++;
           const consensus = await searloConsensus(nameTokens, workerAbort);
           if (consensus && 'error' in consensus) {
-            if (consensus.error === 'searlo_credits_exhausted') { exhausted = true; return; }
-            if (/searlo_http_(429|5\d\d)/.test(consensus.error)) {
+            if (consensus.error === 'search_credits_exhausted') { exhausted = true; return; }
+            if (/_http_(403|429|5\d\d)/.test(consensus.error)) {
               searloConc = Math.max(1, searloConc - 1);
               console.log('search provider throttled', consensus.error, 'stepping down to', searloConc);
               await new Promise((r) => setTimeout(r, 3000));
@@ -957,9 +960,9 @@ serve(async (req) => {
 
         if (exhausted) {
           await supabase.from('name_audit_jobs').update({
-            status: 'paused', error: 'Searlo credits exhausted — top up and resume',
+            status: 'paused', error: 'Search provider reported no credits (LiteScrape) — top up and resume',
           }).eq('id', job.id);
-          return json({ ok: false, error: 'searlo_credits_exhausted' });
+          return json({ ok: false, error: 'search_credits_exhausted' });
         }
 
         if (remaining === 0) {

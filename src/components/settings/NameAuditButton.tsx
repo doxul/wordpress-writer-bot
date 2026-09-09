@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Progress } from '@/components/ui/progress';
-import { UserCheck, Loader2, Download, Pause, Play, RotateCw } from 'lucide-react';
+import { UserCheck, Loader2, Download, Pause, Play, RotateCw, BarChart3 } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
 import { toast } from '@/hooks/use-toast';
 
@@ -44,8 +44,24 @@ const csvEscape = (v: unknown) => {
   return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 };
 
+interface TrafficJob {
+  id: string;
+  status: string;
+  stage: string;
+  window_days: number;
+  ia_rows: number;
+  ia_available: boolean | null;
+  ia_note: string | null;
+  ga_rows: number;
+  ga_available: boolean | null;
+  ga_note: string | null;
+  updated_at: string;
+}
+
 export const NameAuditButton = ({ siteId, siteName }: Props) => {
   const [job, setJob] = useState<AuditJob | null>(null);
+  const [traffic, setTraffic] = useState<TrafficJob | null>(null);
+  const [refreshingTraffic, setRefreshingTraffic] = useState(false);
   const [starting, setStarting] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [autoRestarts, setAutoRestarts] = useState(0);
@@ -89,11 +105,34 @@ export const NameAuditButton = ({ siteId, siteName }: Props) => {
           } catch { /* retry on next poll */ }
         }
       }
+      const { data: tj } = await supabase
+        .from('post_traffic_sync_jobs')
+        .select('id, status, stage, window_days, ia_rows, ia_available, ia_note, ga_rows, ga_available, ga_note, updated_at')
+        .eq('site_id', siteId)
+        .order('created_at', { ascending: false })
+        .limit(1);
+      if (!cancelled) setTraffic((tj?.[0] as TrafficJob) || null);
     };
     poll();
     const t = setInterval(poll, 3000);
     return () => { cancelled = true; clearInterval(t); };
   }, [siteId]);
+
+  const handleRefreshTraffic = async () => {
+    setRefreshingTraffic(true);
+    try {
+      const { data, error } = await supabase.functions.invoke('post-traffic-sync', {
+        body: { action: 'start', siteId, windowDays: 90 },
+      });
+      if (error) throw error;
+      if ((data as { error?: string })?.error) throw new Error((data as { error: string }).error);
+      toast({ title: 'Collecting traffic numbers', description: 'Last 90 days per post. This runs in the background.' });
+    } catch (e) {
+      toast({ title: 'Could not collect traffic', description: e instanceof Error ? e.message : String(e), variant: 'destructive' });
+    } finally {
+      setRefreshingTraffic(false);
+    }
+  };
 
 
   const invoke = async (body: Record<string, unknown>) => {
@@ -169,16 +208,45 @@ export const NameAuditButton = ({ siteId, siteName }: Props) => {
         return true;
       };
       const filtered = rows.filter(keep);
+
+      // Cached 90-day traffic for this site, joined by slug (post id as backup).
+      const bySlug = new Map<string, { ia_views: number; ia_visitors: number; ga_views: number }>();
+      const byId = new Map<number, { ia_views: number; ia_visitors: number; ga_views: number }>();
+      for (let from = 0; ; from += 1000) {
+        const { data, error } = await supabase
+          .from('post_traffic_stats')
+          .select('slug, wp_post_id, ia_views, ia_visitors, ga_views')
+          .eq('site_id', siteId)
+          .range(from, from + 999);
+        if (error) break;
+        for (const t of data || []) {
+          const v = { ia_views: t.ia_views || 0, ia_visitors: t.ia_visitors || 0, ga_views: t.ga_views || 0 };
+          bySlug.set(t.slug, v);
+          if (t.wp_post_id) byId.set(t.wp_post_id, v);
+        }
+        if (!data || data.length < 1000) break;
+      }
+      const hasTraffic = bySlug.size > 0;
+      const sourceNote = [
+        traffic?.ia_available ? 'Independent Analytics' : traffic?.ia_note || 'Independent Analytics unavailable',
+        traffic?.ga_available ? 'Google Analytics' : traffic?.ga_note || 'Google Analytics unavailable',
+      ].join(' / ');
+
       const statusOf = (r: FindingRow) =>
         (r.group_members || []).find((m) => m.slug === r.slug)?.status || '';
-      const header = ['Title', 'URL', 'WP Post ID', 'Status', 'Finding Type', 'Suggested Name', 'Confidence', 'Evidence', 'Group', 'Other Posts In Group'];
+      const header = ['Title', 'URL', 'WP Post ID', 'Status', 'Finding Type', 'Suggested Name', 'Confidence', 'Evidence', 'Group', 'Other Posts In Group',
+        'Views (90 days)', 'Visitors (90 days)', 'Google views (90 days)', 'Traffic source'];
       const lines = [header.join(',')];
       for (const r of filtered) {
         const others = (r.group_members || []).filter((m) => m.slug !== r.slug)
           .map((m) => `${m.url} (${m.status || '?'})`).join(' | ');
+        const t = bySlug.get(r.slug) || (r.wp_post_id ? byId.get(r.wp_post_id) : undefined);
+        const cell = (n: number | undefined) => (hasTraffic ? (t ? n ?? 0 : 0) : 'not available');
         lines.push([
           r.title, r.post_url, r.wp_post_id, statusOf(r),
           r.finding_type, r.suggested_name, r.confidence, r.evidence, r.group_key, others,
+          cell(t?.ia_views), cell(t?.ia_visitors), cell(t?.ga_views),
+          hasTraffic ? sourceNote : 'no traffic data collected yet',
         ].map(csvEscape).join(','));
       }
 
@@ -263,7 +331,34 @@ export const NameAuditButton = ({ siteId, siteName }: Props) => {
             CSV ({job.findings_count.toLocaleString()})
           </Button>
         )}
+        <Button variant="ghost" size="sm" onClick={handleRefreshTraffic} disabled={refreshingTraffic || traffic?.status === 'running'}>
+          {refreshingTraffic || traffic?.status === 'running'
+            ? <Loader2 className="w-3.5 h-3.5 mr-1 animate-spin" />
+            : <BarChart3 className="w-3.5 h-3.5 mr-1" />}
+          Traffic (90 days)
+        </Button>
       </div>
+
+      {traffic && (
+        <div className="rounded-lg border bg-muted/20 p-3 text-[11px] space-y-1">
+          <div className="text-xs font-medium text-foreground">
+            Traffic numbers — {traffic.status === 'done' ? 'ready' : 'collecting…'}
+          </div>
+          <div className="text-muted-foreground">
+            Site analytics: {traffic.ia_available === false ? traffic.ia_note || 'not available' : `${traffic.ia_rows.toLocaleString()} posts`}
+          </div>
+          <div className="text-muted-foreground">
+            Google Analytics: {traffic.ga_available === false ? traffic.ga_note || 'not available' : `${traffic.ga_rows.toLocaleString()} posts`}
+          </div>
+          {traffic.ia_available === false && (
+            <div className="text-muted-foreground">
+              To read your own site's visit counts, add{' '}
+              <a href="/independent-analytics-reader.txt" download className="underline">this small snippet</a>{' '}
+              to the site once (WPCode → Add Snippet → PHP), then press Traffic again.
+            </div>
+          )}
+        </div>
+      )}
 
       {job && (
         <div className="rounded-lg border bg-muted/30 p-3 space-y-2">

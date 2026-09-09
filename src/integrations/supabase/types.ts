@@ -791,6 +791,124 @@ export type Database = {
           },
         ]
       }
+      post_traffic_stats: {
+        Row: {
+          fetched_at: string
+          ga_views: number
+          ia_views: number
+          ia_visitors: number
+          id: string
+          site_id: string
+          slug: string
+          window_days: number
+          wp_post_id: number | null
+        }
+        Insert: {
+          fetched_at?: string
+          ga_views?: number
+          ia_views?: number
+          ia_visitors?: number
+          id?: string
+          site_id: string
+          slug: string
+          window_days?: number
+          wp_post_id?: number | null
+        }
+        Update: {
+          fetched_at?: string
+          ga_views?: number
+          ia_views?: number
+          ia_visitors?: number
+          id?: string
+          site_id?: string
+          slug?: string
+          window_days?: number
+          wp_post_id?: number | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "post_traffic_stats_site_id_fkey"
+            columns: ["site_id"]
+            isOneToOne: false
+            referencedRelation: "wordpress_sites"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      post_traffic_sync_jobs: {
+        Row: {
+          created_at: string
+          end_date: string | null
+          error: string | null
+          ga_available: boolean | null
+          ga_note: string | null
+          ga_offset: number
+          ga_rows: number
+          heartbeat_at: string | null
+          ia_available: boolean | null
+          ia_note: string | null
+          ia_page: number
+          ia_rows: number
+          id: string
+          site_id: string
+          stage: string
+          start_date: string | null
+          status: string
+          updated_at: string
+          window_days: number
+        }
+        Insert: {
+          created_at?: string
+          end_date?: string | null
+          error?: string | null
+          ga_available?: boolean | null
+          ga_note?: string | null
+          ga_offset?: number
+          ga_rows?: number
+          heartbeat_at?: string | null
+          ia_available?: boolean | null
+          ia_note?: string | null
+          ia_page?: number
+          ia_rows?: number
+          id?: string
+          site_id: string
+          stage?: string
+          start_date?: string | null
+          status?: string
+          updated_at?: string
+          window_days?: number
+        }
+        Update: {
+          created_at?: string
+          end_date?: string | null
+          error?: string | null
+          ga_available?: boolean | null
+          ga_note?: string | null
+          ga_offset?: number
+          ga_rows?: number
+          heartbeat_at?: string | null
+          ia_available?: boolean | null
+          ia_note?: string | null
+          ia_page?: number
+          ia_rows?: number
+          id?: string
+          site_id?: string
+          stage?: string
+          start_date?: string | null
+          status?: string
+          updated_at?: string
+          window_days?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "post_traffic_sync_jobs_site_id_fkey"
+            columns: ["site_id"]
+            isOneToOne: false
+            referencedRelation: "wordpress_sites"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       posts: {
         Row: {
           ai_model: string

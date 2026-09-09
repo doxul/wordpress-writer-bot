@@ -17,7 +17,7 @@ const WORKER_MAX_MS = 40000;
 const WORKER_FANOUT = 3;      // parallel scan workers (paid pool is shared)
 const NAME_CACHE_SOURCE = 'nameaudit-v1';
 
-const WIKI_BULK = 40;         // names per bulk encyclopedia request
+const WIKI_BULK = 20;         // names per bulk encyclopedia request
 const WIKI_CONC = 12;         // per-name encyclopedia fallback pool
 const SEARLO_CONC = 4;        // paid consensus pool per worker (3 x 4 = 12 in flight)
 
@@ -28,14 +28,16 @@ const FILLER = new Set([
   'wealth', 'fortune', 'comedian', 'actor', 'actress', 'singer', 'rapper',
   'author', 'model', 'football', 'basketball', 'the', 'a', 'an', 'of', 'and',
   'is', 'his', 'her', 'in', 'us', 'usa', 'uk', 'jr', 'sr', 'now', 'today',
-  'girlfriend', 'boyfriend', 'dating', 'married', 'wife', 'husband', 'death',
-  'died', 'cause', 'house', 'cars', 'lifestyle', 'instagram', 'twitter',
+  'girlfriend', 'boyfriend', 'dating', 'married', 'wife', 'husband',
+  'cause', 'lifestyle', 'instagram', 'twitter',
   // Sentence noise that often leaks into slugs
   'was', 'were', 'how', 'much', 'what', 'when', 'where', 'why', 'who', 'whom',
   'did', 'does', 'do', 'doing', 'done', 'had', 'has', 'have', 'having', 'been',
-  'being', 'be', 'am', 'are', 'mom', 'mother', 'dad', 'father', 'daughter',
-  'brother', 'sister', 'children', 'kids', 'parents', 'relatives', 'siblings',
-  'members', 'divorce', 'spouse', 'partner', 'ex', 'about', 'with', 'without',
+  'being', 'be', 'am', 'are', 'still', 'currently', 'total', 'news', 'latest',
+  'update', 'updated', 'famous', 'star', 'celebrity', 'american', 'british',
+  'canadian', 'australian', 'indian',
+  'relatives', 'members', 'divorce', 'spouse', 'partner', 'ex', 'about', 'with',
+  'without',
   'for', 'from', 'by', 'at', 'to', 'over', 'under', 'after', 'before',
   'between', 'through', 'during', 'like', 'as', 'because', 'since', 'until',
   'while', 'although', 'though', 'if', 'unless', 'whether', 'or', 'nor', 'not',
@@ -47,6 +49,23 @@ const FILLER = new Set([
   'year', 'years', 'month', 'months', 'day', 'days', 'week', 'weeks', 'hour',
   'hours', 'minute', 'minutes', 'second', 'seconds', 'time', 'times', 'ago',
   'yesterday', 'tomorrow', 'here', 'there', 'everywhere', 'somewhere',
+  '2018', '2019', '2020', '2021', '2022', '2023', '2024', '2025', '2026',
+]);
+
+// Words that make a slug a DIFFERENT keyword (a relative, an estate, a work),
+// so it must never be grouped as a duplicate of the person's own post.
+// Mirrors v_blocked in public.name_audit_group_chunk.
+const BLOCKED = new Set([
+  'estate', 'mother', 'mom', 'mum', 'father', 'dad', 'sister', 'brother',
+  'daughter', 'son', 'sons', 'daughters', 'kids', 'children', 'child', 'family',
+  'parents', 'siblings', 'cousin', 'nephew', 'niece', 'grandmother',
+  'grandfather', 'grandma', 'grandpa', 'widow', 'widower', 'heir', 'heirs',
+  'inheritance', 'will', 'foundation', 'charity', 'house', 'houses', 'mansion',
+  'home', 'car', 'cars', 'funeral', 'grave', 'death', 'died', 'die', 'dead',
+  'killer', 'murder', 'murderer', 'shooting', 'trial', 'lawsuit', 'album',
+  'albums', 'movie', 'movies', 'film', 'films', 'song', 'songs', 'tour',
+  'concert', 'book', 'books', 'show', 'series', 'episode', 'game', 'games',
+  'company', 'brand',
 ]);
 
 const normTok = (w: string) =>
@@ -54,6 +73,7 @@ const normTok = (w: string) =>
 
 function personKey(slug: string): string[] {
   const raw = slug.split('-').map(normTok).filter(Boolean);
+  if (raw.some((t) => BLOCKED.has(t))) return [];
   const out: string[] = [];
   const seen = new Set<string>();
   for (const t of raw) {
@@ -174,7 +194,7 @@ async function wikiCheck(nameTokens: string[], signal?: AbortSignal): Promise<{ 
   const hits: Array<{ title: string }> = sJson?.query?.search || [];
   const cands = hits.map((h) => (h.title || '').trim()).filter((t) => t && !/^(list of|index of)/i.test(t)).slice(0, 3);
   if (!cands.length) return { kind: 'unknown' };
-  const eJson = await wikiGet(`https://en.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1&exintro=1&redirects=1&titles=${encodeURIComponent(cands.join('|'))}&format=json&origin=*`, signal);
+  const eJson = await wikiGet(`https://en.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1&exintro=1&exlimit=max&redirects=1&titles=${encodeURIComponent(cands.join('|'))}&format=json&origin=*`, signal);
   const pages: any[] = Object.values(eJson?.query?.pages || {});
   for (const p of pages) {
     const ex = String(p?.extract || '');
@@ -205,7 +225,7 @@ async function wikiBulkExact(keys: string[], signal?: AbortSignal): Promise<Map<
     const chunk = keys.slice(i, i + WIKI_BULK);
     const titles = chunk.map((k) => display(k.split(' ')));
     const j = await wikiGet(
-      `https://en.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1&exintro=1&redirects=1&format=json&origin=*&titles=${encodeURIComponent(titles.join('|'))}`,
+      `https://en.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1&exintro=1&exlimit=max&redirects=1&format=json&origin=*&titles=${encodeURIComponent(titles.join('|'))}`,
       signal,
     );
     const pages: any[] = Object.values(j?.query?.pages || {});
@@ -229,6 +249,58 @@ async function wikiBulkExact(keys: string[], signal?: AbortSignal): Promise<Map<
   return out;
 }
 
+// Stage-name / nickname resolution (free): "2pac" redirects to "Tupac Shakur",
+// so both sets of posts belong to one person group. Uses the redirect map the
+// encyclopedia returns, and only accepts person pages with a fuller name.
+async function wikiBulkAlias(
+  keys: string[],
+  signal?: AbortSignal,
+): Promise<Map<string, { key: string; name: string }>> {
+  const out = new Map<string, { key: string; name: string }>();
+  for (let i = 0; i < keys.length; i += WIKI_BULK) {
+    if (signal?.aborted) break;
+    const chunk = keys.slice(i, i + WIKI_BULK);
+    const byTitle = new Map<string, string>(); // requested title -> our key
+    for (const k of chunk) byTitle.set(display(k.split(' ')), k);
+    const url = `https://en.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1&exintro=1&exlimit=max&redirects=1&format=json&origin=*&titles=${encodeURIComponent([...byTitle.keys()].join('|'))}`;
+    let j = await wikiGet(url, signal);
+    if (!j?.query && !signal?.aborted) {
+      await new Promise((r) => setTimeout(r, 1200));
+      j = await wikiGet(url, signal);
+    }
+    if (!j?.query) continue;
+    // requested title -> final page title, via normalisation + redirects
+    const hop = new Map<string, string>();
+    for (const n of (j.query.normalized || []) as any[]) hop.set(String(n.from), String(n.to));
+    const finalOf = (t: string) => {
+      let cur = hop.get(t) || t;
+      for (const r of (j.query.redirects || []) as any[]) {
+        if (String(r.from) === cur) { cur = String(r.to); break; }
+      }
+      return cur;
+    };
+    const pages = new Map<string, string>(); // title -> extract
+    for (const p of Object.values(j.query.pages || {}) as any[]) {
+      if (p?.title) pages.set(String(p.title), String(p.extract || ''));
+    }
+    for (const [reqTitle, key] of byTitle) {
+      const finalTitle = finalOf(reqTitle);
+      if (!finalTitle || finalTitle === reqTitle) continue;
+      // Never link to a list/disambiguation page — those are not one person.
+      if (/[(),:]|^List of /i.test(finalTitle)) continue;
+      const ex = pages.get(finalTitle) || '';
+      if (ex.length < 120) continue;
+      const looksLikePerson = /\b(born|is an?|was an?)\b/i.test(ex.slice(0, 700))
+        && /(actor|actress|singer|rapper|model|director|producer|writer|athlete|player|comedian|dancer|entrepreneur|businessman|businesswoman|youtuber|influencer|presenter|host|musician|songwriter|politician|chef)/i.test(ex.slice(0, 1400));
+      if (!looksLikePerson) continue;
+      const ckey = finalTitle.toLowerCase().split(/[^a-z0-9]+/i).filter(Boolean).map(normTok)
+        .filter((t) => t && !FILLER.has(t)).sort().join(' ');
+      if (!ckey || ckey === key || !ckey.includes(' ')) continue;
+      out.set(key, { key: ckey, name: finalTitle });
+    }
+  }
+  return out;
+}
 
 
 // Paid Searlo consensus check (name only, never "net worth"). Returns the
@@ -350,7 +422,7 @@ async function searloConsensus(nameTokens: string[], signal?: AbortSignal): Prom
   const hits: Array<{ title: string }> = sJson?.query?.search || [];
   const pageCands = hits.map((h) => (h.title || '').trim()).filter((x) => x && !/^(list of|index of)/i.test(x) && !looksLikeTitle(x)).slice(0, 2);
   if (!pageCands.length) return null;
-  const eJson = await wikiGet(`https://en.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1&exintro=1&redirects=1&titles=${encodeURIComponent(pageCands.join('|'))}&format=json&origin=*`, signal);
+  const eJson = await wikiGet(`https://en.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1&exintro=1&exlimit=max&redirects=1&titles=${encodeURIComponent(pageCands.join('|'))}&format=json&origin=*`, signal);
   const pages: any[] = Object.values(eJson?.query?.pages || {});
   for (const p of pages) {
     const ex = String(p?.extract || '');
@@ -528,7 +600,7 @@ serve(async (req) => {
       setTimeout(() => workerCtl.abort(), WORKER_MAX_MS);
 
       // ===== Stage A: grouping, chunked in the database (no CPU blowup) =====
-      if (job.stage === 'grouping') {
+      if (job.stage === 'grouping' || job.stage === 'linking') {
         let after: string | null = (job.groups as any)?.afterSlug ?? null;
         let loaded = job.total_slugs || 0;
         for (;;) {
@@ -572,8 +644,90 @@ serve(async (req) => {
           }
         }
 
+        // Phase 2b: link stage names / nicknames to the real name (free).
+        const state = () => ({
+          afterSlug: after, afterKey: nameCursor, nextIdx,
+          aliasKey, poolKey, canonKey, collapsed, dupeKey: dupeCursorRef.v,
+        });
+        let aliasKey: string | null = cur.aliasKey ?? null;
+        let poolKey: string | null = cur.poolKey ?? null;
+        let canonKey: string | null = cur.canonKey ?? null;
+        let collapsed: boolean = cur.collapsed ?? false;
+        const dupeCursorRef = { v: (cur.dupeKey ?? null) as string | null };
+        if (job.stage !== 'linking') {
+          await supabase.from('name_audit_jobs').update({ stage: 'linking' }).eq('id', job.id);
+        }
+        while (aliasKey !== 'done') {
+          const { data: sk, error: sErr } = await supabase.rpc('name_audit_single_token_keys', {
+            p_job_id: job.id, p_after_key: aliasKey, p_limit: 200,
+          });
+          if (sErr) throw new Error(`alias keys: ${sErr.message}`);
+          const keys = ((sk || []) as any[]).map((r) => String(r.person_key)).filter(Boolean);
+          if (!keys.length) { aliasKey = 'done'; break; }
+          const aliases = await wikiBulkAlias(keys, workerAbort);
+          if (aliases.size) {
+            await supabase.from('name_audit_aliases').upsert(
+              [...aliases.entries()].map(([k, v]) => ({
+                job_id: job.id, person_key: k, canonical_key: v.key, canonical_name: v.name,
+              })),
+              { onConflict: 'job_id,person_key' },
+            );
+          }
+          aliasKey = keys[keys.length - 1];
+          await supabase.from('name_audit_jobs').update({ groups: state() }).eq('id', job.id);
+          await heartbeat();
+          if (Date.now() - started > TIME_BUDGET_MS || workerAbort.aborted) {
+            await invokeWorker(job.id);
+            return json({ ok: true, handedOff: 'aliasing', aliasKey });
+          }
+        }
+
+        // Phase 2c: build the indexed pool of full names, then resolve every
+        // name to one canonical person and collapse chains.
+        while (poolKey !== 'done') {
+          const { data: pc, error: pErr } = await supabase.rpc('name_audit_build_pool', {
+            p_job_id: job.id, p_after_key: poolKey, p_limit: 5000,
+          });
+          if (pErr) throw new Error(`pool chunk: ${pErr.message}`);
+          const p2 = (pc || {}) as { inserted: number; last_key: string | null };
+          if (!p2.last_key) { poolKey = 'done'; break; }
+          poolKey = p2.last_key;
+          await supabase.from('name_audit_jobs').update({ groups: state() }).eq('id', job.id);
+          await heartbeat();
+          if (Date.now() - started > TIME_BUDGET_MS) {
+            await invokeWorker(job.id);
+            return json({ ok: true, handedOff: 'pool', poolKey });
+          }
+        }
+        while (canonKey !== 'done') {
+          const { data: cc, error: caErr } = await supabase.rpc('name_audit_canonicalize_chunk', {
+            p_job_id: job.id, p_after_key: canonKey === 'done' ? null : canonKey, p_limit: 500,
+          });
+          if (caErr) throw new Error(`canonicalize chunk: ${caErr.message}`);
+          const c2 = (cc || {}) as { updated: number; last_key: string | null };
+          if (!c2.last_key) { canonKey = 'done'; break; }
+          canonKey = c2.last_key;
+          await supabase.from('name_audit_jobs').update({ groups: state() }).eq('id', job.id);
+          await heartbeat();
+          if (Date.now() - started > TIME_BUDGET_MS) {
+            await invokeWorker(job.id);
+            return json({ ok: true, handedOff: 'canonicalizing', canonKey });
+          }
+        }
+        if (!collapsed) {
+          for (let pass = 0; pass < 3; pass++) {
+            const { data: moved, error: colErr } = await supabase.rpc('name_audit_canonical_collapse', { p_job_id: job.id });
+            if (colErr) throw new Error(`collapse: ${colErr.message}`);
+            if (!Number(moved || 0)) break;
+            await heartbeat();
+          }
+          collapsed = true;
+          await supabase.from('name_audit_jobs').update({ groups: state() }).eq('id', job.id);
+        }
+
         // Phase 3: duplicate-variant findings in cursor chunks.
-        let dupeCursor: string | null = cur.dupeKey ?? null;
+
+        let dupeCursor: string | null = dupeCursorRef.v;
         let dupGroups: number = job.groups_found || 0;
         let dupFindings: number = job.findings_count || 0;
         for (;;) {
@@ -584,11 +738,11 @@ serve(async (req) => {
           const d = (dc || {}) as { findings: number; groups: number; last_key: string | null };
           if (!d.last_key) break;
           dupeCursor = d.last_key;
+          dupeCursorRef.v = dupeCursor;
           dupGroups += d.groups || 0;
           dupFindings += d.findings || 0;
           await supabase.from('name_audit_jobs').update({
-            groups_found: dupGroups, findings_count: dupFindings,
-            groups: { afterSlug: after, afterKey: nameCursor, nextIdx, dupeKey: dupeCursor },
+            groups_found: dupGroups, findings_count: dupFindings, groups: state(),
           }).eq('id', job.id);
           await heartbeat();
           if (Date.now() - started > TIME_BUDGET_MS) {

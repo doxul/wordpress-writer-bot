@@ -761,7 +761,9 @@ serve(async (req) => {
             }
             console.log(`searlo issue for "${g.k}": ${consensus.error}`);
           } else if (consensus && 'suggestion' in consensus) {
-            findingRows.push(...mkRows(g, 'wrong_person', consensus.suggestion, 'medium', consensus.evidence));
+            if (acceptSuggestion(nameTokens, consensus.suggestion)) {
+              findingRows.push(...mkRows(g, 'wrong_person', consensus.suggestion, 'medium', consensus.evidence));
+            }
             cacheWrites.push({ subject_key: `nameaudit:${g.k}`, subject_name: display(nameTokens), field: 'canonical_name', source: NAME_CACHE_SOURCE, value: consensus.suggestion });
           }
           doneIdxs.push(g.idx);

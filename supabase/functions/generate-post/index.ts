@@ -5615,7 +5615,9 @@ async function resolveCanonicalSubjectName(rawName: string): Promise<string | nu
     console.log(`Name fix: resolved "${name}" → "${result}" (fetches=${ctx.fetched}, ${elapsed}ms)`);
   }
   await saveNameFix(name, result);
+  await saveAuditNameFix(name, result);
   return result;
+
 }
 
 

@@ -19,6 +19,13 @@ interface AuditJob {
   created_at: string;
   updated_at: string;
   heartbeat_at: string | null;
+  groups: {
+    aliasKey?: string | null;
+    poolKey?: string | null;
+    canonKey?: string | null;
+    collapsed?: boolean;
+    dupeKey?: string | null;
+  } | null;
 }
 
 interface FindingRow {
@@ -159,7 +166,7 @@ export const NameAuditButton = ({ siteId, siteName }: Props) => {
     const poll = async () => {
       const { data } = await supabase
         .from('name_audit_jobs')
-        .select('id, status, stage, total_slugs, distinct_names, groups_found, processed_names, searches_used, findings_count, error, created_at, updated_at, heartbeat_at')
+        .select('id, status, stage, total_slugs, distinct_names, groups_found, processed_names, searches_used, findings_count, error, created_at, updated_at, heartbeat_at, groups')
         .eq('site_id', siteId)
         .order('created_at', { ascending: false })
         .limit(1);
@@ -383,9 +390,25 @@ export const NameAuditButton = ({ siteId, siteName }: Props) => {
       ? fmtDur(((Date.now() - new Date(job.created_at).getTime()) / job.processed_names) * left)
       : null;
 
+  // Which part of step 2 is running, taken from the saved cursors.
+  const g = job?.groups || {};
+  const sub = job?.stage !== 'linking' ? null
+    : g.aliasKey !== 'done' ? { text: 'matching short and stage names to real names', cursor: g.aliasKey }
+    : g.poolKey !== 'done' ? { text: 'indexing full names', cursor: g.poolKey }
+    : g.canonKey !== 'done' ? { text: 'joining every spelling to one person', cursor: g.canonKey }
+    : { text: 'building the duplicate groups', cursor: g.dupeKey };
+
+  // Rough position through the alphabet, so the bar moves during step 2.
+  const alphaPct = (() => {
+    const c = (sub?.cursor || '').toLowerCase().charCodeAt(0);
+    if (!c || Number.isNaN(c)) return 0;
+    if (c < 97 || c > 122) return 5;
+    return Math.min(100, Math.round(((c - 97) / 26) * 100));
+  })();
+
   const stageLabel = isDone ? 'Finished'
     : job?.stage === 'grouping' ? 'Step 1 of 3 — grouping posts by person'
-    : job?.stage === 'linking' ? 'Step 2 of 3 — linking short names and stage names'
+    : job?.stage === 'linking' ? `Step 2 of 3 — ${sub?.text || 'linking names'}`
     : job?.stage === 'checking' ? 'Step 3 of 3 — checking each name'
     : job?.stage || '';
 
@@ -473,13 +496,18 @@ export const NameAuditButton = ({ siteId, siteName }: Props) => {
 
           {(isActive || isPaused) && (
             <>
-              <Progress value={job.stage === 'checking' ? pct : job.total_slugs ? 8 : 3} className="h-1.5" />
+              <Progress
+                value={job.stage === 'checking' ? pct : job.stage === 'linking' ? Math.max(3, alphaPct) : job.total_slugs ? 8 : 3}
+                className="h-1.5"
+              />
               <div className="text-xs text-muted-foreground">
                 {job.stage === 'grouping'
                   ? `Loaded ${job.total_slugs.toLocaleString()} posts so far…`
-                  : `${job.processed_names.toLocaleString()} done · ${Math.max(0, job.distinct_names - job.processed_names).toLocaleString()} remaining of ${job.distinct_names.toLocaleString()} names (${pct}%)`}
-                {rate !== null && ` · ${rate.toLocaleString()} names/min`}
-                {remaining && ` · about ${remaining} left`}
+                  : job.stage === 'linking'
+                    ? `${job.distinct_names.toLocaleString()} names being tidied up${sub?.cursor ? ` · currently around “${String(sub.cursor).slice(0, 18)}”` : ''} · name checks start after this step`
+                    : `${job.processed_names.toLocaleString()} done · ${Math.max(0, job.distinct_names - job.processed_names).toLocaleString()} remaining of ${job.distinct_names.toLocaleString()} names (${pct}%)`}
+                {job.stage === 'checking' && rate !== null && ` · ${rate.toLocaleString()} names/min`}
+                {job.stage === 'checking' && remaining && ` · about ${remaining} left`}
               </div>
 
 

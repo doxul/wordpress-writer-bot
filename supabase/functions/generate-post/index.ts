@@ -5420,8 +5420,13 @@ async function resolveSubjectIdentity(name: string): Promise<string | null> {
       const candWords = candKey.split(' ');
       const matched = candWords.filter((w) => leadNorm.has(w)).length;
       if (matched < candWords.length) continue;
+      if (!acceptNameSuggestion(name, pt)) {
+        console.log(`Identity fix: page title "${pt}" rejected by the audit filter — left as typed`);
+        return null;
+      }
       console.log(`Identity fix: ACCEPTED "${name}" → "${pt}" (search consensus ${cand.docs} docs / ${cand.domains.size} domains, confirmed by "${pt}", ${Date.now() - started}ms)`);
       return pt;
+
     }
     console.log(`Identity fix: "${cand.display}" failed person-page confirmation — left as typed`);
     return null;

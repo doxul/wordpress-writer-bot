@@ -311,11 +311,14 @@ export const NameAuditButton = ({ siteId, siteName }: Props) => {
         }
         if (!data || data.length < 1000) break;
       }
-      const hasTraffic = bySlug.size > 0;
-      const sourceNote = [
-        traffic?.ia_available ? 'Independent Analytics' : traffic?.ia_note || 'Independent Analytics unavailable',
-        traffic?.ga_available ? 'Google Analytics' : traffic?.ga_note || 'Google Analytics unavailable',
-      ].join(' / ');
+      const hasLocal = !!localTraffic && localTraffic.size > 0;
+      const hasTraffic = hasLocal || bySlug.size > 0;
+      const sourceNote = hasLocal
+        ? `Independent Analytics export (${localFileName || 'uploaded file'})`
+        : [
+            traffic?.ia_available ? 'Independent Analytics' : traffic?.ia_note || 'Independent Analytics unavailable',
+            traffic?.ga_available ? 'Google Analytics' : traffic?.ga_note || 'Google Analytics unavailable',
+          ].join(' / ');
 
       const statusOf = (r: FindingRow) =>
         (r.group_members || []).find((m) => m.slug === r.slug)?.status || '';
@@ -325,15 +328,19 @@ export const NameAuditButton = ({ siteId, siteName }: Props) => {
       for (const r of filtered) {
         const others = (r.group_members || []).filter((m) => m.slug !== r.slug)
           .map((m) => `${m.url} (${m.status || '?'})`).join(' | ');
+        const local = hasLocal ? localTraffic!.get(r.slug) : undefined;
         const t = bySlug.get(r.slug) || (r.wp_post_id ? byId.get(r.wp_post_id) : undefined);
-        const cell = (n: number | undefined) => (hasTraffic ? (t ? n ?? 0 : 0) : 'not available');
+        const views = local ? local.views : t?.ia_views;
+        const visitors = local ? local.visitors : t?.ia_visitors;
+        const cell = (n: number | undefined) => (hasTraffic ? n ?? 0 : 'not available');
         lines.push([
           r.title, r.post_url, r.wp_post_id, statusOf(r),
           r.finding_type, r.suggested_name, r.confidence, r.evidence, r.group_key, others,
-          cell(t?.ia_views), cell(t?.ia_visitors), cell(t?.ga_views),
+          cell(views), cell(visitors), hasLocal ? '' : cell(t?.ga_views),
           hasTraffic ? sourceNote : 'no traffic data collected yet',
         ].map(csvEscape).join(','));
       }
+
 
       const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8' });
       const a = document.createElement('a');

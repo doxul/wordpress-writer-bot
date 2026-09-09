@@ -19,6 +19,13 @@ interface AuditJob {
   created_at: string;
   updated_at: string;
   heartbeat_at: string | null;
+  groups: {
+    aliasKey?: string | null;
+    poolKey?: string | null;
+    canonKey?: string | null;
+    collapsed?: boolean;
+    dupeKey?: string | null;
+  } | null;
 }
 
 interface FindingRow {
@@ -159,7 +166,7 @@ export const NameAuditButton = ({ siteId, siteName }: Props) => {
     const poll = async () => {
       const { data } = await supabase
         .from('name_audit_jobs')
-        .select('id, status, stage, total_slugs, distinct_names, groups_found, processed_names, searches_used, findings_count, error, created_at, updated_at, heartbeat_at')
+        .select('id, status, stage, total_slugs, distinct_names, groups_found, processed_names, searches_used, findings_count, error, created_at, updated_at, heartbeat_at, groups')
         .eq('site_id', siteId)
         .order('created_at', { ascending: false })
         .limit(1);

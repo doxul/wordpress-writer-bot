@@ -1583,23 +1583,30 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
     // same subject, so the duplicate check must see through this noise.
     const FILLER = new Set([
       'net', 'worth', 'networth', 'biography', 'bio', 'birthday', 'age', 'height',
-      'wiki', 'wikipedia', 'career', 'salary', 'income', 'earnings', 'wealth',
-      'comedian', 'actor', 'actress', 'singer', 'rapper', 'author', 'model',
-      'football', 'basketball', 'the', 'a', 'an', 'of', 'and', 'is', 'his', 'her',
-      'in', 'us', 'usa', 'uk', 'jr', 'sr',
+      'weight', 'wiki', 'wikipedia', 'career', 'salary', 'income', 'earnings',
+      'wealth', 'fortune', 'comedian', 'actor', 'actress', 'singer', 'rapper',
+      'author', 'model', 'football', 'basketball', 'the', 'a', 'an', 'of', 'and',
+      'is', 'his', 'her', 'in', 'us', 'usa', 'uk', 'jr', 'sr', 'now', 'today',
+      'girlfriend', 'boyfriend', 'dating', 'married', 'wife', 'husband', 'death',
+      'died', 'cause', 'house', 'cars', 'lifestyle', 'instagram', 'twitter',
+      'how', 'much', 'what', 'when', 'where', 'why', 'who',
     ]);
 
-    // Person tokens only, filler removed, duplicated words collapsed.
+    // Person tokens only, filler removed, repeated words collapsed anywhere in
+    // the name (same rule the site-wide name audit groups by), so
+    // "Chris Rock Chris" and "Eva Longoria Longoria" reduce to the real name.
     const personTokens = (name: string): string[] => {
       const raw = slugify(name).split('-').filter(Boolean);
       const out: string[] = [];
+      const seen = new Set<string>();
       for (const t of raw) {
-        if (FILLER.has(t)) continue;
-        if (out[out.length - 1] === t) continue; // "Eva Longoria Longoria"
+        if (FILLER.has(t) || seen.has(t)) continue;
+        seen.add(t);
         out.push(t);
       }
       return out.length ? out : raw;
     };
+
 
     // Near-miss spellings of a single token that mean the same person in practice:
     // a dropped or doubled trailing letter, y/ie swaps, and a missing inner letter.

@@ -44,6 +44,74 @@ const csvEscape = (v: unknown) => {
   return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 };
 
+// ---- Reading an Independent Analytics export from the user's computer -------
+const splitCsvLine = (line: string): string[] => {
+  const out: string[] = [];
+  let cur = '', q = false;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (q) {
+      if (c === '"' && line[i + 1] === '"') { cur += '"'; i++; }
+      else if (c === '"') q = false;
+      else cur += c;
+    } else if (c === '"') q = true;
+    else if (c === ',' || c === ';' || c === '\t') { out.push(cur); cur = ''; }
+    else cur += c;
+  }
+  out.push(cur);
+  return out.map((s) => s.trim());
+};
+
+const slugOf = (value: string): string | null => {
+  const raw = (value || '').trim();
+  if (!raw) return null;
+  const path = raw.replace(/^https?:\/\/[^/]+/i, '').split('?')[0].split('#')[0].replace(/\/+$/, '');
+  const seg = path.split('/').filter(Boolean).pop();
+  if (!seg) return null;
+  try { return decodeURIComponent(seg).toLowerCase(); } catch { return seg.toLowerCase(); }
+};
+
+const num = (v: string) => Number(String(v || '').replace(/[^0-9.-]/g, '')) || 0;
+
+interface LocalTraffic { views: number; visitors: number }
+
+/** Parses an Independent Analytics CSV export into slug -> views/visitors. */
+const parseAnalyticsCsv = (text: string): Map<string, LocalTraffic> => {
+  const lines = text.split(/\r?\n/).filter((l) => l.trim());
+  const map = new Map<string, LocalTraffic>();
+  if (!lines.length) return map;
+  const head = splitCsvLine(lines[0]).map((h) => h.toLowerCase());
+  const find = (keys: string[]) => {
+    for (const k of keys) {
+      const i = head.findIndex((h) => h === k);
+      if (i >= 0) return i;
+    }
+    for (const k of keys) {
+      const i = head.findIndex((h) => h.includes(k));
+      if (i >= 0) return i;
+    }
+    return -1;
+  };
+  const urlIdx = find(['url', 'permalink', 'link', 'path', 'slug', 'page', 'title']);
+  const viewsIdx = find(['views', 'pageviews', 'view', 'hits', 'impressions']);
+  const visIdx = find(['visitors', 'unique visitors', 'visitor', 'sessions']);
+
+  if (urlIdx < 0 || viewsIdx < 0) return map;
+  for (const line of lines.slice(1)) {
+    const cells = splitCsvLine(line);
+    const slug = slugOf(cells[urlIdx]);
+    if (!slug) continue;
+    const prev = map.get(slug);
+    const views = num(cells[viewsIdx]);
+    const visitors = visIdx >= 0 ? num(cells[visIdx]) : 0;
+    map.set(slug, prev
+      ? { views: prev.views + views, visitors: prev.visitors + visitors }
+      : { views, visitors });
+  }
+  return map;
+};
+
+
 interface TrafficJob {
   id: string;
   status: string;
@@ -68,6 +136,23 @@ export const NameAuditButton = ({ siteId, siteName }: Props) => {
   const lastAutoRef = useRef(0);
   const samplesRef = useRef<{ t: number; n: number }[]>([]);
   const [rate, setRate] = useState<number | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [localTraffic, setLocalTraffic] = useState<Map<string, LocalTraffic> | null>(null);
+  const [localFileName, setLocalFileName] = useState<string>('');
+
+  const handlePickAnalyticsCsv = async (file: File | undefined) => {
+    if (!file) return;
+    try {
+      const map = parseAnalyticsCsv(await file.text());
+      if (!map.size) throw new Error('No page rows with views were found in that file.');
+      setLocalTraffic(map);
+      setLocalFileName(file.name);
+      toast({ title: 'Analytics file loaded', description: `${map.size.toLocaleString()} pages ready to merge into the CSV.` });
+    } catch (e) {
+      toast({ title: 'Could not read that file', description: e instanceof Error ? e.message : String(e), variant: 'destructive' });
+    }
+  };
+
 
   useEffect(() => {
     let cancelled = false;
@@ -226,11 +311,14 @@ export const NameAuditButton = ({ siteId, siteName }: Props) => {
         }
         if (!data || data.length < 1000) break;
       }
-      const hasTraffic = bySlug.size > 0;
-      const sourceNote = [
-        traffic?.ia_available ? 'Independent Analytics' : traffic?.ia_note || 'Independent Analytics unavailable',
-        traffic?.ga_available ? 'Google Analytics' : traffic?.ga_note || 'Google Analytics unavailable',
-      ].join(' / ');
+      const hasLocal = !!localTraffic && localTraffic.size > 0;
+      const hasTraffic = hasLocal || bySlug.size > 0;
+      const sourceNote = hasLocal
+        ? `Independent Analytics export (${localFileName || 'uploaded file'})`
+        : [
+            traffic?.ia_available ? 'Independent Analytics' : traffic?.ia_note || 'Independent Analytics unavailable',
+            traffic?.ga_available ? 'Google Analytics' : traffic?.ga_note || 'Google Analytics unavailable',
+          ].join(' / ');
 
       const statusOf = (r: FindingRow) =>
         (r.group_members || []).find((m) => m.slug === r.slug)?.status || '';
@@ -240,15 +328,19 @@ export const NameAuditButton = ({ siteId, siteName }: Props) => {
       for (const r of filtered) {
         const others = (r.group_members || []).filter((m) => m.slug !== r.slug)
           .map((m) => `${m.url} (${m.status || '?'})`).join(' | ');
+        const local = hasLocal ? localTraffic!.get(r.slug) : undefined;
         const t = bySlug.get(r.slug) || (r.wp_post_id ? byId.get(r.wp_post_id) : undefined);
-        const cell = (n: number | undefined) => (hasTraffic ? (t ? n ?? 0 : 0) : 'not available');
+        const views = local ? local.views : t?.ia_views;
+        const visitors = local ? local.visitors : t?.ia_visitors;
+        const cell = (n: number | undefined) => (hasTraffic ? n ?? 0 : 'not available');
         lines.push([
           r.title, r.post_url, r.wp_post_id, statusOf(r),
           r.finding_type, r.suggested_name, r.confidence, r.evidence, r.group_key, others,
-          cell(t?.ia_views), cell(t?.ia_visitors), cell(t?.ga_views),
+          cell(views), cell(visitors), hasLocal ? '' : cell(t?.ga_views),
           hasTraffic ? sourceNote : 'no traffic data collected yet',
         ].map(csvEscape).join(','));
       }
+
 
       const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8' });
       const a = document.createElement('a');
@@ -331,12 +423,18 @@ export const NameAuditButton = ({ siteId, siteName }: Props) => {
             CSV ({job.findings_count.toLocaleString()})
           </Button>
         )}
-        <Button variant="ghost" size="sm" onClick={handleRefreshTraffic} disabled={refreshingTraffic || traffic?.status === 'running'}>
-          {refreshingTraffic || traffic?.status === 'running'
-            ? <Loader2 className="w-3.5 h-3.5 mr-1 animate-spin" />
-            : <BarChart3 className="w-3.5 h-3.5 mr-1" />}
-          Traffic (90 days)
+        <input
+          ref={fileRef}
+          type="file"
+          accept=".csv,text/csv"
+          className="hidden"
+          onChange={(e) => { handlePickAnalyticsCsv(e.target.files?.[0]); e.target.value = ''; }}
+        />
+        <Button variant="ghost" size="sm" onClick={() => fileRef.current?.click()}>
+          <BarChart3 className="w-3.5 h-3.5 mr-1" />
+          {localTraffic ? `Traffic file: ${localTraffic.size.toLocaleString()} pages` : 'Use my analytics file'}
         </Button>
+
       </div>
 
       {traffic && (

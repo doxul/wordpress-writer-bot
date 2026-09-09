@@ -55,3 +55,21 @@ Templates, prompts, layout, the At-a-Glance box, image search, the Searlo credit
 - `supabase/functions/bulk-generate/index.ts`: record `thin_subject` / `unverifiable_subject` outcomes in `completed_posts` (same shape already used for rejects) and skip publishing.
 - `src/components/history/BulkJobHistory.tsx`: surface the new outcomes and add them to the CSV export columns.
 - Bump `BUILD_TAG` / `BULK_BUILD_TAG`, redeploy both functions, then re-run Emma Bugg plus two known names to confirm richer sourced detail, unchanged behaviour for well-documented subjects, and credits per post.
+
+## 5. Site-wide content audit button (CineNetWorth Settings)
+
+A second button next to the name check, working the same way, but checking **content quality instead of names**:
+
+- Walks all ~85k posts in pages, reads each article's own text from the site, and scores it: how many concrete facts it contains (real dates, places, named works, named people), how much of it is padding or hedging, whether it claims money for a fictional character, whether it repeats the same figure everywhere, and whether the subject has any encyclopedia/IMDb record at all.
+- Free checks first; a paid search is only spent when a post looks empty and the subject can't be confirmed for free.
+- Live progress in Settings (done / remaining / percent / ETA), pause, resume, auto-restart — identical to the name check.
+- When finished: a downloadable CSV with title, URL, WordPress ID, status, verdict (`fake_info`, `thin_no_sources`, `fictional_money_claim`, `padding`, `ok`), what was missing, confidence, and the **90-day views/visitors merged from the analytics file you already uploaded** — same merge the name-check CSV uses.
+
+This is report-only: nothing is edited or deleted on the site.
+
+### Technical notes for the audit
+
+- New `content_audit_jobs` / `content_audit_findings` tables mirroring `name_audit_jobs` / `name_audit_findings` (grants, RLS, indexes), plus a claimable `content_audit_posts` queue like `name_audit_names` with `content_audit_claim_batch` / `mark_done` / `bump` RPCs.
+- New `supabase/functions/content-audit/index.ts` modelled on `name-audit`: leased resumable worker, parallel batch workers, bounded batch size, heartbeat/stale recovery, self-invocation gated on remaining work.
+- Scoring shares the grounding helpers added to `generate-post` (extracted into `supabase/functions/_shared/grounding.ts` so both use one implementation).
+- New `src/components/settings/ContentAuditButton.tsx` reusing `NameAuditButton`'s polling/auto-restart pattern and its uploaded-analytics CSV parser (lifted into a small shared helper) for the traffic columns.

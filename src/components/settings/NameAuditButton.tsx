@@ -423,12 +423,18 @@ export const NameAuditButton = ({ siteId, siteName }: Props) => {
             CSV ({job.findings_count.toLocaleString()})
           </Button>
         )}
-        <Button variant="ghost" size="sm" onClick={handleRefreshTraffic} disabled={refreshingTraffic || traffic?.status === 'running'}>
-          {refreshingTraffic || traffic?.status === 'running'
-            ? <Loader2 className="w-3.5 h-3.5 mr-1 animate-spin" />
-            : <BarChart3 className="w-3.5 h-3.5 mr-1" />}
-          Traffic (90 days)
+        <input
+          ref={fileRef}
+          type="file"
+          accept=".csv,text/csv"
+          className="hidden"
+          onChange={(e) => { handlePickAnalyticsCsv(e.target.files?.[0]); e.target.value = ''; }}
+        />
+        <Button variant="ghost" size="sm" onClick={() => fileRef.current?.click()}>
+          <BarChart3 className="w-3.5 h-3.5 mr-1" />
+          {localTraffic ? `Traffic file: ${localTraffic.size.toLocaleString()} pages` : 'Use my analytics file'}
         </Button>
+
       </div>
 
       {traffic && (

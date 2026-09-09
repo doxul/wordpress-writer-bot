@@ -390,9 +390,25 @@ export const NameAuditButton = ({ siteId, siteName }: Props) => {
       ? fmtDur(((Date.now() - new Date(job.created_at).getTime()) / job.processed_names) * left)
       : null;
 
+  // Which part of step 2 is running, taken from the saved cursors.
+  const g = job?.groups || {};
+  const sub = job?.stage !== 'linking' ? null
+    : g.aliasKey !== 'done' ? { text: 'matching short and stage names to real names', cursor: g.aliasKey }
+    : g.poolKey !== 'done' ? { text: 'indexing full names', cursor: g.poolKey }
+    : g.canonKey !== 'done' ? { text: 'joining every spelling to one person', cursor: g.canonKey }
+    : { text: 'building the duplicate groups', cursor: g.dupeKey };
+
+  // Rough position through the alphabet, so the bar moves during step 2.
+  const alphaPct = (() => {
+    const c = (sub?.cursor || '').toLowerCase().charCodeAt(0);
+    if (!c || Number.isNaN(c)) return 0;
+    if (c < 97 || c > 122) return 5;
+    return Math.min(100, Math.round(((c - 97) / 26) * 100));
+  })();
+
   const stageLabel = isDone ? 'Finished'
     : job?.stage === 'grouping' ? 'Step 1 of 3 — grouping posts by person'
-    : job?.stage === 'linking' ? 'Step 2 of 3 — linking short names and stage names'
+    : job?.stage === 'linking' ? `Step 2 of 3 — ${sub?.text || 'linking names'}`
     : job?.stage === 'checking' ? 'Step 3 of 3 — checking each name'
     : job?.stage || '';
 

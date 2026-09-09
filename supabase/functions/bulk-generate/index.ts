@@ -10,7 +10,7 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
 
-const BULK_BUILD_TAG = 'v2026-09-08-paid-default-dupe-variants';
+const BULK_BUILD_TAG = 'v2026-09-09-grounding-gate';
 console.log(`bulk-generate BUILD=${BULK_BUILD_TAG} (module load)`);
 
 // Wrap the source URL through images.weserv.nl so hotlink-protected hosts
@@ -880,6 +880,17 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         throw lastError;
       }
       
+      // One automatic re-run when the grounding gate says the article was not
+      // backed by sources: try again with the deeper research path before the
+      // topic is recorded as unverifiable.
+      if (generateResult?.rejected
+        && String(generateResult.rejectCode || '') === 'unverifiable_subject'
+        && !(extraBody as any).deepResearch) {
+        console.log(`Grounding rejection for "${topic.name}" — re-running once with deep research`);
+        const retry = await processSingleTopic(topicIndex, topic, { ...extraBody, deepResearch: true });
+        if (retry.success && retry.result) return retry;
+      }
+
       return { success: true, result: generateResult };
       
     } catch (error) {
@@ -910,7 +921,10 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
             published: false,
             skipped: true,
             rejected: true,
+            outcome: String(generateResult.rejectCode || 'low_quality_output'),
             isFictional: !!generateResult.isFictional,
+            researchScore: generateResult.researchScore ?? null,
+            researchMissing: Array.isArray(generateResult.researchMissing) ? generateResult.researchMissing.join(', ') : '',
             reason,
           },
         };

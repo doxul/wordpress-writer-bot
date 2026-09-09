@@ -139,9 +139,12 @@ function judgeArticle(title: string, html: string, subject: string, wiki: { foun
     };
   }
 
-  if (bodyChars > 8000 && wiki.found && checkable.length >= 12 && ratio >= 0.85) {
+  // Ratio comparisons are only meaningful against a substantial reference text.
+  // An encyclopedia one-paragraph summary mentions almost nothing, so a high
+  // ratio there says nothing about the article being invented.
+  if (bodyChars > 8000 && wiki.text.length >= 2000 && checkable.length >= 12 && ratio >= 0.9) {
     return {
-      verdict: 'fake_info', confidence: 'medium',
+      verdict: 'fake_info', confidence: 'low',
       missing: missing.join(', '),
       evidence: `${ungrounded}/${checkable.length} specifics appear in no source (e.g. ${examples.join(', ')})`,
       groundingRatio: ratio, bodyChars,

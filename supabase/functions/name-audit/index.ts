@@ -960,9 +960,9 @@ serve(async (req) => {
 
         if (exhausted) {
           await supabase.from('name_audit_jobs').update({
-            status: 'paused', error: 'Searlo credits exhausted — top up and resume',
+            status: 'paused', error: 'Search provider reported no credits (LiteScrape) — top up and resume',
           }).eq('id', job.id);
-          return json({ ok: false, error: 'searlo_credits_exhausted' });
+          return json({ ok: false, error: 'search_credits_exhausted' });
         }
 
         if (remaining === 0) {

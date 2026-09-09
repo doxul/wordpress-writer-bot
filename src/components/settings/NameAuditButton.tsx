@@ -136,6 +136,23 @@ export const NameAuditButton = ({ siteId, siteName }: Props) => {
   const lastAutoRef = useRef(0);
   const samplesRef = useRef<{ t: number; n: number }[]>([]);
   const [rate, setRate] = useState<number | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [localTraffic, setLocalTraffic] = useState<Map<string, LocalTraffic> | null>(null);
+  const [localFileName, setLocalFileName] = useState<string>('');
+
+  const handlePickAnalyticsCsv = async (file: File | undefined) => {
+    if (!file) return;
+    try {
+      const map = parseAnalyticsCsv(await file.text());
+      if (!map.size) throw new Error('No page rows with views were found in that file.');
+      setLocalTraffic(map);
+      setLocalFileName(file.name);
+      toast({ title: 'Analytics file loaded', description: `${map.size.toLocaleString()} pages ready to merge into the CSV.` });
+    } catch (e) {
+      toast({ title: 'Could not read that file', description: e instanceof Error ? e.message : String(e), variant: 'destructive' });
+    }
+  };
+
 
   useEffect(() => {
     let cancelled = false;

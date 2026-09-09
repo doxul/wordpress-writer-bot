@@ -5584,6 +5584,14 @@ async function resolveCanonicalSubjectName(rawName: string): Promise<string | nu
     console.log(`Name fix: cache hit for "${name}" → ${cached ? `"${cached}"` : 'no correction needed'}`);
     return cached;
   }
+  // Free: reuse the decision the site-wide audit already paid for.
+  const audited = await loadAuditNameFix(name);
+  if (audited !== undefined) {
+    console.log(`Name fix: audit memory for "${name}" → ${audited ? `"${audited}"` : 'no correction needed'}`);
+    await saveNameFix(name, audited);
+    return audited;
+  }
+
   const variants: string[] = [];
   const dehyphen = name.replace(/[-\u2013\u2014]+/g, ' ').replace(/\s+/g, ' ').trim();
   if (dehyphen.toLowerCase() !== name.toLowerCase()) variants.push(dehyphen);

@@ -44,6 +44,63 @@ const csvEscape = (v: unknown) => {
   return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 };
 
+// ---- Reading an Independent Analytics export from the user's computer -------
+const splitCsvLine = (line: string): string[] => {
+  const out: string[] = [];
+  let cur = '', q = false;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (q) {
+      if (c === '"' && line[i + 1] === '"') { cur += '"'; i++; }
+      else if (c === '"') q = false;
+      else cur += c;
+    } else if (c === '"') q = true;
+    else if (c === ',' || c === ';' || c === '\t') { out.push(cur); cur = ''; }
+    else cur += c;
+  }
+  out.push(cur);
+  return out.map((s) => s.trim());
+};
+
+const slugOf = (value: string): string | null => {
+  const raw = (value || '').trim();
+  if (!raw) return null;
+  const path = raw.replace(/^https?:\/\/[^/]+/i, '').split('?')[0].split('#')[0].replace(/\/+$/, '');
+  const seg = path.split('/').filter(Boolean).pop();
+  if (!seg) return null;
+  try { return decodeURIComponent(seg).toLowerCase(); } catch { return seg.toLowerCase(); }
+};
+
+const num = (v: string) => Number(String(v || '').replace(/[^0-9.-]/g, '')) || 0;
+
+interface LocalTraffic { views: number; visitors: number }
+
+/** Parses an Independent Analytics CSV export into slug -> views/visitors. */
+const parseAnalyticsCsv = (text: string): Map<string, LocalTraffic> => {
+  const lines = text.split(/\r?\n/).filter((l) => l.trim());
+  const map = new Map<string, LocalTraffic>();
+  if (!lines.length) return map;
+  const head = splitCsvLine(lines[0]).map((h) => h.toLowerCase());
+  const find = (...keys: string[]) => head.findIndex((h) => keys.some((k) => h.includes(k)));
+  const urlIdx = find('url', 'permalink', 'link', 'page', 'path', 'slug', 'title');
+  const viewsIdx = find('view', 'pageview', 'hit', 'impression');
+  const visIdx = find('visitor', 'unique', 'session');
+  if (urlIdx < 0 || viewsIdx < 0) return map;
+  for (const line of lines.slice(1)) {
+    const cells = splitCsvLine(line);
+    const slug = slugOf(cells[urlIdx]);
+    if (!slug) continue;
+    const prev = map.get(slug);
+    const views = num(cells[viewsIdx]);
+    const visitors = visIdx >= 0 ? num(cells[visIdx]) : 0;
+    map.set(slug, prev
+      ? { views: prev.views + views, visitors: prev.visitors + visitors }
+      : { views, visitors });
+  }
+  return map;
+};
+
+
 interface TrafficJob {
   id: string;
   status: string;

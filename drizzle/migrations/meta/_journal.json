@@ -148,6 +148,20 @@
       "when": 1788959030917,
       "tag": "0020_create_content_audit",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1788969573147,
+      "tag": "0021_name_audit_canonical_grouping",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1788971917017,
+      "tag": "0022_name_audit_key_pool",
+      "breakpoints": true
     }
   ]
 }

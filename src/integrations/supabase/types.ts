@@ -762,6 +762,38 @@ export type Database = {
           },
         ]
       }
+      name_audit_aliases: {
+        Row: {
+          canonical_key: string
+          canonical_name: string
+          created_at: string
+          job_id: string
+          person_key: string
+        }
+        Insert: {
+          canonical_key: string
+          canonical_name: string
+          created_at?: string
+          job_id: string
+          person_key: string
+        }
+        Update: {
+          canonical_key?: string
+          canonical_name?: string
+          created_at?: string
+          job_id?: string
+          person_key?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "name_audit_aliases_job_id_fkey"
+            columns: ["job_id"]
+            isOneToOne: false
+            referencedRelation: "name_audit_jobs"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       name_audit_findings: {
         Row: {
           confidence: string
@@ -899,6 +931,35 @@ export type Database = {
           },
         ]
       }
+      name_audit_key_pool: {
+        Row: {
+          job_id: string
+          n: number
+          person_key: string
+          toks: string[]
+        }
+        Insert: {
+          job_id: string
+          n: number
+          person_key: string
+          toks: string[]
+        }
+        Update: {
+          job_id?: string
+          n?: number
+          person_key?: string
+          toks?: string[]
+        }
+        Relationships: [
+          {
+            foreignKeyName: "name_audit_key_pool_job_id_fkey"
+            columns: ["job_id"]
+            isOneToOne: false
+            referencedRelation: "name_audit_jobs"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       name_audit_names: {
         Row: {
           claimed_at: string | null
@@ -939,6 +1000,8 @@ export type Database = {
       }
       name_audit_slug_keys: {
         Row: {
+          canonical_key: string | null
+          canonical_name: string | null
           job_id: string
           person_key: string
           slug: string
@@ -946,6 +1009,8 @@ export type Database = {
           wp_post_id: number | null
         }
         Insert: {
+          canonical_key?: string | null
+          canonical_name?: string | null
           job_id: string
           person_key: string
           slug: string
@@ -953,6 +1018,8 @@ export type Database = {
           wp_post_id?: number | null
         }
         Update: {
+          canonical_key?: string | null
+          canonical_name?: string | null
           job_id?: string
           person_key?: string
           slug?: string
@@ -1498,6 +1565,10 @@ export type Database = {
         }
         Returns: undefined
       }
+      name_audit_build_pool: {
+        Args: { p_after_key: string; p_job_id: string; p_limit?: number }
+        Returns: Json
+      }
       name_audit_bump: {
         Args: {
           p_findings: number
@@ -1506,6 +1577,14 @@ export type Database = {
           p_searches: number
         }
         Returns: undefined
+      }
+      name_audit_canonical_collapse: {
+        Args: { p_job_id: string }
+        Returns: number
+      }
+      name_audit_canonicalize_chunk: {
+        Args: { p_after_key: string; p_job_id: string; p_limit?: number }
+        Returns: Json
       }
       name_audit_claim_batch: {
         Args: {
@@ -1538,6 +1617,10 @@ export type Database = {
         }
         Returns: Json
       }
+      name_audit_is_subseq: {
+        Args: { p_long: string[]; p_short: string[] }
+        Returns: boolean
+      }
       name_audit_mark_done: {
         Args: { p_idxs: number[]; p_job_id: string }
         Returns: number
@@ -1556,6 +1639,12 @@ export type Database = {
         Returns: {
           done: number
           remaining: number
+        }[]
+      }
+      name_audit_single_token_keys: {
+        Args: { p_after_key: string; p_job_id: string; p_limit?: number }
+        Returns: {
+          person_key: string
         }[]
       }
       recover_expired_bulk_generation_jobs: {

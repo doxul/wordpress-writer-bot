@@ -322,9 +322,11 @@ export const NameAuditButton = ({ siteId, siteName }: Props) => {
 
       const statusOf = (r: FindingRow) =>
         (r.group_members || []).find((m) => m.slug === r.slug)?.status || '';
-      const header = ['Title', 'URL', 'WP Post ID', 'Status', 'Finding Type', 'Suggested Name', 'Confidence', 'Evidence', 'Group', 'Other Posts In Group',
+      const header = ['Title', 'URL', 'WP Post ID', 'Status', 'Finding Type', 'Suggested Name', 'Confidence', 'Evidence', 'Group', 'Group Person', 'Other Posts In Group',
         'Views (90 days)', 'Visitors (90 days)', 'Google views (90 days)', 'Traffic source'];
       const lines = [header.join(',')];
+      const titleCase = (s: string) => s.split(' ').filter(Boolean)
+        .map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
       for (const r of filtered) {
         const others = (r.group_members || []).filter((m) => m.slug !== r.slug)
           .map((m) => `${m.url} (${m.status || '?'})`).join(' | ');
@@ -335,7 +337,8 @@ export const NameAuditButton = ({ siteId, siteName }: Props) => {
         const cell = (n: number | undefined) => (hasTraffic ? n ?? 0 : 'not available');
         lines.push([
           r.title, r.post_url, r.wp_post_id, statusOf(r),
-          r.finding_type, r.suggested_name, r.confidence, r.evidence, r.group_key, others,
+          r.finding_type, r.suggested_name, r.confidence, r.evidence, r.group_key,
+          (r.suggested_name || '').trim() || titleCase(r.group_key || ''), others,
           cell(views), cell(visitors), hasLocal ? '' : cell(t?.ga_views),
           hasTraffic ? sourceNote : 'no traffic data collected yet',
         ].map(csvEscape).join(','));
@@ -381,8 +384,9 @@ export const NameAuditButton = ({ siteId, siteName }: Props) => {
       : null;
 
   const stageLabel = isDone ? 'Finished'
-    : job?.stage === 'grouping' ? 'Step 1 of 2 — grouping posts by person'
-    : job?.stage === 'checking' ? 'Step 2 of 2 — checking each name'
+    : job?.stage === 'grouping' ? 'Step 1 of 3 — grouping posts by person'
+    : job?.stage === 'linking' ? 'Step 2 of 3 — linking short names and stage names'
+    : job?.stage === 'checking' ? 'Step 3 of 3 — checking each name'
     : job?.stage || '';
 
   const statusChip = isStalled ? { text: 'Auto-restarting…', cls: 'bg-amber-100 text-amber-800' }

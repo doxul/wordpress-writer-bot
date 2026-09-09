@@ -134,6 +134,13 @@
       "when": 1788877310326,
       "tag": "0018_name_audit_bump_counters",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1788938113888,
+      "tag": "0019_create_post_traffic_stats",
+      "breakpoints": true
     }
   ]
 }

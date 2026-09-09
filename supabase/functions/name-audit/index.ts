@@ -766,7 +766,13 @@ serve(async (req) => {
 
       // ===== Stages B/C: encyclopedia then paid consensus (parallel workers) =====
       if (job.stage === 'checking') {
-        const total = job.distinct_names || 0;
+        let total = job.distinct_names || 0;
+        if (!total) {
+          const { data: prog0 } = await supabase.rpc('name_audit_progress', { p_job_id: job.id });
+          const p0 = (Array.isArray(prog0) ? prog0[0] : prog0) as { done: number; remaining: number } | null;
+          total = Number(p0?.done ?? 0) + Number(p0?.remaining ?? 0);
+          if (total) await supabase.from('name_audit_jobs').update({ distinct_names: total }).eq('id', job.id);
+        }
         let searchesUsed = 0;
         let exhausted = false;
         const findingRows: any[] = [];

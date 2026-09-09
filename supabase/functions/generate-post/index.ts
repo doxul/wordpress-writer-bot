@@ -5441,6 +5441,97 @@ async function resolveSubjectIdentity(name: string): Promise<string | null> {
 // a versioned source, so improving the rules invalidates old rows.
 const NAME_FIX_SOURCE = 'namefix-v4';
 
+// ---- Shared memory with the site-wide name audit -------------------------
+// The audit (name-audit) stores one decision per distinct name under
+// `nameaudit:<key>` / source `nameaudit-v1`, value = corrected name or 'clean'.
+// The writer reads it before spending anything, and writes its own decisions
+// back there, so both paths agree and no name is ever paid for twice.
+const AUDIT_NAME_SOURCE = 'nameaudit-v1';
+const AUDIT_FILLER = new Set([
+  'net', 'worth', 'networth', 'biography', 'bio', 'birthday', 'age', 'height',
+  'weight', 'wiki', 'wikipedia', 'career', 'salary', 'income', 'earnings',
+  'wealth', 'fortune', 'comedian', 'actor', 'actress', 'singer', 'rapper',
+  'author', 'model', 'football', 'basketball', 'the', 'a', 'an', 'of', 'and',
+  'is', 'his', 'her', 'in', 'us', 'usa', 'uk', 'jr', 'sr', 'now', 'today',
+  'girlfriend', 'boyfriend', 'dating', 'married', 'wife', 'husband', 'death',
+  'died', 'cause', 'house', 'cars', 'lifestyle', 'instagram', 'twitter',
+  'was', 'were', 'how', 'much', 'what', 'when', 'where', 'why', 'who', 'whom',
+  'did', 'does', 'do', 'doing', 'done', 'had', 'has', 'have', 'having', 'been',
+  'being', 'be', 'am', 'are', 'mom', 'mother', 'dad', 'father', 'daughter',
+  'brother', 'sister', 'children', 'kids', 'parents', 'relatives', 'siblings',
+  'members', 'divorce', 'spouse', 'partner', 'ex', 'about', 'with', 'without',
+  'for', 'from', 'by', 'at', 'to', 'over', 'under', 'after', 'before',
+  'between', 'through', 'during', 'like', 'as', 'because', 'since', 'until',
+  'while', 'although', 'though', 'if', 'unless', 'whether', 'or', 'nor', 'not',
+  'all', 'some', 'any', 'each', 'every', 'both', 'either', 'neither', 'few',
+  'several', 'such', 'own', 'same', 'other', 'another', 'last', 'first',
+  'next', 'previous', 'new', 'old', 'long', 'short', 'high', 'low', 'big',
+  'small', 'large', 'little', 'good', 'bad', 'better', 'best', 'great', 'real',
+  'true', 'false', 'sure', 'free', 'full', 'empty', 'whole', 'part', 'half',
+  'year', 'years', 'month', 'months', 'day', 'days', 'week', 'weeks', 'hour',
+  'hours', 'minute', 'minutes', 'second', 'seconds', 'time', 'times', 'ago',
+  'yesterday', 'tomorrow', 'here', 'there', 'everywhere', 'somewhere',
+]);
+
+function auditNameKey(name: string): string {
+  const raw = (name || '').split(/[\s\-\u2013\u2014_]+/)
+    .map((w) => w.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, ''))
+    .filter(Boolean);
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const t of raw) {
+    if (AUDIT_FILLER.has(t) || seen.has(t)) continue;
+    seen.add(t);
+    out.push(t);
+  }
+  return (out.length ? out : raw).join(' ');
+}
+
+// undefined = unknown, null = checked and correct as typed, string = correction
+async function loadAuditNameFix(rawName: string): Promise<string | null | undefined> {
+  const cfg = bioCacheRest();
+  const k = auditNameKey(rawName);
+  if (!cfg || !k) return undefined;
+  try {
+    const r = await fetch(
+      `${cfg.url}/rest/v1/bio_facts?subject_key=eq.${encodeURIComponent(`nameaudit:${k}`)}&field=eq.canonical_name&source=eq.${AUDIT_NAME_SOURCE}&select=value`,
+      { headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` } },
+    );
+    if (!r.ok) return undefined;
+    const rows = await r.json();
+    const v = Array.isArray(rows) && rows[0]?.value ? String(rows[0].value) : '';
+    if (!v) return undefined;
+    if (v === 'clean' || v === '=') return null;
+    return acceptNameSuggestion(rawName, v) ? v : null;
+  } catch { return undefined; }
+}
+
+async function saveAuditNameFix(rawName: string, fixed: string | null): Promise<void> {
+  const cfg = bioCacheRest();
+  const k = auditNameKey(rawName);
+  if (!cfg || !k) return;
+  try {
+    await fetch(`${cfg.url}/rest/v1/bio_facts?on_conflict=subject_key,field`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        apikey: cfg.key,
+        Authorization: `Bearer ${cfg.key}`,
+        Prefer: 'resolution=merge-duplicates,return=minimal',
+      },
+      body: JSON.stringify([{
+        subject_key: `nameaudit:${k}`,
+        subject_name: rawName,
+        field: 'canonical_name',
+        value: fixed || 'clean',
+        source: AUDIT_NAME_SOURCE,
+        updated_at: new Date().toISOString(),
+      }]),
+    });
+  } catch { /* best-effort */ }
+}
+
+
 async function loadNameFix(rawName: string): Promise<string | null | undefined> {
   const cfg = bioCacheRest();
   if (!cfg) return undefined;

@@ -331,7 +331,34 @@ export const NameAuditButton = ({ siteId, siteName }: Props) => {
             CSV ({job.findings_count.toLocaleString()})
           </Button>
         )}
+        <Button variant="ghost" size="sm" onClick={handleRefreshTraffic} disabled={refreshingTraffic || traffic?.status === 'running'}>
+          {refreshingTraffic || traffic?.status === 'running'
+            ? <Loader2 className="w-3.5 h-3.5 mr-1 animate-spin" />
+            : <BarChart3 className="w-3.5 h-3.5 mr-1" />}
+          Traffic (90 days)
+        </Button>
       </div>
+
+      {traffic && (
+        <div className="rounded-lg border bg-muted/20 p-3 text-[11px] space-y-1">
+          <div className="text-xs font-medium text-foreground">
+            Traffic numbers — {traffic.status === 'done' ? 'ready' : 'collecting…'}
+          </div>
+          <div className="text-muted-foreground">
+            Site analytics: {traffic.ia_available === false ? traffic.ia_note || 'not available' : `${traffic.ia_rows.toLocaleString()} posts`}
+          </div>
+          <div className="text-muted-foreground">
+            Google Analytics: {traffic.ga_available === false ? traffic.ga_note || 'not available' : `${traffic.ga_rows.toLocaleString()} posts`}
+          </div>
+          {traffic.ia_available === false && (
+            <div className="text-muted-foreground">
+              To read your own site's visit counts, add{' '}
+              <a href="/independent-analytics-reader.txt" download className="underline">this small snippet</a>{' '}
+              to the site once (WPCode → Add Snippet → PHP), then press Traffic again.
+            </div>
+          )}
+        </div>
+      )}
 
       {job && (
         <div className="rounded-lg border bg-muted/30 p-3 space-y-2">

@@ -915,8 +915,8 @@ serve(async (req) => {
           searchesUsed++;
           const consensus = await searloConsensus(nameTokens, workerAbort);
           if (consensus && 'error' in consensus) {
-            if (consensus.error === 'searlo_credits_exhausted') { exhausted = true; return; }
-            if (/searlo_http_(429|5\d\d)/.test(consensus.error)) {
+            if (consensus.error === 'search_credits_exhausted') { exhausted = true; return; }
+            if (/_http_(403|429|5\d\d)/.test(consensus.error)) {
               searloConc = Math.max(1, searloConc - 1);
               console.log('search provider throttled', consensus.error, 'stepping down to', searloConc);
               await new Promise((r) => setTimeout(r, 3000));

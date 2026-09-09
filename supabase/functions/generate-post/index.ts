@@ -5284,15 +5284,56 @@ async function resolveCanonicalNameVariant(rawName: string, ctx: NameFixCtx): Pr
 // domains, shares at least one exact word with the typed name, and is
 // confirmed as a person page in the encyclopedia. Anything murkier returns
 // null and the topic is written as typed.
+// Rejects noisy corrections the same way the site-wide name audit does:
+// self-matches, surname-only or otherwise partial names, and titles of
+// films/shows/games/albums rather than people.
+function acceptNameSuggestion(typedName: string, suggestion: string): boolean {
+  const s = (suggestion || '').trim();
+  if (!s) return false;
+  if (/[()\[\]:!?"]|\b(film|movie|series|tv|season|episode|show|game|album|song|band|novel|book|franchise|character)\b/i.test(s)) return false;
+  const tok = (x: string) => x.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z\s'-]/g, ' ').split(/\s+/).filter(Boolean);
+  const sTok = tok(s);
+  const nTok = tok(typedName);
+  if (sTok.length < 2 || sTok.length > 4) return false;
+  const key = (a: string[]) => [...a].sort().join(' ');
+  if (key(sTok) === key(nTok)) return false;
+  if (sTok.length < nTok.length && sTok.every((t) => nTok.includes(t))) return false;
+  if (!sTok.some((t) => nTok.includes(t))) return false;
+  return true;
+}
+
+// Same search provider order as the audit: LiteScrape first (cheaper/faster),
+// Searlo as fallback.
+async function identitySearch(name: string): Promise<any | null> {
+  const liteKey = Deno.env.get('LITESCRAPE_API_KEY');
+  if (liteKey) {
+    const ctl = new AbortController();
+    const t = setTimeout(() => ctl.abort(), 14000);
+    try {
+      const r = await fetch(
+        `https://api.litescrape.com/api/google/search?q=${encodeURIComponent(name)}&hl=en&gl=us&num=10&device=desktop`,
+        { headers: { Authorization: `Bearer ${liteKey}`, Accept: 'application/json' }, signal: ctl.signal },
+      );
+      if (r.ok) return await r.json();
+      console.log(`Identity fix: LiteScrape http ${r.status} — falling back to Searlo`);
+    } catch (e) {
+      console.log('Identity fix: LiteScrape failed —', (e as Error)?.message || e);
+    } finally { clearTimeout(t); }
+  }
+  return await searloBuyQuery(name, 10, 12000);
+}
+
 async function resolveSubjectIdentity(name: string): Promise<string | null> {
   const started = Date.now();
   try {
-    const data = await searloBuyQuery(name, 10, 12000);
+    const data = await identitySearch(name);
     if (!data) { console.log(`Identity fix: no search results for "${name}"`); return null; }
-    const pools = [data?.items, data?.results, data?.organic, data?.organic_results,
+    const pools = [data?.organic_results, data?.items, data?.results, data?.organic,
       data?.data?.items, data?.data?.results, data?.data?.organic];
     const items: any[] = (pools.find((p) => Array.isArray(p) && p.length) || []) as any[];
     if (items.length < 4) { console.log(`Identity fix: too few results for "${name}" (${items.length})`); return null; }
+
 
     // Normaliser shared with the stage-1 pass.
     const norm = (w: string) => w.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z]/g, '');

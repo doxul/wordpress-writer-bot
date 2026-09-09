@@ -188,7 +188,7 @@ export const NameAuditButton = ({ siteId, siteName }: Props) => {
       a.download = `name-audit-${siteName.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}-${new Date().toISOString().slice(0, 10)}.csv`;
       a.click();
       URL.revokeObjectURL(a.href);
-      toast({ title: 'CSV downloaded', description: `${rows.length.toLocaleString()} findings exported.` });
+      toast({ title: 'CSV downloaded', description: `${filtered.length.toLocaleString()} findings exported (${(rows.length - filtered.length).toLocaleString()} noisy rows filtered out).` });
     } catch (e) {
       toast({ title: 'Download failed', description: e instanceof Error ? e.message : String(e), variant: 'destructive' });
     } finally {

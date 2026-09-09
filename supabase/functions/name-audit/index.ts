@@ -323,7 +323,10 @@ async function searloConsensus(nameTokens: string[], signal?: AbortSignal): Prom
   try {
     resp = await fetchWithTimeout(url, { headers }, 26000, signal);
   } catch (e) { return { error: `searlo_error_${(e as Error)?.message || e}` }; }
-  if (resp?.status === 402 || resp?.status === 403) return { error: 'searlo_credits_exhausted' };
+  // Only a hard payment error stops the run. A 403 is usually a transient
+  // block/throttle from the search provider, so treat it as a retryable error.
+  if (resp?.status === 402) return { error: 'search_credits_exhausted' };
+  if (resp?.status === 403) return { error: `${liteKey ? 'litescrape' : 'searlo'}_http_403` };
   if (!resp) return { error: 'searlo_timeout' };
   if (!resp.ok) return { error: `searlo_http_${resp.status}` };
   let data: any = null;

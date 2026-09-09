@@ -11,6 +11,7 @@ import type { WordPressSite } from '@/types';
 import { CleanupWpMediaButton } from './CleanupWpMediaButton';
 import { SyncWpSlugsButton } from './SyncWpSlugsButton';
 import { NameAuditButton } from './NameAuditButton';
+import { ContentAuditButton } from './ContentAuditButton';
 import { BlockifyPostsButton } from './BlockifyPostsButton';
 
 export function WordPressSettings() {

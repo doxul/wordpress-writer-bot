@@ -1,7 +1,8 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { scoreResearch, groundingReport } from "../_shared/grounding.ts";
 
-const BUILD_TAG = 'v2026-09-09-shared-name-check';
+const BUILD_TAG = 'v2026-09-09-grounding-gate';
 
 // ===== Mistral batch mode (50% pricing) =====
 // 'prepare'  : run all research/bio/image work live, capture the three writer
@@ -1849,6 +1850,99 @@ async function freeNetWorthSnippets(name: string): Promise<string> {
     } catch { /* free source — a miss is fine */ }
   }));
   return chunks.join('\n');
+}
+
+// Free biography pages: IMDb bio plus the strongest biography-style results on
+// page one of Bing/DuckDuckGo. Used before any paid search so lesser-known
+// subjects still get real sourced facts instead of an invented article.
+const BIO_HOST_ALLOW = [
+  'imdb.com', 'wikipedia.org', 'wikiwand.com', 'britannica.com', 'famousbirthdays.com',
+  'biography.com', 'thefamouspeople.com', 'allmovie.com', 'allmusic.com', 'discogs.com',
+  'rottentomatoes.com', 'tvguide.com', 'forbes.com', 'people.com', 'variety.com',
+  'deadline.com', 'hollywoodreporter.com', 'billboard.com', 'espn.com', 'olympics.com',
+  'boxofficemojo.com', 'goodreads.com', 'iafd.com', 'adultfilmdatabase.com',
+];
+
+function htmlToText(html: string, cap = 6000): string {
+  return html
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&#39;/g, "'").replace(/&quot;/g, '"')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, cap);
+}
+
+async function fetchTextWithTimeout(url: string, timeoutMs = 8000): Promise<string | null> {
+  try {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), timeoutMs);
+    const r = await fetch(url, {
+      signal: ctl.signal,
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+        'Accept-Language': 'en-US,en;q=0.9',
+      },
+    });
+    clearTimeout(timer);
+    if (!r.ok) return null;
+    return await r.text();
+  } catch { return null; }
+}
+
+// Returns { block, hosts } — a research block of free biography material.
+async function fetchFreeBioPages(name: string): Promise<{ block: string; hosts: string[] }> {
+  const tokens = name.toLowerCase().split(/\s+/).filter((t) => t.length > 2);
+  const searchUrls = [
+    `https://www.bing.com/search?q=${encodeURIComponent(`${name} biography born age career`)}&setlang=en-US&cc=US&count=25`,
+    `https://html.duckduckgo.com/html/?q=${encodeURIComponent(`${name} imdb biography`)}`,
+  ];
+
+  const candidates = new Map<string, string>(); // url -> host
+  await Promise.all(searchUrls.map(async (su) => {
+    const html = await fetchTextWithTimeout(su);
+    if (!html) return;
+    const decoded = html.replace(/&amp;/g, '&').replace(/&#x2F;/gi, '/');
+    const urls = decoded.match(/https?:\/\/[^\s"'<>)]+/g) || [];
+    for (const raw of urls) {
+      let u = raw.replace(/[),.]+$/, '');
+      // DuckDuckGo wraps results in /l/?uddg=<encoded>
+      const wrapped = u.match(/uddg=([^&]+)/);
+      if (wrapped) { try { u = decodeURIComponent(wrapped[1]); } catch { continue; } }
+      let host = '';
+      try { host = new URL(u).hostname.replace(/^www\./, ''); } catch { continue; }
+      const allowed = BIO_HOST_ALLOW.find((h) => host === h || host.endsWith(`.${h}`));
+      if (!allowed) continue;
+      if (/\/(search|find|list|news|videos|images|photos|tag)\b/i.test(u)) continue;
+      if (candidates.size >= 6) break;
+      if (!candidates.has(u)) candidates.set(u, allowed);
+    }
+  }));
+
+  const picks = Array.from(candidates.entries()).slice(0, 4);
+  const blocks: string[] = [];
+  const hosts: string[] = [];
+  await Promise.all(picks.map(async ([u, host]) => {
+    const html = await fetchTextWithTimeout(u);
+    if (!html) return;
+    const text = htmlToText(html, 9000);
+    if (text.length < 300) return;
+    // Only keep pages that actually name the subject.
+    const lower = text.toLowerCase();
+    const named = tokens.length ? tokens.filter((t) => lower.includes(t)).length >= Math.max(1, tokens.length - 1) : false;
+    if (!named) return;
+    // Keep sentences that carry facts, drop navigation noise.
+    const sentences = text.split(/(?<=[.!?])\s+/).filter((s) => {
+      if (s.length < 40 || s.length > 400) return false;
+      return /\b(born|birth|age|grew up|raised|family|married|spouse|children|parents|school|university|college|career|debut|starred|appeared|released|signed|won|nominated|net worth|salary|earn|awards?|film|series|album|book|company|founded)\b/i.test(s);
+    }).slice(0, 14);
+    if (!sentences.length) return;
+    hosts.push(host);
+    blocks.push(`[${host}] ${sentences.join(' ')}`.slice(0, 1800));
+  }));
+
+  return { block: blocks.join('\n\n'), hosts };
 }
 
 // FALLBACK: Scrape Google Search HTML directly for social profile links.
@@ -7956,10 +8050,36 @@ Answer concisely and factually, based strictly on the evidence above.`;
             console.log(`Wiki research: no page found for "${name}"`);
             return null;
           }
-          const nameTokens = name.toLowerCase().split(/\s+/).filter((t) => t.length > 2);
+          // Fuzzy, accent-folded token match: "Emma Bugg" must still reach the
+          // "Emma Bug" page, and a middle name in either direction is fine.
+          const fold = (s: string) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+            .replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+          const editDist = (a: string, b: string): number => {
+            if (a === b) return 0;
+            const m = a.length, n = b.length;
+            if (Math.abs(m - n) > 2) return 3;
+            const prev = new Array(n + 1); const cur = new Array(n + 1);
+            for (let j = 0; j <= n; j++) prev[j] = j;
+            for (let i = 1; i <= m; i++) {
+              cur[0] = i;
+              for (let j = 1; j <= n; j++) {
+                cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+              }
+              for (let j = 0; j <= n; j++) prev[j] = cur[j];
+            }
+            return prev[n];
+          };
+          const nameTokens = fold(name).split(' ').filter((t) => t.length > 2);
+          const tokenNear = (tok: string, titleToks: string[]) =>
+            titleToks.some((tt) => tt === tok || (Math.min(tt.length, tok.length) >= 4 && editDist(tt, tok) <= 1));
           const titleMatches = (title: string) => {
-            const lt = title.toLowerCase();
-            return nameTokens.length === 0 ? false : nameTokens.every((t) => lt.includes(t));
+            const titleToks = fold(title).split(' ').filter(Boolean);
+            if (!nameTokens.length || !titleToks.length) return false;
+            const hitCount = nameTokens.filter((t) => tokenNear(t, titleToks)).length;
+            // First and last typed token must both land; middle names may differ.
+            const firstOk = tokenNear(nameTokens[0], titleToks);
+            const lastOk = tokenNear(nameTokens[nameTokens.length - 1], titleToks);
+            return firstOk && lastOk && hitCount >= Math.min(2, nameTokens.length);
           };
           const chosen = hits.find((h) => titleMatches(h.title)) || null;
           if (!chosen) {
@@ -7988,11 +8108,17 @@ Answer concisely and factually, based strictly on the evidence above.`;
             return null;
           }
 
-          // Person check: the article must read like a biography of this person.
-          const head = extract.slice(0, 600).toLowerCase();
-          const looksLikePerson = /\b(born|is an?|was an?)\b/.test(head)
-            && /(actor|actress|singer|rapper|model|director|producer|writer|athlete|player|comedian|dancer|entrepreneur|businessman|businesswoman|youtuber|influencer|presenter|host|musician|songwriter|politician|chef)/i.test(extract.slice(0, 900));
-          if (!looksLikePerson && !subjectClass?.isFictional) {
+          // Person check: the article must open like a biography. No profession
+          // whitelist — any "born <date>" / "is a/an <nationality> <noun>" lead
+          // counts, so adult performers, authors and niche athletes pass too.
+          const headRaw = extract.slice(0, 900);
+          const head = headRaw.toLowerCase();
+          const bioOpening = /\bborn\s+(?:on\s+)?(?:\d{1,2}\s+)?(january|february|march|april|may|june|july|august|september|october|november|december|\d{4})/i.test(headRaw)
+            || /\b(?:is|was)\s+(?:an?|the)\s+[a-z-]+(?:\s+[a-z-]+){0,3}\s+(?:actor|actress|performer|model|singer|rapper|artist|author|writer|player|athlete|director|producer|comedian|dancer|musician|entrepreneur|businessperson|businessman|businesswoman|politician|chef|host|presenter|youtuber|influencer|personality|journalist|coach|wrestler|boxer|driver|streamer)\b/i.test(headRaw)
+            || /\b(?:is|was)\s+(?:an?|the)\s+(?:american|british|canadian|australian|indian|nigerian|french|german|italian|spanish|mexican|brazilian|japanese|korean|chinese|russian|swedish|dutch|irish|scottish|filipino|pakistani|south african)\b/i.test(headRaw);
+          const looksLikeWork = /\b(is|was) an? (?:\d{4} )?(film|movie|television series|tv series|album|song|novel|book|video game|game|show|franchise|company|brand|band)\b/i.test(headRaw)
+            && !/\bborn\b/.test(head);
+          if ((!bioOpening || looksLikeWork) && !subjectClass?.isFictional) {
             console.log(`Wiki research: "${title}" does not look like a person page, skipping`);
             return null;
           }
@@ -8079,15 +8205,19 @@ Answer concisely and factually, based strictly on the evidence above.`;
           console.log('Research: useResearch=false, skipping Searlo research gather');
           return '';
         }
-        // Free, unmetered: start the Wikipedia lookup immediately and let it run in
-        // parallel with the Searlo queries + page scrapes below.
+        // Free, unmetered: start the Wikipedia lookup and the free biography-page
+        // scrape immediately and let both run in parallel with the Searlo queries.
         const wikiPromise = fetchWikipediaResearch(subject).catch(() => null);
+        const bioPagesPromise = fetchFreeBioPages(subject).catch(() => ({ block: '', hosts: [] as string[] }));
         const apiKey = Deno.env.get('SEARLO_API_KEY');
         if (!apiKey) {
-          console.log('Research: SEARLO_API_KEY not set, using Wikipedia only');
-          const wikiOnly = await wikiPromise;
-          if (!wikiOnly) return '';
-          return buildResearchSourcesBlock([`[1] ${wikiOnly.url} (HIGHEST TRUST — encyclopedic)\n${wikiOnly.text}`]);
+          console.log('Research: SEARLO_API_KEY not set, using free sources only');
+          const [wikiOnly, bioOnly] = await Promise.all([wikiPromise, bioPagesPromise]);
+          const freeBlocks: string[] = [];
+          if (wikiOnly) freeBlocks.push(`[1] ${wikiOnly.url} (HIGHEST TRUST — encyclopedic)\n${wikiOnly.text}`);
+          if (bioOnly.block) freeBlocks.push(`[${freeBlocks.length + 1}] free biography sources (${bioOnly.hosts.join(', ')})\n${bioOnly.block.slice(0, 3000)}`);
+          if (!freeBlocks.length) return '';
+          return buildResearchSourcesBlock(freeBlocks);
         }
         const t0 = Date.now();
         try {
@@ -8265,7 +8395,8 @@ Answer concisely and factually, based strictly on the evidence above.`;
             return ok;
           });
           console.log(`Research: on-subject filter kept ${good.length}/${allGood.length} pages for "${subject}"`);
-          if (good.length === 0 && !directWiki) {
+          const freeBio = await bioPagesPromise;
+          if (good.length === 0 && !directWiki && !freeBio.block) {
             console.log(`Research: 0 on-subject pages, returning empty research block (${Date.now() - t0}ms)`);
             return '';
           }
@@ -8278,6 +8409,15 @@ Answer concisely and factually, based strictly on the evidence above.`;
             blocks.push(wikiPiece);
             total += wikiPiece.length;
           }
+          // Free biography pages (IMDb and other page-one bio sources) come next:
+          // higher trust than a random blog, no paid credit spent.
+          if (freeBio.block) {
+            const bioPiece = `[${blocks.length + 1}] free biography sources (${freeBio.hosts.join(', ')})\n${freeBio.block.slice(0, 2600)}`;
+            if (total + bioPiece.length <= TOTAL_CAP) {
+              blocks.push(bioPiece);
+              total += bioPiece.length;
+            }
+          }
           for (let i = 0; i < good.length; i++) {
             const distilled = distillPageText(good[i].text, subject);
             const piece = `[${blocks.length + 1}] ${good[i].url}\n${distilled}`;
@@ -8289,7 +8429,7 @@ Answer concisely and factually, based strictly on the evidence above.`;
             blocks.push(piece);
             total += piece.length;
           }
-          console.log(`Research: injected ${blocks.length} sources${directWiki ? ' (incl. Wikipedia)' : ''}, ${total}ch total (${Date.now() - t0}ms)`);
+          console.log(`Research: injected ${blocks.length} sources${directWiki ? ' (incl. Wikipedia)' : ''}${freeBio.block ? ` (incl. free bios: ${freeBio.hosts.join(', ')})` : ''}, ${total}ch total (${Date.now() - t0}ms)`);
           return buildResearchSourcesBlock(blocks);
         } catch (err) {
           console.error('Research: gather failed:', err);
@@ -9080,14 +9220,32 @@ TASK:
       // Hard 28s budget; on timeout/empty we proceed with the unmodified prompt.
       // (Searlo rate-limit retries can take up to ~15s alone, so 12s was too tight.)
       let researchBlock = '';
+      let researchQuality = { score: 0, missing: [] as string[], thin: true };
       {
         // Reuses the shared, memoised gather (the net-worth step may already have
         // started it) so research is never fetched twice.
         researchBlock = await getResearchBlock();
+        // How much real material do we actually have? A thin score unlocks the
+        // extra research budget even when an encyclopedia record exists — the
+        // Emma Bugg failure (record found, but almost no facts read).
+        researchQuality = scoreResearch(researchBlock, (fastFacts || {}) as Record<string, unknown>);
+        const deepResearch = (request as any)?.deepResearch === true;
+        console.log(`Research quality for "${topic}": score=${researchQuality.score} thin=${researchQuality.thin} deepResearch=${deepResearch} missing=[${researchQuality.missing.join(', ')}]`);
+        if (researchQuality.thin || deepResearch) {
+          unlockThinSubjectBudget(`thin research (score ${researchQuality.score}: missing ${researchQuality.missing.join(', ')})${deepResearch ? ' + deep-research re-run' : ''}`);
+          if (deepResearch) researchQuality.thin = true;
+        }
         if (researchBlock) {
           // Research is APPENDED (not prepended) so the template + static rules stay
           // as a stable cacheable prefix.
           filledArticlePrompt = filledArticlePrompt + researchBlock;
+          if (researchQuality.thin) {
+            filledArticlePrompt += `\n\nIMPORTANT — LIMITED SOURCE MATERIAL FOR THIS SUBJECT.
+The sources above are all that could be verified. Write only what they support.
+- Never invent family members, schools, hometowns, employers, awards, deals or figures.
+- If a section has no sourced facts, keep it to one or two honest sentences or omit it.
+- A shorter, accurate article is required; padding with invented detail is a failure.`;
+          }
         }
       }
 
@@ -14575,14 +14733,49 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         // Far-too-short bodies are always broken output, not a style choice.
         if (plainForGate.length < 2500) gateReasons.push(`article body far too short (${plainForGate.length} characters)`);
 
+        // ===== GROUNDING CHECK =====
+        // Compare the specifics the article asserts (named people/works, years)
+        // against the evidence we actually collected. A long article about a
+        // subject we know almost nothing about is invented, not thin.
+        let grounding: ReturnType<typeof groundingReport> | null = null;
+        try {
+          const evidence = [
+            researchBlock,
+            JSON.stringify(fastFacts || {}),
+            Object.values(bioData || {}).join(' '),
+          ].join('\n');
+          grounding = groundingReport(plainForGate, evidence, subjectName || topic);
+          console.log(`GROUNDING "${topic}": checked=${grounding.checked} ungrounded=${grounding.ungrounded} ratio=${grounding.ratio.toFixed(2)} hedge=${grounding.hedgeCount} repeatedMoney=${grounding.repeatedMoney} researchScore=${researchQuality.score}`);
+          const longArticle = plainForGate.length > 8000;
+          if (grounding.checked >= 10 && grounding.ratio >= 0.7 && longArticle) {
+            gateReasons.push(`unverifiable content: ${grounding.ungrounded}/${grounding.checked} specific claims appear in no source (e.g. ${grounding.examples.slice(0, 4).join(', ')})`);
+          }
+          if (researchQuality.thin && researchQuality.score <= 2 && longArticle && grounding.ratio >= 0.5) {
+            gateReasons.push(`almost no verified material for this subject (research score ${researchQuality.score}, missing: ${researchQuality.missing.join(', ')}) yet a full-length article was written`);
+          }
+          if (grounding.repeatedMoney && researchQuality.missing.includes('sourced net worth')) {
+            gateReasons.push('the same money figure is repeated throughout the article and appears in no source');
+          }
+          if (grounding.hedgeRatio > 4) {
+            gateReasons.push(`article is mostly hedging (${grounding.hedgeCount} "no information" style phrases)`);
+          }
+        } catch (ge) {
+          console.log('Grounding check error (ignored):', ge instanceof Error ? ge.message : ge);
+        }
+
         if (gateReasons.length) {
           const rejectReason = gateReasons.join('; ');
+          const unverifiable = /unverifiable content|almost no verified material|no source/.test(rejectReason);
           console.log(`QUALITY GATE: rejecting "${topic}" — ${rejectReason}`);
           return new Response(
             JSON.stringify({
               success: true,
               rejected: true,
               rejectReason,
+              rejectCode: unverifiable ? 'unverifiable_subject' : 'low_quality_output',
+              researchScore: researchQuality.score,
+              researchMissing: researchQuality.missing,
+              grounding: grounding ? { checked: grounding.checked, ungrounded: grounding.ungrounded, ratio: +grounding.ratio.toFixed(2) } : null,
               isFictional: subjectClass.isFictional,
               topic,
               usage: tokenUsage,
@@ -14622,6 +14815,9 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
           products: [],
           tags: [],
           keywords: keywords || [],
+          researchScore: researchQuality.score,
+          thinSubject: researchQuality.thin,
+          researchMissing: researchQuality.missing,
           usage: tokenUsage,
           searloCalls: searloApiCalls,
         }),

@@ -141,6 +141,13 @@
       "when": 1788938113888,
       "tag": "0019_create_post_traffic_stats",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1788959030917,
+      "tag": "0020_create_content_audit",
+      "breakpoints": true
     }
   ]
 }

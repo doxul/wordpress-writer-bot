@@ -152,11 +152,28 @@ export const NameAuditButton = ({ siteId, siteName }: Props) => {
         rows.push(...((data as FindingRow[]) || []));
         if (!data || data.length < 1000) break;
       }
+      // Drop noisy suggestions: self-matches, surname-only/partial names and
+      // film/show/game titles. Duplicate + misspelling rows are kept as-is.
+      const keep = (r: FindingRow) => {
+        if (r.finding_type !== 'wrong_person') return true;
+        const s = (r.suggested_name || '').trim();
+        if (!s) return false;
+        if (/[()\[\]:!?"]|\b(film|movie|series|tv|season|episode|show|game|album|song|band|novel|book|franchise|character)\b/i.test(s)) return false;
+        const sTok = s.toLowerCase().replace(/[^a-z\s'-]/g, ' ').split(/\s+/).filter(Boolean);
+        if (sTok.length < 2 || sTok.length > 4) return false;
+        const nTok = (r.group_key || '').split(/\s+/).filter(Boolean);
+        const key = (a: string[]) => [...a].sort().join(' ');
+        if (key(sTok) === key(nTok)) return false;
+        if (sTok.length < nTok.length && sTok.every((t) => nTok.includes(t))) return false;
+        if (!sTok.some((t) => nTok.includes(t))) return false;
+        return true;
+      };
+      const filtered = rows.filter(keep);
       const statusOf = (r: FindingRow) =>
         (r.group_members || []).find((m) => m.slug === r.slug)?.status || '';
       const header = ['Title', 'URL', 'WP Post ID', 'Status', 'Finding Type', 'Suggested Name', 'Confidence', 'Evidence', 'Group', 'Other Posts In Group'];
       const lines = [header.join(',')];
-      for (const r of rows) {
+      for (const r of filtered) {
         const others = (r.group_members || []).filter((m) => m.slug !== r.slug)
           .map((m) => `${m.url} (${m.status || '?'})`).join(' | ');
         lines.push([
@@ -164,6 +181,7 @@ export const NameAuditButton = ({ siteId, siteName }: Props) => {
           r.finding_type, r.suggested_name, r.confidence, r.evidence, r.group_key, others,
         ].map(csvEscape).join(','));
       }
+
       const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8' });
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);

@@ -1093,6 +1093,21 @@ serve(async (req) => {
           p_processed: doneCount, p_findings: findingsTotal || 0,
         });
 
+        // Counters for the Settings panel: names we paid to check vs names we
+        // deliberately did not pay for because they were not misspelled.
+        {
+          const { data: cur } = await supabase.from('name_audit_jobs')
+            .select('groups').eq('id', job.id).maybeSingle();
+          const meta = ((cur?.groups as any) || {}) as Record<string, unknown>;
+          await supabase.from('name_audit_jobs').update({
+            groups: {
+              ...meta,
+              paidChecks: Number(meta.paidChecks || 0) + searchesUsed,
+              skippedNotMisspelled: Number(meta.skippedNotMisspelled || 0) + skippedNotMisspelled,
+            },
+          }).eq('id', job.id);
+        }
+
         if (exhausted) {
           await supabase.from('name_audit_jobs').update({
             status: 'paused', error: 'Search provider reported no credits (LiteScrape) — top up and resume',

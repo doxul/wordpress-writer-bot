@@ -43,7 +43,13 @@ const FILLER = new Set([
   'current', 'peak', 'then', 'highest', 'lowest', 'estimated', 'final', 'young',
   'younger', 'older', 'early', 'late', 'recent', 'forbes', 'rich', 'richest',
   'money', 'value', 'vs', 'versus',
+  // Money figures and units are never part of a person's name
+  // ("Clay Travis 100 Million Dollars" is just "Clay Travis").
+  'million', 'millions', 'billion', 'billions', 'thousand', 'thousands',
+  'trillion', 'trillions', 'dollar', 'dollars', 'usd', 'crore', 'crores',
+  'lakh', 'lakhs',
   '2010', '2011', '2012', '2013', '2014', '2015', '2016', '2017',
+
   'for', 'from', 'by', 'at', 'to', 'over', 'under', 'after', 'before',
   'between', 'through', 'during', 'like', 'as', 'because', 'since', 'until',
   'while', 'although', 'though', 'if', 'unless', 'whether', 'or', 'nor', 'not',
@@ -71,7 +77,10 @@ const BLOCKED = new Set([
 ]);
 
 const normTok = (w: string) =>
-  w.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  w.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
+
+// Bare numbers ("100", "20") are figures, never part of a name.
+const isNoiseTok = (t: string) => FILLER.has(t) || /^[0-9]+$/.test(t);
 
 function personKey(slug: string): string[] {
   const raw = slug.split('-').map(normTok).filter(Boolean);
@@ -79,12 +88,13 @@ function personKey(slug: string): string[] {
   const out: string[] = [];
   const seen = new Set<string>();
   for (const t of raw) {
-    if (FILLER.has(t) || seen.has(t)) continue;
+    if (isNoiseTok(t) || seen.has(t)) continue;
     seen.add(t);
     out.push(t);
   }
   return out.length ? out : raw;
 }
+
 
 function damerau(a: string, b: string): number {
   const m = a.length, n = b.length;
@@ -251,7 +261,7 @@ function looksMisspelled(nameTokens: string[], persons: string[]): boolean {
 // Group key used by the grouping pass: distinct, filler-free tokens, sorted.
 function groupKeyOf(name: string): string {
   const toks = (name || '').toLowerCase().split(/[^a-z0-9]+/i).map(normTok)
-    .filter((t) => t && !FILLER.has(t) && !BLOCKED.has(t));
+    .filter((t) => t && !isNoiseTok(t) && !BLOCKED.has(t));
   return [...new Set(toks)].sort().join(' ');
 }
 
@@ -335,7 +345,7 @@ async function wikiBulkAlias(
         && /(actor|actress|singer|rapper|model|director|producer|writer|athlete|player|comedian|dancer|entrepreneur|businessman|businesswoman|youtuber|influencer|presenter|host|musician|songwriter|politician|chef)/i.test(ex.slice(0, 1400));
       if (!looksLikePerson) continue;
       const ckey = finalTitle.toLowerCase().split(/[^a-z0-9]+/i).filter(Boolean).map(normTok)
-        .filter((t) => t && !FILLER.has(t)).sort().join(' ');
+        .filter((t) => t && !isNoiseTok(t)).sort().join(' ');
       if (!ckey || ckey === key || !ckey.includes(' ')) continue;
       out.set(key, { key: ckey, name: finalTitle });
     }
@@ -718,14 +728,19 @@ serve(async (req) => {
         // Phase 2b: link stage names / nicknames to the real name (free).
         const state = () => ({
           afterSlug: after, afterKey: nameCursor, nextIdx,
-          aliasKey, poolKey, canonKey, fuzzyKey, collapsed, dupeKey: dupeCursorRef.v,
+          aliasKey, poolKey, poolDone, canonKey, fuzzyKey, collapsed,
+          verified, unmerged, dupeKey: dupeCursorRef.v,
         });
         let aliasKey: string | null = cur.aliasKey ?? null;
         let poolKey: string | null = cur.poolKey ?? null;
+        let poolDone: boolean = cur.poolDone ?? false;
         let canonKey: string | null = cur.canonKey ?? null;
         let fuzzyKey: string | null = cur.fuzzyKey ?? null;
         let collapsed: boolean = cur.collapsed ?? false;
+        let verified: boolean = cur.verified ?? false;
+        let unmerged: number = cur.unmerged ?? 0;
         const dupeCursorRef = { v: (cur.dupeKey ?? null) as string | null };
+
         if (job.stage !== 'linking') {
           await supabase.from('name_audit_jobs').update({ stage: 'linking' }).eq('id', job.id);
         }
@@ -771,7 +786,17 @@ serve(async (req) => {
             return json({ ok: true, handedOff: 'pool', poolKey });
           }
         }
+        // The pool must be complete before any name is merged into a longer
+        // variant, otherwise a name can be judged against a half-built pool and
+        // stay on its own for good. First time the pool finishes, restart the
+        // merge from the top so every name sees the full pool.
+        if (!poolDone) {
+          poolDone = true;
+          canonKey = null;
+          await supabase.from('name_audit_jobs').update({ groups: state() }).eq('id', job.id);
+        }
         while (canonKey !== 'done') {
+
           const { data: cc, error: caErr } = await supabase.rpc('name_audit_canonicalize_chunk', {
             p_job_id: job.id, p_after_key: canonKey === 'done' ? null : canonKey, p_limit: 500,
           });
@@ -815,6 +840,38 @@ serve(async (req) => {
           collapsed = true;
           await supabase.from('name_audit_jobs').update({ groups: state() }).eq('id', job.id);
         }
+
+        // Phase 2e: verification sweep. Any name that still sits on its own
+        // while a longer variant of it exists is merged now, so grouping can
+        // never silently miss a "Clay Travis" style case.
+        while (!verified) {
+          const { data: uk, error: ukErr } = await supabase.rpc('name_audit_unmerged_keys', {
+            p_job_id: job.id, p_limit: 500,
+          });
+          if (ukErr) throw new Error(`verify keys: ${ukErr.message}`);
+          const keys = ((uk || []) as any[]).map((r) => String(r.person_key)).filter(Boolean);
+          if (!keys.length) {
+            verified = true;
+            unmerged = 0;
+            await supabase.from('name_audit_jobs').update({ groups: state() }).eq('id', job.id);
+            break;
+          }
+          const { data: fixed, error: fixErr } = await supabase.rpc('name_audit_canonicalize_keys', {
+            p_job_id: job.id, p_keys: keys,
+          });
+          if (fixErr) throw new Error(`verify merge: ${fixErr.message}`);
+          await supabase.rpc('name_audit_canonical_collapse', { p_job_id: job.id });
+          unmerged = keys.length;
+          await supabase.from('name_audit_jobs').update({ groups: state() }).eq('id', job.id);
+          await heartbeat();
+          // Nothing could be merged (ambiguous single-token keys) — stop looping.
+          if (!Number(fixed || 0)) { verified = true; await supabase.from('name_audit_jobs').update({ groups: state() }).eq('id', job.id); break; }
+          if (Date.now() - started > TIME_BUDGET_MS) {
+            await invokeWorker(job.id);
+            return json({ ok: true, handedOff: 'verify', unmerged });
+          }
+        }
+
 
         // Phase 3: duplicate-variant findings in cursor chunks.
 

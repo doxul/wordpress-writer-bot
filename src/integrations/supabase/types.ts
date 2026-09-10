@@ -1586,6 +1586,10 @@ export type Database = {
         Args: { p_after_key: string; p_job_id: string; p_limit?: number }
         Returns: Json
       }
+      name_audit_canonicalize_keys: {
+        Args: { p_job_id: string; p_keys: string[] }
+        Returns: number
+      }
       name_audit_claim_batch: {
         Args: {
           p_job_id: string
@@ -1648,6 +1652,13 @@ export type Database = {
       }
       name_audit_single_token_keys: {
         Args: { p_after_key: string; p_job_id: string; p_limit?: number }
+        Returns: {
+          person_key: string
+        }[]
+      }
+      name_audit_unmerged_count: { Args: { p_job_id: string }; Returns: number }
+      name_audit_unmerged_keys: {
+        Args: { p_job_id: string; p_limit?: number }
         Returns: {
           person_key: string
         }[]

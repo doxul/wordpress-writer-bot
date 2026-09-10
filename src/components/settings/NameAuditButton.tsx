@@ -22,13 +22,17 @@ interface AuditJob {
   groups: {
     aliasKey?: string | null;
     poolKey?: string | null;
+    poolDone?: boolean;
     canonKey?: string | null;
     fuzzyKey?: string | null;
     collapsed?: boolean;
+    verified?: boolean;
+    unmerged?: number;
     dupeKey?: string | null;
     paidChecks?: number;
     skippedNotMisspelled?: number;
   } | null;
+
 }
 
 interface FindingRow {
@@ -415,7 +419,9 @@ export const NameAuditButton = ({ siteId, siteName }: Props) => {
     : g.poolKey !== 'done' ? { text: 'indexing full names', cursor: g.poolKey }
     : g.canonKey !== 'done' ? { text: 'joining every spelling to one person', cursor: g.canonKey }
     : g.fuzzyKey !== 'done' ? { text: 'merging one-letter spelling variants', cursor: g.fuzzyKey }
+    : !g.verified ? { text: 'double-checking that no name was left out', cursor: g.fuzzyKey }
     : { text: 'building the duplicate groups', cursor: g.dupeKey };
+
 
   // Rough position through the alphabet, so the bar moves during step 2.
   const alphaPct = (() => {
@@ -551,7 +557,9 @@ export const NameAuditButton = ({ siteId, siteName }: Props) => {
           <div className="text-[11px] text-muted-foreground">
             Names paid to check: {(g.paidChecks ?? job.searches_used).toLocaleString()} · Skipped as correctly
             spelled: {(g.skippedNotMisspelled ?? 0).toLocaleString()}
+            {typeof g.unmerged === 'number' && g.unmerged > 0 && ` · names still to fold into a group: ${g.unmerged.toLocaleString()}`}
           </div>
+
 
           {isStalled && (
             <div className="text-[11px] text-amber-700">

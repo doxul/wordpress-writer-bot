@@ -998,10 +998,18 @@ serve(async (req) => {
           // A name already inside a duplicate/variant group has its answer; a
           // paid search cannot change it, so no credit is spent.
           if (g.s.length > 1 || (groupSize.get(g.k) || 1) > 1) { doneIdxs.push(g.idx); return; }
+          // Only names that look genuinely misspelled are worth paying for.
+          if (!looksMisspelled(nameTokens, wiki.persons)) {
+            skippedNotMisspelled++;
+            cacheWrites.push({ subject_key: `nameaudit:${g.k}`, subject_name: display(nameTokens), field: 'canonical_name', source: NAME_CACHE_SOURCE, value: 'clean' });
+            doneIdxs.push(g.idx);
+            return;
+          }
           unresolved.push(g);
         }, () => { heartbeat().then(() => {}, () => {}); });
 
         // Stage C — paid consensus, wider pool with step-down on rate limits.
+        const merges: { from: string; ckey: string; name: string; g: Group & { idx: number } }[] = [];
         let searloConc = SEARLO_CONC;
         await pool(unresolved, searloConc, 28000, async (g) => {
           if (exhausted || workerAbort.aborted) return;
@@ -1020,6 +1028,8 @@ serve(async (req) => {
           } else if (consensus && 'suggestion' in consensus) {
             if (acceptSuggestion(nameTokens, consensus.suggestion)) {
               findingRows.push(...mkRows(g, 'wrong_person', consensus.suggestion, 'medium', consensus.evidence));
+              const ckey = groupKeyOf(consensus.suggestion);
+              if (ckey && ckey !== g.k) merges.push({ from: g.k, ckey, name: consensus.suggestion, g });
             }
             cacheWrites.push({ subject_key: `nameaudit:${g.k}`, subject_name: display(nameTokens), field: 'canonical_name', source: NAME_CACHE_SOURCE, value: consensus.suggestion });
           } else {
@@ -1028,6 +1038,33 @@ serve(async (req) => {
           }
           doneIdxs.push(g.idx);
         }, () => { heartbeat().then(() => {}, () => {}); });
+
+        // A corrected name joins the real person's group, so its posts show up
+        // beside that person's other posts instead of standing alone.
+        for (const m of merges) {
+          await supabase.from('name_audit_slug_keys')
+            .update({ canonical_key: m.ckey, canonical_name: m.name })
+            .eq('job_id', job.id).eq('person_key', m.from);
+          await supabase.from('name_audit_aliases').upsert({
+            job_id: job.id, person_key: m.from, canonical_key: m.ckey, canonical_name: m.name,
+          }, { onConflict: 'job_id,person_key' }).then(() => {}, () => {});
+          const { data: members } = await supabase.from('name_audit_slug_keys')
+            .select('slug, wp_post_id, status').eq('job_id', job.id).eq('canonical_key', m.ckey).limit(200);
+          const mem = (members || []) as { slug: string; wp_post_id: number | null; status: string | null }[];
+          if (mem.length < 2) continue;
+          const groupMembers = mem.map((r) => ({
+            slug: r.slug, url: postUrl(r.slug, r.wp_post_id), status: r.status,
+          }));
+          findingRows.push(...m.g.s.map((s) => ({
+            job_id: job.id, site_id: job.site_id, group_key: m.ckey,
+            finding_type: 'duplicate_variant', slug: s.slug, wp_post_id: s.id,
+            title: titleFromSlug(s.slug), post_url: postUrl(s.slug, s.id),
+            suggested_name: m.name, confidence: 'medium',
+            evidence: `Corrected to "${m.name}" after a search, so it joins that person's group of ${mem.length} posts`,
+            group_members: groupMembers,
+          })));
+        }
+
 
         if (findingRows.length) {
           for (let i = 0; i < findingRows.length; i += 500) {

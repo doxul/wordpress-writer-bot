@@ -452,6 +452,9 @@ export const NameAuditButton = ({ siteId, siteName }: Props) => {
           {isActive || starting ? <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" /> : <UserCheck className="w-3.5 h-3.5 mr-1.5" />}
           {isActive ? 'Auditing names…' : isDone ? 'Re-run name audit' : 'Name audit'}
         </Button>
+        <Button variant="outline" size="sm" onClick={handleRegroup} disabled={starting}>
+          <RotateCw className="w-3.5 h-3.5 mr-1.5" /> Re-match all posts (free)
+        </Button>
         {(isActive || isPaused) && (
           <Button variant="ghost" size="sm" onClick={handlePauseResume}>
             {isPaused ? <Play className="w-3.5 h-3.5 mr-1" /> : <Pause className="w-3.5 h-3.5 mr-1" />}

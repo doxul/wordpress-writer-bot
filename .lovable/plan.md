@@ -20,7 +20,8 @@ Separately, when the paid search does find the right person, the result is only 
    - Still excluded — relatives: mother, mom, mum, father, dad, sister, brother, daughter, daughters, son, sons, child, children, kids, family, parents, siblings, cousin, nephew, niece, grandmother, grandfather, grandma, grandpa, widow, widower
    - Still excluded — money/legacy: estate, heir, heirs, inheritance, will, foundation, charity
    - No longer excluded, now grouped as duplicates: house, houses, home, mansion, car, cars, funeral, grave, death, died, die, dead, killer, murder, murderer, shooting, trial, lawsuit, album, albums, movie, movies, film, films, song, songs, tour, concert, book, books, show, series, episode, game, games, company, brand
-5. **The paused run resumes** with these rules; every finding it already produced is kept, and previously answered names are never paid for again.
+5. **A free regroup pass over all 89,992 posts.** Because the keyword rules changed, every post is regrouped from scratch with the new rules so posts that were previously left out (Kate Upton's house, death, movie and song posts, and the Jordan/Jordon style variants) now appear in the right group. This pass uses no paid searches at all — it is pure matching.
+6. **Then the name checking resumes** with the tighter paid rule; every remembered answer is reused, so already-answered names cost nothing.
 
 Still report-only: nothing on the WordPress site is renamed, rewritten or deleted. The report keeps its current columns plus the group-person column and your uploaded 90-day traffic figures.
 

@@ -585,6 +585,33 @@ serve(async (req) => {
       return json({ job });
     }
 
+    // ---- regroup: free re-match of every post with the current rules --------
+    // Archives the active run (its findings and CSV stay readable) and starts a
+    // fresh grouping pass over all posts. No paid searches are used for
+    // grouping; the checking stage that follows reuses remembered answers.
+    if (action === 'regroup') {
+      const siteId = String(body?.siteId || '');
+      if (!siteId) return json({ error: 'siteId required' }, 400);
+      const { data: site } = await supabase.from('wordpress_sites').select('id, user_id').eq('id', siteId).maybeSingle();
+      if (!site) return json({ error: 'Site not found' }, 404);
+
+      const { data: active } = await supabase.from('name_audit_jobs').select('id, user_id')
+        .eq('site_id', siteId).in('status', ['pending', 'running', 'paused'])
+        .order('created_at', { ascending: false }).limit(1).maybeSingle();
+      if (active) {
+        await supabase.from('name_audit_jobs')
+          .update({ status: 'done', stage: 'done', worker_token: null, lease_expires_at: null })
+          .eq('id', active.id);
+      }
+
+      const { data: job, error } = await supabase.from('name_audit_jobs')
+        .insert({ user_id: active?.user_id || site.user_id, site_id: siteId, status: 'pending', stage: 'grouping' })
+        .select().single();
+      if (error) return json({ error: error.message }, 500);
+      await invokeWorker(job.id);
+      return json({ job, regrouped: true });
+    }
+
     // ---- pause / resume ----------------------------------------------------
     if (action === 'pause' || action === 'resume') {
       const { data: job } = await supabase.from('name_audit_jobs').select('*').eq('id', body.jobId).maybeSingle();

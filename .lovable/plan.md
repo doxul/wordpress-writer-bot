@@ -16,18 +16,17 @@ Separately, when the paid search does find the right person, the result is only 
    Names that are simply obscure but spelled fine are left alone and cost nothing. One search per name, never a second.
 2. **The corrected name joins the real person's group.** When a search resolves a name, that name is re-pointed at the corrected person's group key, so its posts appear inside the Kate Upton group alongside "Kate Upton Net Worth" and its other variants, with the correction shown as the reason. The standalone "wrong person" row is kept too, so nothing is lost from the report.
 3. **Groups are still named after the real person** — the encyclopedia-confirmed name wins over any typed variant.
-4. **Derivative keywords stay excluded** — a slug containing any of these words is a different keyword and never joins the person's group:
-   - Relatives: mother, mom, mum, father, dad, sister, brother, daughter, daughters, son, sons, child, children, kids, family, parents, siblings, cousin, nephew, niece, grandmother, grandfather, grandma, grandpa, widow, widower
-   - Money/legacy: estate, heir, heirs, inheritance, will, foundation, charity
-   - Property: house, houses, home, mansion, car, cars
-   - Death/legal: funeral, grave, death, died, die, dead, killer, murder, murderer, shooting, trial, lawsuit
-   - Works and business: album, albums, movie, movies, film, films, song, songs, tour, concert, book, books, show, series, episode, game, games, company, brand
+4. **Only relatives and money/legacy words keep a post out of the person's group.** Everything else now counts as a duplicate of that person.
+   - Still excluded — relatives: mother, mom, mum, father, dad, sister, brother, daughter, daughters, son, sons, child, children, kids, family, parents, siblings, cousin, nephew, niece, grandmother, grandfather, grandma, grandpa, widow, widower
+   - Still excluded — money/legacy: estate, heir, heirs, inheritance, will, foundation, charity
+   - No longer excluded, now grouped as duplicates: house, houses, home, mansion, car, cars, funeral, grave, death, died, die, dead, killer, murder, murderer, shooting, trial, lawsuit, album, albums, movie, movies, film, films, song, songs, tour, concert, book, books, show, series, episode, game, games, company, brand
 5. **The paused run resumes** with these rules; every finding it already produced is kept, and previously answered names are never paid for again.
 
 Still report-only: nothing on the WordPress site is renamed, rewritten or deleted. The report keeps its current columns plus the group-person column and your uploaded 90-day traffic figures.
 
 ## Technical notes
 
+- Migration: trim `v_blocked` in `public.name_audit_group_chunk` (and the mirrored `BLOCKED` set in the worker) to relatives + money/legacy only, dropping the property, death/legal and works/business tokens so those slugs group normally. Because grouping changes, the run re-enters the grouping/linking substeps before checking.
 - `supabase/functions/name-audit/index.ts`
   - Add a `looksMisspelled()` gate before Stage C: require the key to be person-like, 2–4 tokens, not in a group (`groupSize <= 1`), no cached decision, and at least one token within edit distance 1–2 of a token in the encyclopedia's best search hit for that name (reuse the existing `wikiCheck` search candidates so no extra paid call is needed). Names failing the gate are marked done with a `clean` cache write.
   - After an accepted consensus suggestion, resolve the suggestion to its canonical key and `UPDATE name_audit_slug_keys SET canonical_key, canonical_name` for that job's rows with the wrong `person_key`, plus an alias row in `name_audit_aliases`, so the dupes pass emits the merged group.

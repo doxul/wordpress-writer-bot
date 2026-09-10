@@ -58,20 +58,16 @@ const FILLER = new Set([
   '2018', '2019', '2020', '2021', '2022', '2023', '2024', '2025', '2026',
 ]);
 
-// Words that make a slug a DIFFERENT keyword (a relative, an estate, a work),
-// so it must never be grouped as a duplicate of the person's own post.
+// Only relatives and money/legacy words make a slug a DIFFERENT keyword, so it
+// must never be grouped as a duplicate of the person's own post. Property,
+// death/legal and works/business words now group as duplicates of the person.
 // Mirrors v_blocked in public.name_audit_group_chunk.
 const BLOCKED = new Set([
-  'estate', 'mother', 'mom', 'mum', 'father', 'dad', 'sister', 'brother',
+  'mother', 'mom', 'mum', 'father', 'dad', 'sister', 'brother',
   'daughter', 'son', 'sons', 'daughters', 'kids', 'children', 'child', 'family',
   'parents', 'siblings', 'cousin', 'nephew', 'niece', 'grandmother',
-  'grandfather', 'grandma', 'grandpa', 'widow', 'widower', 'heir', 'heirs',
-  'inheritance', 'will', 'foundation', 'charity', 'house', 'houses', 'mansion',
-  'home', 'car', 'cars', 'funeral', 'grave', 'death', 'died', 'die', 'dead',
-  'killer', 'murder', 'murderer', 'shooting', 'trial', 'lawsuit', 'album',
-  'albums', 'movie', 'movies', 'film', 'films', 'song', 'songs', 'tour',
-  'concert', 'book', 'books', 'show', 'series', 'episode', 'game', 'games',
-  'company', 'brand',
+  'grandfather', 'grandma', 'grandpa', 'widow', 'widower',
+  'estate', 'heir', 'heirs', 'inheritance', 'will', 'foundation', 'charity',
 ]);
 
 const normTok = (w: string) =>

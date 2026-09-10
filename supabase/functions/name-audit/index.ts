@@ -189,15 +189,24 @@ async function wikiGet(url: string, signal?: AbortSignal): Promise<any | null> {
   try { return await resp.json(); } catch { return null; }
 }
 
-// Free encyclopedia check: exact person page, close-spelling person page, or null.
-async function wikiCheck(nameTokens: string[], signal?: AbortSignal): Promise<{ kind: 'clean' } | { kind: 'misspelling'; suggestion: string } | { kind: 'unknown' }> {
+// Free encyclopedia check: exact person page, close-spelling person page, or
+// unknown. On "unknown" it also returns the person names the encyclopedia
+// offered, so the paid stage can tell a near-miss spelling ("Kay Upton" vs
+// "Kate Upton") from a name that resembles nothing known.
+type WikiVerdict =
+  | { kind: 'clean' }
+  | { kind: 'misspelling'; suggestion: string }
+  | { kind: 'unknown'; persons: string[] };
+
+async function wikiCheck(nameTokens: string[], signal?: AbortSignal): Promise<WikiVerdict> {
   const name = display(nameTokens);
   const sJson = await wikiGet(`https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(name)}&srlimit=3&format=json&origin=*`, signal);
   const hits: Array<{ title: string }> = sJson?.query?.search || [];
   const cands = hits.map((h) => (h.title || '').trim()).filter((t) => t && !/^(list of|index of)/i.test(t)).slice(0, 3);
-  if (!cands.length) return { kind: 'unknown' };
+  if (!cands.length) return { kind: 'unknown', persons: [] };
   const eJson = await wikiGet(`https://en.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1&exintro=1&exlimit=max&redirects=1&titles=${encodeURIComponent(cands.join('|'))}&format=json&origin=*`, signal);
   const pages: any[] = Object.values(eJson?.query?.pages || {});
+  const persons: string[] = [];
   for (const p of pages) {
     const ex = String(p?.extract || '');
     const pt = String(p?.title || '').trim();
@@ -205,15 +214,45 @@ async function wikiCheck(nameTokens: string[], signal?: AbortSignal): Promise<{ 
     const looksLikePerson = /\b(born|is an?|was an?)\b/i.test(ex.slice(0, 700))
       && /(actor|actress|singer|rapper|model|director|producer|writer|athlete|player|comedian|dancer|entrepreneur|businessman|businesswoman|youtuber|influencer|presenter|host|musician|songwriter|politician|chef)/i.test(ex.slice(0, 1400));
     if (!looksLikePerson) continue;
+    persons.push(pt);
     const ptTokens = pt.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).map(normTok);
     const keyTokens = nameTokens.map(normTok);
     if (ptTokens.join(' ') === keyTokens.join(' ')) return { kind: 'clean' };
     // Close spelling of the same person => misspelling finding.
     if (tokensSamePerson(keyTokens, ptTokens)) return { kind: 'misspelling', suggestion: pt };
     // Different name entirely — the encyclopedia maps this name elsewhere.
-    return { kind: 'unknown' };
+    break;
   }
-  return { kind: 'unknown' };
+  return { kind: 'unknown', persons };
+}
+
+// A name is worth paying for only when it looks like a genuine attempt at a
+// real person: one part of it is a near-miss of a known person's name, with the
+// remaining parts matching. "Kay Upton" -> Kate Upton qualifies; an obscure but
+// correctly spelled name resembling nothing does not.
+function looksMisspelled(nameTokens: string[], persons: string[]): boolean {
+  const key = nameTokens.map(normTok).filter(Boolean);
+  if (key.length < 2) return false;
+  for (const p of persons) {
+    const cand = p.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).map(normTok).filter(Boolean);
+    if (!cand.length || Math.abs(cand.length - key.length) > 1) continue;
+    const shared = key.filter((t) => cand.includes(t));
+    const leftKey = key.filter((t) => !cand.includes(t));
+    const leftCand = cand.filter((t) => !key.includes(t));
+    if (!shared.length || leftKey.length !== 1 || leftCand.length !== 1) continue;
+    const a = leftKey[0], b = leftCand[0];
+    if (a.length < 3 || b.length < 3) continue;
+    const d = damerau(a, b);
+    if (d >= 1 && d <= 2) return true;
+  }
+  return false;
+}
+
+// Group key used by the grouping pass: distinct, filler-free tokens, sorted.
+function groupKeyOf(name: string): string {
+  const toks = (name || '').toLowerCase().split(/[^a-z0-9]+/i).map(normTok)
+    .filter((t) => t && !FILLER.has(t) && !BLOCKED.has(t));
+  return [...new Set(toks)].sort().join(' ');
 }
 
 // Bulk encyclopedia check: up to WIKI_BULK names resolved in ONE request via

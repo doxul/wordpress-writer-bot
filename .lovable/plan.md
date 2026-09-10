@@ -26,6 +26,7 @@ Still report-only: nothing on the WordPress site is renamed, rewritten or delete
 
 ## Technical notes
 
+- Migration: trim `v_blocked` in `public.name_audit_group_chunk` (and the mirrored `BLOCKED` set in the worker) to relatives + money/legacy only, dropping the property, death/legal and works/business tokens so those slugs group normally. Because grouping changes, the run re-enters the grouping/linking substeps before checking.
 - `supabase/functions/name-audit/index.ts`
   - Add a `looksMisspelled()` gate before Stage C: require the key to be person-like, 2–4 tokens, not in a group (`groupSize <= 1`), no cached decision, and at least one token within edit distance 1–2 of a token in the encyclopedia's best search hit for that name (reuse the existing `wikiCheck` search candidates so no extra paid call is needed). Names failing the gate are marked done with a `clean` cache write.
   - After an accepted consensus suggestion, resolve the suggestion to its canonical key and `UPDATE name_audit_slug_keys SET canonical_key, canonical_name` for that job's rows with the wrong `person_key`, plus an alias row in `name_audit_aliases`, so the dupes pass emits the merged group.

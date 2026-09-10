@@ -268,6 +268,21 @@ export const NameAuditButton = ({ siteId, siteName }: Props) => {
     }
   };
 
+  const handleRegroup = async () => {
+    setStarting(true);
+    try {
+      await invoke({ action: 'regroup', siteId });
+      toast({
+        title: 'Re-matching every post',
+        description: 'Free pass over all posts with the new rules — no search credits are used for this.',
+      });
+    } catch (e) {
+      toast({ title: 'Could not start re-match', description: e instanceof Error ? e.message : String(e), variant: 'destructive' });
+    } finally {
+      setStarting(false);
+    }
+  };
+
 
 
   const handleDownload = async () => {

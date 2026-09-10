@@ -548,6 +548,11 @@ export const NameAuditButton = ({ siteId, siteName }: Props) => {
             {isActive && ` · last activity ${secsSinceBeat}s ago`}
           </div>
 
+          <div className="text-[11px] text-muted-foreground">
+            Names paid to check: {(g.paidChecks ?? job.searches_used).toLocaleString()} · Skipped as correctly
+            spelled: {(g.skippedNotMisspelled ?? 0).toLocaleString()}
+          </div>
+
           {isStalled && (
             <div className="text-[11px] text-amber-700">
               Paused for {Math.round(secsSinceBeat / 60)} min — it is being restarted automatically and will carry on from where it stopped.

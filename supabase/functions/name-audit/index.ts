@@ -16,6 +16,7 @@ const LEASE_MS = 90000;
 const WORKER_MAX_MS = 40000;
 const WORKER_FANOUT = 3;      // parallel scan workers (paid pool is shared)
 const NAME_CACHE_SOURCE = 'nameaudit-v1';
+const WRITER_CACHE_SOURCE = 'namefix-v4';   // decisions remembered by the writer
 
 const WIKI_BULK = 20;         // names per bulk encyclopedia request
 const WIKI_CONC = 12;         // per-name encyclopedia fallback pool
@@ -38,6 +39,11 @@ const FILLER = new Set([
   'canadian', 'australian', 'indian',
   'relatives', 'members', 'divorce', 'spouse', 'partner', 'ex', 'about', 'with',
   'without',
+  // Measured leftover noise that made variants read as different people.
+  'current', 'peak', 'then', 'highest', 'lowest', 'estimated', 'final', 'young',
+  'younger', 'older', 'early', 'late', 'recent', 'forbes', 'rich', 'richest',
+  'money', 'value', 'vs', 'versus',
+  '2010', '2011', '2012', '2013', '2014', '2015', '2016', '2017',
   'for', 'from', 'by', 'at', 'to', 'over', 'under', 'after', 'before',
   'between', 'through', 'during', 'like', 'as', 'because', 'since', 'until',
   'while', 'although', 'though', 'if', 'unless', 'whether', 'or', 'nor', 'not',
@@ -650,11 +656,12 @@ serve(async (req) => {
         // Phase 2b: link stage names / nicknames to the real name (free).
         const state = () => ({
           afterSlug: after, afterKey: nameCursor, nextIdx,
-          aliasKey, poolKey, canonKey, collapsed, dupeKey: dupeCursorRef.v,
+          aliasKey, poolKey, canonKey, fuzzyKey, collapsed, dupeKey: dupeCursorRef.v,
         });
         let aliasKey: string | null = cur.aliasKey ?? null;
         let poolKey: string | null = cur.poolKey ?? null;
         let canonKey: string | null = cur.canonKey ?? null;
+        let fuzzyKey: string | null = cur.fuzzyKey ?? null;
         let collapsed: boolean = cur.collapsed ?? false;
         const dupeCursorRef = { v: (cur.dupeKey ?? null) as string | null };
         if (job.stage !== 'linking') {
@@ -717,6 +724,25 @@ serve(async (req) => {
             return json({ ok: true, handedOff: 'canonicalizing', canonKey });
           }
         }
+
+        // Phase 2d: merge one-letter spelling variants (jordon/jordan) into the
+        // same group. Free — pure database work.
+        while (fuzzyKey !== 'done') {
+          const { data: fc, error: fErr } = await supabase.rpc('name_audit_fuzzy_merge', {
+            p_job_id: job.id, p_after_key: fuzzyKey === 'done' ? null : fuzzyKey, p_limit: 400,
+          });
+          if (fErr) throw new Error(`fuzzy merge: ${fErr.message}`);
+          const f2 = (fc || {}) as { updated: number; last_key: string | null };
+          if (!f2.last_key) { fuzzyKey = 'done'; break; }
+          fuzzyKey = f2.last_key;
+          await supabase.from('name_audit_jobs').update({ groups: state() }).eq('id', job.id);
+          await heartbeat();
+          if (Date.now() - started > TIME_BUDGET_MS) {
+            await invokeWorker(job.id);
+            return json({ ok: true, handedOff: 'fuzzy', fuzzyKey });
+          }
+        }
+
         if (!collapsed) {
           for (let pass = 0; pass < 3; pass++) {
             const { data: moved, error: colErr } = await supabase.rpc('name_audit_canonical_collapse', { p_job_id: job.id });
@@ -844,19 +870,51 @@ serve(async (req) => {
           candidates.push(b);
         }
 
-        // Remembered decisions: any name checked before is free.
-        const cacheKeys = candidates.map((c) => `nameaudit:${c.k}`);
+        // Remembered decisions: any name checked before is free. Reads both the
+        // audit's own memory and the writer's, so nothing is ever paid twice.
+        const cacheKeys = candidates.flatMap((c) => [`nameaudit:${c.k}`, `namefix:${c.k}`]);
         const cached = new Map<string, { value: string }>();
         for (let i = 0; i < cacheKeys.length; i += 200) {
           const { data: rows } = await supabase.from('bio_facts')
-            .select('subject_key, value').eq('field', 'canonical_name').eq('source', NAME_CACHE_SOURCE)
+            .select('subject_key, value, source').eq('field', 'canonical_name')
+            .in('source', [NAME_CACHE_SOURCE, WRITER_CACHE_SOURCE])
             .in('subject_key', cacheKeys.slice(i, i + 200));
-          for (const r of (rows || []) as any[]) cached.set(r.subject_key, { value: r.value });
+          for (const r of (rows || []) as any[]) {
+            if (!cached.has(r.subject_key)) cached.set(r.subject_key, { value: r.value });
+          }
+        }
+
+        // Names sitting in a duplicate group already have their answer; a paid
+        // search cannot change it, so it is never spent on them.
+        const groupSize = new Map<string, number>();
+        {
+          const keys = candidates.map((c) => c.k);
+          const canonOf = new Map<string, string>();
+          for (let i = 0; i < keys.length; i += 200) {
+            const { data: rows } = await supabase.from('name_audit_slug_keys')
+              .select('person_key, canonical_key').eq('job_id', job.id)
+              .in('person_key', keys.slice(i, i + 200));
+            for (const r of (rows || []) as any[]) {
+              canonOf.set(r.person_key, r.canonical_key || r.person_key);
+            }
+          }
+          const canonKeys = [...new Set(canonOf.values())];
+          const counts = new Map<string, number>();
+          for (let i = 0; i < canonKeys.length; i += 200) {
+            const { data: rows } = await supabase.from('name_audit_slug_keys')
+              .select('canonical_key, person_key').eq('job_id', job.id)
+              .in('canonical_key', canonKeys.slice(i, i + 200));
+            for (const r of (rows || []) as any[]) {
+              const ck = r.canonical_key || r.person_key;
+              counts.set(ck, (counts.get(ck) || 0) + 1);
+            }
+          }
+          for (const [pk, ck] of canonOf.entries()) groupSize.set(pk, counts.get(ck) || 1);
         }
 
         const toCheck: { idx: number; k: string; s: Member[] }[] = [];
         for (const g of candidates) {
-          const hit = cached.get(`nameaudit:${g.k}`);
+          const hit = cached.get(`nameaudit:${g.k}`) || cached.get(`namefix:${g.k}`);
           if (!hit) { toCheck.push(g); continue; }
           if (hit.value && hit.value !== 'clean') {
             findingRows.push(...mkRows(g, 'misspelling', hit.value, 'high',
@@ -902,8 +960,9 @@ serve(async (req) => {
             doneIdxs.push(g.idx);
             return;
           }
-          // Names already reported as duplicate variants don't need a paid search.
-          if (g.s.length > 1) { doneIdxs.push(g.idx); return; }
+          // A name already inside a duplicate/variant group has its answer; a
+          // paid search cannot change it, so no credit is spent.
+          if (g.s.length > 1 || (groupSize.get(g.k) || 1) > 1) { doneIdxs.push(g.idx); return; }
           unresolved.push(g);
         }, () => { heartbeat().then(() => {}, () => {}); });
 
@@ -928,6 +987,9 @@ serve(async (req) => {
               findingRows.push(...mkRows(g, 'wrong_person', consensus.suggestion, 'medium', consensus.evidence));
             }
             cacheWrites.push({ subject_key: `nameaudit:${g.k}`, subject_name: display(nameTokens), field: 'canonical_name', source: NAME_CACHE_SOURCE, value: consensus.suggestion });
+          } else {
+            // No answer at all: remember it so this name is never paid for again.
+            cacheWrites.push({ subject_key: `nameaudit:${g.k}`, subject_name: display(nameTokens), field: 'canonical_name', source: NAME_CACHE_SOURCE, value: 'clean' });
           }
           doneIdxs.push(g.idx);
         }, () => { heartbeat().then(() => {}, () => {}); });

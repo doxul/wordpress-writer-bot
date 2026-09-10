@@ -1608,6 +1608,10 @@ export type Database = {
         }
         Returns: Json
       }
+      name_audit_fuzzy_merge: {
+        Args: { p_after_key: string; p_job_id: string; p_limit?: number }
+        Returns: Json
+      }
       name_audit_group_chunk: {
         Args: {
           p_after_slug: string
@@ -1617,6 +1621,7 @@ export type Database = {
         }
         Returns: Json
       }
+      name_audit_is_edit1: { Args: { a: string; b: string }; Returns: boolean }
       name_audit_is_subseq: {
         Args: { p_long: string[]; p_short: string[] }
         Returns: boolean

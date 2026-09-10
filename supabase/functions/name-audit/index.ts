@@ -838,6 +838,7 @@ serve(async (req) => {
           if (total) await supabase.from('name_audit_jobs').update({ distinct_names: total }).eq('id', job.id);
         }
         let searchesUsed = 0;
+        let skippedNotMisspelled = 0;
         let exhausted = false;
         const findingRows: any[] = [];
         const workerId = token.slice(0, 8);

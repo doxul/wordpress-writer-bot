@@ -1,25 +1,31 @@
-# Turn off paid searching for this run — variants only
+# Spend searches only on clearly wrong names — and put the corrected name in the right group
 
-## What the paid searches are for
+## What is happening today
 
-The scan has two different jobs, and only one of them costs money:
+The scan has two parts. Grouping name variations is free. The paid search is the "who was really meant" check, and it runs for every name the free encyclopedia could not confirm — including one-off names that nobody searches for. That is where the credits go.
 
-- **Free part** — grouping name variations (Jordan / Jordon / "peak" / "then and now"), and checking each name against the free encyclopedia to catch misspellings. This is what produced the 21,205 findings so far.
-- **Paid part** — the "wrong person" check: for a name the free encyclopedia cannot recognise at all (Gal Bardot, Eddie Glanville), it buys one search to work out who was really meant.
-
-So the 1,796 searches on the current run were not repeats of earlier searching — they were spent on names left over after the free stages, on names that are not inside any group. Since your goal here is matching name variations, that stage is not what you need.
+Separately, when the paid search does find the right person, the result is only written out as its own "wrong person" row. So "Kay Upton Net Worth" is reported on its own instead of being pulled into the Kate Upton group with her other posts — which is what you actually want to see in the report.
 
 ## The change
 
-1. Add a **Paid wrong-person check** switch on the CineNetWorth Name Audit panel, **off by default**.
-2. With it off, a name that the free encyclopedia can't confirm is simply marked done and no credit is ever spent. Grouping, variant merging, one-letter spelling merges and encyclopedia misspelling findings all continue exactly as now.
-3. The current paused run resumes in this free-only mode, so it finishes the remaining names at no cost and keeps every finding it already has.
-4. The report stays the same file with the same columns plus your uploaded 90-day traffic figures; "wrong person" rows simply won't be added while the switch is off.
+1. **Only pay for names that look genuinely wrong.** A name gets one paid search only when all of these hold:
+   - the free encyclopedia gave no confident match, and
+   - the name is not already inside a variation group, and
+   - it has not already been answered by a remembered earlier decision, and
+   - it looks like a real attempt at a person's name that is *close to but not equal to* a known person — i.e. one part of the name is a near-miss (Kay/Kate, Jordon/Jordan, Bardot/Gadot) rather than a name with no resemblance to anything known.
+   Names that are simply obscure but spelled fine are left alone and cost nothing. One search per name, never a second.
+2. **The corrected name joins the real person's group.** When a search resolves a name, that name is re-pointed at the corrected person's group key, so its posts appear inside the Kate Upton group alongside "Kate Upton Net Worth" and its other variants, with the correction shown as the reason. The standalone "wrong person" row is kept too, so nothing is lost from the report.
+3. **Groups are still named after the real person** — the encyclopedia-confirmed name wins over any typed variant.
+4. **Derivative keywords stay excluded** — estate, sister, daughter, mom, death, movie, album and the rest never join a person's group.
+5. **The paused run resumes** with these rules; every finding it already produced is kept, and previously answered names are never paid for again.
 
-Still report-only: nothing on the WordPress site is renamed, rewritten or deleted.
+Still report-only: nothing on the WordPress site is renamed, rewritten or deleted. The report keeps its current columns plus the group-person column and your uploaded 90-day traffic figures.
 
 ## Technical notes
 
-- Migration: add `paid_search boolean not null default false` to `public.name_audit_jobs`.
-- `supabase/functions/name-audit/index.ts`: read the flag onto the job; when false, skip Stage C entirely (mark `unresolved` idxs done and cache them as `clean` under `nameaudit-v1` so a later paid pass can still pick them up), and leave the 402/throttle handling untouched for when it is on. `start` accepts the flag from the request body.
-- `src/components/settings/NameAuditButton.tsx`: switch bound to the flag, shown on the panel and passed on start; on resume, patch the existing job row so the paused run continues free-only. Progress line hides "searches used" when the flag is off.
+- `supabase/functions/name-audit/index.ts`
+  - Add a `looksMisspelled()` gate before Stage C: require the key to be person-like, 2–4 tokens, not in a group (`groupSize <= 1`), no cached decision, and at least one token within edit distance 1–2 of a token in the encyclopedia's best search hit for that name (reuse the existing `wikiCheck` search candidates so no extra paid call is needed). Names failing the gate are marked done with a `clean` cache write.
+  - After an accepted consensus suggestion, resolve the suggestion to its canonical key and `UPDATE name_audit_slug_keys SET canonical_key, canonical_name` for that job's rows with the wrong `person_key`, plus an alias row in `name_audit_aliases`, so the dupes pass emits the merged group.
+  - Re-run `name_audit_dupes_chunk` for touched canonical keys (or re-enter the `dupes` substep at the end of `checking`) so merged groups appear as duplicate findings; keep 402-only exhaustion handling.
+- `src/components/settings/NameAuditButton.tsx`: no CSV schema change; show "paid checks used" plus how many names were skipped as not-misspelled in the progress line.
+- Resume the existing paused job rather than starting a new one, so its 21k findings and searches are retained.

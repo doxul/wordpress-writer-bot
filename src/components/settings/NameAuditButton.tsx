@@ -26,6 +26,8 @@ interface AuditJob {
     fuzzyKey?: string | null;
     collapsed?: boolean;
     dupeKey?: string | null;
+    paidChecks?: number;
+    skippedNotMisspelled?: number;
   } | null;
 }
 
@@ -266,6 +268,21 @@ export const NameAuditButton = ({ siteId, siteName }: Props) => {
     }
   };
 
+  const handleRegroup = async () => {
+    setStarting(true);
+    try {
+      await invoke({ action: 'regroup', siteId });
+      toast({
+        title: 'Re-matching every post',
+        description: 'Free pass over all posts with the new rules — no search credits are used for this.',
+      });
+    } catch (e) {
+      toast({ title: 'Could not start re-match', description: e instanceof Error ? e.message : String(e), variant: 'destructive' });
+    } finally {
+      setStarting(false);
+    }
+  };
+
 
 
   const handleDownload = async () => {
@@ -435,6 +452,9 @@ export const NameAuditButton = ({ siteId, siteName }: Props) => {
           {isActive || starting ? <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" /> : <UserCheck className="w-3.5 h-3.5 mr-1.5" />}
           {isActive ? 'Auditing names…' : isDone ? 'Re-run name audit' : 'Name audit'}
         </Button>
+        <Button variant="outline" size="sm" onClick={handleRegroup} disabled={starting}>
+          <RotateCw className="w-3.5 h-3.5 mr-1.5" /> Re-match all posts (free)
+        </Button>
         {(isActive || isPaused) && (
           <Button variant="ghost" size="sm" onClick={handlePauseResume}>
             {isPaused ? <Play className="w-3.5 h-3.5 mr-1" /> : <Pause className="w-3.5 h-3.5 mr-1" />}
@@ -526,6 +546,11 @@ export const NameAuditButton = ({ siteId, siteName }: Props) => {
           <div className="text-[11px] text-muted-foreground">
             Duplicate groups: {job.groups_found.toLocaleString()} · Running for {elapsed}
             {isActive && ` · last activity ${secsSinceBeat}s ago`}
+          </div>
+
+          <div className="text-[11px] text-muted-foreground">
+            Names paid to check: {(g.paidChecks ?? job.searches_used).toLocaleString()} · Skipped as correctly
+            spelled: {(g.skippedNotMisspelled ?? 0).toLocaleString()}
           </div>
 
           {isStalled && (

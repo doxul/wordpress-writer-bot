@@ -58,20 +58,16 @@ const FILLER = new Set([
   '2018', '2019', '2020', '2021', '2022', '2023', '2024', '2025', '2026',
 ]);
 
-// Words that make a slug a DIFFERENT keyword (a relative, an estate, a work),
-// so it must never be grouped as a duplicate of the person's own post.
+// Only relatives and money/legacy words make a slug a DIFFERENT keyword, so it
+// must never be grouped as a duplicate of the person's own post. Property,
+// death/legal and works/business words now group as duplicates of the person.
 // Mirrors v_blocked in public.name_audit_group_chunk.
 const BLOCKED = new Set([
-  'estate', 'mother', 'mom', 'mum', 'father', 'dad', 'sister', 'brother',
+  'mother', 'mom', 'mum', 'father', 'dad', 'sister', 'brother',
   'daughter', 'son', 'sons', 'daughters', 'kids', 'children', 'child', 'family',
   'parents', 'siblings', 'cousin', 'nephew', 'niece', 'grandmother',
-  'grandfather', 'grandma', 'grandpa', 'widow', 'widower', 'heir', 'heirs',
-  'inheritance', 'will', 'foundation', 'charity', 'house', 'houses', 'mansion',
-  'home', 'car', 'cars', 'funeral', 'grave', 'death', 'died', 'die', 'dead',
-  'killer', 'murder', 'murderer', 'shooting', 'trial', 'lawsuit', 'album',
-  'albums', 'movie', 'movies', 'film', 'films', 'song', 'songs', 'tour',
-  'concert', 'book', 'books', 'show', 'series', 'episode', 'game', 'games',
-  'company', 'brand',
+  'grandfather', 'grandma', 'grandpa', 'widow', 'widower',
+  'estate', 'heir', 'heirs', 'inheritance', 'will', 'foundation', 'charity',
 ]);
 
 const normTok = (w: string) =>
@@ -193,15 +189,24 @@ async function wikiGet(url: string, signal?: AbortSignal): Promise<any | null> {
   try { return await resp.json(); } catch { return null; }
 }
 
-// Free encyclopedia check: exact person page, close-spelling person page, or null.
-async function wikiCheck(nameTokens: string[], signal?: AbortSignal): Promise<{ kind: 'clean' } | { kind: 'misspelling'; suggestion: string } | { kind: 'unknown' }> {
+// Free encyclopedia check: exact person page, close-spelling person page, or
+// unknown. On "unknown" it also returns the person names the encyclopedia
+// offered, so the paid stage can tell a near-miss spelling ("Kay Upton" vs
+// "Kate Upton") from a name that resembles nothing known.
+type WikiVerdict =
+  | { kind: 'clean' }
+  | { kind: 'misspelling'; suggestion: string }
+  | { kind: 'unknown'; persons: string[] };
+
+async function wikiCheck(nameTokens: string[], signal?: AbortSignal): Promise<WikiVerdict> {
   const name = display(nameTokens);
   const sJson = await wikiGet(`https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(name)}&srlimit=3&format=json&origin=*`, signal);
   const hits: Array<{ title: string }> = sJson?.query?.search || [];
   const cands = hits.map((h) => (h.title || '').trim()).filter((t) => t && !/^(list of|index of)/i.test(t)).slice(0, 3);
-  if (!cands.length) return { kind: 'unknown' };
+  if (!cands.length) return { kind: 'unknown', persons: [] };
   const eJson = await wikiGet(`https://en.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1&exintro=1&exlimit=max&redirects=1&titles=${encodeURIComponent(cands.join('|'))}&format=json&origin=*`, signal);
   const pages: any[] = Object.values(eJson?.query?.pages || {});
+  const persons: string[] = [];
   for (const p of pages) {
     const ex = String(p?.extract || '');
     const pt = String(p?.title || '').trim();
@@ -209,15 +214,45 @@ async function wikiCheck(nameTokens: string[], signal?: AbortSignal): Promise<{ 
     const looksLikePerson = /\b(born|is an?|was an?)\b/i.test(ex.slice(0, 700))
       && /(actor|actress|singer|rapper|model|director|producer|writer|athlete|player|comedian|dancer|entrepreneur|businessman|businesswoman|youtuber|influencer|presenter|host|musician|songwriter|politician|chef)/i.test(ex.slice(0, 1400));
     if (!looksLikePerson) continue;
+    persons.push(pt);
     const ptTokens = pt.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).map(normTok);
     const keyTokens = nameTokens.map(normTok);
     if (ptTokens.join(' ') === keyTokens.join(' ')) return { kind: 'clean' };
     // Close spelling of the same person => misspelling finding.
     if (tokensSamePerson(keyTokens, ptTokens)) return { kind: 'misspelling', suggestion: pt };
     // Different name entirely — the encyclopedia maps this name elsewhere.
-    return { kind: 'unknown' };
+    break;
   }
-  return { kind: 'unknown' };
+  return { kind: 'unknown', persons };
+}
+
+// A name is worth paying for only when it looks like a genuine attempt at a
+// real person: one part of it is a near-miss of a known person's name, with the
+// remaining parts matching. "Kay Upton" -> Kate Upton qualifies; an obscure but
+// correctly spelled name resembling nothing does not.
+function looksMisspelled(nameTokens: string[], persons: string[]): boolean {
+  const key = nameTokens.map(normTok).filter(Boolean);
+  if (key.length < 2) return false;
+  for (const p of persons) {
+    const cand = p.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).map(normTok).filter(Boolean);
+    if (!cand.length || Math.abs(cand.length - key.length) > 1) continue;
+    const shared = key.filter((t) => cand.includes(t));
+    const leftKey = key.filter((t) => !cand.includes(t));
+    const leftCand = cand.filter((t) => !key.includes(t));
+    if (!shared.length || leftKey.length !== 1 || leftCand.length !== 1) continue;
+    const a = leftKey[0], b = leftCand[0];
+    if (a.length < 3 || b.length < 3) continue;
+    const d = damerau(a, b);
+    if (d >= 1 && d <= 2) return true;
+  }
+  return false;
+}
+
+// Group key used by the grouping pass: distinct, filler-free tokens, sorted.
+function groupKeyOf(name: string): string {
+  const toks = (name || '').toLowerCase().split(/[^a-z0-9]+/i).map(normTok)
+    .filter((t) => t && !FILLER.has(t) && !BLOCKED.has(t));
+  return [...new Set(toks)].sort().join(' ');
 }
 
 // Bulk encyclopedia check: up to WIKI_BULK names resolved in ONE request via
@@ -550,6 +585,33 @@ serve(async (req) => {
       return json({ job });
     }
 
+    // ---- regroup: free re-match of every post with the current rules --------
+    // Archives the active run (its findings and CSV stay readable) and starts a
+    // fresh grouping pass over all posts. No paid searches are used for
+    // grouping; the checking stage that follows reuses remembered answers.
+    if (action === 'regroup') {
+      const siteId = String(body?.siteId || '');
+      if (!siteId) return json({ error: 'siteId required' }, 400);
+      const { data: site } = await supabase.from('wordpress_sites').select('id, user_id').eq('id', siteId).maybeSingle();
+      if (!site) return json({ error: 'Site not found' }, 404);
+
+      const { data: active } = await supabase.from('name_audit_jobs').select('id, user_id')
+        .eq('site_id', siteId).in('status', ['pending', 'running', 'paused'])
+        .order('created_at', { ascending: false }).limit(1).maybeSingle();
+      if (active) {
+        await supabase.from('name_audit_jobs')
+          .update({ status: 'done', stage: 'done', worker_token: null, lease_expires_at: null })
+          .eq('id', active.id);
+      }
+
+      const { data: job, error } = await supabase.from('name_audit_jobs')
+        .insert({ user_id: active?.user_id || site.user_id, site_id: siteId, status: 'pending', stage: 'grouping' })
+        .select().single();
+      if (error) return json({ error: error.message }, 500);
+      await invokeWorker(job.id);
+      return json({ job, regrouped: true });
+    }
+
     // ---- pause / resume ----------------------------------------------------
     if (action === 'pause' || action === 'resume') {
       const { data: job } = await supabase.from('name_audit_jobs').select('*').eq('id', body.jobId).maybeSingle();
@@ -803,6 +865,7 @@ serve(async (req) => {
           if (total) await supabase.from('name_audit_jobs').update({ distinct_names: total }).eq('id', job.id);
         }
         let searchesUsed = 0;
+        let skippedNotMisspelled = 0;
         let exhausted = false;
         const findingRows: any[] = [];
         const workerId = token.slice(0, 8);
@@ -963,10 +1026,18 @@ serve(async (req) => {
           // A name already inside a duplicate/variant group has its answer; a
           // paid search cannot change it, so no credit is spent.
           if (g.s.length > 1 || (groupSize.get(g.k) || 1) > 1) { doneIdxs.push(g.idx); return; }
+          // Only names that look genuinely misspelled are worth paying for.
+          if (!looksMisspelled(nameTokens, wiki.persons)) {
+            skippedNotMisspelled++;
+            cacheWrites.push({ subject_key: `nameaudit:${g.k}`, subject_name: display(nameTokens), field: 'canonical_name', source: NAME_CACHE_SOURCE, value: 'clean' });
+            doneIdxs.push(g.idx);
+            return;
+          }
           unresolved.push(g);
         }, () => { heartbeat().then(() => {}, () => {}); });
 
         // Stage C — paid consensus, wider pool with step-down on rate limits.
+        const merges: { from: string; ckey: string; name: string; g: Group & { idx: number } }[] = [];
         let searloConc = SEARLO_CONC;
         await pool(unresolved, searloConc, 28000, async (g) => {
           if (exhausted || workerAbort.aborted) return;
@@ -985,6 +1056,8 @@ serve(async (req) => {
           } else if (consensus && 'suggestion' in consensus) {
             if (acceptSuggestion(nameTokens, consensus.suggestion)) {
               findingRows.push(...mkRows(g, 'wrong_person', consensus.suggestion, 'medium', consensus.evidence));
+              const ckey = groupKeyOf(consensus.suggestion);
+              if (ckey && ckey !== g.k) merges.push({ from: g.k, ckey, name: consensus.suggestion, g });
             }
             cacheWrites.push({ subject_key: `nameaudit:${g.k}`, subject_name: display(nameTokens), field: 'canonical_name', source: NAME_CACHE_SOURCE, value: consensus.suggestion });
           } else {
@@ -993,6 +1066,33 @@ serve(async (req) => {
           }
           doneIdxs.push(g.idx);
         }, () => { heartbeat().then(() => {}, () => {}); });
+
+        // A corrected name joins the real person's group, so its posts show up
+        // beside that person's other posts instead of standing alone.
+        for (const m of merges) {
+          await supabase.from('name_audit_slug_keys')
+            .update({ canonical_key: m.ckey, canonical_name: m.name })
+            .eq('job_id', job.id).eq('person_key', m.from);
+          await supabase.from('name_audit_aliases').upsert({
+            job_id: job.id, person_key: m.from, canonical_key: m.ckey, canonical_name: m.name,
+          }, { onConflict: 'job_id,person_key' }).then(() => {}, () => {});
+          const { data: members } = await supabase.from('name_audit_slug_keys')
+            .select('slug, wp_post_id, status').eq('job_id', job.id).eq('canonical_key', m.ckey).limit(200);
+          const mem = (members || []) as { slug: string; wp_post_id: number | null; status: string | null }[];
+          if (mem.length < 2) continue;
+          const groupMembers = mem.map((r) => ({
+            slug: r.slug, url: postUrl(r.slug, r.wp_post_id), status: r.status,
+          }));
+          findingRows.push(...m.g.s.map((s) => ({
+            job_id: job.id, site_id: job.site_id, group_key: m.ckey,
+            finding_type: 'duplicate_variant', slug: s.slug, wp_post_id: s.id,
+            title: titleFromSlug(s.slug), post_url: postUrl(s.slug, s.id),
+            suggested_name: m.name, confidence: 'medium',
+            evidence: `Corrected to "${m.name}" after a search, so it joins that person's group of ${mem.length} posts`,
+            group_members: groupMembers,
+          })));
+        }
+
 
         if (findingRows.length) {
           for (let i = 0; i < findingRows.length; i += 500) {
@@ -1019,6 +1119,21 @@ serve(async (req) => {
           p_job_id: job.id, p_searches: searchesUsed,
           p_processed: doneCount, p_findings: findingsTotal || 0,
         });
+
+        // Counters for the Settings panel: names we paid to check vs names we
+        // deliberately did not pay for because they were not misspelled.
+        {
+          const { data: cur } = await supabase.from('name_audit_jobs')
+            .select('groups').eq('id', job.id).maybeSingle();
+          const meta = ((cur?.groups as any) || {}) as Record<string, unknown>;
+          await supabase.from('name_audit_jobs').update({
+            groups: {
+              ...meta,
+              paidChecks: Number(meta.paidChecks || 0) + searchesUsed,
+              skippedNotMisspelled: Number(meta.skippedNotMisspelled || 0) + skippedNotMisspelled,
+            },
+          }).eq('id', job.id);
+        }
 
         if (exhausted) {
           await supabase.from('name_audit_jobs').update({

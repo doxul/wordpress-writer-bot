@@ -26,6 +26,8 @@ interface AuditJob {
     fuzzyKey?: string | null;
     collapsed?: boolean;
     dupeKey?: string | null;
+    paidChecks?: number;
+    skippedNotMisspelled?: number;
   } | null;
 }
 

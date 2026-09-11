@@ -5242,12 +5242,15 @@ async function resolveCanonicalNameVariant(rawName: string, ctx: NameFixCtx): Pr
       // as it starts the same and shares at least half its letters.
       if (a[a.length - 1] !== b[b.length - 1]) {
         if (!soleMissing) return false;
+        if (a[0] !== b[0]) return false;
+        if (a.length > 6 || b.length > 6) return false;
         const setB = new Set(b.split(''));
         const shared = [...new Set(a.split(''))].filter((c) => setB.has(c)).length;
         if (shared / Math.max(a.length, b.length) < 0.5) return false;
         const d0 = damerauLevenshtein(a, b);
-        return d0 > 0 && d0 <= 4;
+        return d0 > 0 && d0 <= 3;
       }
+
     }
     const dist = damerauLevenshtein(a, b);
     return dist > 0 && dist <= 2;

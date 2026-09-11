@@ -132,6 +132,16 @@ const isNumericOnlyGroup = (groupKey: string) => {
   return toks.every((t) => /^\d/.test(t) || MONEY_WORDS.has(t));
 };
 
+/** Spouse/partner pages are their own topic and never merge into a person's group. */
+const SPOUSE_WORDS = new Set([
+  'husband', 'husbands', 'wife', 'wifes', 'wives', 'spouse', 'spouses', 'partner',
+  'boyfriend', 'girlfriend', 'fiance', 'fiancee', 'married', 'marriage', 'divorce',
+  'divorced', 'wedding', 'ex', 'exhusband', 'exwife',
+]);
+const isSpouseSlug = (slug: string) =>
+  slug.toLowerCase().split(/[^a-z]+/).filter(Boolean).some((t) => SPOUSE_WORDS.has(t));
+
+
 
 /** Most views, then most visitors, then published, then the shortest/cleanest URL. */
 const pickWinner = (members: Member[]): Member =>

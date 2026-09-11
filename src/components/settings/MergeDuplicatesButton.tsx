@@ -264,8 +264,11 @@ export const MergeDuplicatesButton = ({ siteId, siteName }: Props) => {
       });
       groups.set(r.group_key, list);
     }
-    // Only groups with something to merge.
-    return [...groups.entries()].filter(([, m]) => m.length > 1).sort((a, b) => a[0].localeCompare(b[0]));
+    // Only groups with something to merge, and never number/money-only groups.
+    return [...groups.entries()]
+      .filter(([key, m]) => m.length > 1 && !isNumericOnlyGroup(key))
+      .sort((a, b) => a[0].localeCompare(b[0]));
+
   };
 
   const handleRun = async (mode: 'test' | 'full') => {

@@ -117,6 +117,22 @@ interface Member {
 
 const isPublished = (s: string) => /publish/i.test(s || '');
 
+/**
+ * Groups that are just amounts of money ("100k", "500k net worth at 30", "1 million dollars")
+ * are not people, so they are never merged.
+ */
+const MONEY_WORDS = new Set([
+  'net', 'worth', 'k', 'm', 'b', 'mil', 'million', 'millions', 'billion', 'billions',
+  'thousand', 'thousands', 'dollar', 'dollars', 'usd', 'rupees', 'euro', 'euros',
+  'pound', 'pounds', 'at', 'a', 'an', 'the', 'age', 'year', 'years', 'old', 'by',
+]);
+const isNumericOnlyGroup = (groupKey: string) => {
+  const toks = groupKey.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  if (!toks.length) return true;
+  return toks.every((t) => /^\d/.test(t) || MONEY_WORDS.has(t));
+};
+
+
 /** Most views, then most visitors, then published, then the shortest/cleanest URL. */
 const pickWinner = (members: Member[]): Member =>
   [...members].sort((a, b) =>
@@ -248,8 +264,11 @@ export const MergeDuplicatesButton = ({ siteId, siteName }: Props) => {
       });
       groups.set(r.group_key, list);
     }
-    // Only groups with something to merge.
-    return [...groups.entries()].filter(([, m]) => m.length > 1).sort((a, b) => a[0].localeCompare(b[0]));
+    // Only groups with something to merge, and never number/money-only groups.
+    return [...groups.entries()]
+      .filter(([key, m]) => m.length > 1 && !isNumericOnlyGroup(key))
+      .sort((a, b) => a[0].localeCompare(b[0]));
+
   };
 
   const handleRun = async (mode: 'test' | 'full') => {

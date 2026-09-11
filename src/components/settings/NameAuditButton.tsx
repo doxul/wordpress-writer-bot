@@ -28,6 +28,8 @@ interface AuditJob {
     collapsed?: boolean;
     verified?: boolean;
     unmerged?: number;
+    verifyKey?: string | null;
+    verifyMerged?: number;
     dupeKey?: string | null;
     paidChecks?: number;
     skippedNotMisspelled?: number;

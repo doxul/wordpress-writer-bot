@@ -1055,6 +1055,30 @@ serve(async (req) => {
             const real = [...(pairs.get(k) || [])].find((o) => wikiVerdict.get(o) === 'person');
             if (!real) continue;
 
+            // Second, stronger free check with a real encyclopedia search: the
+            // odd name must genuinely not exist as a person (the bulk title
+            // check alone wrongly reported real people such as "Adam Sandler"
+            // as unknown), and the counterpart must exist as a person page.
+            const oddSearch = await wikiCheck(k.split(' '), workerAbort);
+            const oddKeyStr = k.split(' ').map(normTok).join(' ');
+            const oddExists = oddSearch.kind === 'clean'
+              || (oddSearch.kind === 'unknown' && oddSearch.persons.some((p) =>
+                p.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).map(normTok).join(' ') === oddKeyStr));
+            if (oddExists) {
+              wikiVerdict.set(k, 'person');
+              await supabase.from('bio_facts').upsert([{
+                subject_key: `wikiperson:${k}`, subject_name: display(k.split(' ')),
+                field: 'wiki_person', source: NAME_CACHE_SOURCE, value: 'person',
+              }], { onConflict: 'subject_key,field' }).then(() => {}, () => {});
+              continue;
+            }
+            const realSearch = await wikiCheck(real.split(' '), workerAbort);
+            if (realSearch.kind !== 'clean') {
+              wikiVerdict.set(real, 'none');
+              continue;
+            }
+
+
             const { data: target } = await supabase.from('name_audit_slug_keys')
               .select('canonical_key, canonical_name').eq('job_id', job.id).eq('person_key', real).limit(1);
             const ckey = (target?.[0]?.canonical_key as string) || real;

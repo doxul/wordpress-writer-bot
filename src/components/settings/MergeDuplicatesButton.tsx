@@ -293,7 +293,12 @@ export const MergeDuplicatesButton = ({ siteId, siteName }: Props) => {
         .single();
       if (jobErr) throw jobErr;
 
-      const actions: Record<string, unknown>[] = [];
+      const actions: {
+        job_id: string; group_key: string; group_index: number; slug: string;
+        wp_post_id: number | null; post_url: string | null; title: string | null;
+        post_status: string; views: number; visitors: number; role: string;
+        winner_slug: string; winner_url: string; action: string;
+      }[] = [];
       chosen.forEach(([groupKey, members], idx) => {
         const winner = pickWinner(members);
         for (const m of members) {

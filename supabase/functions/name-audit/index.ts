@@ -236,21 +236,32 @@ async function wikiCheck(nameTokens: string[], signal?: AbortSignal): Promise<Wi
   return { kind: 'unknown', persons };
 }
 
-// One word of a name is a plausible mistyping of another word: same first
-// letter, at least half the letters shared, and no more than 4 edits apart.
-// "key" -> "kate" qualifies (3 edits, both start with k); "brad" -> "kate" and
-// "caitlin" -> "kate" do not, so two real people are never confused.
+// One word of a name is a plausible mistyping of another word. Ordinary case:
+// at most 2 edits apart ("Uptn" -> "Upton"). A 3-edit gap is allowed ONLY for a
+// short first name (see givenNameTypo), because surnames that are 3-4 edits
+// apart are usually two different people ("Sandler"/"Saleh", "Brown"/"Boone").
 function plausibleTypo(a: string, b: string): boolean {
   if (!a || !b || a === b) return false;
   if (a.length < 3 || b.length < 3) return false;
   const d = damerau(a, b);
-  if (d < 1 || d > 4) return false;
-  if (d <= 2) return true;
+  return d >= 1 && d <= 2;
+}
+
+// First-name-only widening: "key" -> "kate". Same first letter, both short,
+// at most 3 edits, and at least half the letters shared.
+function givenNameTypo(a: string, b: string): boolean {
+  if (!a || !b || a === b) return false;
+  if (a.length < 3 || b.length < 3) return false;
+  if (a.length > 6 || b.length > 6) return false;
   if (a[0] !== b[0]) return false;
+  const d = damerau(a, b);
+  if (d < 1 || d > 3) return false;
+  if (d <= 2) return true;
   const setB = new Set(b.split(''));
   const shared = [...new Set(a.split(''))].filter((c) => setB.has(c)).length;
   return shared / Math.max(a.length, b.length) >= 0.5;
 }
+
 
 // A name is worth paying for only when it looks like a genuine attempt at a
 // real person: one part of it is a near-miss of a known person's name, with the

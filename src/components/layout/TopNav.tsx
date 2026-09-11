@@ -50,17 +50,9 @@ export function TopNav() {
 
   return (
     <header className="h-20 shrink-0 border-b border-border bg-background/80 backdrop-blur-sm flex items-center gap-6 px-6">
-      {/* Brand */}
-      <div className="flex items-center gap-3 shrink-0">
-        <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-primary to-accent flex items-center justify-center">
-          <Zap className="w-5 h-5 text-primary-foreground" />
-        </div>
-        <span className="font-semibold text-base hidden md:block">WP Publisher</span>
-      </div>
-
       {/* Icon nav */}
       <TooltipProvider delayDuration={200}>
-        <nav className="flex items-center gap-2 overflow-x-auto">
+        <nav className="flex flex-1 items-center justify-evenly gap-2 overflow-x-auto">
           {navItems.map((item) => {
             const Icon = item.icon;
             const isActive = activeTab === item.id;

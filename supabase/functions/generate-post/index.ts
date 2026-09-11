@@ -5329,6 +5329,9 @@ async function resolveCanonicalNameVariant(rawName: string, ctx: NameFixCtx): Pr
     const leadNorm = new Set(leadNormSeq);
     const out = [...srcWords];
     let changes = 0;
+    // Every significant word except one is confirmed by the page: the leftover
+    // word is almost certainly the mistyped one.
+    const soleMissing = significant.filter((s) => !leadNorm.has(norm(s))).length === 1;
     for (let i = 0; i < out.length; i++) {
       const w = out[i];
       if (isConnector(w)) continue;
@@ -5343,7 +5346,8 @@ async function resolveCanonicalNameVariant(rawName: string, ctx: NameFixCtx): Pr
         const lw = leadSeq[k];
         if (lw.length < 2 || !/^[A-Z\u00C0-\u00DE]/.test(lw)) continue;
         const ln = leadNormSeq[k];
-        if (!closeVariant(n, ln)) continue;
+        if (!closeVariant(n, ln, soleMissing)) continue;
+
         const near = leadNormSeq
           .slice(Math.max(0, k - 3), k + 4)
           .some((t, idx) => idx !== Math.min(3, k) && neighbours.includes(t));

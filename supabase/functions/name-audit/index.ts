@@ -745,7 +745,7 @@ serve(async (req) => {
         const state = () => ({
           afterSlug: after, afterKey: nameCursor, nextIdx,
           aliasKey, poolKey, poolDone, canonKey, fuzzyKey, collapsed,
-          verified, unmerged, dupeKey: dupeCursorRef.v,
+          verified, unmerged, verifyKey, verifyMerged, dupeKey: dupeCursorRef.v,
         });
         let aliasKey: string | null = cur.aliasKey ?? null;
         let poolKey: string | null = cur.poolKey ?? null;
@@ -755,6 +755,8 @@ serve(async (req) => {
         let collapsed: boolean = cur.collapsed ?? false;
         let verified: boolean = cur.verified ?? false;
         let unmerged: number = cur.unmerged ?? 0;
+        let verifyKey: string | null = cur.verifyKey ?? null;
+        let verifyMerged: number = Number(cur.verifyMerged || 0);
         const dupeCursorRef = { v: (cur.dupeKey ?? null) as string | null };
 
         if (job.stage !== 'linking') {
@@ -860,31 +862,37 @@ serve(async (req) => {
         // Phase 2e: verification sweep. Any name that still sits on its own
         // while a longer variant of it exists is merged now, so grouping can
         // never silently miss a "Clay Travis" style case.
+        // Walks the names alphabetically with a saved cursor so each pass is a
+        // small, fast slice — the old whole-table sweep hit the database time
+        // limit and restarted forever.
         while (!verified) {
-          const { data: uk, error: ukErr } = await supabase.rpc('name_audit_unmerged_keys', {
-            p_job_id: job.id, p_limit: 500,
+          const { data: uk, error: ukErr } = await supabase.rpc('name_audit_unmerged_keys_after', {
+            p_job_id: job.id, p_after_key: verifyKey, p_scan: 2000,
           });
           if (ukErr) throw new Error(`verify keys: ${ukErr.message}`);
-          const keys = ((uk || []) as any[]).map((r) => String(r.person_key)).filter(Boolean);
-          if (!keys.length) {
+          const res = (uk || {}) as { keys?: string[]; last_key?: string | null };
+          const keys = (res.keys || []).map(String).filter(Boolean);
+          if (keys.length) {
+            const { data: fixed, error: fixErr } = await supabase.rpc('name_audit_canonicalize_keys', {
+              p_job_id: job.id, p_keys: keys,
+            });
+            if (fixErr) throw new Error(`verify merge: ${fixErr.message}`);
+            verifyMerged += Number(fixed || 0);
+            await supabase.rpc('name_audit_canonical_collapse', { p_job_id: job.id });
+          }
+          unmerged = keys.length;
+          if (!res.last_key) {
             verified = true;
-            unmerged = 0;
+            verifyKey = 'done';
             await supabase.from('name_audit_jobs').update({ groups: state() }).eq('id', job.id);
             break;
           }
-          const { data: fixed, error: fixErr } = await supabase.rpc('name_audit_canonicalize_keys', {
-            p_job_id: job.id, p_keys: keys,
-          });
-          if (fixErr) throw new Error(`verify merge: ${fixErr.message}`);
-          await supabase.rpc('name_audit_canonical_collapse', { p_job_id: job.id });
-          unmerged = keys.length;
+          verifyKey = res.last_key;
           await supabase.from('name_audit_jobs').update({ groups: state() }).eq('id', job.id);
           await heartbeat();
-          // Nothing could be merged (ambiguous single-token keys) — stop looping.
-          if (!Number(fixed || 0)) { verified = true; await supabase.from('name_audit_jobs').update({ groups: state() }).eq('id', job.id); break; }
           if (Date.now() - started > TIME_BUDGET_MS) {
             await invokeWorker(job.id, token);
-            return json({ ok: true, handedOff: 'verify', unmerged });
+            return json({ ok: true, handedOff: 'verify', verifyKey, verifyMerged });
           }
         }
 

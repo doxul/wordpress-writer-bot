@@ -277,7 +277,10 @@ function looksMisspelled(nameTokens: string[], persons: string[]): boolean {
     const leftKey = key.filter((t) => !cand.includes(t));
     const leftCand = cand.filter((t) => !key.includes(t));
     if (!shared.length || leftKey.length !== 1 || leftCand.length !== 1) continue;
+    const firstNameOnly = key[0] === leftKey[0] && cand[0] === leftCand[0];
     if (plausibleTypo(leftKey[0], leftCand[0])) return true;
+    if (firstNameOnly && givenNameTypo(leftKey[0], leftCand[0])) return true;
+
   }
   return false;
 }

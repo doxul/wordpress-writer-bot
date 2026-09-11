@@ -629,7 +629,9 @@ serve(async (req) => {
       if (action === 'pause') {
         await supabase.from('name_audit_jobs').update({ status: 'paused' }).eq('id', job.id);
       } else {
-        await supabase.from('name_audit_jobs').update({ status: 'pending', error: null }).eq('id', job.id);
+        await supabase.from('name_audit_jobs').update({
+          status: 'pending', error: null, worker_token: null, lease_expires_at: null,
+        }).eq('id', job.id);
         const fan = job.stage === 'checking' ? WORKER_FANOUT : 1;
         for (let i = 0; i < fan; i++) await invokeWorker(job.id);
       }
@@ -697,7 +699,7 @@ serve(async (req) => {
             .update({ total_slugs: loaded, groups: { afterSlug: after } }).eq('id', job.id);
           await heartbeat();
           if (Date.now() - started > TIME_BUDGET_MS) {
-            await invokeWorker(job.id);
+            await invokeWorker(job.id, token);
             return json({ ok: true, handedOff: 'grouping', loaded });
           }
         }
@@ -720,7 +722,7 @@ serve(async (req) => {
           }).eq('id', job.id);
           await heartbeat();
           if (Date.now() - started > TIME_BUDGET_MS) {
-            await invokeWorker(job.id);
+            await invokeWorker(job.id, token);
             return json({ ok: true, handedOff: 'queue', names: nextIdx });
           }
         }
@@ -764,7 +766,7 @@ serve(async (req) => {
           await supabase.from('name_audit_jobs').update({ groups: state() }).eq('id', job.id);
           await heartbeat();
           if (Date.now() - started > TIME_BUDGET_MS || workerAbort.aborted) {
-            await invokeWorker(job.id);
+            await invokeWorker(job.id, token);
             return json({ ok: true, handedOff: 'aliasing', aliasKey });
           }
         }
@@ -782,7 +784,7 @@ serve(async (req) => {
           await supabase.from('name_audit_jobs').update({ groups: state() }).eq('id', job.id);
           await heartbeat();
           if (Date.now() - started > TIME_BUDGET_MS) {
-            await invokeWorker(job.id);
+            await invokeWorker(job.id, token);
             return json({ ok: true, handedOff: 'pool', poolKey });
           }
         }
@@ -807,7 +809,7 @@ serve(async (req) => {
           await supabase.from('name_audit_jobs').update({ groups: state() }).eq('id', job.id);
           await heartbeat();
           if (Date.now() - started > TIME_BUDGET_MS) {
-            await invokeWorker(job.id);
+            await invokeWorker(job.id, token);
             return json({ ok: true, handedOff: 'canonicalizing', canonKey });
           }
         }
@@ -825,7 +827,7 @@ serve(async (req) => {
           await supabase.from('name_audit_jobs').update({ groups: state() }).eq('id', job.id);
           await heartbeat();
           if (Date.now() - started > TIME_BUDGET_MS) {
-            await invokeWorker(job.id);
+            await invokeWorker(job.id, token);
             return json({ ok: true, handedOff: 'fuzzy', fuzzyKey });
           }
         }
@@ -867,7 +869,7 @@ serve(async (req) => {
           // Nothing could be merged (ambiguous single-token keys) — stop looping.
           if (!Number(fixed || 0)) { verified = true; await supabase.from('name_audit_jobs').update({ groups: state() }).eq('id', job.id); break; }
           if (Date.now() - started > TIME_BUDGET_MS) {
-            await invokeWorker(job.id);
+            await invokeWorker(job.id, token);
             return json({ ok: true, handedOff: 'verify', unmerged });
           }
         }
@@ -894,7 +896,7 @@ serve(async (req) => {
           }).eq('id', job.id);
           await heartbeat();
           if (Date.now() - started > TIME_BUDGET_MS) {
-            await invokeWorker(job.id);
+            await invokeWorker(job.id, token);
             return json({ ok: true, handedOff: 'dupes', groups: dupGroups });
           }
         }
@@ -904,7 +906,7 @@ serve(async (req) => {
           findings_count: dupFindings, processed_names: 0, groups: {},
         }).eq('id', job.id);
         await heartbeat();
-        for (let i = 0; i < WORKER_FANOUT; i++) await invokeWorker(job.id);
+        for (let i = 0; i < WORKER_FANOUT; i++) await invokeWorker(job.id, token);
         return json({ ok: true, stage: 'checking', names: nextIdx, dupGroups });
 
       }
@@ -1203,7 +1205,7 @@ serve(async (req) => {
           await supabase.from('name_audit_jobs').update({ status: 'done', stage: 'done' }).eq('id', job.id);
           return json({ ok: true, done: true, processed: doneCount });
         }
-        await invokeWorker(job.id);   // one successor per worker keeps the pool alive
+        await invokeWorker(job.id, token);   // one successor per worker keeps the pool alive
         return json({ ok: true, processed: doneCount, total, remaining, searches: searchesUsed });
       }
 
@@ -1220,7 +1222,7 @@ serve(async (req) => {
 });
 
 // Fire-and-forget self-invocation: kick the next batch, don't wait for it.
-async function invokeWorker(jobId: string) {
+async function invokeWorker(jobId: string, leaseToken?: string) {
   const url = `${Deno.env.get('SUPABASE_URL')}/functions/v1/name-audit`;
   const ctl = new AbortController();
   const t = setTimeout(() => ctl.abort(), 1500);
@@ -1233,7 +1235,7 @@ async function invokeWorker(jobId: string) {
         'Authorization': `Bearer ${Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')}`,
         'apikey': Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,
       },
-      body: JSON.stringify({ action: 'work', jobId }),
+      body: JSON.stringify({ action: 'work', jobId, token: leaseToken }),
     });
   } catch { /* expected: we abort before the worker finishes */ } finally { clearTimeout(t); }
 }

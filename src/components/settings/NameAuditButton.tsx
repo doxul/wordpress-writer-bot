@@ -425,7 +425,7 @@ export const NameAuditButton = ({ siteId, siteName }: Props) => {
     : g.poolKey !== 'done' ? { text: 'indexing full names', cursor: g.poolKey }
     : g.canonKey !== 'done' ? { text: 'joining every spelling to one person', cursor: g.canonKey }
     : g.fuzzyKey !== 'done' ? { text: 'merging one-letter spelling variants', cursor: g.fuzzyKey }
-    : !g.verified ? { text: 'double-checking that no name was left out', cursor: g.fuzzyKey }
+    : !g.verified ? { text: 'double-checking that no name was left out', cursor: g.verifyKey }
     : { text: 'building the duplicate groups', cursor: g.dupeKey };
 
 

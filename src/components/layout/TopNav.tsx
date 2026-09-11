@@ -7,7 +7,6 @@ import {
   LayoutTemplate,
   History,
   Settings,
-  Zap,
   Bell,
   LogOut,
 } from 'lucide-react';

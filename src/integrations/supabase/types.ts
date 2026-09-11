@@ -1812,10 +1812,8 @@ export type Database = {
         }[]
       }
       name_audit_unmerged_keys_after: {
-        Args: { p_after_key?: string; p_job_id: string; p_limit?: number }
-        Returns: {
-          person_key: string
-        }[]
+        Args: { p_after_key?: string; p_job_id: string; p_scan?: number }
+        Returns: Json
       }
       recover_expired_bulk_generation_jobs: {
         Args: never

@@ -15,7 +15,7 @@ const TIME_BUDGET_MS = 34000;
 const LEASE_MS = 90000;
 const WORKER_MAX_MS = 40000;
 const WORKER_FANOUT = 3;      // parallel scan workers (paid pool is shared)
-const NAME_CACHE_SOURCE = 'nameaudit-v2';   // v1 answers came from a stricter rule
+const NAME_CACHE_SOURCE = 'nameaudit-v3';   // v2 answers came from the too-loose rule
 const WRITER_CACHE_SOURCE = 'namefix-v4';   // decisions remembered by the writer
 
 const WIKI_BULK = 20;         // names per bulk encyclopedia request

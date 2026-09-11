@@ -977,14 +977,16 @@ serve(async (req) => {
         }
 
         // 2. Index by "everything except one word", so near-miss pairs meet.
-        const buckets = new Map<string, { k: string; odd: string }[]>();
+        //    The position of the odd word is kept: a 3-edit gap is only ever
+        //    allowed on the first name, never on the surname.
+        const buckets = new Map<string, { k: string; odd: string; pos: number }[]>();
         for (const p of pool) {
           if (!isPersonLike(p.toks)) continue;
           for (let i = 0; i < p.toks.length; i++) {
             const rest = p.toks.filter((_, j) => j !== i).join(' ');
             if (!rest) continue;
             const arr = buckets.get(rest) || [];
-            arr.push({ k: p.k, odd: p.toks[i] });
+            arr.push({ k: p.k, odd: p.toks[i], pos: i });
             buckets.set(rest, arr);
           }
         }
@@ -996,7 +998,10 @@ serve(async (req) => {
           for (let i = 0; i < arr.length; i++) {
             for (let j = i + 1; j < arr.length; j++) {
               if (arr[i].k === arr[j].k) continue;
-              if (!plausibleTypo(arr[i].odd, arr[j].odd)) continue;
+              const firstNameOnly = arr[i].pos === 0 && arr[j].pos === 0;
+              const ok = plausibleTypo(arr[i].odd, arr[j].odd)
+                || (firstNameOnly && givenNameTypo(arr[i].odd, arr[j].odd));
+              if (!ok) continue;
               for (const [a, b] of [[arr[i].k, arr[j].k], [arr[j].k, arr[i].k]]) {
                 const s = pairs.get(a) || new Set<string>();
                 s.add(b);
@@ -1005,6 +1010,7 @@ serve(async (req) => {
             }
           }
         }
+
         const keys = [...pairs.keys()].sort().filter((k) => !cursor || k > cursor);
         console.log('lookalike: pool', pool.length, 'candidates', pairs.size, 'remaining', keys.length);
 

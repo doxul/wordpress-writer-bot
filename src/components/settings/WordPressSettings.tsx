@@ -12,6 +12,7 @@ import { CleanupWpMediaButton } from './CleanupWpMediaButton';
 import { SyncWpSlugsButton } from './SyncWpSlugsButton';
 import { NameAuditButton } from './NameAuditButton';
 import { ContentAuditButton } from './ContentAuditButton';
+import { MergeDuplicatesButton } from './MergeDuplicatesButton';
 import { BlockifyPostsButton } from './BlockifyPostsButton';
 
 export function WordPressSettings() {
@@ -163,6 +164,7 @@ export function WordPressSettings() {
                       <SyncWpSlugsButton siteId={site.id} siteName={site.name} />
                       <NameAuditButton siteId={site.id} siteName={site.name} />
                       <ContentAuditButton siteId={site.id} siteName={site.name} />
+                      <MergeDuplicatesButton siteId={site.id} siteName={site.name} />
                       <BlockifyPostsButton siteId={site.id} siteName={site.name} />
                     </div>
                   </div>

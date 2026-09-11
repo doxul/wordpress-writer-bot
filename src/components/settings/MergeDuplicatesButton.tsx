@@ -132,6 +132,16 @@ const isNumericOnlyGroup = (groupKey: string) => {
   return toks.every((t) => /^\d/.test(t) || MONEY_WORDS.has(t));
 };
 
+/** Spouse/partner pages are their own topic and never merge into a person's group. */
+const SPOUSE_WORDS = new Set([
+  'husband', 'husbands', 'wife', 'wifes', 'wives', 'spouse', 'spouses', 'partner',
+  'boyfriend', 'girlfriend', 'fiance', 'fiancee', 'married', 'marriage', 'divorce',
+  'divorced', 'wedding', 'ex', 'exhusband', 'exwife',
+]);
+const isSpouseSlug = (slug: string) =>
+  slug.toLowerCase().split(/[^a-z]+/).filter(Boolean).some((t) => SPOUSE_WORDS.has(t));
+
+
 
 /** Most views, then most visitors, then published, then the shortest/cleanest URL. */
 const pickWinner = (members: Member[]): Member =>
@@ -229,30 +239,22 @@ export const MergeDuplicatesButton = ({ siteId, siteName }: Props) => {
       if (!data || data.length < 1000) break;
     }
 
-    // Cached traffic as a backup when no file is uploaded.
-    const bySlug = new Map<string, LocalTraffic>();
-    if (!localTraffic) {
-      for (let from = 0; ; from += 1000) {
-        const { data } = await supabase
-          .from('post_traffic_stats')
-          .select('slug, ia_views, ia_visitors')
-          .eq('site_id', siteId)
-          .range(from, from + 999);
-        for (const t of data || []) bySlug.set(t.slug, { views: t.ia_views || 0, visitors: t.ia_visitors || 0 });
-        if (!data || data.length < 1000) break;
-      }
-    }
+    // Winners are always picked from the traffic file uploaded in this panel.
+    if (!localTraffic) throw new Error('Upload a current traffic export first — winners are picked from that file.');
     const trafficOf = (slug: string): LocalTraffic =>
-      (localTraffic ? localTraffic.get(slug) : bySlug.get(slug)) || { views: 0, visitors: 0 };
+      localTraffic.get(slug) || { views: 0, visitors: 0 };
+
 
     const statusMap = new Map<string, string>();
     for (const r of rows) for (const m of r.group_members || []) if (m.slug) statusMap.set(m.slug, m.status || '');
 
     const groups = new Map<string, Member[]>();
     for (const r of rows) {
+      if (isSpouseSlug(r.slug)) continue;
       const t = trafficOf(r.slug);
       const list = groups.get(r.group_key) || [];
       if (list.some((m) => m.slug === r.slug)) continue;
+
       list.push({
         slug: r.slug,
         wp_post_id: r.wp_post_id,

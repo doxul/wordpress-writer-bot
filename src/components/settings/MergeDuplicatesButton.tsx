@@ -250,9 +250,11 @@ export const MergeDuplicatesButton = ({ siteId, siteName }: Props) => {
 
     const groups = new Map<string, Member[]>();
     for (const r of rows) {
+      if (isSpouseSlug(r.slug)) continue;
       const t = trafficOf(r.slug);
       const list = groups.get(r.group_key) || [];
       if (list.some((m) => m.slug === r.slug)) continue;
+
       list.push({
         slug: r.slug,
         wp_post_id: r.wp_post_id,

@@ -535,10 +535,13 @@ export const NameAuditButton = ({ siteId, siteName }: Props) => {
                   ? `Loaded ${job.total_slugs.toLocaleString()} posts so far…`
                   : job.stage === 'linking'
                     ? `${job.distinct_names.toLocaleString()} names being tidied up${sub?.cursor ? ` · currently around “${String(sub.cursor).slice(0, 18)}”` : ''} · name checks start after this step`
-                    : `${job.processed_names.toLocaleString()} done · ${Math.max(0, job.distinct_names - job.processed_names).toLocaleString()} remaining of ${job.distinct_names.toLocaleString()} names (${pct}%)`}
+                    : job.stage === 'lookalike'
+                      ? `Wrong names found so far: ${Number(g.lookalikeFound || 0).toLocaleString()}${g.lookalikeKey ? ` · currently around “${String(g.lookalikeKey).slice(0, 18)}”` : ''} · no credits used in this step`
+                      : `${job.processed_names.toLocaleString()} done · ${Math.max(0, job.distinct_names - job.processed_names).toLocaleString()} remaining of ${job.distinct_names.toLocaleString()} names (${pct}%)`}
                 {job.stage === 'checking' && rate !== null && ` · ${rate.toLocaleString()} names/min`}
                 {job.stage === 'checking' && remaining && ` · about ${remaining} left`}
               </div>
+
 
 
             </>

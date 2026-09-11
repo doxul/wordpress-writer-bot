@@ -629,7 +629,9 @@ serve(async (req) => {
       if (action === 'pause') {
         await supabase.from('name_audit_jobs').update({ status: 'paused' }).eq('id', job.id);
       } else {
-        await supabase.from('name_audit_jobs').update({ status: 'pending', error: null }).eq('id', job.id);
+        await supabase.from('name_audit_jobs').update({
+          status: 'pending', error: null, worker_token: null, lease_expires_at: null,
+        }).eq('id', job.id);
         const fan = job.stage === 'checking' ? WORKER_FANOUT : 1;
         for (let i = 0; i < fan; i++) await invokeWorker(job.id);
       }

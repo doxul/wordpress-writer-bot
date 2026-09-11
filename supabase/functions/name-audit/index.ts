@@ -15,7 +15,7 @@ const TIME_BUDGET_MS = 34000;
 const LEASE_MS = 90000;
 const WORKER_MAX_MS = 40000;
 const WORKER_FANOUT = 3;      // parallel scan workers (paid pool is shared)
-const NAME_CACHE_SOURCE = 'nameaudit-v3';   // v2 answers came from the too-loose rule
+const NAME_CACHE_SOURCE = 'nameaudit-v4';   // v3 answers were tainted by bulk-wiki timeouts cached as 'none'
 const WRITER_CACHE_SOURCE = 'namefix-v4';   // decisions remembered by the writer
 
 const WIKI_BULK = 20;         // names per bulk encyclopedia request
@@ -303,11 +303,19 @@ async function wikiBulkExact(keys: string[], signal?: AbortSignal): Promise<Map<
     if (signal?.aborted) break;
     const chunk = keys.slice(i, i + WIKI_BULK);
     const titles = chunk.map((k) => display(k.split(' ')));
-    const j = await wikiGet(
-      `https://en.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1&exintro=1&exlimit=max&redirects=1&format=json&origin=*&titles=${encodeURIComponent(titles.join('|'))}`,
-      signal,
-    );
-    const pages: any[] = Object.values(j?.query?.pages || {});
+    const url = `https://en.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1&exintro=1&exlimit=max&redirects=1&format=json&origin=*&titles=${encodeURIComponent(titles.join('|'))}`;
+    let j: any = null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (attempt > 0) await new Promise((r) => setTimeout(r, 500 * attempt));
+      j = await wikiGet(url, signal);
+      if (j && j.query && j.query.pages) break;
+      console.log('wikiBulkExact retry', attempt + 1, 'for chunk', titles[0], '...');
+    }
+    if (!j || !j.query || !j.query.pages) {
+      console.log('wikiBulkExact failed for chunk', titles[0], '...');
+      continue; // do NOT cache these keys as 'none'; caller will fall back
+    }
+    const pages: any[] = Object.values(j.query.pages || {});
     const resolved: { key: string; title: string }[] = [];
     for (const p of pages) {
       const ex = String(p?.extract || '');
@@ -1028,14 +1036,27 @@ serve(async (req) => {
               wikiVerdict.set(String(r.subject_key).replace(/^wikiperson:/, ''), r.value === 'person' ? 'person' : 'none');
             }
           }
-          const unknown = ks.filter((k) => !wikiVerdict.has(k));
+          let unknown = ks.filter((k) => !wikiVerdict.has(k));
           if (!unknown.length) return;
           const bulk = await wikiBulkExact(unknown, workerAbort);
-          const writes = unknown.map((k) => {
-            const v = bulk.get(k)?.kind === 'clean' ? 'person' : 'none';
-            wikiVerdict.set(k, v as 'person' | 'none');
-            return { subject_key: `wikiperson:${k}`, subject_name: display(k.split(' ')), field: 'wiki_person', source: NAME_CACHE_SOURCE, value: v };
-          });
+          const writes: any[] = [];
+          for (const k of unknown) {
+            const v = bulk.get(k);
+            if (!v) continue; // chunk failed or not a person: do not cache 'none' here
+            const verdict = v.kind === 'clean' ? 'person' : 'none';
+            wikiVerdict.set(k, verdict);
+            writes.push({ subject_key: `wikiperson:${k}`, subject_name: display(k.split(' ')), field: 'wiki_person', source: NAME_CACHE_SOURCE, value: verdict });
+          }
+          unknown = unknown.filter((k) => !wikiVerdict.has(k));
+          if (unknown.length) {
+            // Bulk chunk failed; fall back to individual search so we don't lose a candidate.
+            await pool(unknown, WIKI_CONC, 6000, async (k) => {
+              const w = await wikiCheck(k.split(' '), workerAbort);
+              const verdict = w.kind === 'clean' ? 'person' : 'none';
+              wikiVerdict.set(k, verdict);
+              writes.push({ subject_key: `wikiperson:${k}`, subject_name: display(k.split(' ')), field: 'wiki_person', source: NAME_CACHE_SOURCE, value: verdict });
+            }, () => { heartbeat().then(() => {}, () => {}); });
+          }
           for (let i = 0; i < writes.length; i += 300) {
             await supabase.from('bio_facts').upsert(writes.slice(i, i + 300), { onConflict: 'subject_key,field' }).then(() => {}, () => {});
           }
@@ -1043,13 +1064,14 @@ serve(async (req) => {
 
         const findingRows: any[] = [];
         const handled = new Set<string>();
-        for (let i = 0; i < keys.length; i += 40) {
-          const block = keys.slice(i, i + 40);
+        for (let i = 0; i < keys.length; i += 20) {
+          const block = keys.slice(i, i + 20);
           const need = new Set<string>();
           for (const k of block) { need.add(k); for (const o of pairs.get(k) || []) need.add(o); }
           await loadCache([...need]);
 
-          for (const k of block) {
+          for (let bi = 0; bi < block.length; bi++) {
+            const k = block[bi];
             cursor = k;
             if (handled.has(k) || wikiVerdict.get(k) === 'person') continue;
             const real = [...(pairs.get(k) || [])].find((o) => wikiVerdict.get(o) === 'person');
@@ -1077,7 +1099,6 @@ serve(async (req) => {
               wikiVerdict.set(real, 'none');
               continue;
             }
-
 
             const { data: target } = await supabase.from('name_audit_slug_keys')
               .select('canonical_key, canonical_name').eq('job_id', job.id).eq('person_key', real).limit(1);
@@ -1126,6 +1147,14 @@ serve(async (req) => {
             ], { onConflict: 'subject_key,field' }).then(() => {}, () => {});
             handled.add(k);
             found++;
+
+            // Persist cursor every few keys so a crash doesn't replay the block.
+            if (bi % 5 === 0) {
+              await supabase.from('name_audit_jobs').update({
+                groups: { ...meta, lookalikeKey: cursor, lookalikeFound: found, lookalikeTotal: pairs.size },
+              }).eq('id', job.id);
+              await heartbeat();
+            }
           }
 
           if (findingRows.length >= 300 || Date.now() - started > TIME_BUDGET_MS || workerAbort.aborted) break;
@@ -1152,7 +1181,8 @@ serve(async (req) => {
           for (let i = 0; i < WORKER_FANOUT; i++) await invokeWorker(job.id, token);
           return json({ ok: true, stage: 'checking', lookalikeFound: found });
         }
-        await invokeWorker(job.id, token);
+        // Fan out multiple successors so a single dropped invocation doesn't stall the scan.
+        for (let i = 0; i < WORKER_FANOUT; i++) await invokeWorker(job.id, token);
         return json({ ok: true, stage: 'lookalike', lookalikeFound: found, cursor });
       }
 

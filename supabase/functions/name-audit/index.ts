@@ -1196,7 +1196,11 @@ serve(async (req) => {
             .in('source', [NAME_CACHE_SOURCE, WRITER_CACHE_SOURCE])
             .in('subject_key', cacheKeys.slice(i, i + 200));
           for (const r of (rows || []) as any[]) {
+            // A "clean" answer from the writer came from the old stricter rule,
+            // so it is not trusted here — only real corrections are reused.
+            if (r.source === WRITER_CACHE_SOURCE && r.value === 'clean') continue;
             if (!cached.has(r.subject_key)) cached.set(r.subject_key, { value: r.value });
+
           }
         }
 

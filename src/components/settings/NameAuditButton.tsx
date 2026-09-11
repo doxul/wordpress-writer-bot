@@ -432,10 +432,12 @@ export const NameAuditButton = ({ siteId, siteName }: Props) => {
   })();
 
   const stageLabel = isDone ? 'Finished'
-    : job?.stage === 'grouping' ? 'Step 1 of 3 — grouping posts by person'
-    : job?.stage === 'linking' ? `Step 2 of 3 — ${sub?.text || 'linking names'}`
-    : job?.stage === 'checking' ? 'Step 3 of 3 — checking each name'
+    : job?.stage === 'grouping' ? 'Step 1 of 4 — grouping posts by person'
+    : job?.stage === 'linking' ? `Step 2 of 4 — ${sub?.text || 'linking names'}`
+    : job?.stage === 'lookalike' ? 'Step 3 of 4 — comparing names against each other (free)'
+    : job?.stage === 'checking' ? 'Step 4 of 4 — checking each name'
     : job?.stage || '';
+
 
   const statusChip = isStalled ? { text: 'Auto-restarting…', cls: 'bg-amber-100 text-amber-800' }
     : isActive ? { text: 'Running', cls: 'bg-blue-100 text-blue-800' }

@@ -15,7 +15,7 @@ const TIME_BUDGET_MS = 34000;
 const LEASE_MS = 90000;
 const WORKER_MAX_MS = 40000;
 const WORKER_FANOUT = 3;      // parallel scan workers (paid pool is shared)
-const NAME_CACHE_SOURCE = 'nameaudit-v2';   // v1 answers came from a stricter rule
+const NAME_CACHE_SOURCE = 'nameaudit-v3';   // v2 answers came from the too-loose rule
 const WRITER_CACHE_SOURCE = 'namefix-v4';   // decisions remembered by the writer
 
 const WIKI_BULK = 20;         // names per bulk encyclopedia request
@@ -236,21 +236,32 @@ async function wikiCheck(nameTokens: string[], signal?: AbortSignal): Promise<Wi
   return { kind: 'unknown', persons };
 }
 
-// One word of a name is a plausible mistyping of another word: same first
-// letter, at least half the letters shared, and no more than 4 edits apart.
-// "key" -> "kate" qualifies (3 edits, both start with k); "brad" -> "kate" and
-// "caitlin" -> "kate" do not, so two real people are never confused.
+// One word of a name is a plausible mistyping of another word. Ordinary case:
+// at most 2 edits apart ("Uptn" -> "Upton"). A 3-edit gap is allowed ONLY for a
+// short first name (see givenNameTypo), because surnames that are 3-4 edits
+// apart are usually two different people ("Sandler"/"Saleh", "Brown"/"Boone").
 function plausibleTypo(a: string, b: string): boolean {
   if (!a || !b || a === b) return false;
   if (a.length < 3 || b.length < 3) return false;
   const d = damerau(a, b);
-  if (d < 1 || d > 4) return false;
-  if (d <= 2) return true;
+  return d >= 1 && d <= 2;
+}
+
+// First-name-only widening: "key" -> "kate". Same first letter, both short,
+// at most 3 edits, and at least half the letters shared.
+function givenNameTypo(a: string, b: string): boolean {
+  if (!a || !b || a === b) return false;
+  if (a.length < 3 || b.length < 3) return false;
+  if (a.length > 6 || b.length > 6) return false;
   if (a[0] !== b[0]) return false;
+  const d = damerau(a, b);
+  if (d < 1 || d > 3) return false;
+  if (d <= 2) return true;
   const setB = new Set(b.split(''));
   const shared = [...new Set(a.split(''))].filter((c) => setB.has(c)).length;
   return shared / Math.max(a.length, b.length) >= 0.5;
 }
+
 
 // A name is worth paying for only when it looks like a genuine attempt at a
 // real person: one part of it is a near-miss of a known person's name, with the
@@ -266,7 +277,10 @@ function looksMisspelled(nameTokens: string[], persons: string[]): boolean {
     const leftKey = key.filter((t) => !cand.includes(t));
     const leftCand = cand.filter((t) => !key.includes(t));
     if (!shared.length || leftKey.length !== 1 || leftCand.length !== 1) continue;
+    const firstNameOnly = key[0] === leftKey[0] && cand[0] === leftCand[0];
     if (plausibleTypo(leftKey[0], leftCand[0])) return true;
+    if (firstNameOnly && givenNameTypo(leftKey[0], leftCand[0])) return true;
+
   }
   return false;
 }
@@ -963,14 +977,16 @@ serve(async (req) => {
         }
 
         // 2. Index by "everything except one word", so near-miss pairs meet.
-        const buckets = new Map<string, { k: string; odd: string }[]>();
+        //    The position of the odd word is kept: a 3-edit gap is only ever
+        //    allowed on the first name, never on the surname.
+        const buckets = new Map<string, { k: string; odd: string; pos: number }[]>();
         for (const p of pool) {
           if (!isPersonLike(p.toks)) continue;
           for (let i = 0; i < p.toks.length; i++) {
             const rest = p.toks.filter((_, j) => j !== i).join(' ');
             if (!rest) continue;
             const arr = buckets.get(rest) || [];
-            arr.push({ k: p.k, odd: p.toks[i] });
+            arr.push({ k: p.k, odd: p.toks[i], pos: i });
             buckets.set(rest, arr);
           }
         }
@@ -982,7 +998,10 @@ serve(async (req) => {
           for (let i = 0; i < arr.length; i++) {
             for (let j = i + 1; j < arr.length; j++) {
               if (arr[i].k === arr[j].k) continue;
-              if (!plausibleTypo(arr[i].odd, arr[j].odd)) continue;
+              const firstNameOnly = arr[i].pos === 0 && arr[j].pos === 0;
+              const ok = plausibleTypo(arr[i].odd, arr[j].odd)
+                || (firstNameOnly && givenNameTypo(arr[i].odd, arr[j].odd));
+              if (!ok) continue;
               for (const [a, b] of [[arr[i].k, arr[j].k], [arr[j].k, arr[i].k]]) {
                 const s = pairs.get(a) || new Set<string>();
                 s.add(b);
@@ -991,6 +1010,7 @@ serve(async (req) => {
             }
           }
         }
+
         const keys = [...pairs.keys()].sort().filter((k) => !cursor || k > cursor);
         console.log('lookalike: pool', pool.length, 'candidates', pairs.size, 'remaining', keys.length);
 
@@ -1034,6 +1054,30 @@ serve(async (req) => {
             if (handled.has(k) || wikiVerdict.get(k) === 'person') continue;
             const real = [...(pairs.get(k) || [])].find((o) => wikiVerdict.get(o) === 'person');
             if (!real) continue;
+
+            // Second, stronger free check with a real encyclopedia search: the
+            // odd name must genuinely not exist as a person (the bulk title
+            // check alone wrongly reported real people such as "Adam Sandler"
+            // as unknown), and the counterpart must exist as a person page.
+            const oddSearch = await wikiCheck(k.split(' '), workerAbort);
+            const oddKeyStr = k.split(' ').map(normTok).join(' ');
+            const oddExists = oddSearch.kind === 'clean'
+              || (oddSearch.kind === 'unknown' && oddSearch.persons.some((p) =>
+                p.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).map(normTok).join(' ') === oddKeyStr));
+            if (oddExists) {
+              wikiVerdict.set(k, 'person');
+              await supabase.from('bio_facts').upsert([{
+                subject_key: `wikiperson:${k}`, subject_name: display(k.split(' ')),
+                field: 'wiki_person', source: NAME_CACHE_SOURCE, value: 'person',
+              }], { onConflict: 'subject_key,field' }).then(() => {}, () => {});
+              continue;
+            }
+            const realSearch = await wikiCheck(real.split(' '), workerAbort);
+            if (realSearch.kind !== 'clean') {
+              wikiVerdict.set(real, 'none');
+              continue;
+            }
+
 
             const { data: target } = await supabase.from('name_audit_slug_keys')
               .select('canonical_key, canonical_name').eq('job_id', job.id).eq('person_key', real).limit(1);

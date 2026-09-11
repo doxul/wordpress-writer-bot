@@ -236,6 +236,22 @@ async function wikiCheck(nameTokens: string[], signal?: AbortSignal): Promise<Wi
   return { kind: 'unknown', persons };
 }
 
+// One word of a name is a plausible mistyping of another word: same first
+// letter, at least half the letters shared, and no more than 4 edits apart.
+// "key" -> "kate" qualifies (3 edits, both start with k); "brad" -> "kate" and
+// "caitlin" -> "kate" do not, so two real people are never confused.
+function plausibleTypo(a: string, b: string): boolean {
+  if (!a || !b || a === b) return false;
+  if (a.length < 3 || b.length < 3) return false;
+  const d = damerau(a, b);
+  if (d < 1 || d > 4) return false;
+  if (d <= 2) return true;
+  if (a[0] !== b[0]) return false;
+  const setB = new Set(b.split(''));
+  const shared = [...new Set(a.split(''))].filter((c) => setB.has(c)).length;
+  return shared / Math.max(a.length, b.length) >= 0.5;
+}
+
 // A name is worth paying for only when it looks like a genuine attempt at a
 // real person: one part of it is a near-miss of a known person's name, with the
 // remaining parts matching. "Kay Upton" -> Kate Upton qualifies; an obscure but
@@ -250,13 +266,11 @@ function looksMisspelled(nameTokens: string[], persons: string[]): boolean {
     const leftKey = key.filter((t) => !cand.includes(t));
     const leftCand = cand.filter((t) => !key.includes(t));
     if (!shared.length || leftKey.length !== 1 || leftCand.length !== 1) continue;
-    const a = leftKey[0], b = leftCand[0];
-    if (a.length < 3 || b.length < 3) continue;
-    const d = damerau(a, b);
-    if (d >= 1 && d <= 2) return true;
+    if (plausibleTypo(leftKey[0], leftCand[0])) return true;
   }
   return false;
 }
+
 
 // Group key used by the grouping pass: distinct, filler-free tokens, sorted.
 function groupKeyOf(name: string): string {

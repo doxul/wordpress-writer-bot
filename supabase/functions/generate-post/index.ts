@@ -5229,19 +5229,30 @@ async function resolveCanonicalNameVariant(rawName: string, ctx: NameFixCtx): Pr
   // ("Eva" → "Evan", "Rock" → "Rocks"). This rejects nickname/legal-name swaps
   // (Charlie → Charles, Jake → James, Dave → David, Avi → David) while keeping
   // real typos (Roxa → Rexha, Hemingways → Hemingway).
-  const closeVariant = (a: string, b: string): boolean => {
+  const closeVariant = (a: string, b: string, soleMissing = false): boolean => {
     if (!a || !b || a === b) return false;
     if (Math.abs(a.length - b.length) > 2) return false;
     if (a[0] !== b[0]) return false;
     // Dropping a possessive/plural "s" from the typed word is always fine.
     const trimmedS = a.endsWith('s') && a.slice(0, -1) === b;
     if (!trimmedS) {
-      if (a[a.length - 1] !== b[b.length - 1]) return false;
       if (b.length > a.length && b.startsWith(a)) return false;
+      // When every other word of the name is confirmed by the page, this is the
+      // only word left and a wider slip is accepted ("Key" -> "Kate"), as long
+      // as it starts the same and shares at least half its letters.
+      if (a[a.length - 1] !== b[b.length - 1]) {
+        if (!soleMissing) return false;
+        const setB = new Set(b.split(''));
+        const shared = [...new Set(a.split(''))].filter((c) => setB.has(c)).length;
+        if (shared / Math.max(a.length, b.length) < 0.5) return false;
+        const d0 = damerauLevenshtein(a, b);
+        return d0 > 0 && d0 <= 4;
+      }
     }
     const dist = damerauLevenshtein(a, b);
     return dist > 0 && dist <= 2;
   };
+
 
 
   try {
@@ -5318,6 +5329,9 @@ async function resolveCanonicalNameVariant(rawName: string, ctx: NameFixCtx): Pr
     const leadNorm = new Set(leadNormSeq);
     const out = [...srcWords];
     let changes = 0;
+    // Every significant word except one is confirmed by the page: the leftover
+    // word is almost certainly the mistyped one.
+    const soleMissing = significant.filter((s) => !leadNorm.has(norm(s))).length === 1;
     for (let i = 0; i < out.length; i++) {
       const w = out[i];
       if (isConnector(w)) continue;
@@ -5332,7 +5346,8 @@ async function resolveCanonicalNameVariant(rawName: string, ctx: NameFixCtx): Pr
         const lw = leadSeq[k];
         if (lw.length < 2 || !/^[A-Z\u00C0-\u00DE]/.test(lw)) continue;
         const ln = leadNormSeq[k];
-        if (!closeVariant(n, ln)) continue;
+        if (!closeVariant(n, ln, soleMissing)) continue;
+
         const near = leadNormSeq
           .slice(Math.max(0, k - 3), k + 4)
           .some((t, idx) => idx !== Math.min(3, k) && neighbours.includes(t));

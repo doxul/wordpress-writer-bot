@@ -31,6 +31,10 @@ interface AuditJob {
     dupeKey?: string | null;
     paidChecks?: number;
     skippedNotMisspelled?: number;
+    lookalikeKey?: string;
+    lookalikeFound?: number;
+    lookalikeTotal?: number;
+
   } | null;
 
 }
@@ -432,10 +436,12 @@ export const NameAuditButton = ({ siteId, siteName }: Props) => {
   })();
 
   const stageLabel = isDone ? 'Finished'
-    : job?.stage === 'grouping' ? 'Step 1 of 3 — grouping posts by person'
-    : job?.stage === 'linking' ? `Step 2 of 3 — ${sub?.text || 'linking names'}`
-    : job?.stage === 'checking' ? 'Step 3 of 3 — checking each name'
+    : job?.stage === 'grouping' ? 'Step 1 of 4 — grouping posts by person'
+    : job?.stage === 'linking' ? `Step 2 of 4 — ${sub?.text || 'linking names'}`
+    : job?.stage === 'lookalike' ? 'Step 3 of 4 — comparing names against each other (free)'
+    : job?.stage === 'checking' ? 'Step 4 of 4 — checking each name'
     : job?.stage || '';
+
 
   const statusChip = isStalled ? { text: 'Auto-restarting…', cls: 'bg-amber-100 text-amber-800' }
     : isActive ? { text: 'Running', cls: 'bg-blue-100 text-blue-800' }
@@ -533,10 +539,13 @@ export const NameAuditButton = ({ siteId, siteName }: Props) => {
                   ? `Loaded ${job.total_slugs.toLocaleString()} posts so far…`
                   : job.stage === 'linking'
                     ? `${job.distinct_names.toLocaleString()} names being tidied up${sub?.cursor ? ` · currently around “${String(sub.cursor).slice(0, 18)}”` : ''} · name checks start after this step`
-                    : `${job.processed_names.toLocaleString()} done · ${Math.max(0, job.distinct_names - job.processed_names).toLocaleString()} remaining of ${job.distinct_names.toLocaleString()} names (${pct}%)`}
+                    : job.stage === 'lookalike'
+                      ? `Wrong names found so far: ${Number(g.lookalikeFound || 0).toLocaleString()}${g.lookalikeKey ? ` · currently around “${String(g.lookalikeKey).slice(0, 18)}”` : ''} · no credits used in this step`
+                      : `${job.processed_names.toLocaleString()} done · ${Math.max(0, job.distinct_names - job.processed_names).toLocaleString()} remaining of ${job.distinct_names.toLocaleString()} names (${pct}%)`}
                 {job.stage === 'checking' && rate !== null && ` · ${rate.toLocaleString()} names/min`}
                 {job.stage === 'checking' && remaining && ` · about ${remaining} left`}
               </div>
+
 
 
             </>

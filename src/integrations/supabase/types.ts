@@ -1036,6 +1036,154 @@ export type Database = {
           },
         ]
       }
+      post_merge_actions: {
+        Row: {
+          action: string
+          applied_at: string | null
+          created_at: string
+          error: string | null
+          group_index: number
+          group_key: string
+          http_status: number | null
+          id: string
+          job_id: string
+          post_status: string | null
+          post_url: string | null
+          role: string
+          slug: string
+          title: string | null
+          views: number
+          visitors: number
+          winner_slug: string | null
+          winner_url: string | null
+          wp_post_id: number | null
+        }
+        Insert: {
+          action?: string
+          applied_at?: string | null
+          created_at?: string
+          error?: string | null
+          group_index?: number
+          group_key: string
+          http_status?: number | null
+          id?: string
+          job_id: string
+          post_status?: string | null
+          post_url?: string | null
+          role?: string
+          slug: string
+          title?: string | null
+          views?: number
+          visitors?: number
+          winner_slug?: string | null
+          winner_url?: string | null
+          wp_post_id?: number | null
+        }
+        Update: {
+          action?: string
+          applied_at?: string | null
+          created_at?: string
+          error?: string | null
+          group_index?: number
+          group_key?: string
+          http_status?: number | null
+          id?: string
+          job_id?: string
+          post_status?: string | null
+          post_url?: string | null
+          role?: string
+          slug?: string
+          title?: string | null
+          views?: number
+          visitors?: number
+          winner_slug?: string | null
+          winner_url?: string | null
+          wp_post_id?: number | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "post_merge_actions_job_id_fkey"
+            columns: ["job_id"]
+            isOneToOne: false
+            referencedRelation: "post_merge_jobs"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      post_merge_jobs: {
+        Row: {
+          audit_job_id: string | null
+          batch_size: number
+          batches_done: number
+          created_at: string
+          error: string | null
+          failed_count: number
+          heartbeat_at: string | null
+          id: string
+          lease_expires_at: string | null
+          mode: string
+          processed_posts: number
+          redirected_count: number
+          site_id: string
+          stage: string
+          status: string
+          total_groups: number
+          total_posts: number
+          updated_at: string
+          worker_token: string | null
+        }
+        Insert: {
+          audit_job_id?: string | null
+          batch_size?: number
+          batches_done?: number
+          created_at?: string
+          error?: string | null
+          failed_count?: number
+          heartbeat_at?: string | null
+          id?: string
+          lease_expires_at?: string | null
+          mode?: string
+          processed_posts?: number
+          redirected_count?: number
+          site_id: string
+          stage?: string
+          status?: string
+          total_groups?: number
+          total_posts?: number
+          updated_at?: string
+          worker_token?: string | null
+        }
+        Update: {
+          audit_job_id?: string | null
+          batch_size?: number
+          batches_done?: number
+          created_at?: string
+          error?: string | null
+          failed_count?: number
+          heartbeat_at?: string | null
+          id?: string
+          lease_expires_at?: string | null
+          mode?: string
+          processed_posts?: number
+          redirected_count?: number
+          site_id?: string
+          stage?: string
+          status?: string
+          total_groups?: number
+          total_posts?: number
+          updated_at?: string
+          worker_token?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "post_merge_jobs_site_id_fkey"
+            columns: ["site_id"]
+            isOneToOne: false
+            referencedRelation: "wordpress_sites"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       post_traffic_stats: {
         Row: {
           fetched_at: string

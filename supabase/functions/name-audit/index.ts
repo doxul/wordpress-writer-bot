@@ -745,7 +745,7 @@ serve(async (req) => {
         const state = () => ({
           afterSlug: after, afterKey: nameCursor, nextIdx,
           aliasKey, poolKey, poolDone, canonKey, fuzzyKey, collapsed,
-          verified, unmerged, dupeKey: dupeCursorRef.v,
+          verified, unmerged, verifyKey, verifyMerged, dupeKey: dupeCursorRef.v,
         });
         let aliasKey: string | null = cur.aliasKey ?? null;
         let poolKey: string | null = cur.poolKey ?? null;

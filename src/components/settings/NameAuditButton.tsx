@@ -31,6 +31,10 @@ interface AuditJob {
     dupeKey?: string | null;
     paidChecks?: number;
     skippedNotMisspelled?: number;
+    lookalikeKey?: string;
+    lookalikeFound?: number;
+    lookalikeTotal?: number;
+
   } | null;
 
 }

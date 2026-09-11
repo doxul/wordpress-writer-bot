@@ -755,6 +755,8 @@ serve(async (req) => {
         let collapsed: boolean = cur.collapsed ?? false;
         let verified: boolean = cur.verified ?? false;
         let unmerged: number = cur.unmerged ?? 0;
+        let verifyKey: string | null = cur.verifyKey ?? null;
+        let verifyMerged: number = Number(cur.verifyMerged || 0);
         const dupeCursorRef = { v: (cur.dupeKey ?? null) as string | null };
 
         if (job.stage !== 'linking') {

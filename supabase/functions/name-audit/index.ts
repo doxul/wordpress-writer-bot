@@ -916,14 +916,194 @@ serve(async (req) => {
         }
 
         await supabase.from('name_audit_jobs').update({
-          stage: 'checking', distinct_names: nextIdx, groups_found: dupGroups,
+          stage: 'lookalike', distinct_names: nextIdx, groups_found: dupGroups,
           findings_count: dupFindings, processed_names: 0, groups: {},
         }).eq('id', job.id);
         await heartbeat();
-        for (let i = 0; i < WORKER_FANOUT; i++) await invokeWorker(job.id, token);
-        return json({ ok: true, stage: 'checking', names: nextIdx, dupGroups });
+        await invokeWorker(job.id, token);
+        return json({ ok: true, stage: 'lookalike', names: nextIdx, dupGroups });
 
       }
+
+      // ===== Stage A2: site lookalike pass (free) ==============================
+      // Compares every name against the other names on the same site. When the
+      // rest of the name matches exactly, one word is a plausible mistyping, the
+      // other version has a real encyclopedia person page and this one does not,
+      // the odd name is reported as a wrong name and joined to that person's
+      // group. Catches "Key Upton" -> "Kate Upton" without a paid search.
+      if (job.stage === 'lookalike') {
+        const meta = ((job.groups as any) || {}) as Record<string, any>;
+        let cursor: string | null = meta.lookalikeKey ?? null;
+        let found: number = Number(meta.lookalikeFound || 0);
+
+        // 1. Load every full name on the site (person_key + tokens).
+        const pool: { k: string; toks: string[] }[] = [];
+        for (let from = 0; ; from += 5000) {
+          const { data, error } = await supabase.from('name_audit_key_pool')
+            .select('person_key, toks, n').eq('job_id', job.id).gte('n', 2)
+            .order('person_key', { ascending: true }).range(from, from + 4999);
+          if (error) throw new Error(`pool load: ${error.message}`);
+          for (const r of (data || []) as any[]) {
+            pool.push({ k: String(r.person_key), toks: (r.toks || []) as string[] });
+          }
+          if (!data || data.length < 5000) break;
+          if (Date.now() - started > TIME_BUDGET_MS) {
+            await heartbeat();
+            await invokeWorker(job.id, token);
+            return json({ ok: true, handedOff: 'lookalike-load', loaded: pool.length });
+          }
+        }
+
+        // 2. Index by "everything except one word", so near-miss pairs meet.
+        const buckets = new Map<string, { k: string; odd: string }[]>();
+        for (const p of pool) {
+          if (!isPersonLike(p.toks)) continue;
+          for (let i = 0; i < p.toks.length; i++) {
+            const rest = p.toks.filter((_, j) => j !== i).join(' ');
+            if (!rest) continue;
+            const arr = buckets.get(rest) || [];
+            arr.push({ k: p.k, odd: p.toks[i] });
+            buckets.set(rest, arr);
+          }
+        }
+
+        // 3. Candidate pairs, in name order so the cursor can resume.
+        const pairs = new Map<string, Set<string>>();
+        for (const arr of buckets.values()) {
+          if (arr.length < 2) continue;
+          for (let i = 0; i < arr.length; i++) {
+            for (let j = i + 1; j < arr.length; j++) {
+              if (arr[i].k === arr[j].k) continue;
+              if (!plausibleTypo(arr[i].odd, arr[j].odd)) continue;
+              for (const [a, b] of [[arr[i].k, arr[j].k], [arr[j].k, arr[i].k]]) {
+                const s = pairs.get(a) || new Set<string>();
+                s.add(b);
+                pairs.set(a, s);
+              }
+            }
+          }
+        }
+        const keys = [...pairs.keys()].sort().filter((k) => !cursor || k > cursor);
+        console.log('lookalike: pool', pool.length, 'candidates', pairs.size, 'remaining', keys.length);
+
+        // 4. Verify with the free encyclopedia, remembering every answer.
+        const wikiVerdict = new Map<string, 'person' | 'none'>();
+        const loadCache = async (ks: string[]) => {
+          const need = ks.filter((k) => !wikiVerdict.has(k));
+          for (let i = 0; i < need.length; i += 200) {
+            const chunk = need.slice(i, i + 200);
+            const { data } = await supabase.from('bio_facts')
+              .select('subject_key, value').eq('field', 'wiki_person')
+              .eq('source', NAME_CACHE_SOURCE)
+              .in('subject_key', chunk.map((k) => `wikiperson:${k}`));
+            for (const r of (data || []) as any[]) {
+              wikiVerdict.set(String(r.subject_key).replace(/^wikiperson:/, ''), r.value === 'person' ? 'person' : 'none');
+            }
+          }
+          const unknown = ks.filter((k) => !wikiVerdict.has(k));
+          if (!unknown.length) return;
+          const bulk = await wikiBulkExact(unknown, workerAbort);
+          const writes = unknown.map((k) => {
+            const v = bulk.get(k)?.kind === 'clean' ? 'person' : 'none';
+            wikiVerdict.set(k, v as 'person' | 'none');
+            return { subject_key: `wikiperson:${k}`, subject_name: display(k.split(' ')), field: 'wiki_person', source: NAME_CACHE_SOURCE, value: v };
+          });
+          for (let i = 0; i < writes.length; i += 300) {
+            await supabase.from('bio_facts').upsert(writes.slice(i, i + 300), { onConflict: 'subject_key,field' }).then(() => {}, () => {});
+          }
+        };
+
+        const findingRows: any[] = [];
+        const handled = new Set<string>();
+        for (let i = 0; i < keys.length; i += 40) {
+          const block = keys.slice(i, i + 40);
+          const need = new Set<string>();
+          for (const k of block) { need.add(k); for (const o of pairs.get(k) || []) need.add(o); }
+          await loadCache([...need]);
+
+          for (const k of block) {
+            cursor = k;
+            if (handled.has(k) || wikiVerdict.get(k) === 'person') continue;
+            const real = [...(pairs.get(k) || [])].find((o) => wikiVerdict.get(o) === 'person');
+            if (!real) continue;
+
+            const { data: target } = await supabase.from('name_audit_slug_keys')
+              .select('canonical_key, canonical_name').eq('job_id', job.id).eq('person_key', real).limit(1);
+            const ckey = (target?.[0]?.canonical_key as string) || real;
+            const cname = (target?.[0]?.canonical_name as string) || display(real.split(' '));
+            const { data: mine } = await supabase.from('name_audit_slug_keys')
+              .select('slug, wp_post_id, status, canonical_key').eq('job_id', job.id).eq('person_key', k).limit(200);
+            const rows = (mine || []) as { slug: string; wp_post_id: number | null; status: string | null; canonical_key: string | null }[];
+            if (!rows.length || rows[0].canonical_key === ckey) continue;
+
+            await supabase.from('name_audit_slug_keys')
+              .update({ canonical_key: ckey, canonical_name: cname })
+              .eq('job_id', job.id).eq('person_key', k);
+            await supabase.from('name_audit_aliases').upsert({
+              job_id: job.id, person_key: k, canonical_key: ckey, canonical_name: cname,
+            }, { onConflict: 'job_id,person_key' }).then(() => {}, () => {});
+
+            const { data: groupRows } = await supabase.from('name_audit_slug_keys')
+              .select('slug, wp_post_id, status').eq('job_id', job.id).eq('canonical_key', ckey).limit(200);
+            const groupMembers = ((groupRows || []) as any[]).map((r) => ({
+              slug: r.slug, url: postUrl(r.slug, r.wp_post_id), status: r.status,
+            }));
+            const evidence = `No encyclopedia person page for "${display(k.split(' '))}", but "${cname}" exists on Wikipedia and the rest of the name matches — same-site lookalike`;
+            for (const r of rows) {
+              findingRows.push({
+                job_id: job.id, site_id: job.site_id, group_key: ckey,
+                finding_type: 'misspelling', slug: r.slug, wp_post_id: r.wp_post_id,
+                title: titleFromSlug(r.slug), post_url: postUrl(r.slug, r.wp_post_id),
+                suggested_name: cname, confidence: 'high', evidence,
+                group_members: groupMembers,
+              });
+              if (groupMembers.length > 1) {
+                findingRows.push({
+                  job_id: job.id, site_id: job.site_id, group_key: ckey,
+                  finding_type: 'duplicate_variant', slug: r.slug, wp_post_id: r.wp_post_id,
+                  title: titleFromSlug(r.slug), post_url: postUrl(r.slug, r.wp_post_id),
+                  suggested_name: cname, confidence: 'high',
+                  evidence: `Corrected to "${cname}", so it joins that person's group of ${groupMembers.length} posts`,
+                  group_members: groupMembers,
+                });
+              }
+            }
+            // Remember the correction for the audit and for the writer.
+            await supabase.from('bio_facts').upsert([
+              { subject_key: `nameaudit:${k}`, subject_name: display(k.split(' ')), field: 'canonical_name', source: NAME_CACHE_SOURCE, value: cname },
+            ], { onConflict: 'subject_key,field' }).then(() => {}, () => {});
+            handled.add(k);
+            found++;
+          }
+
+          if (findingRows.length >= 300 || Date.now() - started > TIME_BUDGET_MS || workerAbort.aborted) break;
+          await heartbeat();
+        }
+
+        if (findingRows.length) {
+          for (let i = 0; i < findingRows.length; i += 500) {
+            await supabase.from('name_audit_findings').insert(findingRows.slice(i, i + 500));
+          }
+        }
+        const { count: findingsTotal } = await supabase.from('name_audit_findings')
+          .select('*', { count: 'exact', head: true }).eq('job_id', job.id);
+        const doneLookalike = cursor === keys[keys.length - 1] || !keys.length;
+        await supabase.from('name_audit_jobs').update({
+          stage: doneLookalike ? 'checking' : 'lookalike',
+          findings_count: findingsTotal || 0,
+          groups: doneLookalike
+            ? { lookalikeFound: found }
+            : { ...meta, lookalikeKey: cursor, lookalikeFound: found, lookalikeTotal: pairs.size },
+        }).eq('id', job.id);
+        await heartbeat();
+        if (doneLookalike) {
+          for (let i = 0; i < WORKER_FANOUT; i++) await invokeWorker(job.id, token);
+          return json({ ok: true, stage: 'checking', lookalikeFound: found });
+        }
+        await invokeWorker(job.id, token);
+        return json({ ok: true, stage: 'lookalike', lookalikeFound: found, cursor });
+      }
+
 
 
 

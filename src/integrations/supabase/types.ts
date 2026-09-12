@@ -1786,6 +1786,16 @@ export type Database = {
           toks: string[]
         }[]
       }
+      name_audit_mark_couples: {
+        Args: {
+          p_after_slug?: string
+          p_job_id: string
+          p_limit?: number
+          p_site_id: string
+          p_site_url: string
+        }
+        Returns: Json
+      }
       name_audit_mark_done: {
         Args: { p_idxs: number[]; p_job_id: string }
         Returns: number

@@ -118,19 +118,12 @@ interface Member {
 const isPublished = (s: string) => /publish/i.test(s || '');
 
 /**
- * Groups that are just amounts of money ("100k", "500k net worth at 30", "1 million dollars")
- * are not people, so they are never merged.
+ * Money-figure pages ("500k net worth at 30", "1 million dollars") now take part
+ * in the cleanup: the scan groups identical figures together, so they are merged
+ * on traffic like any other duplicate group. Pages about the same figure but a
+ * different question are reported as "amount_near" and never reach this list.
  */
-const MONEY_WORDS = new Set([
-  'net', 'worth', 'k', 'm', 'b', 'mil', 'million', 'millions', 'billion', 'billions',
-  'thousand', 'thousands', 'dollar', 'dollars', 'usd', 'rupees', 'euro', 'euros',
-  'pound', 'pounds', 'at', 'a', 'an', 'the', 'age', 'year', 'years', 'old', 'by',
-]);
-const isNumericOnlyGroup = (groupKey: string) => {
-  const toks = groupKey.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
-  if (!toks.length) return true;
-  return toks.every((t) => /^\d/.test(t) || MONEY_WORDS.has(t));
-};
+
 
 /** Spouse/partner pages are their own topic and never merge into a person's group. */
 const SPOUSE_WORDS = new Set([
@@ -266,10 +259,11 @@ export const MergeDuplicatesButton = ({ siteId, siteName }: Props) => {
       });
       groups.set(r.group_key, list);
     }
-    // Only groups with something to merge, and never number/money-only groups.
+    // Only groups with something to merge. Money-figure groups are included now.
     return [...groups.entries()]
-      .filter(([key, m]) => m.length > 1 && !isNumericOnlyGroup(key))
+      .filter(([, m]) => m.length > 1)
       .sort((a, b) => a[0].localeCompare(b[0]));
+
 
   };
 

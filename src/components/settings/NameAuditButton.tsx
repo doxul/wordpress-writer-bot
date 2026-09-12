@@ -329,7 +329,22 @@ export const NameAuditButton = ({ siteId, siteName }: Props) => {
         if (!sTok.some((t) => nTok.includes(t))) return false;
         return true;
       };
-      const filtered = rows.filter(keep);
+      // Group the report into clear sections so amounts, couples and people
+      // never get mixed up when you read it.
+      const sectionOf = (r: FindingRow) => {
+        if (r.finding_type === 'couple') return '1 Couples pages (left alone)';
+        if (r.finding_type === 'misspelling' || r.finding_type === 'wrong_person') return '2 Wrong names';
+        if (r.finding_type === 'amount_near') return '5 Money figures — same figure, different question (review only)';
+        if ((r.group_key || '').startsWith('amount:')) return '4 Money figure duplicates';
+        return '3 Person duplicate groups';
+      };
+      const order = ['1', '2', '3', '4', '5'];
+      const filtered = rows.filter(keep).sort((a, b) => {
+        const sa = sectionOf(a), sb = sectionOf(b);
+        const d = order.indexOf(sa[0]) - order.indexOf(sb[0]);
+        return d !== 0 ? d : (a.group_key || '').localeCompare(b.group_key || '');
+      });
+
 
       // Cached 90-day traffic for this site, joined by slug (post id as backup).
       const bySlug = new Map<string, { ia_views: number; ia_visitors: number; ga_views: number }>();
@@ -359,27 +374,28 @@ export const NameAuditButton = ({ siteId, siteName }: Props) => {
 
       const statusOf = (r: FindingRow) =>
         (r.group_members || []).find((m) => m.slug === r.slug)?.status || '';
-      const header = ['Title', 'URL', 'WP Post ID', 'Status', 'Finding Type', 'Suggested Name', 'Confidence', 'Evidence', 'Group', 'Group Person', 'Other Posts In Group',
+      const header = ['Section', 'Title', 'URL', 'WP Post ID', 'Status', 'Finding Type', 'Suggested Name', 'Confidence', 'Evidence', 'Group', 'Group Person', 'Other Posts In Group',
         'Views (90 days)', 'Visitors (90 days)', 'Google views (90 days)', 'Traffic source'];
       const lines = [header.join(',')];
       const titleCase = (s: string) => s.split(' ').filter(Boolean)
         .map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
       for (const r of filtered) {
         const others = (r.group_members || []).filter((m) => m.slug !== r.slug)
-          .map((m) => `${m.url} (${m.status || '?'})`).join(' | ');
+          .map((m) => `${(m as any).url || (m as any).post_url || m.slug} (${m.status || '?'})`).join(' | ');
         const local = hasLocal ? localTraffic!.get(r.slug) : undefined;
         const t = bySlug.get(r.slug) || (r.wp_post_id ? byId.get(r.wp_post_id) : undefined);
         const views = local ? local.views : t?.ia_views;
         const visitors = local ? local.visitors : t?.ia_visitors;
         const cell = (n: number | undefined) => (hasTraffic ? n ?? 0 : 'not available');
         lines.push([
-          r.title, r.post_url, r.wp_post_id, statusOf(r),
+          sectionOf(r).slice(2), r.title, r.post_url, r.wp_post_id, statusOf(r),
           r.finding_type, r.suggested_name, r.confidence, r.evidence, r.group_key,
           (r.suggested_name || '').trim() || titleCase(r.group_key || ''), others,
           cell(views), cell(visitors), hasLocal ? '' : cell(t?.ga_views),
           hasTraffic ? sourceNote : 'no traffic data collected yet',
         ].map(csvEscape).join(','));
       }
+
 
 
       const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8' });

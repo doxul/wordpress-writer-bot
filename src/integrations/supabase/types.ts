@@ -1778,6 +1778,14 @@ export type Database = {
         Args: { p_long: string[]; p_short: string[] }
         Returns: boolean
       }
+      name_audit_lookalike_candidates: {
+        Args: { p_after?: string; p_job_id: string; p_limit?: number }
+        Returns: {
+          alternatives: string[]
+          person_key: string
+          toks: string[]
+        }[]
+      }
       name_audit_mark_done: {
         Args: { p_idxs: number[]; p_job_id: string }
         Returns: number

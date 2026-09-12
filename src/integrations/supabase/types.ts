@@ -1823,6 +1823,7 @@ export type Database = {
         Args: { p_after_key?: string; p_job_id: string; p_scan?: number }
         Returns: Json
       }
+      post_merge_stage_revert: { Args: { p_site_id: string }; Returns: string }
       recover_expired_bulk_generation_jobs: {
         Args: never
         Returns: {

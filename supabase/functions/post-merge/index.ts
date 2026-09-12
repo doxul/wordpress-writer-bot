@@ -142,15 +142,17 @@ serve(async (req) => {
             return;
           }
           try {
-            const r = await setPrivate(a.wp_post_id);
+            const target = isRevert ? String(a.post_status || 'publish') : 'private';
+            const r = await setStatus(a.wp_post_id, target);
             processed++;
             if (r.ok) redirected++; else failed++;
             await supabase.from('post_merge_actions').update({
-              action: r.ok ? 'redirected' : 'failed',
+              action: r.ok ? (isRevert ? 'reverted' : 'redirected') : 'failed',
               http_status: r.status,
               error: r.ok ? null : r.err || `HTTP ${r.status}`,
               applied_at: new Date().toISOString(),
             }).eq('id', a.id);
+
           } catch (e) {
             processed++; failed++;
             await supabase.from('post_merge_actions').update({

@@ -19,7 +19,7 @@ const NAME_CACHE_SOURCE = 'nameaudit-v4';   // v3 answers were tainted by bulk-w
 const WRITER_CACHE_SOURCE = 'namefix-v4';   // decisions remembered by the writer
 
 const WIKI_BULK = 20;         // names per bulk encyclopedia request
-const WIKI_CONC = 12;         // per-name encyclopedia fallback pool
+const WIKI_CONC = 6;          // per-name encyclopedia fallback pool (12 caused timeouts that were wrongly cached)
 const SEARLO_CONC = 4;        // paid consensus pool per worker (3 x 4 = 12 in flight)
 
 async function runPool<T>(
@@ -220,7 +220,7 @@ async function fetchWithTimeout(url: string, options: RequestInit, timeoutMs: nu
 async function wikiGet(url: string, signal?: AbortSignal): Promise<any | null> {
   const resp = await fetchWithTimeout(url, {
     headers: { 'User-Agent': 'Mozilla/5.0 (compatible; CineNetWorthBot/1.0)' },
-  }, 4000, signal);
+  }, 8000, signal);
   if (!resp) return null;
   try { return await resp.json(); } catch { return null; }
 }
@@ -234,13 +234,19 @@ type WikiVerdict =
   | { kind: 'misspelling'; suggestion: string }
   | { kind: 'unknown'; persons: string[] };
 
-async function wikiCheck(nameTokens: string[], signal?: AbortSignal): Promise<WikiVerdict> {
+// Returns null when the encyclopedia could not be reached at all (timeout or
+// rate limit). Callers must NOT cache or settle a name on null — that is how
+// thousands of real people (Kate Upton, Aaron Rodgers) were wrongly remembered
+// as "not a person" and genuine misspellings were wrongly remembered "clean".
+async function wikiCheck(nameTokens: string[], signal?: AbortSignal): Promise<WikiVerdict | null> {
   const name = display(nameTokens);
   const sJson = await wikiGet(`https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(name)}&srlimit=3&format=json&origin=*`, signal);
+  if (!sJson) return null;
   const hits: Array<{ title: string }> = sJson?.query?.search || [];
   const cands = hits.map((h) => (h.title || '').trim()).filter((t) => t && !/^(list of|index of)/i.test(t)).slice(0, 3);
   if (!cands.length) return { kind: 'unknown', persons: [] };
   const eJson = await wikiGet(`https://en.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1&exintro=1&exlimit=max&redirects=1&titles=${encodeURIComponent(cands.join('|'))}&format=json&origin=*`, signal);
+  if (!eJson) return null;
   const pages: any[] = Object.values(eJson?.query?.pages || {});
   const persons: string[] = [];
   for (const p of pages) {
@@ -1052,6 +1058,7 @@ serve(async (req) => {
             // Bulk chunk failed; fall back to individual search so we don't lose a candidate.
             await runPool(unknown, WIKI_CONC, 6000, async (k) => {
               const w = await wikiCheck(k.split(' '), workerAbort);
+              if (!w) return; // request failed: leave uncached so a later run retries
               const verdict = w.kind === 'clean' ? 'person' : 'none';
               wikiVerdict.set(k, verdict);
               writes.push({ subject_key: `wikiperson:${k}`, subject_name: display(k.split(' ')), field: 'wiki_person', source: NAME_CACHE_SOURCE, value: verdict });
@@ -1101,6 +1108,7 @@ serve(async (req) => {
             // check alone wrongly reported real people such as "Adam Sandler"
             // as unknown), and the counterpart must exist as a person page.
             const oddSearch = await wikiCheck(k.split(' '), workerAbort);
+            if (!oddSearch) { await persistKey(); continue; } // encyclopedia unreachable: settle nothing
             const oddKeyStr = k.split(' ').map(normTok).join(' ');
             const oddExists = oddSearch.kind === 'clean'
               || (oddSearch.kind === 'unknown' && oddSearch.persons.some((p) =>
@@ -1115,8 +1123,8 @@ serve(async (req) => {
               continue;
             }
             const realSearch = await wikiCheck(real.split(' '), workerAbort);
-            if (realSearch.kind !== 'clean') {
-              wikiVerdict.set(real, 'none');
+            if (!realSearch || realSearch.kind !== 'clean') {
+              if (realSearch) wikiVerdict.set(real, 'none'); // only a real answer is remembered
               await persistKey();
               continue;
             }
@@ -1363,6 +1371,7 @@ serve(async (req) => {
           const nameTokens = g.k.split(' ');
           const wiki = await wikiCheck(nameTokens, workerAbort);
           if (workerAbort.aborted) return;
+          if (!wiki) return; // request failed: not marked done, so a later worker retries
           if (wiki.kind === 'clean') {
             cacheWrites.push({ subject_key: `nameaudit:${g.k}`, subject_name: display(nameTokens), field: 'canonical_name', source: NAME_CACHE_SOURCE, value: 'clean' });
             doneIdxs.push(g.idx);

@@ -548,7 +548,7 @@ export const NameAuditButton = ({ siteId, siteName }: Props) => {
                   : job.stage === 'linking'
                     ? `${job.distinct_names.toLocaleString()} names being tidied up${sub?.cursor && sub.cursor !== 'done' ? ` · currently around “${String(sub.cursor).slice(0, 18)}”` : ''}${g.verifyMerged ? ` · ${Number(g.verifyMerged).toLocaleString()} names folded into the right person` : ''} · name checks start after this step`
                     : job.stage === 'lookalike'
-                      ? `${lookalikeDone.toLocaleString()} of ${lookalikeTotal.toLocaleString()} candidate names checked (${lookalikePct}%) · wrong names found: ${Number(g.lookalikeFound || 0).toLocaleString()}${g.lookalikeKey ? ` · currently around “${String(g.lookalikeKey).slice(0, 18)}”` : ''} · no credits used in this step`
+                      ? `${lookalikeDone.toLocaleString()} candidate names checked${lookalikeTotal > 0 ? ` of ${lookalikeTotal.toLocaleString()} (${lookalikePct}%)` : ''} · wrong names found: ${Number(g.lookalikeFound || 0).toLocaleString()}${g.lookalikeKey ? ` · currently around “${String(g.lookalikeKey).slice(0, 18)}”` : ''} · no credits used in this step`
                       : `${job.processed_names.toLocaleString()} done · ${Math.max(0, job.distinct_names - job.processed_names).toLocaleString()} remaining of ${job.distinct_names.toLocaleString()} names (${pct}%)`}
                 {job.stage === 'checking' && rate !== null && ` · ${rate.toLocaleString()} names/min`}
                 {job.stage === 'checking' && remaining && ` · about ${remaining} left`}

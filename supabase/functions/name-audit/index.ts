@@ -1200,8 +1200,9 @@ serve(async (req) => {
         const { count: findingsTotal } = await supabase.from('name_audit_findings')
           .select('*', { count: 'exact', head: true }).eq('job_id', job.id);
         const pageCursor = pageKeys[pageKeys.length - 1] || cursor;
-        const doneLookalike = pageKeys.length < 200;
-        cursor = pageCursor;
+        const finishedCandidateKeys = !keys.length || cursor === keys[keys.length - 1];
+        const doneLookalike = finishedCandidateKeys && pageKeys.length < 200;
+        if (finishedCandidateKeys) cursor = pageCursor;
         await supabase.from('name_audit_jobs').update({
           stage: doneLookalike ? 'checking' : 'lookalike',
           findings_count: findingsTotal || 0,

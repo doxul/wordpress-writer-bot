@@ -516,9 +516,12 @@ export const MergeDuplicatesButton = ({ siteId, siteName }: Props) => {
         <div className="rounded-lg border bg-muted/30 p-3 space-y-2">
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <div className="text-xs font-medium text-foreground">
-              {isDone ? 'Merge finished' : isPaused ? 'Merge paused' : 'Making duplicates private…'}
+              {job.mode === 'revert'
+                ? (isDone ? 'Pages put back' : isPaused ? 'Restore paused' : 'Putting hidden pages back…')
+                : (isDone ? 'Merge finished' : isPaused ? 'Merge paused' : 'Making duplicates private…')}
               {job.mode === 'test' && ' (test run — 20 groups)'}
             </div>
+
             <span className={`text-[10px] px-2 py-0.5 rounded-full font-medium ${
               isStalled ? 'bg-amber-100 text-amber-800'
                 : isActive ? 'bg-blue-100 text-blue-800'
@@ -539,15 +542,19 @@ export const MergeDuplicatesButton = ({ siteId, siteName }: Props) => {
           </div>
 
           <div className="text-[11px] text-muted-foreground">
-            Made private + redirected: {job.redirected_count.toLocaleString()}
+            {job.mode === 'revert' ? 'Restored: ' : 'Made private + redirected: '}
+            {job.redirected_count.toLocaleString()}
             {job.failed_count > 0 && ` · could not change: ${job.failed_count.toLocaleString()}`}
           </div>
 
           {isDone && (
             <div className="text-[11px] text-emerald-700">
-              ✓ Done — download the redirect file and drag it into the Redirection plugin, then grab the results CSV.
+              {job.mode === 'revert'
+                ? '✓ Done — every hidden page is back to how it was. Grab the results CSV for the full list.'
+                : '✓ Done — download the redirect file and drag it into the Redirection plugin, then grab the results CSV.'}
             </div>
           )}
+
           {autoRestarts > 0 && <div className="text-[11px] text-muted-foreground">Auto-restarts so far: {autoRestarts}</div>}
           {job.error && <div className="text-[11px] text-destructive">{job.error}</div>}
         </div>

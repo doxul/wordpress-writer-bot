@@ -406,9 +406,6 @@ export const NameAuditButton = ({ siteId, siteName }: Props) => {
   const lastBeat = job ? new Date(job.heartbeat_at || job.updated_at).getTime() : 0;
   const secsSinceBeat = job ? Math.round((Date.now() - lastBeat) / 1000) : 0;
   const isStalled = !!isActive && secsSinceBeat > 150;
-  const lookalikeDone = Number(g.lookalikeDone || 0);
-  const lookalikeTotal = Number(g.lookalikeTotal || 0);
-  const lookalikePct = lookalikeTotal > 0 ? Math.min(100, Math.round((lookalikeDone / lookalikeTotal) * 100)) : 0;
 
   const fmtDur = (ms: number) => {
     const s = Math.max(0, Math.round(ms / 1000));
@@ -425,6 +422,9 @@ export const NameAuditButton = ({ siteId, siteName }: Props) => {
 
   // Which part of step 2 is running, taken from the saved cursors.
   const g = job?.groups || {};
+  const lookalikeDone = Number(g.lookalikeDone || 0);
+  const lookalikeTotal = Number(g.lookalikeTotal || 0);
+  const lookalikePct = lookalikeTotal > 0 ? Math.min(100, Math.round((lookalikeDone / lookalikeTotal) * 100)) : 0;
   const sub = job?.stage !== 'linking' ? null
     : g.aliasKey !== 'done' ? { text: 'matching short and stage names to real names', cursor: g.aliasKey }
     : g.poolKey !== 'done' ? { text: 'indexing full names', cursor: g.poolKey }

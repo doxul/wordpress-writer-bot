@@ -90,12 +90,14 @@ serve(async (req) => {
     const base = String(site.site_url || '').replace(/\/+$/, '').replace(/^(?!https?:\/\/)/, 'https://');
     const auth = 'Basic ' + btoa(`${site.username}:${site.application_password}`);
 
-    const setPrivate = async (id: number): Promise<{ ok: boolean; status: number; err?: string }> => {
+    const isRevert = String(job.mode || '') === 'revert';
+
+    const setStatus = async (id: number, status: string): Promise<{ ok: boolean; status: number; err?: string }> => {
       for (const type of ['posts', 'pages']) {
         const r = await fetch(`${base}/wp-json/wp/v2/${type}/${id}`, {
           method: 'POST',
           headers: { Authorization: auth, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ status: 'private' }),
+          body: JSON.stringify({ status }),
         });
         if (r.ok) return { ok: true, status: r.status };
         const txt = await r.text();
@@ -113,12 +115,13 @@ serve(async (req) => {
       if (fresh?.status === 'paused') return json({ ok: true, paused: true });
 
       const { data: pending } = await supabase.from('post_merge_actions')
-        .select('id, wp_post_id, slug')
+        .select('id, wp_post_id, slug, post_status')
         .eq('job_id', job.id)
         .eq('role', 'loser')
         .eq('action', 'pending')
         .order('group_index', { ascending: true })
         .limit(job.batch_size || 100);
+
 
       if (!pending || pending.length === 0) {
         await supabase.from('post_merge_jobs').update({
@@ -139,15 +142,17 @@ serve(async (req) => {
             return;
           }
           try {
-            const r = await setPrivate(a.wp_post_id);
+            const target = isRevert ? String(a.post_status || 'publish') : 'private';
+            const r = await setStatus(a.wp_post_id, target);
             processed++;
             if (r.ok) redirected++; else failed++;
             await supabase.from('post_merge_actions').update({
-              action: r.ok ? 'redirected' : 'failed',
+              action: r.ok ? (isRevert ? 'reverted' : 'redirected') : 'failed',
               http_status: r.status,
               error: r.ok ? null : r.err || `HTTP ${r.status}`,
               applied_at: new Date().toISOString(),
             }).eq('id', a.id);
+
           } catch (e) {
             processed++; failed++;
             await supabase.from('post_merge_actions').update({

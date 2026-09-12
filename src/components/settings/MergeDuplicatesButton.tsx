@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Progress } from '@/components/ui/progress';
-import { GitMerge, Loader2, Download, Pause, Play, RotateCw, BarChart3, FileDown } from 'lucide-react';
+import { GitMerge, Loader2, Download, Pause, Play, RotateCw, BarChart3, FileDown, Undo2 } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
 import { toast } from '@/hooks/use-toast';
 
@@ -361,6 +361,26 @@ export const MergeDuplicatesButton = ({ siteId, siteName }: Props) => {
     }
   };
 
+  /** Puts every page that a merge made private back to the status it had before. */
+  const handleRevert = async () => {
+    setBusy(true);
+    try {
+      const { data: newJobId, error } = await supabase.rpc('post_merge_stage_revert', { p_site_id: siteId });
+      if (error) throw error;
+      if (!newJobId) throw new Error('Nothing to put back.');
+      const { error: fnErr } = await supabase.functions.invoke('post-merge', { body: { action: 'start', jobId: newJobId } });
+      if (fnErr) throw fnErr;
+      toast({
+        title: 'Putting pages back',
+        description: 'Every page the merge hid is being restored to its original status, in batches of 100.',
+      });
+    } catch (e) {
+      toast({ title: 'Could not start the restore', description: e instanceof Error ? e.message : String(e), variant: 'destructive' });
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handlePauseResume = async () => {
     if (!job) return;
     try {
@@ -371,6 +391,7 @@ export const MergeDuplicatesButton = ({ siteId, siteName }: Props) => {
       toast({ title: 'Action failed', description: e instanceof Error ? e.message : String(e), variant: 'destructive' });
     }
   };
+
 
   const loadActions = async () => {
     if (!job) return [];
@@ -458,6 +479,9 @@ export const MergeDuplicatesButton = ({ siteId, siteName }: Props) => {
         <Button variant="outline" size="sm" onClick={() => handleRun('full')} disabled={!!isActive || busy}>
           <RotateCw className="w-3.5 h-3.5 mr-1.5" /> Merge the rest (batches of 100)
         </Button>
+        <Button variant="outline" size="sm" onClick={handleRevert} disabled={!!isActive || busy}>
+          <Undo2 className="w-3.5 h-3.5 mr-1.5" /> Put hidden pages back
+        </Button>
         {(isActive || isPaused) && (
           <Button variant="ghost" size="sm" onClick={handlePauseResume}>
             {isPaused ? <Play className="w-3.5 h-3.5 mr-1" /> : <Pause className="w-3.5 h-3.5 mr-1" />}
@@ -492,9 +516,12 @@ export const MergeDuplicatesButton = ({ siteId, siteName }: Props) => {
         <div className="rounded-lg border bg-muted/30 p-3 space-y-2">
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <div className="text-xs font-medium text-foreground">
-              {isDone ? 'Merge finished' : isPaused ? 'Merge paused' : 'Making duplicates private…'}
+              {job.mode === 'revert'
+                ? (isDone ? 'Pages put back' : isPaused ? 'Restore paused' : 'Putting hidden pages back…')
+                : (isDone ? 'Merge finished' : isPaused ? 'Merge paused' : 'Making duplicates private…')}
               {job.mode === 'test' && ' (test run — 20 groups)'}
             </div>
+
             <span className={`text-[10px] px-2 py-0.5 rounded-full font-medium ${
               isStalled ? 'bg-amber-100 text-amber-800'
                 : isActive ? 'bg-blue-100 text-blue-800'
@@ -515,15 +542,19 @@ export const MergeDuplicatesButton = ({ siteId, siteName }: Props) => {
           </div>
 
           <div className="text-[11px] text-muted-foreground">
-            Made private + redirected: {job.redirected_count.toLocaleString()}
+            {job.mode === 'revert' ? 'Restored: ' : 'Made private + redirected: '}
+            {job.redirected_count.toLocaleString()}
             {job.failed_count > 0 && ` · could not change: ${job.failed_count.toLocaleString()}`}
           </div>
 
           {isDone && (
             <div className="text-[11px] text-emerald-700">
-              ✓ Done — download the redirect file and drag it into the Redirection plugin, then grab the results CSV.
+              {job.mode === 'revert'
+                ? '✓ Done — every hidden page is back to how it was. Grab the results CSV for the full list.'
+                : '✓ Done — download the redirect file and drag it into the Redirection plugin, then grab the results CSV.'}
             </div>
           )}
+
           {autoRestarts > 0 && <div className="text-[11px] text-muted-foreground">Auto-restarts so far: {autoRestarts}</div>}
           {job.error && <div className="text-[11px] text-destructive">{job.error}</div>}
         </div>

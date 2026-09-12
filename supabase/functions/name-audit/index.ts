@@ -1058,6 +1058,7 @@ serve(async (req) => {
             // Bulk chunk failed; fall back to individual search so we don't lose a candidate.
             await runPool(unknown, WIKI_CONC, 6000, async (k) => {
               const w = await wikiCheck(k.split(' '), workerAbort);
+              if (!w) return; // request failed: leave uncached so a later run retries
               const verdict = w.kind === 'clean' ? 'person' : 'none';
               wikiVerdict.set(k, verdict);
               writes.push({ subject_key: `wikiperson:${k}`, subject_name: display(k.split(' ')), field: 'wiki_person', source: NAME_CACHE_SOURCE, value: verdict });

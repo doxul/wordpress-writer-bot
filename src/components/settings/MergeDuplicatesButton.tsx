@@ -361,6 +361,26 @@ export const MergeDuplicatesButton = ({ siteId, siteName }: Props) => {
     }
   };
 
+  /** Puts every page that a merge made private back to the status it had before. */
+  const handleRevert = async () => {
+    setBusy(true);
+    try {
+      const { data: newJobId, error } = await supabase.rpc('post_merge_stage_revert', { p_site_id: siteId });
+      if (error) throw error;
+      if (!newJobId) throw new Error('Nothing to put back.');
+      const { error: fnErr } = await supabase.functions.invoke('post-merge', { body: { action: 'start', jobId: newJobId } });
+      if (fnErr) throw fnErr;
+      toast({
+        title: 'Putting pages back',
+        description: 'Every page the merge hid is being restored to its original status, in batches of 100.',
+      });
+    } catch (e) {
+      toast({ title: 'Could not start the restore', description: e instanceof Error ? e.message : String(e), variant: 'destructive' });
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handlePauseResume = async () => {
     if (!job) return;
     try {
@@ -371,6 +391,7 @@ export const MergeDuplicatesButton = ({ siteId, siteName }: Props) => {
       toast({ title: 'Action failed', description: e instanceof Error ? e.message : String(e), variant: 'destructive' });
     }
   };
+
 
   const loadActions = async () => {
     if (!job) return [];

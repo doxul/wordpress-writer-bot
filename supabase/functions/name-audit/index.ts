@@ -694,6 +694,7 @@ serve(async (req) => {
       const token = crypto.randomUUID();
       await supabase.from('name_audit_jobs').update({
         status: 'running',
+        error: null,
         ...(parallelStage ? {} : { worker_token: token }),
         lease_expires_at: new Date(now + LEASE_MS).toISOString(),
         heartbeat_at: new Date(now).toISOString(),
@@ -967,20 +968,20 @@ serve(async (req) => {
         let found: number = Number(meta.lookalikeFound || 0);
 
         // 1. Load every full name on the site (person_key + tokens).
-        const pool: { k: string; toks: string[] }[] = [];
+        const candidatePool: { k: string; toks: string[] }[] = [];
         for (let from = 0; ; from += 5000) {
           const { data, error } = await supabase.from('name_audit_key_pool')
             .select('person_key, toks, n').eq('job_id', job.id).gte('n', 2)
             .order('person_key', { ascending: true }).range(from, from + 4999);
           if (error) throw new Error(`pool load: ${error.message}`);
           for (const r of (data || []) as any[]) {
-            pool.push({ k: String(r.person_key), toks: (r.toks || []) as string[] });
+            candidatePool.push({ k: String(r.person_key), toks: (r.toks || []) as string[] });
           }
           if (!data || data.length < 5000) break;
           if (Date.now() - started > TIME_BUDGET_MS) {
             await heartbeat();
             await invokeWorker(job.id, token);
-            return json({ ok: true, handedOff: 'lookalike-load', loaded: pool.length });
+            return json({ ok: true, handedOff: 'lookalike-load', loaded: candidatePool.length });
           }
         }
 
@@ -988,7 +989,7 @@ serve(async (req) => {
         //    The position of the odd word is kept: a 3-edit gap is only ever
         //    allowed on the first name, never on the surname.
         const buckets = new Map<string, { k: string; odd: string; pos: number }[]>();
-        for (const p of pool) {
+        for (const p of candidatePool) {
           if (!isPersonLike(p.toks)) continue;
           for (let i = 0; i < p.toks.length; i++) {
             const rest = p.toks.filter((_, j) => j !== i).join(' ');
@@ -1020,7 +1021,7 @@ serve(async (req) => {
         }
 
         const keys = [...pairs.keys()].sort().filter((k) => !cursor || k > cursor);
-        console.log('lookalike: pool', pool.length, 'candidates', pairs.size, 'remaining', keys.length);
+        console.log('lookalike: pool', candidatePool.length, 'candidates', pairs.size, 'remaining', keys.length);
 
         // 4. Verify with the free encyclopedia, remembering every answer.
         const wikiVerdict = new Map<string, 'person' | 'none'>();
@@ -1064,6 +1065,7 @@ serve(async (req) => {
 
         const findingRows: any[] = [];
         const handled = new Set<string>();
+        const alreadyDone = Math.max(0, pairs.size - keys.length);
         for (let i = 0; i < keys.length; i += 20) {
           const block = keys.slice(i, i + 20);
           const need = new Set<string>();
@@ -1157,6 +1159,20 @@ serve(async (req) => {
             }
           }
 
+          // Save real work completed, independently of the worker heartbeat.
+          // The cursor moves only after the whole verification block succeeds,
+          // so a failed block is safely retried instead of silently skipped.
+          await supabase.from('name_audit_jobs').update({
+            groups: {
+              ...meta,
+              lookalikeKey: cursor,
+              lookalikeFound: found,
+              lookalikeTotal: pairs.size,
+              lookalikeDone: alreadyDone + i + block.length,
+              lookalikeUpdatedAt: new Date().toISOString(),
+            },
+          }).eq('id', job.id);
+
           if (findingRows.length >= 300 || Date.now() - started > TIME_BUDGET_MS || workerAbort.aborted) break;
           await heartbeat();
         }
@@ -1173,8 +1189,8 @@ serve(async (req) => {
           stage: doneLookalike ? 'checking' : 'lookalike',
           findings_count: findingsTotal || 0,
           groups: doneLookalike
-            ? { lookalikeFound: found }
-            : { ...meta, lookalikeKey: cursor, lookalikeFound: found, lookalikeTotal: pairs.size },
+            ? { lookalikeFound: found, lookalikeDone: pairs.size, lookalikeTotal: pairs.size, lookalikeUpdatedAt: new Date().toISOString() }
+            : { ...meta, lookalikeKey: cursor, lookalikeFound: found, lookalikeTotal: pairs.size, lookalikeUpdatedAt: new Date().toISOString() },
         }).eq('id', job.id);
         await heartbeat();
         if (doneLookalike) {
@@ -1497,7 +1513,14 @@ serve(async (req) => {
     return json({ error: `Unknown action "${action}"` }, 400);
   } catch (e) {
     console.error('name-audit error:', e);
-    return json({ error: (e as Error)?.message || String(e) }, 500);
+    const message = (e as Error)?.message || String(e);
+    const failedJobId = String(body?.jobId || '');
+    if (failedJobId) {
+      // Keep the job retryable, but expose the actual failure instead of
+      // allowing a fresh heartbeat to make stalled work look healthy.
+      await supabase.from('name_audit_jobs').update({ error: message }).eq('id', failedJobId);
+    }
+    return json({ error: message }, 500);
   }
 });
 

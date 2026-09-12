@@ -1108,6 +1108,7 @@ serve(async (req) => {
             // check alone wrongly reported real people such as "Adam Sandler"
             // as unknown), and the counterpart must exist as a person page.
             const oddSearch = await wikiCheck(k.split(' '), workerAbort);
+            if (!oddSearch) { await persistKey(); continue; } // encyclopedia unreachable: settle nothing
             const oddKeyStr = k.split(' ').map(normTok).join(' ');
             const oddExists = oddSearch.kind === 'clean'
               || (oddSearch.kind === 'unknown' && oddSearch.persons.some((p) =>
@@ -1122,8 +1123,8 @@ serve(async (req) => {
               continue;
             }
             const realSearch = await wikiCheck(real.split(' '), workerAbort);
-            if (realSearch.kind !== 'clean') {
-              wikiVerdict.set(real, 'none');
+            if (!realSearch || realSearch.kind !== 'clean') {
+              if (realSearch) wikiVerdict.set(real, 'none'); // only a real answer is remembered
               await persistKey();
               continue;
             }
@@ -1370,6 +1371,7 @@ serve(async (req) => {
           const nameTokens = g.k.split(' ');
           const wiki = await wikiCheck(nameTokens, workerAbort);
           if (workerAbort.aborted) return;
+          if (!wiki) return; // request failed: not marked done, so a later worker retries
           if (wiki.kind === 'clean') {
             cacheWrites.push({ subject_key: `nameaudit:${g.k}`, subject_name: display(nameTokens), field: 'canonical_name', source: NAME_CACHE_SOURCE, value: 'clean' });
             doneIdxs.push(g.idx);

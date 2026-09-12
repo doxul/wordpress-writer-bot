@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Progress } from '@/components/ui/progress';
-import { GitMerge, Loader2, Download, Pause, Play, RotateCw, BarChart3, FileDown } from 'lucide-react';
+import { GitMerge, Loader2, Download, Pause, Play, RotateCw, BarChart3, FileDown, Undo2 } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
 import { toast } from '@/hooks/use-toast';
 
@@ -485,10 +485,6 @@ export const MergeDuplicatesButton = ({ siteId, siteName }: Props) => {
         {(isActive || isPaused) && (
           <Button variant="ghost" size="sm" onClick={handlePauseResume}>
             {isPaused ? <Play className="w-3.5 h-3.5 mr-1" /> : <Pause className="w-3.5 h-3.5 mr-1" />}
-            {isPaused ? 'Resume' : 'Pause'}
-          </Button>
-        )}
-
             {isPaused ? 'Resume' : 'Pause'}
           </Button>
         )}

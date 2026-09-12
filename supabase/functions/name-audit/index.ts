@@ -121,6 +121,94 @@ function personKey(slug: string): string[] {
   return out.length ? out : raw;
 }
 
+// ===========================================================================
+// Money-figure pages ("500k net worth at 30", "how much is half a million").
+// These have no person in them, so personKey() returns nothing and they used to
+// drop out of the scan completely. We give them their own key so identical
+// figures group together, and never mix them with people.
+// ===========================================================================
+const AMT_MULT: Record<string, number> = {
+  k: 1e3, thousand: 1e3, thousands: 1e3, grand: 1e3,
+  m: 1e6, mil: 1e6, mill: 1e6, million: 1e6, millions: 1e6, mm: 1e6,
+  b: 1e9, bil: 1e9, billion: 1e9, billions: 1e9,
+  t: 1e12, trillion: 1e12, trillions: 1e12,
+  lakh: 1e5, lakhs: 1e5, crore: 1e7, crores: 1e7,
+};
+const WORD_NUM: Record<string, number> = {
+  half: 0.5, quarter: 0.25, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6,
+  seven: 7, eight: 8, nine: 9, ten: 10, twelve: 12, fifteen: 15, twenty: 20,
+  twentyfive: 25, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70,
+  eighty: 80, ninety: 90, hundred: 100,
+};
+// Words that say nothing about WHICH figure page this is, so two pages that
+// differ only by these are the same page.
+const AMT_IGNORE = new Set([
+  'net', 'worth', 'networth', 'how', 'much', 'is', 'are', 'was', 'a', 'an',
+  'the', 'of', 'in', 'to', 'be', 'it', 'you', 'your', 'i', 'my', 'me', 'and',
+  'dollar', 'dollars', 'usd', 'money', 'cash', 'have', 'has', 'having', 'do',
+  'does', 'did', 'with', 'total', 'amount', 'value', 'worths', 'person',
+  'people', 'someone', 'anyone', 'at', 'age', 'aged', 'old', 'year', 'years',
+  'yo', 'yrs', 'yr', 'by', 'when', 'considered', 'really', 'actually', 'that',
+  'this', 'net-worth', 'usdollars', 'us', 'usa', 'today', 'now', 'per',
+]);
+
+/** Splits a slug into ordered tokens, merging grouped digits (500,000). */
+function amountTokens(slug: string): string[] {
+  const raw = slug.split('-').map(normTok).filter(Boolean);
+  const out: string[] = [];
+  for (const t of raw) {
+    const prev = out[out.length - 1];
+    if (/^\d{3}$/.test(t) && prev && /^\d+$/.test(prev)) out[out.length - 1] = prev + t;
+    else out.push(t);
+  }
+  return out;
+}
+
+/**
+ * Reads the money figure out of a slug that contains no person's name.
+ * Returns the figure in plain dollars plus whatever else the page is about
+ * ("30" for "at 30", "salary" for "500k salary", "" for a bare figure).
+ */
+function amountKey(slug: string): { value: number; qualifier: string } | null {
+  const toks = amountTokens(slug);
+  if (!toks.length) return null;
+  if (toks.some((t) => BLOCKED.has(t))) return null;
+  let value: number | null = null;
+  const used = new Set<number>();
+  for (let i = 0; i < toks.length && value === null; i++) {
+    const t = toks[i];
+    // "500k" / "1.5m" in one token
+    const glued = t.match(/^(\d+(?:\.\d+)?)(k|m|mm|b|t)$/);
+    if (glued) {
+      value = parseFloat(glued[1]) * AMT_MULT[glued[2]];
+      used.add(i);
+      break;
+    }
+    const num = /^\d+(?:\.\d+)?$/.test(t) ? parseFloat(t) : WORD_NUM[t];
+    if (num === undefined || num === null || Number.isNaN(num)) continue;
+    used.add(i);
+    let mult = 1;
+    for (let j = i + 1; j < Math.min(i + 3, toks.length); j++) {
+      const nx = toks[j];
+      if (nx === 'a' || nx === 'of') { used.add(j); continue; }
+      if (AMT_MULT[nx] !== undefined) { mult = AMT_MULT[nx]; used.add(j); }
+      break;
+    }
+    value = num * mult;
+  }
+  if (value === null || !Number.isFinite(value) || value < 1000) return null;
+  const rest = toks.filter((t, i) => !used.has(i) && !AMT_IGNORE.has(t) && AMT_MULT[t] === undefined);
+  const qualifier = [...new Set(rest)].sort().join('-');
+  return { value: Math.round(value), qualifier };
+}
+
+const amountLabel = (v: number) =>
+  v >= 1e9 ? `$${+(v / 1e9).toFixed(2)} billion`
+    : v >= 1e6 ? `$${+(v / 1e6).toFixed(2)} million`
+      : `$${v.toLocaleString('en-US')}`;
+
+
+
 
 function damerau(a: string, b: string): number {
   const m = a.length, n = b.length;
@@ -777,6 +865,31 @@ serve(async (req) => {
         const cur = (job.groups || {}) as any;
         let nameCursor: string | null = cur.afterKey ?? null;
         let nextIdx: number = cur.nextIdx ?? 0;
+
+        // Phase 1b: couple pages ("Kurt Russell Goldie Hawn Net Worth") where
+        // both people already have their own post. Reported separately and
+        // taken out of grouping so nothing is ever merged into them.
+        let coupleSlug: string | null = cur.coupleSlug ?? null;
+        let coupleMarked: number = Number(cur.coupleMarked || 0);
+        while (coupleSlug !== 'done') {
+          const { data: cp, error: cpErr } = await supabase.rpc('name_audit_mark_couples', {
+            p_job_id: job.id, p_site_id: job.site_id, p_site_url: siteUrl,
+            p_after_slug: coupleSlug, p_limit: 3000,
+          });
+          if (cpErr) throw new Error(`couples chunk: ${cpErr.message}`);
+          const cpr = (cp || {}) as { marked: number; last_slug: string | null };
+          if (!cpr.last_slug) { coupleSlug = 'done'; }
+          else { coupleMarked += cpr.marked || 0; coupleSlug = cpr.last_slug; }
+          await supabase.from('name_audit_jobs').update({
+            groups: { ...cur, afterSlug: after, coupleSlug, coupleMarked },
+          }).eq('id', job.id);
+          await heartbeat();
+          if (coupleSlug !== 'done' && Date.now() - started > TIME_BUDGET_MS) {
+            await invokeWorker(job.id, token);
+            return json({ ok: true, handedOff: 'couples', coupleMarked });
+          }
+        }
+
         for (;;) {
           const { data: nc, error: nErr } = await supabase.rpc('name_audit_names_chunk', {
             p_job_id: job.id, p_after_key: nameCursor, p_start_idx: nextIdx, p_limit: 3000,
@@ -788,9 +901,10 @@ serve(async (req) => {
           nameCursor = n.last_key;
           await supabase.from('name_audit_jobs').update({
             distinct_names: nextIdx,
-            groups: { afterSlug: after, afterKey: nameCursor, nextIdx, dupeKey: cur.dupeKey ?? null },
+            groups: { ...cur, afterSlug: after, coupleSlug, coupleMarked, afterKey: nameCursor, nextIdx, dupeKey: cur.dupeKey ?? null },
           }).eq('id', job.id);
           await heartbeat();
+
           if (Date.now() - started > TIME_BUDGET_MS) {
             await invokeWorker(job.id, token);
             return json({ ok: true, handedOff: 'queue', names: nextIdx });
@@ -799,10 +913,15 @@ serve(async (req) => {
 
         // Phase 2b: link stage names / nicknames to the real name (free).
         const state = () => ({
-          afterSlug: after, afterKey: nameCursor, nextIdx,
+          afterSlug: after, afterKey: nameCursor, nextIdx, coupleSlug, coupleMarked,
+          amountSlug, amountMarked, amountNearDone,
           aliasKey, poolKey, poolDone, canonKey, fuzzyKey, collapsed,
           verified, unmerged, verifyKey, verifyMerged, dupeKey: dupeCursorRef.v,
         });
+        let amountSlug: string | null = cur.amountSlug ?? null;
+        let amountMarked: number = Number(cur.amountMarked || 0);
+        let amountNearDone: boolean = cur.amountNearDone ?? false;
+
         let aliasKey: string | null = cur.aliasKey ?? null;
         let poolKey: string | null = cur.poolKey ?? null;
         let poolDone: boolean = cur.poolDone ?? false;
@@ -953,7 +1072,95 @@ serve(async (req) => {
         }
 
 
+        // Phase 2f: money-figure pages. Pages with no person in them ("500k net
+        // worth at 30") get a key built from the figure itself, so identical
+        // figures group as duplicates. Figures never mix with people.
+        while (amountSlug !== 'done') {
+          const { data: rows, error: amErr } = await supabase.from('name_audit_slug_keys')
+            .select('slug')
+            .eq('job_id', job.id)
+            .eq('person_key', '')
+            .gt('slug', amountSlug ?? '')
+            .order('slug')
+            .limit(1000);
+          if (amErr) throw new Error(`amount rows: ${amErr.message}`);
+          const list = (rows || []) as { slug: string }[];
+          if (!list.length) { amountSlug = 'done'; }
+          else {
+            const hits: { slug: string; key: string }[] = [];
+            for (const r of list) {
+              const a = amountKey(r.slug);
+              if (!a) continue;
+              hits.push({ slug: r.slug, key: `amount:${a.value}${a.qualifier ? ' ' + a.qualifier : ''}` });
+            }
+            for (const h of hits) {
+              await supabase.from('name_audit_slug_keys')
+                .update({ person_key: h.key, canonical_key: h.key, canonical_name: null })
+                .eq('job_id', job.id).eq('slug', h.slug);
+            }
+            amountMarked += hits.length;
+            amountSlug = list[list.length - 1].slug;
+          }
+          await supabase.from('name_audit_jobs').update({ groups: state() }).eq('id', job.id);
+          await heartbeat();
+          if (amountSlug !== 'done' && Date.now() - started > TIME_BUDGET_MS) {
+            await invokeWorker(job.id, token);
+            return json({ ok: true, handedOff: 'amounts', amountMarked });
+          }
+        }
+
+        // Same figure, different question ("500k at 30" vs "500k salary"):
+        // reported for review only, never merged.
+        if (!amountNearDone) {
+          const { data: amRows, error: nErr2 } = await supabase.from('name_audit_slug_keys')
+            .select('slug, wp_post_id, status, person_key')
+            .eq('job_id', job.id)
+            .like('person_key', 'amount:%')
+            .limit(20000);
+          if (nErr2) throw new Error(`amount near: ${nErr2.message}`);
+          const byValue = new Map<string, { slug: string; wp_post_id: number | null; status: string | null; qual: string }[]>();
+          for (const r of (amRows || []) as any[]) {
+            const key = String(r.person_key);
+            const value = key.slice('amount:'.length).split(' ')[0];
+            const qual = key.slice('amount:'.length).split(' ').slice(1).join(' ');
+            if (!byValue.has(value)) byValue.set(value, []);
+            byValue.get(value)!.push({ slug: r.slug, wp_post_id: r.wp_post_id, status: r.status, qual });
+          }
+          const nearRows: any[] = [];
+          for (const [value, members] of byValue) {
+            const quals = new Set(members.map((m) => m.qual));
+            if (quals.size < 2) continue;
+            const label = amountLabel(Number(value));
+            const groupMembers = members.map((m) => ({
+              slug: m.slug, wp_post_id: m.wp_post_id, status: m.status,
+              about: m.qual || 'the figure on its own',
+              post_url: m.wp_post_id ? `${siteUrl}/?p=${m.wp_post_id}` : `${siteUrl}/${m.slug}/`,
+            }));
+            for (const m of members) {
+              nearRows.push({
+                job_id: job.id, site_id: job.site_id,
+                group_key: `amount-near:${value}`, finding_type: 'amount_near',
+                slug: m.slug, wp_post_id: m.wp_post_id,
+                title: titleFromSlug(m.slug),
+                post_url: m.wp_post_id ? `${siteUrl}/?p=${m.wp_post_id}` : `${siteUrl}/${m.slug}/`,
+                suggested_name: label, confidence: 'medium',
+                evidence: `${members.length} pages about ${label} but asking different things (${[...quals].map((q) => q || 'no extra wording').join(' / ')}). Review only — not merged.`,
+                group_members: groupMembers,
+              });
+            }
+          }
+          for (let i = 0; i < nearRows.length; i += 500) {
+            const { error: insErr } = await supabase.from('name_audit_findings').insert(nearRows.slice(i, i + 500));
+            if (insErr) throw new Error(`amount near insert: ${insErr.message}`);
+          }
+          amountNearDone = true;
+          await supabase.from('name_audit_jobs').update({ groups: state() }).eq('id', job.id);
+          await heartbeat();
+        }
+
         // Phase 3: duplicate-variant findings in cursor chunks.
+
+
 
         let dupeCursor: string | null = dupeCursorRef.v;
         let dupGroups: number = job.groups_found || 0;

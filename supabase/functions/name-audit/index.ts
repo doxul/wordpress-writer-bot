@@ -22,6 +22,32 @@ const WIKI_BULK = 20;         // names per bulk encyclopedia request
 const WIKI_CONC = 12;         // per-name encyclopedia fallback pool
 const SEARLO_CONC = 4;        // paid consensus pool per worker (3 x 4 = 12 in flight)
 
+async function runPool<T>(
+  items: T[],
+  limit: number,
+  itemTimeoutMs: number,
+  fn: (item: T) => Promise<void>,
+  shouldStop: () => boolean,
+  tick?: () => void,
+) {
+  let i = 0;
+  let completed = 0;
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (i < items.length) {
+      if (shouldStop()) return;
+      const item = items[i++];
+      const itemDeadline = new Promise<void>((_, reject) => setTimeout(() => reject(new Error('item_timeout')), itemTimeoutMs));
+      try {
+        await Promise.race([fn(item), itemDeadline]);
+      } catch (e) {
+        console.log('pool item timeout/error', (e as Error).message, i - 1);
+      }
+      completed++;
+      if (tick && completed % 10 === 0) tick();
+    }
+  }));
+}
+
 
 const FILLER = new Set([
   'net', 'worth', 'networth', 'biography', 'bio', 'birthday', 'age', 'height',
@@ -559,14 +585,15 @@ serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
   const json = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), { status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
+  const supabase = createClient(
+    Deno.env.get('SUPABASE_URL')!,
+    Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,
+  );
+  let body: Record<string, unknown> = {};
 
   try {
-    const body = await req.json().catch(() => ({}));
+    body = await req.json().catch(() => ({}));
     const action = String(body?.action || '');
-    const supabase = createClient(
-      Deno.env.get('SUPABASE_URL')!,
-      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,
-    );
 
     // ---- status -----------------------------------------------------------
     if (action === 'status') {
@@ -694,6 +721,7 @@ serve(async (req) => {
       const token = crypto.randomUUID();
       await supabase.from('name_audit_jobs').update({
         status: 'running',
+        error: null,
         ...(parallelStage ? {} : { worker_token: token }),
         lease_expires_at: new Date(now + LEASE_MS).toISOString(),
         heartbeat_at: new Date(now).toISOString(),
@@ -966,61 +994,33 @@ serve(async (req) => {
         let cursor: string | null = meta.lookalikeKey ?? null;
         let found: number = Number(meta.lookalikeFound || 0);
 
-        // 1. Load every full name on the site (person_key + tokens).
-        const pool: { k: string; toks: string[] }[] = [];
-        for (let from = 0; ; from += 5000) {
-          const { data, error } = await supabase.from('name_audit_key_pool')
-            .select('person_key, toks, n').eq('job_id', job.id).gte('n', 2)
-            .order('person_key', { ascending: true }).range(from, from + 4999);
-          if (error) throw new Error(`pool load: ${error.message}`);
-          for (const r of (data || []) as any[]) {
-            pool.push({ k: String(r.person_key), toks: (r.toks || []) as string[] });
-          }
-          if (!data || data.length < 5000) break;
-          if (Date.now() - started > TIME_BUDGET_MS) {
-            await heartbeat();
-            await invokeWorker(job.id, token);
-            return json({ ok: true, handedOff: 'lookalike-load', loaded: pool.length });
-          }
-        }
-
-        // 2. Index by "everything except one word", so near-miss pairs meet.
-        //    The position of the odd word is kept: a 3-edit gap is only ever
-        //    allowed on the first name, never on the surname.
-        const buckets = new Map<string, { k: string; odd: string; pos: number }[]>();
-        for (const p of pool) {
-          if (!isPersonLike(p.toks)) continue;
-          for (let i = 0; i < p.toks.length; i++) {
-            const rest = p.toks.filter((_, j) => j !== i).join(' ');
-            if (!rest) continue;
-            const arr = buckets.get(rest) || [];
-            arr.push({ k: p.k, odd: p.toks[i], pos: i });
-            buckets.set(rest, arr);
-          }
-        }
-
-        // 3. Candidate pairs, in name order so the cursor can resume.
+        // 1. Ask the database for one bounded candidate page. This avoids
+        // rebuilding an index for all 77k repeated names inside every worker.
+        const { data: candidateRows, error: candidateError } = await supabase.rpc('name_audit_lookalike_candidates', {
+          p_job_id: job.id, p_after: cursor, p_limit: 200,
+        });
+        if (candidateError) throw new Error(`lookalike candidates: ${candidateError.message}`);
         const pairs = new Map<string, Set<string>>();
-        for (const arr of buckets.values()) {
-          if (arr.length < 2) continue;
-          for (let i = 0; i < arr.length; i++) {
-            for (let j = i + 1; j < arr.length; j++) {
-              if (arr[i].k === arr[j].k) continue;
-              const firstNameOnly = arr[i].pos === 0 && arr[j].pos === 0;
-              const ok = plausibleTypo(arr[i].odd, arr[j].odd)
-                || (firstNameOnly && givenNameTypo(arr[i].odd, arr[j].odd));
-              if (!ok) continue;
-              for (const [a, b] of [[arr[i].k, arr[j].k], [arr[j].k, arr[i].k]]) {
-                const s = pairs.get(a) || new Set<string>();
-                s.add(b);
-                pairs.set(a, s);
-              }
-            }
+        for (const row of (candidateRows || []) as any[]) {
+          const k = String(row.person_key);
+          const toks = (row.toks || []) as string[];
+          if (!isPersonLike(toks)) continue;
+          for (const alternative of (row.alternatives || []) as string[]) {
+            const otherToks = String(alternative).split(' ');
+            if (otherToks.length !== toks.length) continue;
+            const changed = toks.map((tok, pos) => ({ tok, other: otherToks[pos], pos })).filter((x) => x.tok !== x.other);
+            if (changed.length !== 1) continue;
+            const diff = changed[0];
+            if (!plausibleTypo(diff.tok, diff.other) && !(diff.pos === 0 && givenNameTypo(diff.tok, diff.other))) continue;
+            const set = pairs.get(k) || new Set<string>();
+            set.add(String(alternative));
+            pairs.set(k, set);
           }
         }
 
-        const keys = [...pairs.keys()].sort().filter((k) => !cursor || k > cursor);
-        console.log('lookalike: pool', pool.length, 'candidates', pairs.size, 'remaining', keys.length);
+        const pageKeys = ((candidateRows || []) as any[]).map((r) => String(r.person_key));
+        const keys = [...pairs.keys()].sort();
+        console.log('lookalike: page', pageKeys.length, 'candidates', pairs.size, 'after', cursor || 'start');
 
         // 4. Verify with the free encyclopedia, remembering every answer.
         const wikiVerdict = new Map<string, 'person' | 'none'>();
@@ -1050,12 +1050,12 @@ serve(async (req) => {
           unknown = unknown.filter((k) => !wikiVerdict.has(k));
           if (unknown.length) {
             // Bulk chunk failed; fall back to individual search so we don't lose a candidate.
-            await pool(unknown, WIKI_CONC, 6000, async (k) => {
+            await runPool(unknown, WIKI_CONC, 6000, async (k) => {
               const w = await wikiCheck(k.split(' '), workerAbort);
               const verdict = w.kind === 'clean' ? 'person' : 'none';
               wikiVerdict.set(k, verdict);
               writes.push({ subject_key: `wikiperson:${k}`, subject_name: display(k.split(' ')), field: 'wiki_person', source: NAME_CACHE_SOURCE, value: verdict });
-            }, () => { heartbeat().then(() => {}, () => {}); });
+            }, () => Date.now() - started > TIME_BUDGET_MS, () => { heartbeat().then(() => {}, () => {}); });
           }
           for (let i = 0; i < writes.length; i += 300) {
             await supabase.from('bio_facts').upsert(writes.slice(i, i + 300), { onConflict: 'subject_key,field' }).then(() => {}, () => {});
@@ -1064,6 +1064,7 @@ serve(async (req) => {
 
         const findingRows: any[] = [];
         const handled = new Set<string>();
+        const alreadyDone = Number(meta.lookalikeDone || 0);
         for (let i = 0; i < keys.length; i += 20) {
           const block = keys.slice(i, i + 20);
           const need = new Set<string>();
@@ -1073,9 +1074,27 @@ serve(async (req) => {
           for (let bi = 0; bi < block.length; bi++) {
             const k = block[bi];
             cursor = k;
-            if (handled.has(k) || wikiVerdict.get(k) === 'person') continue;
+            const persistKey = async () => {
+              await supabase.from('name_audit_jobs').update({
+                groups: {
+                  ...meta,
+                  lookalikeKey: cursor,
+                  lookalikeFound: found,
+                  lookalikeTotal: Number(meta.lookalikeTotal || 0),
+                  lookalikeDone: alreadyDone + i + bi + 1,
+                  lookalikeUpdatedAt: new Date().toISOString(),
+                },
+              }).eq('id', job.id);
+            };
+            if (handled.has(k) || wikiVerdict.get(k) === 'person') {
+              await persistKey();
+              continue;
+            }
             const real = [...(pairs.get(k) || [])].find((o) => wikiVerdict.get(o) === 'person');
-            if (!real) continue;
+            if (!real) {
+              await persistKey();
+              continue;
+            }
 
             // Second, stronger free check with a real encyclopedia search: the
             // odd name must genuinely not exist as a person (the bulk title
@@ -1092,11 +1111,13 @@ serve(async (req) => {
                 subject_key: `wikiperson:${k}`, subject_name: display(k.split(' ')),
                 field: 'wiki_person', source: NAME_CACHE_SOURCE, value: 'person',
               }], { onConflict: 'subject_key,field' }).then(() => {}, () => {});
+              await persistKey();
               continue;
             }
             const realSearch = await wikiCheck(real.split(' '), workerAbort);
             if (realSearch.kind !== 'clean') {
               wikiVerdict.set(real, 'none');
+              await persistKey();
               continue;
             }
 
@@ -1107,7 +1128,10 @@ serve(async (req) => {
             const { data: mine } = await supabase.from('name_audit_slug_keys')
               .select('slug, wp_post_id, status, canonical_key').eq('job_id', job.id).eq('person_key', k).limit(200);
             const rows = (mine || []) as { slug: string; wp_post_id: number | null; status: string | null; canonical_key: string | null }[];
-            if (!rows.length || rows[0].canonical_key === ckey) continue;
+            if (!rows.length || rows[0].canonical_key === ckey) {
+              await persistKey();
+              continue;
+            }
 
             await supabase.from('name_audit_slug_keys')
               .update({ canonical_key: ckey, canonical_name: cname })
@@ -1147,15 +1171,22 @@ serve(async (req) => {
             ], { onConflict: 'subject_key,field' }).then(() => {}, () => {});
             handled.add(k);
             found++;
-
-            // Persist cursor every few keys so a crash doesn't replay the block.
-            if (bi % 5 === 0) {
-              await supabase.from('name_audit_jobs').update({
-                groups: { ...meta, lookalikeKey: cursor, lookalikeFound: found, lookalikeTotal: pairs.size },
-              }).eq('id', job.id);
-              await heartbeat();
-            }
+            await persistKey();
           }
+
+          // Save real work completed, independently of the worker heartbeat.
+          // The cursor moves only after the whole verification block succeeds,
+          // so a failed block is safely retried instead of silently skipped.
+          await supabase.from('name_audit_jobs').update({
+            groups: {
+              ...meta,
+              lookalikeKey: cursor,
+              lookalikeFound: found,
+              lookalikeTotal: Number(meta.lookalikeTotal || 0),
+              lookalikeDone: alreadyDone + i + block.length,
+              lookalikeUpdatedAt: new Date().toISOString(),
+            },
+          }).eq('id', job.id);
 
           if (findingRows.length >= 300 || Date.now() - started > TIME_BUDGET_MS || workerAbort.aborted) break;
           await heartbeat();
@@ -1168,13 +1199,16 @@ serve(async (req) => {
         }
         const { count: findingsTotal } = await supabase.from('name_audit_findings')
           .select('*', { count: 'exact', head: true }).eq('job_id', job.id);
-        const doneLookalike = cursor === keys[keys.length - 1] || !keys.length;
+        const pageCursor = pageKeys[pageKeys.length - 1] || cursor;
+        const finishedCandidateKeys = !keys.length || cursor === keys[keys.length - 1];
+        const doneLookalike = finishedCandidateKeys && pageKeys.length < 200;
+        if (finishedCandidateKeys) cursor = pageCursor;
         await supabase.from('name_audit_jobs').update({
           stage: doneLookalike ? 'checking' : 'lookalike',
           findings_count: findingsTotal || 0,
           groups: doneLookalike
-            ? { lookalikeFound: found }
-            : { ...meta, lookalikeKey: cursor, lookalikeFound: found, lookalikeTotal: pairs.size },
+            ? { lookalikeFound: found, lookalikeDone: alreadyDone + pageKeys.length, lookalikeUpdatedAt: new Date().toISOString() }
+            : { ...meta, lookalikeKey: cursor, lookalikeFound: found, lookalikeDone: alreadyDone + pageKeys.length, lookalikeUpdatedAt: new Date().toISOString() },
         }).eq('id', job.id);
         await heartbeat();
         if (doneLookalike) {
@@ -1239,27 +1273,6 @@ serve(async (req) => {
             suggested_name: suggestion, confidence, evidence,
             group_members: g.s.map((x) => ({ slug: x.slug, url: postUrl(x.slug, x.id), status: x.status })),
           }));
-
-        // Bounded-concurrency pool with a per-item wall-clock limit; a slow item
-        // is abandoned and simply re-claimed by a later batch.
-        async function pool<T>(items: T[], limit: number, itemTimeoutMs: number, fn: (item: T) => Promise<void>, tick?: () => void) {
-          let i = 0;
-          let completed = 0;
-          await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
-            while (i < items.length) {
-              if (Date.now() - started > TIME_BUDGET_MS) return;
-              const item = items[i++];
-              const itemDeadline = new Promise<void>((_, reject) => setTimeout(() => reject(new Error('item_timeout')), itemTimeoutMs));
-              try {
-                await Promise.race([fn(item), itemDeadline]);
-              } catch (e) {
-                console.log('pool item timeout/error', (e as Error).message, i - 1);
-              }
-              completed++;
-              if (tick && completed % 10 === 0) tick();
-            }
-          }));
-        }
 
         // Free, instant filters — no requests, no credits.
         const candidates: { idx: number; k: string; s: Member[] }[] = [];
@@ -1346,7 +1359,7 @@ serve(async (req) => {
 
         // Stage B2 — per-name encyclopedia search for whatever the bulk pass missed.
         const unresolved: { idx: number; k: string; s: Member[] }[] = [];
-        await pool(afterBulk, WIKI_CONC, 6000, async (g) => {
+        await runPool(afterBulk, WIKI_CONC, 6000, async (g) => {
           const nameTokens = g.k.split(' ');
           const wiki = await wikiCheck(nameTokens, workerAbort);
           if (workerAbort.aborted) return;
@@ -1373,12 +1386,12 @@ serve(async (req) => {
             return;
           }
           unresolved.push(g);
-        }, () => { heartbeat().then(() => {}, () => {}); });
+        }, () => Date.now() - started > TIME_BUDGET_MS, () => { heartbeat().then(() => {}, () => {}); });
 
         // Stage C — paid consensus, wider pool with step-down on rate limits.
         const merges: { from: string; ckey: string; name: string; g: Group & { idx: number } }[] = [];
         let searloConc = SEARLO_CONC;
-        await pool(unresolved, searloConc, 28000, async (g) => {
+        await runPool(unresolved, searloConc, 28000, async (g) => {
           if (exhausted || workerAbort.aborted) return;
           const nameTokens = g.k.split(' ');
           searchesUsed++;
@@ -1404,7 +1417,7 @@ serve(async (req) => {
             cacheWrites.push({ subject_key: `nameaudit:${g.k}`, subject_name: display(nameTokens), field: 'canonical_name', source: NAME_CACHE_SOURCE, value: 'clean' });
           }
           doneIdxs.push(g.idx);
-        }, () => { heartbeat().then(() => {}, () => {}); });
+        }, () => Date.now() - started > TIME_BUDGET_MS, () => { heartbeat().then(() => {}, () => {}); });
 
         // A corrected name joins the real person's group, so its posts show up
         // beside that person's other posts instead of standing alone.
@@ -1497,7 +1510,14 @@ serve(async (req) => {
     return json({ error: `Unknown action "${action}"` }, 400);
   } catch (e) {
     console.error('name-audit error:', e);
-    return json({ error: (e as Error)?.message || String(e) }, 500);
+    const message = (e as Error)?.message || String(e);
+    const failedJobId = String(body?.jobId || '');
+    if (failedJobId) {
+      // Keep the job retryable, but expose the actual failure instead of
+      // allowing a fresh heartbeat to make stalled work look healthy.
+      await supabase.from('name_audit_jobs').update({ error: message }).eq('id', failedJobId);
+    }
+    return json({ error: message }, 500);
   }
 });
 

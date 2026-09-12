@@ -36,6 +36,8 @@ interface AuditJob {
     lookalikeKey?: string;
     lookalikeFound?: number;
     lookalikeTotal?: number;
+    lookalikeDone?: number;
+    lookalikeUpdatedAt?: string;
 
   } | null;
 
@@ -420,6 +422,9 @@ export const NameAuditButton = ({ siteId, siteName }: Props) => {
 
   // Which part of step 2 is running, taken from the saved cursors.
   const g = job?.groups || {};
+  const lookalikeDone = Number(g.lookalikeDone || 0);
+  const lookalikeTotal = Number(g.lookalikeTotal || 0);
+  const lookalikePct = lookalikeTotal > 0 ? Math.min(100, Math.round((lookalikeDone / lookalikeTotal) * 100)) : 0;
   const sub = job?.stage !== 'linking' ? null
     : g.aliasKey !== 'done' ? { text: 'matching short and stage names to real names', cursor: g.aliasKey }
     : g.poolKey !== 'done' ? { text: 'indexing full names', cursor: g.poolKey }
@@ -445,7 +450,8 @@ export const NameAuditButton = ({ siteId, siteName }: Props) => {
     : job?.stage || '';
 
 
-  const statusChip = isStalled ? { text: 'Auto-restarting…', cls: 'bg-amber-100 text-amber-800' }
+  const statusChip = isActive && job?.error ? { text: 'Retrying after error', cls: 'bg-destructive/10 text-destructive' }
+    : isStalled ? { text: 'Auto-restarting…', cls: 'bg-amber-100 text-amber-800' }
     : isActive ? { text: 'Running', cls: 'bg-blue-100 text-blue-800' }
     : isPaused ? { text: 'Paused', cls: 'bg-muted text-muted-foreground' }
     : isDone ? { text: 'Complete', cls: 'bg-emerald-100 text-emerald-800' }
@@ -533,7 +539,7 @@ export const NameAuditButton = ({ siteId, siteName }: Props) => {
           {(isActive || isPaused) && (
             <>
               <Progress
-                value={job.stage === 'checking' ? pct : job.stage === 'linking' ? Math.max(3, alphaPct) : job.total_slugs ? 8 : 3}
+                value={job.stage === 'checking' ? pct : job.stage === 'linking' ? Math.max(3, alphaPct) : job.stage === 'lookalike' ? Math.max(3, lookalikePct) : job.total_slugs ? 8 : 3}
                 className="h-1.5"
               />
               <div className="text-xs text-muted-foreground">
@@ -542,7 +548,7 @@ export const NameAuditButton = ({ siteId, siteName }: Props) => {
                   : job.stage === 'linking'
                     ? `${job.distinct_names.toLocaleString()} names being tidied up${sub?.cursor && sub.cursor !== 'done' ? ` · currently around “${String(sub.cursor).slice(0, 18)}”` : ''}${g.verifyMerged ? ` · ${Number(g.verifyMerged).toLocaleString()} names folded into the right person` : ''} · name checks start after this step`
                     : job.stage === 'lookalike'
-                      ? `Wrong names found so far: ${Number(g.lookalikeFound || 0).toLocaleString()}${g.lookalikeKey ? ` · currently around “${String(g.lookalikeKey).slice(0, 18)}”` : ''} · no credits used in this step`
+                      ? `${lookalikeDone.toLocaleString()} candidate names checked${lookalikeTotal > 0 ? ` of ${lookalikeTotal.toLocaleString()} (${lookalikePct}%)` : ''} · wrong names found: ${Number(g.lookalikeFound || 0).toLocaleString()}${g.lookalikeKey ? ` · currently around “${String(g.lookalikeKey).slice(0, 18)}”` : ''} · no credits used in this step`
                       : `${job.processed_names.toLocaleString()} done · ${Math.max(0, job.distinct_names - job.processed_names).toLocaleString()} remaining of ${job.distinct_names.toLocaleString()} names (${pct}%)`}
                 {job.stage === 'checking' && rate !== null && ` · ${rate.toLocaleString()} names/min`}
                 {job.stage === 'checking' && remaining && ` · about ${remaining} left`}

@@ -22,6 +22,32 @@ const WIKI_BULK = 20;         // names per bulk encyclopedia request
 const WIKI_CONC = 12;         // per-name encyclopedia fallback pool
 const SEARLO_CONC = 4;        // paid consensus pool per worker (3 x 4 = 12 in flight)
 
+async function runPool<T>(
+  items: T[],
+  limit: number,
+  itemTimeoutMs: number,
+  fn: (item: T) => Promise<void>,
+  shouldStop: () => boolean,
+  tick?: () => void,
+) {
+  let i = 0;
+  let completed = 0;
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (i < items.length) {
+      if (shouldStop()) return;
+      const item = items[i++];
+      const itemDeadline = new Promise<void>((_, reject) => setTimeout(() => reject(new Error('item_timeout')), itemTimeoutMs));
+      try {
+        await Promise.race([fn(item), itemDeadline]);
+      } catch (e) {
+        console.log('pool item timeout/error', (e as Error).message, i - 1);
+      }
+      completed++;
+      if (tick && completed % 10 === 0) tick();
+    }
+  }));
+}
+
 
 const FILLER = new Set([
   'net', 'worth', 'networth', 'biography', 'bio', 'birthday', 'age', 'height',
@@ -563,9 +589,10 @@ serve(async (req) => {
     Deno.env.get('SUPABASE_URL')!,
     Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,
   );
+  let body: Record<string, unknown> = {};
 
   try {
-    const body = await req.json().catch(() => ({}));
+    body = await req.json().catch(() => ({}));
     const action = String(body?.action || '');
 
     // ---- status -----------------------------------------------------------
@@ -1051,12 +1078,12 @@ serve(async (req) => {
           unknown = unknown.filter((k) => !wikiVerdict.has(k));
           if (unknown.length) {
             // Bulk chunk failed; fall back to individual search so we don't lose a candidate.
-            await pool(unknown, WIKI_CONC, 6000, async (k) => {
+            await runPool(unknown, WIKI_CONC, 6000, async (k) => {
               const w = await wikiCheck(k.split(' '), workerAbort);
               const verdict = w.kind === 'clean' ? 'person' : 'none';
               wikiVerdict.set(k, verdict);
               writes.push({ subject_key: `wikiperson:${k}`, subject_name: display(k.split(' ')), field: 'wiki_person', source: NAME_CACHE_SOURCE, value: verdict });
-            }, () => { heartbeat().then(() => {}, () => {}); });
+            }, () => Date.now() - started > TIME_BUDGET_MS, () => { heartbeat().then(() => {}, () => {}); });
           }
           for (let i = 0; i < writes.length; i += 300) {
             await supabase.from('bio_facts').upsert(writes.slice(i, i + 300), { onConflict: 'subject_key,field' }).then(() => {}, () => {});
@@ -1272,27 +1299,6 @@ serve(async (req) => {
             group_members: g.s.map((x) => ({ slug: x.slug, url: postUrl(x.slug, x.id), status: x.status })),
           }));
 
-        // Bounded-concurrency pool with a per-item wall-clock limit; a slow item
-        // is abandoned and simply re-claimed by a later batch.
-        async function pool<T>(items: T[], limit: number, itemTimeoutMs: number, fn: (item: T) => Promise<void>, tick?: () => void) {
-          let i = 0;
-          let completed = 0;
-          await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
-            while (i < items.length) {
-              if (Date.now() - started > TIME_BUDGET_MS) return;
-              const item = items[i++];
-              const itemDeadline = new Promise<void>((_, reject) => setTimeout(() => reject(new Error('item_timeout')), itemTimeoutMs));
-              try {
-                await Promise.race([fn(item), itemDeadline]);
-              } catch (e) {
-                console.log('pool item timeout/error', (e as Error).message, i - 1);
-              }
-              completed++;
-              if (tick && completed % 10 === 0) tick();
-            }
-          }));
-        }
-
         // Free, instant filters — no requests, no credits.
         const candidates: { idx: number; k: string; s: Member[] }[] = [];
         for (const b of batch) {
@@ -1378,7 +1384,7 @@ serve(async (req) => {
 
         // Stage B2 — per-name encyclopedia search for whatever the bulk pass missed.
         const unresolved: { idx: number; k: string; s: Member[] }[] = [];
-        await pool(afterBulk, WIKI_CONC, 6000, async (g) => {
+        await runPool(afterBulk, WIKI_CONC, 6000, async (g) => {
           const nameTokens = g.k.split(' ');
           const wiki = await wikiCheck(nameTokens, workerAbort);
           if (workerAbort.aborted) return;
@@ -1405,12 +1411,12 @@ serve(async (req) => {
             return;
           }
           unresolved.push(g);
-        }, () => { heartbeat().then(() => {}, () => {}); });
+        }, () => Date.now() - started > TIME_BUDGET_MS, () => { heartbeat().then(() => {}, () => {}); });
 
         // Stage C — paid consensus, wider pool with step-down on rate limits.
         const merges: { from: string; ckey: string; name: string; g: Group & { idx: number } }[] = [];
         let searloConc = SEARLO_CONC;
-        await pool(unresolved, searloConc, 28000, async (g) => {
+        await runPool(unresolved, searloConc, 28000, async (g) => {
           if (exhausted || workerAbort.aborted) return;
           const nameTokens = g.k.split(' ');
           searchesUsed++;
@@ -1436,7 +1442,7 @@ serve(async (req) => {
             cacheWrites.push({ subject_key: `nameaudit:${g.k}`, subject_name: display(nameTokens), field: 'canonical_name', source: NAME_CACHE_SOURCE, value: 'clean' });
           }
           doneIdxs.push(g.idx);
-        }, () => { heartbeat().then(() => {}, () => {}); });
+        }, () => Date.now() - started > TIME_BUDGET_MS, () => { heartbeat().then(() => {}, () => {}); });
 
         // A corrected name joins the real person's group, so its posts show up
         // beside that person's other posts instead of standing alone.

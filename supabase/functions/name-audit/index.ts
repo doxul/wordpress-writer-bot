@@ -994,60 +994,33 @@ serve(async (req) => {
         let cursor: string | null = meta.lookalikeKey ?? null;
         let found: number = Number(meta.lookalikeFound || 0);
 
-        // 1. Load every full name on the site (person_key + tokens).
-        const candidatePool: { k: string; toks: string[] }[] = [];
-        // The Data API caps each response at 1,000 rows. Page at that exact
-        // boundary; using 5,000 made the first 1,000 names look like the full
-        // pool and silently skipped later-alphabet names such as Key/Kate Upton.
-        for (let from = 0; ; from += 1000) {
-          const { data, error } = await supabase.from('name_audit_key_pool')
-            .select('person_key, toks, n').eq('job_id', job.id).gte('n', 2)
-            .order('person_key', { ascending: true }).range(from, from + 999);
-          if (error) throw new Error(`pool load: ${error.message}`);
-          for (const r of (data || []) as any[]) {
-            candidatePool.push({ k: String(r.person_key), toks: (r.toks || []) as string[] });
-          }
-          if (!data || data.length < 1000) break;
-          if (from % 10000 === 0) await heartbeat();
-        }
-
-        // 2. Index by "everything except one word", so near-miss pairs meet.
-        //    The position of the odd word is kept: a 3-edit gap is only ever
-        //    allowed on the first name, never on the surname.
-        const buckets = new Map<string, { k: string; odd: string; pos: number }[]>();
-        for (const p of candidatePool) {
-          if (!isPersonLike(p.toks)) continue;
-          for (let i = 0; i < p.toks.length; i++) {
-            const rest = p.toks.filter((_, j) => j !== i).join(' ');
-            if (!rest) continue;
-            const arr = buckets.get(rest) || [];
-            arr.push({ k: p.k, odd: p.toks[i], pos: i });
-            buckets.set(rest, arr);
-          }
-        }
-
-        // 3. Candidate pairs, in name order so the cursor can resume.
+        // 1. Ask the database for one bounded candidate page. This avoids
+        // rebuilding an index for all 77k repeated names inside every worker.
+        const { data: candidateRows, error: candidateError } = await supabase.rpc('name_audit_lookalike_candidates', {
+          p_job_id: job.id, p_after: cursor, p_limit: 200,
+        });
+        if (candidateError) throw new Error(`lookalike candidates: ${candidateError.message}`);
         const pairs = new Map<string, Set<string>>();
-        for (const arr of buckets.values()) {
-          if (arr.length < 2) continue;
-          for (let i = 0; i < arr.length; i++) {
-            for (let j = i + 1; j < arr.length; j++) {
-              if (arr[i].k === arr[j].k) continue;
-              const firstNameOnly = arr[i].pos === 0 && arr[j].pos === 0;
-              const ok = plausibleTypo(arr[i].odd, arr[j].odd)
-                || (firstNameOnly && givenNameTypo(arr[i].odd, arr[j].odd));
-              if (!ok) continue;
-              for (const [a, b] of [[arr[i].k, arr[j].k], [arr[j].k, arr[i].k]]) {
-                const s = pairs.get(a) || new Set<string>();
-                s.add(b);
-                pairs.set(a, s);
-              }
-            }
+        for (const row of (candidateRows || []) as any[]) {
+          const k = String(row.person_key);
+          const toks = (row.toks || []) as string[];
+          if (!isPersonLike(toks)) continue;
+          for (const alternative of (row.alternatives || []) as string[]) {
+            const otherToks = String(alternative).split(' ');
+            if (otherToks.length !== toks.length) continue;
+            const changed = toks.map((tok, pos) => ({ tok, other: otherToks[pos], pos })).filter((x) => x.tok !== x.other);
+            if (changed.length !== 1) continue;
+            const diff = changed[0];
+            if (!plausibleTypo(diff.tok, diff.other) && !(diff.pos === 0 && givenNameTypo(diff.tok, diff.other))) continue;
+            const set = pairs.get(k) || new Set<string>();
+            set.add(String(alternative));
+            pairs.set(k, set);
           }
         }
 
-        const keys = [...pairs.keys()].sort().filter((k) => !cursor || k > cursor);
-        console.log('lookalike: pool', candidatePool.length, 'candidates', pairs.size, 'remaining', keys.length);
+        const pageKeys = ((candidateRows || []) as any[]).map((r) => String(r.person_key));
+        const keys = [...pairs.keys()].sort();
+        console.log('lookalike: page', pageKeys.length, 'candidates', pairs.size, 'after', cursor || 'start');
 
         // 4. Verify with the free encyclopedia, remembering every answer.
         const wikiVerdict = new Map<string, 'person' | 'none'>();
@@ -1091,7 +1064,7 @@ serve(async (req) => {
 
         const findingRows: any[] = [];
         const handled = new Set<string>();
-        const alreadyDone = Math.max(0, pairs.size - keys.length);
+        const alreadyDone = Number(meta.lookalikeDone || 0);
         for (let i = 0; i < keys.length; i += 20) {
           const block = keys.slice(i, i + 20);
           const need = new Set<string>();
@@ -1107,7 +1080,7 @@ serve(async (req) => {
                   ...meta,
                   lookalikeKey: cursor,
                   lookalikeFound: found,
-                  lookalikeTotal: pairs.size,
+                  lookalikeTotal: Number(meta.lookalikeTotal || 0),
                   lookalikeDone: alreadyDone + i + bi + 1,
                   lookalikeUpdatedAt: new Date().toISOString(),
                 },
@@ -1209,7 +1182,7 @@ serve(async (req) => {
               ...meta,
               lookalikeKey: cursor,
               lookalikeFound: found,
-              lookalikeTotal: pairs.size,
+              lookalikeTotal: Number(meta.lookalikeTotal || 0),
               lookalikeDone: alreadyDone + i + block.length,
               lookalikeUpdatedAt: new Date().toISOString(),
             },
@@ -1226,13 +1199,15 @@ serve(async (req) => {
         }
         const { count: findingsTotal } = await supabase.from('name_audit_findings')
           .select('*', { count: 'exact', head: true }).eq('job_id', job.id);
-        const doneLookalike = cursor === keys[keys.length - 1] || !keys.length;
+        const pageCursor = pageKeys[pageKeys.length - 1] || cursor;
+        const doneLookalike = pageKeys.length < 200;
+        cursor = pageCursor;
         await supabase.from('name_audit_jobs').update({
           stage: doneLookalike ? 'checking' : 'lookalike',
           findings_count: findingsTotal || 0,
           groups: doneLookalike
-            ? { lookalikeFound: found, lookalikeDone: pairs.size, lookalikeTotal: pairs.size, lookalikeUpdatedAt: new Date().toISOString() }
-            : { ...meta, lookalikeKey: cursor, lookalikeFound: found, lookalikeTotal: pairs.size, lookalikeUpdatedAt: new Date().toISOString() },
+            ? { lookalikeFound: found, lookalikeDone: alreadyDone + pageKeys.length, lookalikeUpdatedAt: new Date().toISOString() }
+            : { ...meta, lookalikeKey: cursor, lookalikeFound: found, lookalikeDone: alreadyDone + pageKeys.length, lookalikeUpdatedAt: new Date().toISOString() },
         }).eq('id', job.id);
         await heartbeat();
         if (doneLookalike) {

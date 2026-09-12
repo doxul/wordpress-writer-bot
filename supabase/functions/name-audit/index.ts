@@ -996,20 +996,19 @@ serve(async (req) => {
 
         // 1. Load every full name on the site (person_key + tokens).
         const candidatePool: { k: string; toks: string[] }[] = [];
-        for (let from = 0; ; from += 5000) {
+        // The Data API caps each response at 1,000 rows. Page at that exact
+        // boundary; using 5,000 made the first 1,000 names look like the full
+        // pool and silently skipped later-alphabet names such as Key/Kate Upton.
+        for (let from = 0; ; from += 1000) {
           const { data, error } = await supabase.from('name_audit_key_pool')
             .select('person_key, toks, n').eq('job_id', job.id).gte('n', 2)
-            .order('person_key', { ascending: true }).range(from, from + 4999);
+            .order('person_key', { ascending: true }).range(from, from + 999);
           if (error) throw new Error(`pool load: ${error.message}`);
           for (const r of (data || []) as any[]) {
             candidatePool.push({ k: String(r.person_key), toks: (r.toks || []) as string[] });
           }
-          if (!data || data.length < 5000) break;
-          if (Date.now() - started > TIME_BUDGET_MS) {
-            await heartbeat();
-            await invokeWorker(job.id, token);
-            return json({ ok: true, handedOff: 'lookalike-load', loaded: candidatePool.length });
-          }
+          if (!data || data.length < 1000) break;
+          if (from % 10000 === 0) await heartbeat();
         }
 
         // 2. Index by "everything except one word", so near-miss pairs meet.

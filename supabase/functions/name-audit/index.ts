@@ -19,7 +19,7 @@ const NAME_CACHE_SOURCE = 'nameaudit-v4';   // v3 answers were tainted by bulk-w
 const WRITER_CACHE_SOURCE = 'namefix-v4';   // decisions remembered by the writer
 
 const WIKI_BULK = 20;         // names per bulk encyclopedia request
-const WIKI_CONC = 12;         // per-name encyclopedia fallback pool
+const WIKI_CONC = 6;          // per-name encyclopedia fallback pool (12 caused timeouts that were wrongly cached)
 const SEARLO_CONC = 4;        // paid consensus pool per worker (3 x 4 = 12 in flight)
 
 async function runPool<T>(
@@ -220,7 +220,7 @@ async function fetchWithTimeout(url: string, options: RequestInit, timeoutMs: nu
 async function wikiGet(url: string, signal?: AbortSignal): Promise<any | null> {
   const resp = await fetchWithTimeout(url, {
     headers: { 'User-Agent': 'Mozilla/5.0 (compatible; CineNetWorthBot/1.0)' },
-  }, 4000, signal);
+  }, 8000, signal);
   if (!resp) return null;
   try { return await resp.json(); } catch { return null; }
 }
@@ -234,13 +234,19 @@ type WikiVerdict =
   | { kind: 'misspelling'; suggestion: string }
   | { kind: 'unknown'; persons: string[] };
 
-async function wikiCheck(nameTokens: string[], signal?: AbortSignal): Promise<WikiVerdict> {
+// Returns null when the encyclopedia could not be reached at all (timeout or
+// rate limit). Callers must NOT cache or settle a name on null — that is how
+// thousands of real people (Kate Upton, Aaron Rodgers) were wrongly remembered
+// as "not a person" and genuine misspellings were wrongly remembered "clean".
+async function wikiCheck(nameTokens: string[], signal?: AbortSignal): Promise<WikiVerdict | null> {
   const name = display(nameTokens);
   const sJson = await wikiGet(`https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(name)}&srlimit=3&format=json&origin=*`, signal);
+  if (!sJson) return null;
   const hits: Array<{ title: string }> = sJson?.query?.search || [];
   const cands = hits.map((h) => (h.title || '').trim()).filter((t) => t && !/^(list of|index of)/i.test(t)).slice(0, 3);
   if (!cands.length) return { kind: 'unknown', persons: [] };
   const eJson = await wikiGet(`https://en.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1&exintro=1&exlimit=max&redirects=1&titles=${encodeURIComponent(cands.join('|'))}&format=json&origin=*`, signal);
+  if (!eJson) return null;
   const pages: any[] = Object.values(eJson?.query?.pages || {});
   const persons: string[] = [];
   for (const p of pages) {

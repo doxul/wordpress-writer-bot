@@ -479,9 +479,16 @@ export const MergeDuplicatesButton = ({ siteId, siteName }: Props) => {
         <Button variant="outline" size="sm" onClick={() => handleRun('full')} disabled={!!isActive || busy}>
           <RotateCw className="w-3.5 h-3.5 mr-1.5" /> Merge the rest (batches of 100)
         </Button>
+        <Button variant="outline" size="sm" onClick={handleRevert} disabled={!!isActive || busy}>
+          <Undo2 className="w-3.5 h-3.5 mr-1.5" /> Put hidden pages back
+        </Button>
         {(isActive || isPaused) && (
           <Button variant="ghost" size="sm" onClick={handlePauseResume}>
             {isPaused ? <Play className="w-3.5 h-3.5 mr-1" /> : <Pause className="w-3.5 h-3.5 mr-1" />}
+            {isPaused ? 'Resume' : 'Pause'}
+          </Button>
+        )}
+
             {isPaused ? 'Resume' : 'Pause'}
           </Button>
         )}

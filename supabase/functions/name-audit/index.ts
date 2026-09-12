@@ -559,14 +559,14 @@ serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
   const json = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), { status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
+  const supabase = createClient(
+    Deno.env.get('SUPABASE_URL')!,
+    Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,
+  );
 
   try {
     const body = await req.json().catch(() => ({}));
     const action = String(body?.action || '');
-    const supabase = createClient(
-      Deno.env.get('SUPABASE_URL')!,
-      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,
-    );
 
     // ---- status -----------------------------------------------------------
     if (action === 'status') {
@@ -1075,9 +1075,27 @@ serve(async (req) => {
           for (let bi = 0; bi < block.length; bi++) {
             const k = block[bi];
             cursor = k;
-            if (handled.has(k) || wikiVerdict.get(k) === 'person') continue;
+            const persistKey = async () => {
+              await supabase.from('name_audit_jobs').update({
+                groups: {
+                  ...meta,
+                  lookalikeKey: cursor,
+                  lookalikeFound: found,
+                  lookalikeTotal: pairs.size,
+                  lookalikeDone: alreadyDone + i + bi + 1,
+                  lookalikeUpdatedAt: new Date().toISOString(),
+                },
+              }).eq('id', job.id);
+            };
+            if (handled.has(k) || wikiVerdict.get(k) === 'person') {
+              await persistKey();
+              continue;
+            }
             const real = [...(pairs.get(k) || [])].find((o) => wikiVerdict.get(o) === 'person');
-            if (!real) continue;
+            if (!real) {
+              await persistKey();
+              continue;
+            }
 
             // Second, stronger free check with a real encyclopedia search: the
             // odd name must genuinely not exist as a person (the bulk title
@@ -1094,11 +1112,13 @@ serve(async (req) => {
                 subject_key: `wikiperson:${k}`, subject_name: display(k.split(' ')),
                 field: 'wiki_person', source: NAME_CACHE_SOURCE, value: 'person',
               }], { onConflict: 'subject_key,field' }).then(() => {}, () => {});
+              await persistKey();
               continue;
             }
             const realSearch = await wikiCheck(real.split(' '), workerAbort);
             if (realSearch.kind !== 'clean') {
               wikiVerdict.set(real, 'none');
+              await persistKey();
               continue;
             }
 
@@ -1109,7 +1129,10 @@ serve(async (req) => {
             const { data: mine } = await supabase.from('name_audit_slug_keys')
               .select('slug, wp_post_id, status, canonical_key').eq('job_id', job.id).eq('person_key', k).limit(200);
             const rows = (mine || []) as { slug: string; wp_post_id: number | null; status: string | null; canonical_key: string | null }[];
-            if (!rows.length || rows[0].canonical_key === ckey) continue;
+            if (!rows.length || rows[0].canonical_key === ckey) {
+              await persistKey();
+              continue;
+            }
 
             await supabase.from('name_audit_slug_keys')
               .update({ canonical_key: ckey, canonical_name: cname })
@@ -1149,14 +1172,7 @@ serve(async (req) => {
             ], { onConflict: 'subject_key,field' }).then(() => {}, () => {});
             handled.add(k);
             found++;
-
-            // Persist cursor every few keys so a crash doesn't replay the block.
-            if (bi % 5 === 0) {
-              await supabase.from('name_audit_jobs').update({
-                groups: { ...meta, lookalikeKey: cursor, lookalikeFound: found, lookalikeTotal: pairs.size },
-              }).eq('id', job.id);
-              await heartbeat();
-            }
+            await persistKey();
           }
 
           // Save real work completed, independently of the worker heartbeat.

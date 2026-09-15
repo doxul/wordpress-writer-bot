@@ -1668,8 +1668,8 @@ serve(async (req) => {
             return;
           }
           if (wiki.kind === 'misspelling') {
-            findingRows.push(...mkRows(g, 'misspelling', wiki.suggestion, 'high',
-              `Wikipedia person page "${wiki.suggestion}" is a close spelling of "${display(nameTokens)}"`));
+            await pushWrongName(g, 'misspelling', wiki.suggestion, 'high',
+              `Wikipedia person page "${wiki.suggestion}" is a close spelling of "${display(nameTokens)}"`);
             cacheWrites.push({ subject_key: `nameaudit:${g.k}`, subject_name: display(nameTokens), field: 'canonical_name', source: NAME_CACHE_SOURCE, value: wiki.suggestion });
             doneIdxs.push(g.idx);
             return;

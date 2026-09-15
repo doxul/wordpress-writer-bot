@@ -1303,7 +1303,9 @@ serve(async (req) => {
 
           for (let bi = 0; bi < block.length; bi++) {
             const k = block[bi];
-            cursor = k;
+            // While retrying remembered pairs the alphabetical cursor must stay
+            // where the main walk left it, or the pass would start over.
+            if (!runningPending) cursor = k;
             const alts = [...(pairs.get(k) || [])];
             const settle = () => { delete stillPending[k]; };
             const defer = () => {

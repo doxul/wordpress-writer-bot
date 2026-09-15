@@ -1648,8 +1648,8 @@ serve(async (req) => {
           const v = bulk.get(g.k);
           if (!v) { afterBulk.push(g); continue; }
           if (v.kind === 'misspelling') {
-            findingRows.push(...mkRows(g, 'misspelling', v.suggestion, 'high',
-              `Wikipedia person page "${v.suggestion}" is a close spelling of "${display(g.k.split(' '))}"`));
+            await pushWrongName(g, 'misspelling', v.suggestion, 'high',
+              `Wikipedia person page "${v.suggestion}" is a close spelling of "${display(g.k.split(' '))}"`);
           }
           cacheWrites.push({ subject_key: `nameaudit:${g.k}`, subject_name: display(g.k.split(' ')), field: 'canonical_name', source: NAME_CACHE_SOURCE, value: v.kind === 'misspelling' ? v.suggestion : 'clean' });
           doneIdxs.push(g.idx);

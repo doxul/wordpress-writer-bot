@@ -1523,14 +1523,54 @@ serve(async (req) => {
         }
 
         const doneIdxs: number[] = [];
-        const mkRows = (g: { k: string; s: Member[] }, type: string, suggestion: string, confidence: string, evidence: string) =>
+        const mkRows = (g: { k: string; s: Member[] }, type: string, suggestion: string, confidence: string, evidence: string, groupKey?: string, members?: any[]) =>
           g.s.map((m) => ({
-            job_id: job.id, site_id: job.site_id, group_key: g.k,
+            job_id: job.id, site_id: job.site_id, group_key: groupKey || g.k,
             finding_type: type, slug: m.slug, wp_post_id: m.id,
             title: titleFromSlug(m.slug), post_url: postUrl(m.slug, m.id),
             suggested_name: suggestion, confidence, evidence,
-            group_members: g.s.map((x) => ({ slug: x.slug, url: postUrl(x.slug, x.id), status: x.status })),
+            group_members: members || g.s.map((x) => ({ slug: x.slug, url: postUrl(x.slug, x.id), status: x.status })),
           }));
+
+        // A wrong name belongs in the real person's group, not in a group of its
+        // own: the name is folded into that person's group so its posts show up
+        // beside their existing posts (Key Upton -> Kate Upton). When the
+        // suggestion is the same name, or that person has no post here, nothing
+        // is folded — and an identical suggestion is not reported at all.
+        const pushWrongName = async (
+          g: { k: string; s: Member[] }, type: string, suggestion: string, confidence: string, evidence: string,
+        ): Promise<boolean> => {
+          const skey = groupKeyOf(suggestion);
+          if (!skey || skey === g.k) return false;  // same name after normalising: nothing to report
+          const { data: target } = await supabase.from('name_audit_slug_keys')
+            .select('canonical_key, canonical_name').eq('job_id', job.id).eq('person_key', skey).limit(1);
+          if (!target?.length) {
+            findingRows.push(...mkRows(g, type, suggestion, confidence, evidence));
+            return true;
+          }
+          const ckey = (target[0].canonical_key as string) || skey;
+          const cname = (target[0].canonical_name as string) || suggestion;
+          await supabase.from('name_audit_slug_keys')
+            .update({ canonical_key: ckey, canonical_name: cname })
+            .eq('job_id', job.id).eq('person_key', g.k);
+          await supabase.from('name_audit_aliases').upsert({
+            job_id: job.id, person_key: g.k, canonical_key: ckey, canonical_name: cname,
+          }, { onConflict: 'job_id,person_key' }).then(() => {}, () => {});
+          const { data: groupRows } = await supabase.from('name_audit_slug_keys')
+            .select('slug, wp_post_id, status').eq('job_id', job.id).eq('canonical_key', ckey).limit(200);
+          const groupMembers = ((groupRows || []) as any[]).map((r) => ({
+            slug: r.slug, url: postUrl(r.slug, r.wp_post_id), status: r.status,
+          }));
+          findingRows.push(...mkRows(g, type, cname, confidence, evidence, ckey, groupMembers));
+          if (groupMembers.length > 1) {
+            findingRows.push(...mkRows(
+              g, 'duplicate_variant', cname, confidence,
+              `Corrected to "${cname}", so it joins that person's group of ${groupMembers.length} posts`,
+              ckey, groupMembers,
+            ));
+          }
+          return true;
+        };
 
         // Free, instant filters — no requests, no credits.
         const candidates: { idx: number; k: string; s: Member[] }[] = [];

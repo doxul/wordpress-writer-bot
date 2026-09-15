@@ -1417,6 +1417,7 @@ serve(async (req) => {
             ], { onConflict: 'subject_key,field' }).then(() => {}, () => {});
             handled.add(k);
             found++;
+            settle();
             await persistKey();
           }
 

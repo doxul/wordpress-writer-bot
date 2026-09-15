@@ -1630,8 +1630,8 @@ serve(async (req) => {
           const hit = cached.get(`nameaudit:${g.k}`) || cached.get(`namefix:${g.k}`);
           if (!hit) { toCheck.push(g); continue; }
           if (hit.value && hit.value !== 'clean') {
-            findingRows.push(...mkRows(g, 'misspelling', hit.value, 'high',
-              `Remembered earlier check: "${display(g.k.split(' '))}" resolves to "${hit.value}"`));
+            await pushWrongName(g, 'misspelling', hit.value, 'high',
+              `Remembered earlier check: "${display(g.k.split(' '))}" resolves to "${hit.value}"`);
           }
           doneIdxs.push(g.idx);
         }

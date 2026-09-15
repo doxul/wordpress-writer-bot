@@ -1244,7 +1244,7 @@ serve(async (req) => {
             const chunk = need.slice(i, i + 200);
             const { data } = await supabase.from('bio_facts')
               .select('subject_key, value').eq('field', 'wiki_person')
-              .eq('source', NAME_CACHE_SOURCE)
+              .in('source', NAME_CACHE_READ)
               .in('subject_key', chunk.map((k) => `wikiperson:${k}`));
             for (const r of (data || []) as any[]) {
               wikiVerdict.set(String(r.subject_key).replace(/^wikiperson:/, ''), r.value === 'person' ? 'person' : 'none');
@@ -1504,7 +1504,7 @@ serve(async (req) => {
         for (let i = 0; i < cacheKeys.length; i += 200) {
           const { data: rows } = await supabase.from('bio_facts')
             .select('subject_key, value, source').eq('field', 'canonical_name')
-            .in('source', [NAME_CACHE_SOURCE, WRITER_CACHE_SOURCE])
+            .in('source', [...NAME_CACHE_READ, WRITER_CACHE_SOURCE])
             .in('subject_key', cacheKeys.slice(i, i + 200));
           for (const r of (rows || []) as any[]) {
             // A "clean" answer from the writer came from the old stricter rule,

@@ -1304,6 +1304,11 @@ serve(async (req) => {
           for (let bi = 0; bi < block.length; bi++) {
             const k = block[bi];
             cursor = k;
+            const alts = [...(pairs.get(k) || [])];
+            const settle = () => { delete stillPending[k]; };
+            const defer = () => {
+              if (Object.keys(stillPending).length < 3000) stillPending[k] = alts;
+            };
             const persistKey = async () => {
               await supabase.from('name_audit_jobs').update({
                 groups: {
@@ -1312,16 +1317,21 @@ serve(async (req) => {
                   lookalikeFound: found,
                   lookalikeTotal: Number(meta.lookalikeTotal || 0),
                   lookalikeDone: alreadyDone + i + bi + 1,
+                  lookalikePending: stillPending,
                   lookalikeUpdatedAt: new Date().toISOString(),
                 },
               }).eq('id', job.id);
             };
             if (handled.has(k) || wikiVerdict.get(k) === 'person') {
+              settle();
               await persistKey();
               continue;
             }
-            const real = [...(pairs.get(k) || [])].find((o) => wikiVerdict.get(o) === 'person');
+            const real = alts.find((o) => wikiVerdict.get(o) === 'person');
             if (!real) {
+              // An alternative with no answer yet means the encyclopedia did not
+              // reply — keep the pair for a retry instead of dropping it.
+              if (alts.some((o) => !wikiVerdict.has(o))) defer(); else settle();
               await persistKey();
               continue;
             }
@@ -1331,7 +1341,7 @@ serve(async (req) => {
             // check alone wrongly reported real people such as "Adam Sandler"
             // as unknown), and the counterpart must exist as a person page.
             const oddSearch = await wikiCheck(k.split(' '), workerAbort);
-            if (!oddSearch) { await persistKey(); continue; } // encyclopedia unreachable: settle nothing
+            if (!oddSearch) { defer(); await persistKey(); continue; } // encyclopedia unreachable: retry later
             const oddKeyStr = k.split(' ').map(normTok).join(' ');
             const oddExists = oddSearch.kind === 'clean'
               || (oddSearch.kind === 'unknown' && oddSearch.persons.some((p) =>
@@ -1342,15 +1352,19 @@ serve(async (req) => {
                 subject_key: `wikiperson:${k}`, subject_name: display(k.split(' ')),
                 field: 'wiki_person', source: NAME_CACHE_SOURCE, value: 'person',
               }], { onConflict: 'subject_key,field' }).then(() => {}, () => {});
+              settle();
               await persistKey();
               continue;
             }
             const realSearch = await wikiCheck(real.split(' '), workerAbort);
-            if (!realSearch || realSearch.kind !== 'clean') {
-              if (realSearch) wikiVerdict.set(real, 'none'); // only a real answer is remembered
+            if (!realSearch) { defer(); await persistKey(); continue; }
+            if (realSearch.kind !== 'clean') {
+              wikiVerdict.set(real, 'none'); // only a real answer is remembered
+              settle();
               await persistKey();
               continue;
             }
+
 
             const { data: target } = await supabase.from('name_audit_slug_keys')
               .select('canonical_key, canonical_name').eq('job_id', job.id).eq('person_key', real).limit(1);

@@ -15,8 +15,8 @@ const TIME_BUDGET_MS = 34000;
 const LEASE_MS = 90000;
 const WORKER_MAX_MS = 40000;
 const WORKER_FANOUT = 3;      // parallel scan workers (paid pool is shared)
-const NAME_CACHE_SOURCE = 'nameaudit-v5';   // v5 folds a wrong name into the real person's group
-const NAME_CACHE_READ = ['nameaudit-v5', 'nameaudit-v4'];  // v4 answers stay reusable so nothing is paid twice
+const NAME_CACHE_SOURCE = 'nameaudit-v6';   // v6 prefers a person who already has a post on this site
+const NAME_CACHE_READ = ['nameaudit-v6', 'nameaudit-v5', 'nameaudit-v4'];  // older answers stay reusable so nothing is paid twice
 const WRITER_CACHE_SOURCE = 'namefix-v4';   // decisions remembered by the writer
 
 const WIKI_BULK = 20;         // names per bulk encyclopedia request

@@ -1233,8 +1233,23 @@ serve(async (req) => {
         }
 
         const pageKeys = ((candidateRows || []) as any[]).map((r) => String(r.person_key));
+
+        // Pairs whose free encyclopedia check could not be settled (timeout or
+        // rate limit) are remembered and retried before the pass is declared
+        // finished, so a transient failure can never drop a pair silently.
+        // This is what lost "Key Upton" in the previous run.
+        const pendingMeta = ((meta.lookalikePending || {}) as Record<string, string[]>);
+        const stillPending: Record<string, string[]> = { ...pendingMeta };
+        const pageEmpty = pageKeys.length === 0;
+        const runningPending = pageEmpty && Object.keys(pendingMeta).length > 0;
+        if (runningPending) {
+          for (const [k, alts] of Object.entries(pendingMeta).slice(0, 100)) {
+            if (Array.isArray(alts) && alts.length) pairs.set(k, new Set(alts));
+          }
+        }
         const keys = [...pairs.keys()].sort();
-        console.log('lookalike: page', pageKeys.length, 'candidates', pairs.size, 'after', cursor || 'start');
+        console.log('lookalike: page', pageKeys.length, 'candidates', pairs.size,
+          'after', cursor || 'start', 'pending', Object.keys(pendingMeta).length, runningPending ? '(retrying pending)' : '');
 
         // 4. Verify with the free encyclopedia, remembering every answer.
         const wikiVerdict = new Map<string, 'person' | 'none'>();

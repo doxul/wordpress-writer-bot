@@ -15,8 +15,8 @@ const TIME_BUDGET_MS = 34000;
 const LEASE_MS = 90000;
 const WORKER_MAX_MS = 40000;
 const WORKER_FANOUT = 3;      // parallel scan workers (paid pool is shared)
-const NAME_CACHE_SOURCE = 'nameaudit-v5';   // v5 folds a wrong name into the real person's group
-const NAME_CACHE_READ = ['nameaudit-v5', 'nameaudit-v4'];  // v4 answers stay reusable so nothing is paid twice
+const NAME_CACHE_SOURCE = 'nameaudit-v6';   // v6 prefers a person who already has a post on this site
+const NAME_CACHE_READ = ['nameaudit-v6', 'nameaudit-v5', 'nameaudit-v4'];  // older answers stay reusable so nothing is paid twice
 const WRITER_CACHE_SOURCE = 'namefix-v4';   // decisions remembered by the writer
 
 const WIKI_BULK = 20;         // names per bulk encyclopedia request
@@ -1539,6 +1539,33 @@ serve(async (req) => {
             group_members: members || g.s.map((x) => ({ slug: x.slug, url: postUrl(x.slug, x.id), status: x.status })),
           }));
 
+        // A person who already has a post on this site and whose name is a
+        // near-spelling of the wrong name ("Key Upton" -> Kate Upton). Guarded by
+        // the same typo rules used everywhere else: one differing word only, and
+        // a 3-edit gap allowed only on a short first name.
+        const siteNearMatch = async (k: string): Promise<{ key: string; ck: string; cn: string } | null> => {
+          const toks = k.split(' ');
+          const surname = toks[toks.length - 1];
+          if (toks.length < 2 || !surname || surname.length < 3) return null;
+          const { data: sibs } = await supabase.from('name_audit_slug_keys')
+            .select('person_key, canonical_key, canonical_name')
+            .eq('job_id', job.id).ilike('person_key', `%${surname}`).limit(200);
+          for (const r of ((sibs || []) as any[])) {
+            const cand = String(r.person_key || '').split(' ');
+            if (cand.length !== toks.length || cand.join(' ') === k) continue;
+            const diffs = toks.map((t, i) => (t === cand[i] ? -1 : i)).filter((i) => i >= 0);
+            if (diffs.length !== 1) continue;
+            const i = diffs[0];
+            if (!(plausibleTypo(toks[i], cand[i]) || (i === 0 && givenNameTypo(toks[i], cand[i])))) continue;
+            return {
+              key: String(r.person_key),
+              ck: (r.canonical_key as string) || String(r.person_key),
+              cn: (r.canonical_name as string) || display(String(r.person_key).split(' ')),
+            };
+          }
+          return null;
+        };
+
         // A wrong name belongs in the real person's group, not in a group of its
         // own: the name is folded into that person's group so its posts show up
         // beside their existing posts (Key Upton -> Kate Upton). When the
@@ -1547,13 +1574,27 @@ serve(async (req) => {
         const pushWrongName = async (
           g: { k: string; s: Member[] }, type: string, suggestion: string, confidence: string, evidence: string,
         ): Promise<boolean> => {
-          const skey = groupKeyOf(suggestion);
+          let skey = groupKeyOf(suggestion);
           if (!skey || skey === g.k) return false;  // same name after normalising: nothing to report
-          const { data: target } = await supabase.from('name_audit_slug_keys')
-            .select('canonical_key, canonical_name').eq('job_id', job.id).eq('person_key', skey).limit(1);
-          if (!target?.length) {
-            findingRows.push(...mkRows(g, type, suggestion, confidence, evidence));
-            return true;
+          let target: any[] | null = null;
+          {
+            const { data } = await supabase.from('name_audit_slug_keys')
+              .select('canonical_key, canonical_name').eq('job_id', job.id).eq('person_key', skey).limit(1);
+            target = (data || []) as any[];
+          }
+          // The outside answer names someone who has no post here. Before
+          // trusting it, look for a person who DOES have a post here and is a
+          // near-spelling of the wrong name ("Key Upton" -> Kate Upton, who is
+          // on this site, rather than Jason Upton, who is not).
+          if (!target.length) {
+            const best = await siteNearMatch(g.k);
+            if (!best) {
+              findingRows.push(...mkRows(g, type, suggestion, confidence, evidence));
+              return true;
+            }
+            skey = best.key;
+            evidence = `${evidence} — but "${best.cn}" already has a post on this site and is a near-spelling, so this page joins that group instead`;
+            target = [{ canonical_key: best.ck, canonical_name: best.cn }];
           }
           const ckey = (target[0].canonical_key as string) || skey;
           const cname = (target[0].canonical_name as string) || suggestion;
@@ -1722,6 +1763,14 @@ serve(async (req) => {
               return; // retried in a later batch
             }
             console.log(`searlo issue for "${g.k}": ${consensus.error}`);
+            // The search failed, so fall back to the free same-site check: a
+            // person already published here whose name is a near-spelling wins.
+            const near = await siteNearMatch(g.k);
+            if (near) {
+              await pushWrongName(g, 'wrong_person', near.cn, 'medium',
+                `Search unavailable; "${near.cn}" already has a post on this site and is a near-spelling of "${display(nameTokens)}"`);
+              cacheWrites.push({ subject_key: `nameaudit:${g.k}`, subject_name: display(nameTokens), field: 'canonical_name', source: NAME_CACHE_SOURCE, value: near.cn });
+            }
           } else if (consensus && 'suggestion' in consensus) {
             if (acceptSuggestion(nameTokens, consensus.suggestion)) {
               // Folds the wrong name into the real person's group as well.
@@ -1729,8 +1778,15 @@ serve(async (req) => {
             }
             cacheWrites.push({ subject_key: `nameaudit:${g.k}`, subject_name: display(nameTokens), field: 'canonical_name', source: NAME_CACHE_SOURCE, value: consensus.suggestion });
           } else {
-            // No answer at all: remember it so this name is never paid for again.
-            cacheWrites.push({ subject_key: `nameaudit:${g.k}`, subject_name: display(nameTokens), field: 'canonical_name', source: NAME_CACHE_SOURCE, value: 'clean' });
+            const near = await siteNearMatch(g.k);
+            if (near) {
+              await pushWrongName(g, 'wrong_person', near.cn, 'medium',
+                `No search answer; "${near.cn}" already has a post on this site and is a near-spelling of "${display(nameTokens)}"`);
+              cacheWrites.push({ subject_key: `nameaudit:${g.k}`, subject_name: display(nameTokens), field: 'canonical_name', source: NAME_CACHE_SOURCE, value: near.cn });
+            } else {
+              // No answer at all: remember it so this name is never paid for again.
+              cacheWrites.push({ subject_key: `nameaudit:${g.k}`, subject_name: display(nameTokens), field: 'canonical_name', source: NAME_CACHE_SOURCE, value: 'clean' });
+            }
           }
           doneIdxs.push(g.idx);
         }, () => Date.now() - started > TIME_BUDGET_MS, () => { heartbeat().then(() => {}, () => {}); });

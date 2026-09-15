@@ -1539,6 +1539,33 @@ serve(async (req) => {
             group_members: members || g.s.map((x) => ({ slug: x.slug, url: postUrl(x.slug, x.id), status: x.status })),
           }));
 
+        // A person who already has a post on this site and whose name is a
+        // near-spelling of the wrong name ("Key Upton" -> Kate Upton). Guarded by
+        // the same typo rules used everywhere else: one differing word only, and
+        // a 3-edit gap allowed only on a short first name.
+        const siteNearMatch = async (k: string): Promise<{ key: string; ck: string; cn: string } | null> => {
+          const toks = k.split(' ');
+          const surname = toks[toks.length - 1];
+          if (toks.length < 2 || !surname || surname.length < 3) return null;
+          const { data: sibs } = await supabase.from('name_audit_slug_keys')
+            .select('person_key, canonical_key, canonical_name')
+            .eq('job_id', job.id).ilike('person_key', `%${surname}`).limit(200);
+          for (const r of ((sibs || []) as any[])) {
+            const cand = String(r.person_key || '').split(' ');
+            if (cand.length !== toks.length || cand.join(' ') === k) continue;
+            const diffs = toks.map((t, i) => (t === cand[i] ? -1 : i)).filter((i) => i >= 0);
+            if (diffs.length !== 1) continue;
+            const i = diffs[0];
+            if (!(plausibleTypo(toks[i], cand[i]) || (i === 0 && givenNameTypo(toks[i], cand[i])))) continue;
+            return {
+              key: String(r.person_key),
+              ck: (r.canonical_key as string) || String(r.person_key),
+              cn: (r.canonical_name as string) || display(String(r.person_key).split(' ')),
+            };
+          }
+          return null;
+        };
+
         // A wrong name belongs in the real person's group, not in a group of its
         // own: the name is folded into that person's group so its posts show up
         // beside their existing posts (Key Upton -> Kate Upton). When the

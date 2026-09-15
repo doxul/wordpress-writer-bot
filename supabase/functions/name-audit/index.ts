@@ -1688,7 +1688,7 @@ serve(async (req) => {
         }, () => Date.now() - started > TIME_BUDGET_MS, () => { heartbeat().then(() => {}, () => {}); });
 
         // Stage C — paid consensus, wider pool with step-down on rate limits.
-        const merges: { from: string; ckey: string; name: string; g: Group & { idx: number } }[] = [];
+        
         let searloConc = SEARLO_CONC;
         await runPool(unresolved, searloConc, 28000, async (g) => {
           if (exhausted || workerAbort.aborted) return;

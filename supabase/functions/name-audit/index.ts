@@ -15,7 +15,8 @@ const TIME_BUDGET_MS = 34000;
 const LEASE_MS = 90000;
 const WORKER_MAX_MS = 40000;
 const WORKER_FANOUT = 3;      // parallel scan workers (paid pool is shared)
-const NAME_CACHE_SOURCE = 'nameaudit-v4';   // v3 answers were tainted by bulk-wiki timeouts cached as 'none'
+const NAME_CACHE_SOURCE = 'nameaudit-v5';   // v5 folds a wrong name into the real person's group
+const NAME_CACHE_READ = ['nameaudit-v5', 'nameaudit-v4'];  // v4 answers stay reusable so nothing is paid twice
 const WRITER_CACHE_SOURCE = 'namefix-v4';   // decisions remembered by the writer
 
 const WIKI_BULK = 20;         // names per bulk encyclopedia request
@@ -1232,8 +1233,23 @@ serve(async (req) => {
         }
 
         const pageKeys = ((candidateRows || []) as any[]).map((r) => String(r.person_key));
+
+        // Pairs whose free encyclopedia check could not be settled (timeout or
+        // rate limit) are remembered and retried before the pass is declared
+        // finished, so a transient failure can never drop a pair silently.
+        // This is what lost "Key Upton" in the previous run.
+        const pendingMeta = ((meta.lookalikePending || {}) as Record<string, string[]>);
+        const stillPending: Record<string, string[]> = { ...pendingMeta };
+        const pageEmpty = pageKeys.length === 0;
+        const runningPending = pageEmpty && Object.keys(pendingMeta).length > 0;
+        if (runningPending) {
+          for (const [k, alts] of Object.entries(pendingMeta).slice(0, 100)) {
+            if (Array.isArray(alts) && alts.length) pairs.set(k, new Set(alts));
+          }
+        }
         const keys = [...pairs.keys()].sort();
-        console.log('lookalike: page', pageKeys.length, 'candidates', pairs.size, 'after', cursor || 'start');
+        console.log('lookalike: page', pageKeys.length, 'candidates', pairs.size,
+          'after', cursor || 'start', 'pending', Object.keys(pendingMeta).length, runningPending ? '(retrying pending)' : '');
 
         // 4. Verify with the free encyclopedia, remembering every answer.
         const wikiVerdict = new Map<string, 'person' | 'none'>();
@@ -1243,7 +1259,7 @@ serve(async (req) => {
             const chunk = need.slice(i, i + 200);
             const { data } = await supabase.from('bio_facts')
               .select('subject_key, value').eq('field', 'wiki_person')
-              .eq('source', NAME_CACHE_SOURCE)
+              .in('source', NAME_CACHE_READ)
               .in('subject_key', chunk.map((k) => `wikiperson:${k}`));
             for (const r of (data || []) as any[]) {
               wikiVerdict.set(String(r.subject_key).replace(/^wikiperson:/, ''), r.value === 'person' ? 'person' : 'none');
@@ -1287,7 +1303,14 @@ serve(async (req) => {
 
           for (let bi = 0; bi < block.length; bi++) {
             const k = block[bi];
-            cursor = k;
+            // While retrying remembered pairs the alphabetical cursor must stay
+            // where the main walk left it, or the pass would start over.
+            if (!runningPending) cursor = k;
+            const alts = [...(pairs.get(k) || [])];
+            const settle = () => { delete stillPending[k]; };
+            const defer = () => {
+              if (Object.keys(stillPending).length < 3000) stillPending[k] = alts;
+            };
             const persistKey = async () => {
               await supabase.from('name_audit_jobs').update({
                 groups: {
@@ -1296,16 +1319,21 @@ serve(async (req) => {
                   lookalikeFound: found,
                   lookalikeTotal: Number(meta.lookalikeTotal || 0),
                   lookalikeDone: alreadyDone + i + bi + 1,
+                  lookalikePending: stillPending,
                   lookalikeUpdatedAt: new Date().toISOString(),
                 },
               }).eq('id', job.id);
             };
             if (handled.has(k) || wikiVerdict.get(k) === 'person') {
+              settle();
               await persistKey();
               continue;
             }
-            const real = [...(pairs.get(k) || [])].find((o) => wikiVerdict.get(o) === 'person');
+            const real = alts.find((o) => wikiVerdict.get(o) === 'person');
             if (!real) {
+              // An alternative with no answer yet means the encyclopedia did not
+              // reply — keep the pair for a retry instead of dropping it.
+              if (alts.some((o) => !wikiVerdict.has(o))) defer(); else settle();
               await persistKey();
               continue;
             }
@@ -1315,7 +1343,7 @@ serve(async (req) => {
             // check alone wrongly reported real people such as "Adam Sandler"
             // as unknown), and the counterpart must exist as a person page.
             const oddSearch = await wikiCheck(k.split(' '), workerAbort);
-            if (!oddSearch) { await persistKey(); continue; } // encyclopedia unreachable: settle nothing
+            if (!oddSearch) { defer(); await persistKey(); continue; } // encyclopedia unreachable: retry later
             const oddKeyStr = k.split(' ').map(normTok).join(' ');
             const oddExists = oddSearch.kind === 'clean'
               || (oddSearch.kind === 'unknown' && oddSearch.persons.some((p) =>
@@ -1326,15 +1354,19 @@ serve(async (req) => {
                 subject_key: `wikiperson:${k}`, subject_name: display(k.split(' ')),
                 field: 'wiki_person', source: NAME_CACHE_SOURCE, value: 'person',
               }], { onConflict: 'subject_key,field' }).then(() => {}, () => {});
+              settle();
               await persistKey();
               continue;
             }
             const realSearch = await wikiCheck(real.split(' '), workerAbort);
-            if (!realSearch || realSearch.kind !== 'clean') {
-              if (realSearch) wikiVerdict.set(real, 'none'); // only a real answer is remembered
+            if (!realSearch) { defer(); await persistKey(); continue; }
+            if (realSearch.kind !== 'clean') {
+              wikiVerdict.set(real, 'none'); // only a real answer is remembered
+              settle();
               await persistKey();
               continue;
             }
+
 
             const { data: target } = await supabase.from('name_audit_slug_keys')
               .select('canonical_key, canonical_name').eq('job_id', job.id).eq('person_key', real).limit(1);
@@ -1344,6 +1376,7 @@ serve(async (req) => {
               .select('slug, wp_post_id, status, canonical_key').eq('job_id', job.id).eq('person_key', k).limit(200);
             const rows = (mine || []) as { slug: string; wp_post_id: number | null; status: string | null; canonical_key: string | null }[];
             if (!rows.length || rows[0].canonical_key === ckey) {
+              settle();
               await persistKey();
               continue;
             }
@@ -1386,6 +1419,7 @@ serve(async (req) => {
             ], { onConflict: 'subject_key,field' }).then(() => {}, () => {});
             handled.add(k);
             found++;
+            settle();
             await persistKey();
           }
 
@@ -1399,6 +1433,7 @@ serve(async (req) => {
               lookalikeFound: found,
               lookalikeTotal: Number(meta.lookalikeTotal || 0),
               lookalikeDone: alreadyDone + i + block.length,
+              lookalikePending: stillPending,
               lookalikeUpdatedAt: new Date().toISOString(),
             },
           }).eq('id', job.id);
@@ -1416,14 +1451,22 @@ serve(async (req) => {
           .select('*', { count: 'exact', head: true }).eq('job_id', job.id);
         const pageCursor = pageKeys[pageKeys.length - 1] || cursor;
         const finishedCandidateKeys = !keys.length || cursor === keys[keys.length - 1];
-        const doneLookalike = finishedCandidateKeys && pageKeys.length < 200;
-        if (finishedCandidateKeys) cursor = pageCursor;
+        // The candidate helper answers in bounded pages, so the pool is only
+        // exhausted when a page comes back empty — a short page is not the end.
+        // Unsettled pairs are retried after that before the stage is closed.
+        // Retries are bounded so a permanently unreachable name cannot loop.
+        const retryPass = runningPending ? Number(meta.lookalikeRetryPass || 0) + 1 : Number(meta.lookalikeRetryPass || 0);
+        let pendingOut = stillPending;
+        if (runningPending && retryPass >= 8) pendingOut = {};
+        const pendingLeft = Object.keys(pendingOut).length;
+        const doneLookalike = pageEmpty && pendingLeft === 0;
+        if (finishedCandidateKeys && !runningPending) cursor = pageCursor;
         await supabase.from('name_audit_jobs').update({
           stage: doneLookalike ? 'checking' : 'lookalike',
           findings_count: findingsTotal || 0,
           groups: doneLookalike
             ? { lookalikeFound: found, lookalikeDone: alreadyDone + pageKeys.length, lookalikeUpdatedAt: new Date().toISOString() }
-            : { ...meta, lookalikeKey: cursor, lookalikeFound: found, lookalikeDone: alreadyDone + pageKeys.length, lookalikeUpdatedAt: new Date().toISOString() },
+            : { ...meta, lookalikeKey: cursor, lookalikeFound: found, lookalikePending: pendingOut, lookalikeRetryPass: retryPass, lookalikeDone: alreadyDone + pageKeys.length, lookalikeUpdatedAt: new Date().toISOString() },
         }).eq('id', job.id);
         await heartbeat();
         if (doneLookalike) {
@@ -1480,14 +1523,54 @@ serve(async (req) => {
         }
 
         const doneIdxs: number[] = [];
-        const mkRows = (g: { k: string; s: Member[] }, type: string, suggestion: string, confidence: string, evidence: string) =>
+        const mkRows = (g: { k: string; s: Member[] }, type: string, suggestion: string, confidence: string, evidence: string, groupKey?: string, members?: any[]) =>
           g.s.map((m) => ({
-            job_id: job.id, site_id: job.site_id, group_key: g.k,
+            job_id: job.id, site_id: job.site_id, group_key: groupKey || g.k,
             finding_type: type, slug: m.slug, wp_post_id: m.id,
             title: titleFromSlug(m.slug), post_url: postUrl(m.slug, m.id),
             suggested_name: suggestion, confidence, evidence,
-            group_members: g.s.map((x) => ({ slug: x.slug, url: postUrl(x.slug, x.id), status: x.status })),
+            group_members: members || g.s.map((x) => ({ slug: x.slug, url: postUrl(x.slug, x.id), status: x.status })),
           }));
+
+        // A wrong name belongs in the real person's group, not in a group of its
+        // own: the name is folded into that person's group so its posts show up
+        // beside their existing posts (Key Upton -> Kate Upton). When the
+        // suggestion is the same name, or that person has no post here, nothing
+        // is folded — and an identical suggestion is not reported at all.
+        const pushWrongName = async (
+          g: { k: string; s: Member[] }, type: string, suggestion: string, confidence: string, evidence: string,
+        ): Promise<boolean> => {
+          const skey = groupKeyOf(suggestion);
+          if (!skey || skey === g.k) return false;  // same name after normalising: nothing to report
+          const { data: target } = await supabase.from('name_audit_slug_keys')
+            .select('canonical_key, canonical_name').eq('job_id', job.id).eq('person_key', skey).limit(1);
+          if (!target?.length) {
+            findingRows.push(...mkRows(g, type, suggestion, confidence, evidence));
+            return true;
+          }
+          const ckey = (target[0].canonical_key as string) || skey;
+          const cname = (target[0].canonical_name as string) || suggestion;
+          await supabase.from('name_audit_slug_keys')
+            .update({ canonical_key: ckey, canonical_name: cname })
+            .eq('job_id', job.id).eq('person_key', g.k);
+          await supabase.from('name_audit_aliases').upsert({
+            job_id: job.id, person_key: g.k, canonical_key: ckey, canonical_name: cname,
+          }, { onConflict: 'job_id,person_key' }).then(() => {}, () => {});
+          const { data: groupRows } = await supabase.from('name_audit_slug_keys')
+            .select('slug, wp_post_id, status').eq('job_id', job.id).eq('canonical_key', ckey).limit(200);
+          const groupMembers = ((groupRows || []) as any[]).map((r) => ({
+            slug: r.slug, url: postUrl(r.slug, r.wp_post_id), status: r.status,
+          }));
+          findingRows.push(...mkRows(g, type, cname, confidence, evidence, ckey, groupMembers));
+          if (groupMembers.length > 1) {
+            findingRows.push(...mkRows(
+              g, 'duplicate_variant', cname, confidence,
+              `Corrected to "${cname}", so it joins that person's group of ${groupMembers.length} posts`,
+              ckey, groupMembers,
+            ));
+          }
+          return true;
+        };
 
         // Free, instant filters — no requests, no credits.
         const candidates: { idx: number; k: string; s: Member[] }[] = [];
@@ -1503,7 +1586,7 @@ serve(async (req) => {
         for (let i = 0; i < cacheKeys.length; i += 200) {
           const { data: rows } = await supabase.from('bio_facts')
             .select('subject_key, value, source').eq('field', 'canonical_name')
-            .in('source', [NAME_CACHE_SOURCE, WRITER_CACHE_SOURCE])
+            .in('source', [...NAME_CACHE_READ, WRITER_CACHE_SOURCE])
             .in('subject_key', cacheKeys.slice(i, i + 200));
           for (const r of (rows || []) as any[]) {
             // A "clean" answer from the writer came from the old stricter rule,
@@ -1547,8 +1630,8 @@ serve(async (req) => {
           const hit = cached.get(`nameaudit:${g.k}`) || cached.get(`namefix:${g.k}`);
           if (!hit) { toCheck.push(g); continue; }
           if (hit.value && hit.value !== 'clean') {
-            findingRows.push(...mkRows(g, 'misspelling', hit.value, 'high',
-              `Remembered earlier check: "${display(g.k.split(' '))}" resolves to "${hit.value}"`));
+            await pushWrongName(g, 'misspelling', hit.value, 'high',
+              `Remembered earlier check: "${display(g.k.split(' '))}" resolves to "${hit.value}"`);
           }
           doneIdxs.push(g.idx);
         }
@@ -1565,8 +1648,8 @@ serve(async (req) => {
           const v = bulk.get(g.k);
           if (!v) { afterBulk.push(g); continue; }
           if (v.kind === 'misspelling') {
-            findingRows.push(...mkRows(g, 'misspelling', v.suggestion, 'high',
-              `Wikipedia person page "${v.suggestion}" is a close spelling of "${display(g.k.split(' '))}"`));
+            await pushWrongName(g, 'misspelling', v.suggestion, 'high',
+              `Wikipedia person page "${v.suggestion}" is a close spelling of "${display(g.k.split(' '))}"`);
           }
           cacheWrites.push({ subject_key: `nameaudit:${g.k}`, subject_name: display(g.k.split(' ')), field: 'canonical_name', source: NAME_CACHE_SOURCE, value: v.kind === 'misspelling' ? v.suggestion : 'clean' });
           doneIdxs.push(g.idx);
@@ -1585,8 +1668,8 @@ serve(async (req) => {
             return;
           }
           if (wiki.kind === 'misspelling') {
-            findingRows.push(...mkRows(g, 'misspelling', wiki.suggestion, 'high',
-              `Wikipedia person page "${wiki.suggestion}" is a close spelling of "${display(nameTokens)}"`));
+            await pushWrongName(g, 'misspelling', wiki.suggestion, 'high',
+              `Wikipedia person page "${wiki.suggestion}" is a close spelling of "${display(nameTokens)}"`);
             cacheWrites.push({ subject_key: `nameaudit:${g.k}`, subject_name: display(nameTokens), field: 'canonical_name', source: NAME_CACHE_SOURCE, value: wiki.suggestion });
             doneIdxs.push(g.idx);
             return;
@@ -1605,7 +1688,7 @@ serve(async (req) => {
         }, () => Date.now() - started > TIME_BUDGET_MS, () => { heartbeat().then(() => {}, () => {}); });
 
         // Stage C — paid consensus, wider pool with step-down on rate limits.
-        const merges: { from: string; ckey: string; name: string; g: Group & { idx: number } }[] = [];
+        
         let searloConc = SEARLO_CONC;
         await runPool(unresolved, searloConc, 28000, async (g) => {
           if (exhausted || workerAbort.aborted) return;
@@ -1623,9 +1706,8 @@ serve(async (req) => {
             console.log(`searlo issue for "${g.k}": ${consensus.error}`);
           } else if (consensus && 'suggestion' in consensus) {
             if (acceptSuggestion(nameTokens, consensus.suggestion)) {
-              findingRows.push(...mkRows(g, 'wrong_person', consensus.suggestion, 'medium', consensus.evidence));
-              const ckey = groupKeyOf(consensus.suggestion);
-              if (ckey && ckey !== g.k) merges.push({ from: g.k, ckey, name: consensus.suggestion, g });
+              // Folds the wrong name into the real person's group as well.
+              await pushWrongName(g, 'wrong_person', consensus.suggestion, 'medium', consensus.evidence);
             }
             cacheWrites.push({ subject_key: `nameaudit:${g.k}`, subject_name: display(nameTokens), field: 'canonical_name', source: NAME_CACHE_SOURCE, value: consensus.suggestion });
           } else {
@@ -1634,32 +1716,6 @@ serve(async (req) => {
           }
           doneIdxs.push(g.idx);
         }, () => Date.now() - started > TIME_BUDGET_MS, () => { heartbeat().then(() => {}, () => {}); });
-
-        // A corrected name joins the real person's group, so its posts show up
-        // beside that person's other posts instead of standing alone.
-        for (const m of merges) {
-          await supabase.from('name_audit_slug_keys')
-            .update({ canonical_key: m.ckey, canonical_name: m.name })
-            .eq('job_id', job.id).eq('person_key', m.from);
-          await supabase.from('name_audit_aliases').upsert({
-            job_id: job.id, person_key: m.from, canonical_key: m.ckey, canonical_name: m.name,
-          }, { onConflict: 'job_id,person_key' }).then(() => {}, () => {});
-          const { data: members } = await supabase.from('name_audit_slug_keys')
-            .select('slug, wp_post_id, status').eq('job_id', job.id).eq('canonical_key', m.ckey).limit(200);
-          const mem = (members || []) as { slug: string; wp_post_id: number | null; status: string | null }[];
-          if (mem.length < 2) continue;
-          const groupMembers = mem.map((r) => ({
-            slug: r.slug, url: postUrl(r.slug, r.wp_post_id), status: r.status,
-          }));
-          findingRows.push(...m.g.s.map((s) => ({
-            job_id: job.id, site_id: job.site_id, group_key: m.ckey,
-            finding_type: 'duplicate_variant', slug: s.slug, wp_post_id: s.id,
-            title: titleFromSlug(s.slug), post_url: postUrl(s.slug, s.id),
-            suggested_name: m.name, confidence: 'medium',
-            evidence: `Corrected to "${m.name}" after a search, so it joins that person's group of ${mem.length} posts`,
-            group_members: groupMembers,
-          })));
-        }
 
 
         if (findingRows.length) {

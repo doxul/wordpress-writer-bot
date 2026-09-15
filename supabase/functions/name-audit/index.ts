@@ -1587,29 +1587,7 @@ serve(async (req) => {
           // near-spelling of the wrong name ("Key Upton" -> Kate Upton, who is
           // on this site, rather than Jason Upton, who is not).
           if (!target.length) {
-            const toks = g.k.split(' ');
-            const surname = toks[toks.length - 1];
-            let best: { key: string; ck: string; cn: string } | null = null;
-            if (toks.length >= 2 && surname && surname.length >= 3) {
-              const { data: sibs } = await supabase.from('name_audit_slug_keys')
-                .select('person_key, canonical_key, canonical_name')
-                .eq('job_id', job.id).ilike('person_key', `%${surname}`).limit(200);
-              for (const r of ((sibs || []) as any[])) {
-                const cand = String(r.person_key || '').split(' ');
-                if (cand.length !== toks.length || cand.join(' ') === g.k) continue;
-                const diffs = toks.map((t, i) => (t === cand[i] ? -1 : i)).filter((i) => i >= 0);
-                if (diffs.length !== 1) continue;
-                const i = diffs[0];
-                const ok = plausibleTypo(toks[i], cand[i]) || (i === 0 && givenNameTypo(toks[i], cand[i]));
-                if (!ok) continue;
-                best = {
-                  key: String(r.person_key),
-                  ck: (r.canonical_key as string) || String(r.person_key),
-                  cn: (r.canonical_name as string) || display(String(r.person_key).split(' ')),
-                };
-                break;
-              }
-            }
+            const best = await siteNearMatch(g.k);
             if (!best) {
               findingRows.push(...mkRows(g, type, suggestion, confidence, evidence));
               return true;

@@ -1433,6 +1433,7 @@ serve(async (req) => {
               lookalikeFound: found,
               lookalikeTotal: Number(meta.lookalikeTotal || 0),
               lookalikeDone: alreadyDone + i + block.length,
+              lookalikePending: stillPending,
               lookalikeUpdatedAt: new Date().toISOString(),
             },
           }).eq('id', job.id);
@@ -1450,14 +1451,19 @@ serve(async (req) => {
           .select('*', { count: 'exact', head: true }).eq('job_id', job.id);
         const pageCursor = pageKeys[pageKeys.length - 1] || cursor;
         const finishedCandidateKeys = !keys.length || cursor === keys[keys.length - 1];
-        const doneLookalike = finishedCandidateKeys && pageKeys.length < 200;
-        if (finishedCandidateKeys) cursor = pageCursor;
+        // The candidate helper answers in bounded pages, so the pool is only
+        // exhausted when a page comes back empty — a short page is not the end.
+        // Unsettled pairs are retried after that before the stage is closed.
+        const pendingLeft = Object.keys(stillPending).length;
+        const doneLookalike = pageEmpty && pendingLeft === 0
+          && (!runningPending || finishedCandidateKeys);
+        if (finishedCandidateKeys && !runningPending) cursor = pageCursor;
         await supabase.from('name_audit_jobs').update({
           stage: doneLookalike ? 'checking' : 'lookalike',
           findings_count: findingsTotal || 0,
           groups: doneLookalike
             ? { lookalikeFound: found, lookalikeDone: alreadyDone + pageKeys.length, lookalikeUpdatedAt: new Date().toISOString() }
-            : { ...meta, lookalikeKey: cursor, lookalikeFound: found, lookalikeDone: alreadyDone + pageKeys.length, lookalikeUpdatedAt: new Date().toISOString() },
+            : { ...meta, lookalikeKey: cursor, lookalikeFound: found, lookalikePending: stillPending, lookalikeDone: alreadyDone + pageKeys.length, lookalikeUpdatedAt: new Date().toISOString() },
         }).eq('id', job.id);
         await heartbeat();
         if (doneLookalike) {

@@ -1454,16 +1454,19 @@ serve(async (req) => {
         // The candidate helper answers in bounded pages, so the pool is only
         // exhausted when a page comes back empty — a short page is not the end.
         // Unsettled pairs are retried after that before the stage is closed.
-        const pendingLeft = Object.keys(stillPending).length;
-        const doneLookalike = pageEmpty && pendingLeft === 0
-          && (!runningPending || finishedCandidateKeys);
+        // Retries are bounded so a permanently unreachable name cannot loop.
+        const retryPass = runningPending ? Number(meta.lookalikeRetryPass || 0) + 1 : Number(meta.lookalikeRetryPass || 0);
+        let pendingOut = stillPending;
+        if (runningPending && retryPass >= 8) pendingOut = {};
+        const pendingLeft = Object.keys(pendingOut).length;
+        const doneLookalike = pageEmpty && pendingLeft === 0;
         if (finishedCandidateKeys && !runningPending) cursor = pageCursor;
         await supabase.from('name_audit_jobs').update({
           stage: doneLookalike ? 'checking' : 'lookalike',
           findings_count: findingsTotal || 0,
           groups: doneLookalike
             ? { lookalikeFound: found, lookalikeDone: alreadyDone + pageKeys.length, lookalikeUpdatedAt: new Date().toISOString() }
-            : { ...meta, lookalikeKey: cursor, lookalikeFound: found, lookalikePending: stillPending, lookalikeDone: alreadyDone + pageKeys.length, lookalikeUpdatedAt: new Date().toISOString() },
+            : { ...meta, lookalikeKey: cursor, lookalikeFound: found, lookalikePending: pendingOut, lookalikeRetryPass: retryPass, lookalikeDone: alreadyDone + pageKeys.length, lookalikeUpdatedAt: new Date().toISOString() },
         }).eq('id', job.id);
         await heartbeat();
         if (doneLookalike) {

@@ -1374,6 +1374,7 @@ serve(async (req) => {
               .select('slug, wp_post_id, status, canonical_key').eq('job_id', job.id).eq('person_key', k).limit(200);
             const rows = (mine || []) as { slug: string; wp_post_id: number | null; status: string | null; canonical_key: string | null }[];
             if (!rows.length || rows[0].canonical_key === ckey) {
+              settle();
               await persistKey();
               continue;
             }

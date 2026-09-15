@@ -22,6 +22,7 @@ const WRITER_CACHE_SOURCE = 'namefix-v4';   // decisions remembered by the write
 const WIKI_BULK = 20;         // names per bulk encyclopedia request
 const WIKI_CONC = 6;          // per-name encyclopedia fallback pool (12 caused timeouts that were wrongly cached)
 const SEARLO_CONC = 4;        // paid consensus pool per worker (3 x 4 = 12 in flight)
+const SEARLO_CONC_PAID_FIRST = 12;  // paid-first mode: wider pool, steps down on throttling
 
 async function runPool<T>(
   items: T[],
@@ -787,8 +788,14 @@ serve(async (req) => {
       if (action === 'pause') {
         await supabase.from('name_audit_jobs').update({ status: 'paused' }).eq('id', job.id);
       } else {
+        // Optional paid-first switch: remaining names skip the slow free
+        // encyclopedia stages and go straight to the paid consensus check.
+        const groupsMeta = { ...((job.groups as any) || {}) };
+        if (body.paidFirst === true) groupsMeta.paidFirst = true;
+        if (body.paidFirst === false) delete groupsMeta.paidFirst;
         await supabase.from('name_audit_jobs').update({
           status: 'pending', error: null, worker_token: null, lease_expires_at: null,
+          ...(typeof body.paidFirst === 'boolean' ? { groups: groupsMeta } : {}),
         }).eq('id', job.id);
         const fan = job.stage === 'checking' ? WORKER_FANOUT : 1;
         for (let i = 0; i < fan; i++) await invokeWorker(job.id);
@@ -1640,7 +1647,18 @@ serve(async (req) => {
         console.log('checking worker', workerId, 'claimed', batch.length, 'to check', toCheck.length, 'cached', cached.size);
 
         const cacheWrites: any[] = [];
+        const paidFirst = !!((job.groups as any) || {}).paidFirst;
+        const unresolved: { idx: number; k: string; s: Member[] }[] = [];
 
+        if (paidFirst) {
+          // Paid-first mode: no encyclopedia stages at all. Names already inside
+          // a duplicate group keep their answer for free; everything else goes
+          // straight to the paid consensus check below.
+          for (const g of toCheck) {
+            if (g.s.length > 1 || (groupSize.get(g.k) || 1) > 1) { doneIdxs.push(g.idx); continue; }
+            unresolved.push(g);
+          }
+        } else {
         // Stage B1 — bulk encyclopedia lookup: 40 names in one request.
         const bulk = await wikiBulkExact(toCheck.map((g) => g.k), workerAbort);
         const afterBulk: { idx: number; k: string; s: Member[] }[] = [];
@@ -1656,7 +1674,6 @@ serve(async (req) => {
         }
 
         // Stage B2 — per-name encyclopedia search for whatever the bulk pass missed.
-        const unresolved: { idx: number; k: string; s: Member[] }[] = [];
         await runPool(afterBulk, WIKI_CONC, 6000, async (g) => {
           const nameTokens = g.k.split(' ');
           const wiki = await wikiCheck(nameTokens, workerAbort);
@@ -1686,10 +1703,11 @@ serve(async (req) => {
           }
           unresolved.push(g);
         }, () => Date.now() - started > TIME_BUDGET_MS, () => { heartbeat().then(() => {}, () => {}); });
+        }
 
         // Stage C — paid consensus, wider pool with step-down on rate limits.
         
-        let searloConc = SEARLO_CONC;
+        let searloConc = paidFirst ? SEARLO_CONC_PAID_FIRST : SEARLO_CONC;
         await runPool(unresolved, searloConc, 28000, async (g) => {
           if (exhausted || workerAbort.aborted) return;
           const nameTokens = g.k.split(' ');

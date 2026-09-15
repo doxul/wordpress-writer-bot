@@ -1763,6 +1763,14 @@ serve(async (req) => {
               return; // retried in a later batch
             }
             console.log(`searlo issue for "${g.k}": ${consensus.error}`);
+            // The search failed, so fall back to the free same-site check: a
+            // person already published here whose name is a near-spelling wins.
+            const near = await siteNearMatch(g.k);
+            if (near) {
+              await pushWrongName(g, 'wrong_person', near.cn, 'medium',
+                `Search unavailable; "${near.cn}" already has a post on this site and is a near-spelling of "${display(nameTokens)}"`);
+              cacheWrites.push({ subject_key: `nameaudit:${g.k}`, subject_name: display(nameTokens), field: 'canonical_name', source: NAME_CACHE_SOURCE, value: near.cn });
+            }
           } else if (consensus && 'suggestion' in consensus) {
             if (acceptSuggestion(nameTokens, consensus.suggestion)) {
               // Folds the wrong name into the real person's group as well.
@@ -1770,8 +1778,15 @@ serve(async (req) => {
             }
             cacheWrites.push({ subject_key: `nameaudit:${g.k}`, subject_name: display(nameTokens), field: 'canonical_name', source: NAME_CACHE_SOURCE, value: consensus.suggestion });
           } else {
-            // No answer at all: remember it so this name is never paid for again.
-            cacheWrites.push({ subject_key: `nameaudit:${g.k}`, subject_name: display(nameTokens), field: 'canonical_name', source: NAME_CACHE_SOURCE, value: 'clean' });
+            const near = await siteNearMatch(g.k);
+            if (near) {
+              await pushWrongName(g, 'wrong_person', near.cn, 'medium',
+                `No search answer; "${near.cn}" already has a post on this site and is a near-spelling of "${display(nameTokens)}"`);
+              cacheWrites.push({ subject_key: `nameaudit:${g.k}`, subject_name: display(nameTokens), field: 'canonical_name', source: NAME_CACHE_SOURCE, value: near.cn });
+            } else {
+              // No answer at all: remember it so this name is never paid for again.
+              cacheWrites.push({ subject_key: `nameaudit:${g.k}`, subject_name: display(nameTokens), field: 'canonical_name', source: NAME_CACHE_SOURCE, value: 'clean' });
+            }
           }
           doneIdxs.push(g.idx);
         }, () => Date.now() - started > TIME_BUDGET_MS, () => { heartbeat().then(() => {}, () => {}); });

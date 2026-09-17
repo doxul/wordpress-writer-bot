@@ -1773,6 +1773,10 @@ export type Database = {
         }
         Returns: Json
       }
+      name_audit_is_duo: {
+        Args: { p_job_id: string; p_toks: string[] }
+        Returns: boolean
+      }
       name_audit_is_edit1: { Args: { a: string; b: string }; Returns: boolean }
       name_audit_is_subseq: {
         Args: { p_long: string[]; p_short: string[] }

@@ -365,6 +365,9 @@ async function wikiCheck(nameTokens: string[], signal?: AbortSignal): Promise<Wi
 function plausibleTypo(a: string, b: string): boolean {
   if (!a || !b || a === b) return false;
   if (a.length < 3 || b.length < 3) return false;
+  // Different first letter => different name, not a mistyping
+  // ("Hogan"/"Logan", "Ross"/"Foss").
+  if (a[0] !== b[0]) return false;
   const d = damerau(a, b);
   return d >= 1 && d <= 2;
 }

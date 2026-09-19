@@ -328,6 +328,25 @@ type WikiVerdict =
 // rate limit). Callers must NOT cache or settle a name on null — that is how
 // thousands of real people (Kate Upton, Aaron Rodgers) were wrongly remembered
 // as "not a person" and genuine misspellings were wrongly remembered "clean".
+
+// Shared person/non-person rule for every encyclopedia path. A page counts as a
+// person only when its opening reads as a biography of its own subject; pages
+// about a work (song, album, film, series, discography) are rejected even when
+// their description mentions a singer or actor.
+const WORK_TITLE = /\((?:song|single|album|studio album|ep|extended play|film|movie|tv series|television series|soundtrack|tour|band|video game|novel|book|disambiguation)\)/i;
+const WORK_OPENING = /\bis (?:a|an|the) (?:\d{4} )?(?:song|single|album|studio album|extended play|ep|mixtape|soundtrack|film|movie|short film|documentary|television|tv|series|sitcom|video game|novel|book|band|musical group|duo|concert tour|tour)\b/i;
+const PERSON_OPENING = /\b(?:born|is an?|was an?|is the|was the)\b/i;
+const PERSON_ROLE = /(actor|actress|singer|rapper|model|director|producer|writer|athlete|player|comedian|dancer|entrepreneur|businessman|businesswoman|youtuber|influencer|presenter|host|musician|songwriter|politician|chef)/i;
+function isPersonPage(title: string, extract: string): boolean {
+  const ex = String(extract || '');
+  if (ex.length < 120) return false;
+  if (WORK_TITLE.test(title)) return false;
+  const head = ex.slice(0, 700);
+  if (WORK_OPENING.test(head)) return false;
+  if (/\bis a song by\b|\bis a \d{4} (?:song|film)\b/i.test(head)) return false;
+  return PERSON_OPENING.test(head) && PERSON_ROLE.test(ex.slice(0, 1400));
+}
+
 async function wikiCheck(nameTokens: string[], signal?: AbortSignal): Promise<WikiVerdict | null> {
   const name = display(nameTokens);
   const sJson = await wikiGet(`https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(name)}&srlimit=3&format=json&origin=*`, signal);

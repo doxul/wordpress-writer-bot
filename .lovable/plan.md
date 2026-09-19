@@ -1,46 +1,58 @@
-# Shrink the database: clear scan leftovers and stop storing published article text
+# Rebuild the group report (v5): right groups, right winners, no singles
 
-Two parts: a one-time cleanup now, and an ongoing rule so the database stops growing with every bulk run.
+All five problems are confirmed in the delivered file. Fixes below; still report-only — nothing on your site changes.
 
-## Part 1 — Clear the leftover name-scan working data
+## 1. Topic pages lumped together (the "Actress With Highest Net Worth" group)
 
-The big scan is finished. These are its temporary working tables:
+Rows 200–206 put seven different topics in one group — actress, actor, rapper, singer — because the name reduced to the single word "Highest" after filler stripping, so the subject word was thrown away.
 
-| What | Size | Keep? |
-|---|---|---|
-| Scan slug list (one row per page) | 332 MB | Delete |
-| Scan name list | 241 MB | Delete |
-| Scan comparison pool | 204 MB | Delete |
-| Older synced page list rows | 40 MB | Keep (used for duplicate checks in bulk runs) |
-| Scan findings (your report) | 127 MB | Keep for now |
+Fix: for pages that are not about a named person, the subject word is part of the identity. Actress, actor, rapper, singer, athlete, chef, country singer, etc. each become their own group. Only wording variants of the same subject group together ("actor with highest net worth" = "actor with the highest net worth"). The same applies to "which actor/rapper/singer has the highest net worth" (rows 3016–3018).
 
-Deleting the first three frees about **775 MB**. Your colour-coded report file is already saved outside the database, so nothing in it is lost. The findings table stays until you say you are done reviewing.
+## 2. Show / band pages split into singles (rows 10361–10365)
 
-## Part 2 — Stop keeping the text of published articles
+Confirmed: "Big Bang Actors", "Big Bang Cast", "Big Bang Theory Cast" and "Cast Of The Big Bang Theory" sit in three different groups plus several singles, even though they are the same page intent.
 
-113,028 published articles hold about 2.4 GB of text (978 MB as stored). Every one of them already lives on WordPress and has its WordPress ID recorded here, so the text here is a duplicate copy.
+Fix: cast-type wording is treated as one intent — "X cast", "cast of X", "cast of the X", "X actors" all group under the show. So the Big Bang Theory cast pages become one group.
 
-Rule to apply:
-- For any article whose status is `published` **and** which has a confirmed WordPress ID, clear the stored body text and excerpt. Title, keywords, status, dates, WordPress ID, provider/model, cost and token figures all stay — so history, reporting and duplicate checks keep working.
-- Scheduled, ready, draft and errored articles keep their text (they don't exist on WordPress yet, or failed).
-- Apply this once to the existing backlog, then automatically to each article after it is successfully published, so the database no longer grows.
+One correction to your note: not all of those rows are the TV show. "Big Bang Top Net Worth" and "Big Bang G Dragon Net Worth" are members of the Korean band BIGBANG, and "Big Bang Net Worth" is the band itself. Those stay separate from The Big Bang Theory — grouping them would be wrong. Band-member pages get their own person groups (T.O.P., G-Dragon).
 
-Expected saving: roughly **900 MB** freed, and future bulk runs stop adding article text.
+## 3. Winner must be the shortest, most correct title
 
-## What you lose (worth knowing before you approve)
+Right now the winner is whoever has the most views, which is why "The Macaulay Culkin Net Worth" (67 views) beat "Macaulay Culkin Net Worth" (59 views).
 
-- The in-app preview of an already-published article will be empty — you'd read it on WordPress instead.
-- The repair tools (paragraph spacing, block conversion, empty-listicle repair, republish) currently read the stored copy. After this change they must pull the article from WordPress first. I'll update them to do that, so they keep working.
-- If a WordPress post is ever deleted there, the text is gone from both places. WordPress is the single source of truth from then on.
+New winner rule, in order:
+1. The cleanest title wins: plain "<Name> Net Worth" with no leading "the", "a", no question wording ("how much", "what is", "who is", "is", "does", "why", "how"), no year, no extra qualifier, no misspelling.
+2. Among equally clean titles, the shorter URL wins.
+3. Only if titles are equally clean and equally short do views, then visitors, then published-over-draft decide.
 
-## Note on cost
+So row 409 becomes the winner for Macaulay Culkin, and every "how much / what is" style winner across the file is replaced by the clean name.
 
-This shrinks **storage**, not the always-on server charge you asked about earlier — the 19.8 credits are compute. Storage savings show up as lower disk usage and a healthier database; the server size is a separate decision.
+## 4. Two-people groups get a winner
 
-## Technical detail
+Row 263 ("Jake Paul Vs Logan Paul") has no winner because two-people pages were all marked "Leave alone".
 
-1. `DELETE` all rows from `name_audit_slug_keys`, `name_audit_names`, `name_audit_key_pool` (no schema change), then `VACUUM FULL` those tables so the disk space is actually returned.
-2. Backfill in batches: `UPDATE posts SET content = NULL, excerpt = NULL WHERE status = 'published' AND wordpress_post_id IS NOT NULL AND content IS NOT NULL` — chunked by `created_at` to avoid long locks, then `VACUUM FULL public.posts`.
-3. Ongoing: in `publish-post` and the publish path inside `bulk-generate`, null out `content`/`excerpt` in the same update that sets `status='published'` and `wordpress_post_id`.
-4. Update `repair-post-paragraphs`, `repair-empty-listicles`, `blockify-posts`, and `republish-posts` to fetch the body from the WordPress REST API when the stored copy is empty (they already hold site credentials and the WP post ID).
-5. `PostPreview`/`GenerateForm` handle an empty body gracefully with a "read on WordPress" link.
+Fix: within a two-people group the same cleanest-title rule picks a winner (e.g. "Jake Paul Vs Logan Paul Net Worth" over "Logan Paul Vs Jake Paul Net Worth"), the rest are marked as duplicates of it. These groups still never mix with either person's own pages.
+
+## 5. Single pages leave the report
+
+Any group that ends up with one page is dropped — the report is for duplicates. Exception: a page whose name is misspelled stays listed even if it is alone, because the name itself needs fixing; it is labelled "Wrong name — no duplicate".
+
+## 6. Re-check pass
+
+After rebuilding I check and report: no page in two groups, no group of size 1 (except wrong-name rows), every winner is the cleanest title in its group, every group's pages share one subject.
+
+## Delivery
+
+One file in two forms, same as before:
+- `cinenetworth-all-groups-v5.csv`
+- `cinenetworth-all-groups-v5-colour-coded.xlsx` (contrasting colour per group, winners bold)
+
+## Technical notes
+
+- New builder `/tmp/rep/build_report_v5.py` reading `name_audit_findings` + `name_audit_slug_keys` for job `197fda28-213d-449e-aa8a-8552304ae7a6`, traffic from the uploaded `pages-table_all_time.csv`.
+- Grouping key for non-person pages: `topic:<subject-noun>|<normalised modifiers>`; subject nouns (actor/actress/rapper/singer/athlete/chef/…) are never dropped as filler and never merge across subjects. Cast synonyms (`cast of`, `cast`, `actors`, `members`) collapse to `cast`; `top`, and member names, do not.
+- Winner scoring function: penalty points for leading article, question phrases, year tokens, extra qualifier tokens, misspelling flag; tie-break slug length, then views, visitors, status.
+- Duo groups (`duo:a+b`) now elect a winner; individuals excluded from duo groups as already implemented.
+- Groups with `size == 1` filtered out unless they carry a `misspelling`/`wrong_person` finding.
+- Same rules mirrored into `supabase/functions/name-audit/index.ts` (subject-noun protection, cast synonyms, winner scoring, duo winner) so a future scan groups the same way; no rerun of the scan is needed for this report.
+- Assertions run before writing; counts reported in chat.

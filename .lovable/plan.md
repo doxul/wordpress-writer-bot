@@ -32,9 +32,22 @@ Fix: every one of the 350 wrong-name rows is re-checked against the encyclopedia
 
 The same check is added to the scan itself, so future runs never flag a confirmed real person as a wrong name.
 
-## 3. Re-check pass
+## 3. The three Billie Eilish fixes (carried over)
 
-Before delivery I verify: no page in two groups, no single-page group except genuine misspellings, every winner is a complete correctly spelled name, and every remaining wrong-name row has an unconfirmable typed name.
+**a. The missing `billie-elish-net-worth` page.** In earlier runs it was correctly flagged as a misspelling of Billie Eilish. In the last run the encyclopedia lookup for "billie eilish" returned three entries — a song page ("Bad Guy"), the real Billie Eilish biography, and a discography page. The song page was read first, its wording ("is a song by American singer-songwriter…") made it look like a person entry, and because its title didn't match the name, the check stopped right there and never reached the real biography sitting next to it. The name came back "unknown", so the page stayed on its own and was dropped when single pages were pruned.
+
+Fix: the check reads every returned entry instead of stopping at the first, songs/albums/discographies are ignored, and `billie-elish` is attached to Billie Eilish.
+
+**b. "Finneas And Billie Eilish Net Worth" wrongly inside the Billie Eilish group.** Two causes: the scan merged it into a three-word key ("billie eilish finneas") that then swallowed both Billie's and Finneas's solo pages; and the report's two-people rule required both sides of "X and Y" to have at least two words, so a single-name side like "Finneas" failed the test.
+
+Fix: single-name sides ("Finneas", "Cher", "Zendaya") are accepted, so every combo article sits in its own two-people group and never absorbs the solo pages.
+
+**c. The wrong winner in that group.** The rarity penalty punished "Billie" because "Billy" appears far more often on the site (204 pages vs 22), letting the misspelled "Billy Eilish" win. The penalty is corrected so a correct spelling is never beaten by a more common but different first name.
+
+## 4. Re-check pass
+
+Before delivery I verify: no page in two groups, no single-page group except genuine misspellings, every winner is a complete correctly spelled name, `billie-elish` appears in the Billie Eilish group, the Finneas combo page stands alone, and every remaining wrong-name row has an unconfirmable typed name.
+
 
 ## Delivery
 
@@ -45,5 +58,8 @@ Before delivery I verify: no page in two groups, no single-page group except gen
 
 - `/tmp/rep/build_report_v7.py` from the v6 builder: new `completeness` stage in winner scoring — compute the group's reference token set (longest member key whose tokens are each shared with ≥1 other member), disqualify members with missing reference tokens (large penalty) before the existing cleanliness score; keep qualifier penalties for `cast`, `forbes`, `husband`, `wife`, years.
 - Wrong-name verification: batch Wikipedia `query&titles=` lookups for each distinct typed name in the `Wrong name` rows, with a person heuristic that scans **all** returned pages (not just the first) and cached results in `bio_facts`; rows whose typed name resolves to a person page are dropped from the report.
-- Mirror both rules into `supabase/functions/name-audit/index.ts`: winner/canonical selection prefers complete names, and `pushWrongName` / `siteNearMatch` skip when the typed name itself verifies as a real person (cache source bumped to `nameaudit-v7`).
+- `duo_key()` in the builder: drop the `len(ka.split()) >= 2 and len(kb.split()) >= 2` requirement for separator splits (`-and-`, `-vs-`, `&`) so mononym halves qualify; duo pages never union with solo keys.
+- `wikiCheck()` in `supabase/functions/name-audit/index.ts`: remove the premature `break` in the page loop, skip pages whose title/extract marks them as song/album/discography/film, and continue until a person page is found or pages are exhausted.
+- `rarity_penalty()`: only penalize a token when the more frequent variant is an actual misspelling relationship for the same surname context; never penalize a token that itself verifies as a correct spelling (Billie vs Billy).
+- Mirror the grouping/winner rules into `supabase/functions/name-audit/index.ts`: winner/canonical selection prefers complete names, duo keys with mononym halves stand alone, and `pushWrongName` / `siteNearMatch` skip when the typed name itself verifies as a real person (cache source bumped to `nameaudit-v7`).
 - No prompt, template or WordPress changes; no merging applied.

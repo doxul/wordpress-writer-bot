@@ -29,21 +29,33 @@ Fix: the penalty is skipped whenever the spelling is the confirmed name for that
 
 ## Re-check and rebuild
 
-- Only the small set of names these fixes affect is re-checked (Billie Eilish and the handful of similar unknown cases) — free encyclopedia checks only, no paid searches.
-- The report is then rebuilt from the existing scan data and I re-run the existing checks: no page in two groups, no single-page groups except wrong-name rows, every winner the cleanest title in its group, every group one subject. I compare group counts before and after so any unintended change shows up.
+Only the small set of names these fixes affect is re-checked (Billie Eilish and the handful of similar unknown cases) — free encyclopedia checks only, no paid searches. Everything else in the existing scan data stays the source of truth.
+
+The rebuilt report is then validated across the whole file, not just the two cases:
+- no page in two groups
+- no page unexpectedly dropped
+- every group covers one subject
+- two-people groups contain no solo page of either person
+- no unexpected rise in single-page groups
+- every group has a valid winner
+- a verified spelling never loses to a more frequent misspelling
+- group counts before and after compared, and every page that moved group listed
 
 ## Verification before I report back
 
-- `billie-elish` resolves to Billie Eilish; `billie-elish-net-worth` appears inside the Billie Eilish group.
+- `billie-elish` resolves to Billie Eilish; `billie-elish-net-worth` sits inside the Billie Eilish group.
 - `billy-eilish-net-worth` is not the winner; "Billie Eilish Net Worth" is.
-- `finneas-and-billie-eilish-net-worth` is its own two-people group; Billie's solo pages stay in her group and Finneas's in his.
-- A one-word-name case such as Zendaya or Cher groups correctly.
+- `finneas-and-billie-eilish-net-worth` is its own two-people group; Billie's solo pages stay in hers, Finneas's in his, and the duo pulls in neither.
+- One-word-name cases (Zendaya and Tom Holland, Cher) group correctly, and a normal non-person title containing "and" does not become a person group.
+
+I will not report the work as done if any full-dataset check fails.
 
 ## Delivery
 
 - `cinenetworth-all-groups-v6.csv`
 - `cinenetworth-all-groups-v6-colour-coded.xlsx` (same colours per group, winners bold)
-- A short summary of the files and functions changed, the before/after counts, and any group that moved.
+- A summary: files and functions changed, the exact logic changed, before/after group counts, number of pages moved, any group affected beyond Billie Eilish and Finneas, and the full validation results.
+
 
 ## Technical notes
 

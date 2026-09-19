@@ -338,25 +338,29 @@ async function wikiCheck(nameTokens: string[], signal?: AbortSignal): Promise<Wi
   const eJson = await wikiGet(`https://en.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1&exintro=1&exlimit=max&redirects=1&titles=${encodeURIComponent(cands.join('|'))}&format=json&origin=*`, signal);
   if (!eJson) return null;
   const pages: any[] = Object.values(eJson?.query?.pages || {});
+  // Rank candidates by identity instead of settling on the first page that
+  // happens to pass a loose person test. A song/album page about the person
+  // ("Bad Guy (Billie Eilish song)") must never hide the biography.
+  const keyTokens = nameTokens.map(normTok);
+  const wanted = keyTokens.join(' ');
   const persons: string[] = [];
+  let exactHit = '';
+  let nearHit = '';
   for (const p of pages) {
     const ex = String(p?.extract || '');
     const pt = String(p?.title || '').trim();
-    if (!ex || ex.length < 120 || !pt) continue;
-    const looksLikePerson = /\b(born|is an?|was an?)\b/i.test(ex.slice(0, 700))
-      && /(actor|actress|singer|rapper|model|director|producer|writer|athlete|player|comedian|dancer|entrepreneur|businessman|businesswoman|youtuber|influencer|presenter|host|musician|songwriter|politician|chef)/i.test(ex.slice(0, 1400));
-    if (!looksLikePerson) continue;
+    if (!ex || !pt) continue;
+    if (!isPersonPage(pt, ex)) continue;
     persons.push(pt);
     const ptTokens = pt.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).map(normTok);
-    const keyTokens = nameTokens.map(normTok);
-    if (ptTokens.join(' ') === keyTokens.join(' ')) return { kind: 'clean' };
-    // Close spelling of the same person => misspelling finding.
-    if (tokensSamePerson(keyTokens, ptTokens)) return { kind: 'misspelling', suggestion: pt };
-    // Different name entirely — the encyclopedia maps this name elsewhere.
-    break;
+    if (!exactHit && ptTokens.join(' ') === wanted) exactHit = pt;
+    else if (!nearHit && tokensSamePerson(keyTokens, ptTokens)) nearHit = pt;
   }
+  if (exactHit) return { kind: 'clean' };
+  if (nearHit) return { kind: 'misspelling', suggestion: nearHit };
   return { kind: 'unknown', persons };
 }
+
 
 // One word of a name is a plausible mistyping of another word. Ordinary case:
 // at most 2 edits apart ("Uptn" -> "Upton"). A 3-edit gap is allowed ONLY for a

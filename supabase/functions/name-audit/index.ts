@@ -328,6 +328,25 @@ type WikiVerdict =
 // rate limit). Callers must NOT cache or settle a name on null — that is how
 // thousands of real people (Kate Upton, Aaron Rodgers) were wrongly remembered
 // as "not a person" and genuine misspellings were wrongly remembered "clean".
+
+// Shared person/non-person rule for every encyclopedia path. A page counts as a
+// person only when its opening reads as a biography of its own subject; pages
+// about a work (song, album, film, series, discography) are rejected even when
+// their description mentions a singer or actor.
+const WORK_TITLE = /\((?:song|single|album|studio album|ep|extended play|film|movie|tv series|television series|soundtrack|tour|band|video game|novel|book|disambiguation)\)/i;
+const WORK_OPENING = /\bis (?:a|an|the) (?:\d{4} )?(?:song|single|album|studio album|extended play|ep|mixtape|soundtrack|film|movie|short film|documentary|television|tv|series|sitcom|video game|novel|book|band|musical group|duo|concert tour|tour)\b/i;
+const PERSON_OPENING = /\b(?:born|is an?|was an?|is the|was the)\b/i;
+const PERSON_ROLE = /(actor|actress|singer|rapper|model|director|producer|writer|athlete|player|comedian|dancer|entrepreneur|businessman|businesswoman|youtuber|influencer|presenter|host|musician|songwriter|politician|chef)/i;
+function isPersonPage(title: string, extract: string): boolean {
+  const ex = String(extract || '');
+  if (ex.length < 120) return false;
+  if (WORK_TITLE.test(title)) return false;
+  const head = ex.slice(0, 700);
+  if (WORK_OPENING.test(head)) return false;
+  if (/\bis a song by\b|\bis a \d{4} (?:song|film)\b/i.test(head)) return false;
+  return PERSON_OPENING.test(head) && PERSON_ROLE.test(ex.slice(0, 1400));
+}
+
 async function wikiCheck(nameTokens: string[], signal?: AbortSignal): Promise<WikiVerdict | null> {
   const name = display(nameTokens);
   const sJson = await wikiGet(`https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(name)}&srlimit=3&format=json&origin=*`, signal);
@@ -338,25 +357,29 @@ async function wikiCheck(nameTokens: string[], signal?: AbortSignal): Promise<Wi
   const eJson = await wikiGet(`https://en.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1&exintro=1&exlimit=max&redirects=1&titles=${encodeURIComponent(cands.join('|'))}&format=json&origin=*`, signal);
   if (!eJson) return null;
   const pages: any[] = Object.values(eJson?.query?.pages || {});
+  // Rank candidates by identity instead of settling on the first page that
+  // happens to pass a loose person test. A song/album page about the person
+  // ("Bad Guy (Billie Eilish song)") must never hide the biography.
+  const keyTokens = nameTokens.map(normTok);
+  const wanted = keyTokens.join(' ');
   const persons: string[] = [];
+  let exactHit = '';
+  let nearHit = '';
   for (const p of pages) {
     const ex = String(p?.extract || '');
     const pt = String(p?.title || '').trim();
-    if (!ex || ex.length < 120 || !pt) continue;
-    const looksLikePerson = /\b(born|is an?|was an?)\b/i.test(ex.slice(0, 700))
-      && /(actor|actress|singer|rapper|model|director|producer|writer|athlete|player|comedian|dancer|entrepreneur|businessman|businesswoman|youtuber|influencer|presenter|host|musician|songwriter|politician|chef)/i.test(ex.slice(0, 1400));
-    if (!looksLikePerson) continue;
+    if (!ex || !pt) continue;
+    if (!isPersonPage(pt, ex)) continue;
     persons.push(pt);
     const ptTokens = pt.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).map(normTok);
-    const keyTokens = nameTokens.map(normTok);
-    if (ptTokens.join(' ') === keyTokens.join(' ')) return { kind: 'clean' };
-    // Close spelling of the same person => misspelling finding.
-    if (tokensSamePerson(keyTokens, ptTokens)) return { kind: 'misspelling', suggestion: pt };
-    // Different name entirely — the encyclopedia maps this name elsewhere.
-    break;
+    if (!exactHit && ptTokens.join(' ') === wanted) exactHit = pt;
+    else if (!nearHit && tokensSamePerson(keyTokens, ptTokens)) nearHit = pt;
   }
+  if (exactHit) return { kind: 'clean' };
+  if (nearHit) return { kind: 'misspelling', suggestion: nearHit };
   return { kind: 'unknown', persons };
 }
+
 
 // One word of a name is a plausible mistyping of another word. Ordinary case:
 // at most 2 edits apart ("Uptn" -> "Upton"). A 3-edit gap is allowed ONLY for a
@@ -445,10 +468,9 @@ async function wikiBulkExact(keys: string[], signal?: AbortSignal): Promise<Map<
     for (const p of pages) {
       const ex = String(p?.extract || '');
       const pt = String(p?.title || '').trim();
-      if (!pt || !ex || ex.length < 120) continue;
-      const looksLikePerson = /\b(born|is an?|was an?)\b/i.test(ex.slice(0, 700))
-        && /(actor|actress|singer|rapper|model|director|producer|writer|athlete|player|comedian|dancer|entrepreneur|businessman|businesswoman|youtuber|influencer|presenter|host|musician|songwriter|politician|chef)/i.test(ex.slice(0, 1400));
-      if (!looksLikePerson) continue;
+      if (!pt || !ex) continue;
+      if (!isPersonPage(pt, ex)) continue;
+
       resolved.push({ key: pt.toLowerCase().split(/[^a-z0-9]+/i).filter(Boolean).map(normTok).join(' '), title: pt });
     }
     for (const k of chunk) {

@@ -15,7 +15,7 @@ const TIME_BUDGET_MS = 34000;
 const LEASE_MS = 90000;
 const WORKER_MAX_MS = 40000;
 const WORKER_FANOUT = 3;      // parallel scan workers (paid pool is shared)
-const NAME_CACHE_SOURCE = 'nameaudit-v6';   // v6 prefers a person who already has a post on this site
+const NAME_CACHE_SOURCE = 'nameaudit-v7';   // v7 never flags a name that is itself a real person
 const NAME_CACHE_READ = ['nameaudit-v6', 'nameaudit-v5', 'nameaudit-v4'];  // older answers stay reusable so nothing is paid twice
 const WRITER_CACHE_SOURCE = 'namefix-v4';   // decisions remembered by the writer
 
@@ -1630,6 +1630,10 @@ serve(async (req) => {
         ): Promise<boolean> => {
           let skey = groupKeyOf(suggestion);
           if (!skey || skey === g.k) return false;  // same name after normalising: nothing to report
+          // Never "correct" a name that is itself a real person's name
+          // (Matt Walsh, Amy Hood, Bill Simon). Only unconfirmable names may be
+          // reported as wrong. Unreachable encyclopedia (null) keeps the report.
+          if (await nameIsRealPerson(g.k.split(' ')) === true) return false;
           let target: any[] | null = null;
           {
             const { data } = await supabase.from('name_audit_slug_keys')

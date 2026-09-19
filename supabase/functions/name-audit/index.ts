@@ -343,6 +343,10 @@ async function wikiCheck(nameTokens: string[], signal?: AbortSignal): Promise<Wi
     const ex = String(p?.extract || '');
     const pt = String(p?.title || '').trim();
     if (!ex || ex.length < 120 || !pt) continue;
+    // Songs, albums, discographies and films describe a person too ("Bad Guy is
+    // a song by American singer Billie Eilish") — they must never stand in for
+    // the person's own article.
+    if (/\((song|album|film|band|tv series|ep|single|novel|book|video game)\)|discography|filmography/i.test(pt)) continue;
     const looksLikePerson = /\b(born|is an?|was an?)\b/i.test(ex.slice(0, 700))
       && /(actor|actress|singer|rapper|model|director|producer|writer|athlete|player|comedian|dancer|entrepreneur|businessman|businesswoman|youtuber|influencer|presenter|host|musician|songwriter|politician|chef)/i.test(ex.slice(0, 1400));
     if (!looksLikePerson) continue;
@@ -352,11 +356,58 @@ async function wikiCheck(nameTokens: string[], signal?: AbortSignal): Promise<Wi
     if (ptTokens.join(' ') === keyTokens.join(' ')) return { kind: 'clean' };
     // Close spelling of the same person => misspelling finding.
     if (tokensSamePerson(keyTokens, ptTokens)) return { kind: 'misspelling', suggestion: pt };
-    // Different name entirely — the encyclopedia maps this name elsewhere.
-    break;
+    // A different name: keep reading the remaining entries instead of giving up,
+    // so the real biography next to a song page is never skipped.
   }
   return { kind: 'unknown', persons };
 }
+
+// Does this exact name belong to a real person? True when the encyclopedia has
+// an article (or name list) under this very title, or redirects it to someone as
+// a nickname/short form ("Matt Walsh" -> Matthew Walsh). A redirect that only
+// fixes spelling ("Anna Farris" -> Anna Faris) does NOT count. Returns null when
+// the encyclopedia could not be reached.
+const REAL_NAME_CACHE = new Map<string, boolean>();
+
+async function nameIsRealPerson(nameTokens: string[], signal?: AbortSignal): Promise<boolean | null> {
+  const name = display(nameTokens);
+  const ck = name.toLowerCase();
+  if (REAL_NAME_CACHE.has(ck)) return REAL_NAME_CACHE.get(ck)!;
+  const j = await wikiGet(`https://en.wikipedia.org/w/api.php?action=query&prop=extracts|pageprops&ppprop=disambiguation&exintro=1&explaintext=1&redirects=1&format=json&origin=*&titles=${encodeURIComponent(name)}`, signal);
+  if (!j) return null;
+  const q = j?.query || {};
+  const redirect = (q.redirects || []).find((r: any) => String(r.from || '').toLowerCase() === ck);
+  let res = false;
+  if (redirect) {
+    const to = String(redirect.to || '');
+    const a = ck.split(/\s+/);
+    const b = to.toLowerCase().split(/\s+/);
+    let spellingFix = false;
+    if (a.length === b.length) {
+      for (let i = 0; i < a.length; i++) {
+        if (a[i] === b[i]) continue;
+        if (a[i].startsWith(b[i]) || b[i].startsWith(a[i])) continue;  // Matt/Matthew
+        if (damerau(a[i], b[i]) <= 2) { spellingFix = true; break; }   // Farris/Faris
+      }
+    }
+    res = !spellingFix;
+  } else {
+    for (const p of Object.values(q.pages || {}) as any[]) {
+      const pt = String(p?.title || '').trim();
+      if (!pt || p?.missing !== undefined) continue;
+      if (pt.toLowerCase() !== ck) continue;
+      const ex = String(p?.extract || '');
+      const disamb = !!p?.pageprops?.disambiguation;
+      if (disamb || /(may|can) refer to|is a (male|female)?\s*(given )?name|is a surname/i.test(ex.slice(0, 500))
+          || /\b(born|actor|actress|singer|rapper|songwriter|comedian|politician|businessman|businesswoman|entrepreneur|author|writer|director|producer|athlete|player|boxer|model|musician|journalist|youtuber|chef|host)\b/i.test(ex.slice(0, 800))) {
+        res = true;
+      }
+    }
+  }
+  REAL_NAME_CACHE.set(ck, res);
+  return res;
+}
+
 
 // One word of a name is a plausible mistyping of another word. Ordinary case:
 // at most 2 edits apart ("Uptn" -> "Upton"). A 3-edit gap is allowed ONLY for a

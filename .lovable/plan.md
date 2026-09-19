@@ -59,7 +59,8 @@ I will not report the work as done if any full-dataset check fails.
 
 ## Technical notes
 
-- `supabase/functions/name-audit/index.ts` → `wikiCheck`: remove the terminal `break`, add a non-person title/opening filter (`/\((?:song|album|single|film|EP|TV series|soundtrack|tour)\)/i`, `/^\s*"?[^"]*"? is a (?:song|single|album|studio album|extended play|film|television)/i`), and rank candidates (exact title → `tokensSamePerson` → other persons) instead of first-hit-wins. `wikiBulkExact` gets the same non-person filter so the bulk path agrees with the per-name path.
-- `/tmp/rep/build_report_v5.py` → `duo_key`: separator branch requires `ka and kb and ka != kb` only (drop the `len(...) >= 2` conditions); `rarity_penalty` returns 0 when the member key equals the group's verified name key.
+- `supabase/functions/name-audit/index.ts` → `wikiCheck`: remove the terminal `break`; extract one shared `isPersonPage(title, extract)` helper used by both `wikiCheck` and `wikiBulkExact` — requires a biography opening (`born`/`is an?`/`was an?` about the subject itself) and rejects work pages (title disambiguators `(song|album|single|EP|film|TV series|soundtrack|tour|discography)` and openings `is a song/single/album/film/television…`, `is a song by`). Candidates are then ranked: exact title key → `tokensSamePerson` → other person pages, replacing first-hit-wins.
+- `/tmp/rep/build_report_v5.py` → `duo_key`: separator branch drops the `len(...) >= 2` conditions and instead requires each side to pass the existing person-name test (`all_person_keys` membership or a valid `key_of` name shape); `rarity_penalty` returns 0 when the member key matches the group's verified name key.
+
 - Re-check: clear `done_at` for the affected `name_audit_names` rows of job `197fda28-213d-449e-aa8a-8552304ae7a6` and let the existing worker finish them, as done for the earlier v6 pass.
 - Builder copied to `/tmp/rep/build_report_v6.py`; assertions run before writing; report-only throughout.

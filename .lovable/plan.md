@@ -6,16 +6,20 @@ All three causes are confirmed in the code. Each fix is a small change in one pl
 
 Confirmed in `wikiCheck`: the encyclopedia search for "billie eilish" returns up to three pages, and the song page "Bad Guy (Billie Eilish song)" passes the person test because its opening reads "is a song by American singer Billie Eilish". The loop then sees the title does not match and stops with `break`, so the actual "Billie Eilish" page is never looked at and the name comes back as unknown.
 
-Fix:
-- Drop the `break`; keep checking the remaining results until a real person page for the requested name is found or all results are exhausted.
-- Reject pages that are clearly not a person before the person test: titles with a disambiguator such as "(… song)", "(album)", "(film)", "(TV series)", and openings that read "is a song/single/album/film/…" or "by <singer>". A description mentioning a singer no longer makes the page a person.
-- When several results qualify, prefer an exact title match, then a close-spelling match, over any other person.
+Fix — candidates are ranked by identity, not by whoever passes a loose test first:
+1. Exact title match to the requested name.
+2. A confirmed biography page for that same identity.
+3. A close-spelling match on a confirmed biography page.
+4. Any other person page, only if none of the above exist.
+
+All returned candidates are checked; the `break` is gone. The "mentions a singer/actor" wording is no longer enough on its own to make a page a person — it must read as a biography of someone. Song, album, single, film, TV-series and discography pages are excluded as a safeguard on top of that. The bulk check and the per-name check share one person/non-person rule, so both paths agree.
 
 ## 2. "X and Y" pages with a one-word name
 
 Confirmed in the report builder: the `-and-` rule requires two words on each side, so "finneas-and-billie-eilish-net-worth" is rejected (Finneas is one word) and the page falls into Billie Eilish's solo group.
 
-Fix: allow one word on either side. "Finneas and Billie Eilish", "Zendaya and Tom Holland", "Billie Eilish and Finneas" all become their own two-people group. These groups never merge with, and never pull in, either person's solo pages — the existing rule that keeps individuals out of two-people groups is untouched.
+Fix: allow one word on either side, but only when both sides read as names of people under the existing name logic — an ordinary title that happens to contain "and" does not become a two-people group. "Finneas and Billie Eilish", "Billie Eilish and Finneas", "Zendaya and Tom Holland" each become their own two-people group; a normal non-person title with "and" stays where it is. These groups never merge with, and never pull in, either person's solo pages.
+
 
 ## 3. The winner must be the verified correct spelling
 

@@ -468,10 +468,9 @@ async function wikiBulkExact(keys: string[], signal?: AbortSignal): Promise<Map<
     for (const p of pages) {
       const ex = String(p?.extract || '');
       const pt = String(p?.title || '').trim();
-      if (!pt || !ex || ex.length < 120) continue;
-      const looksLikePerson = /\b(born|is an?|was an?)\b/i.test(ex.slice(0, 700))
-        && /(actor|actress|singer|rapper|model|director|producer|writer|athlete|player|comedian|dancer|entrepreneur|businessman|businesswoman|youtuber|influencer|presenter|host|musician|songwriter|politician|chef)/i.test(ex.slice(0, 1400));
-      if (!looksLikePerson) continue;
+      if (!pt || !ex) continue;
+      if (!isPersonPage(pt, ex)) continue;
+
       resolved.push({ key: pt.toLowerCase().split(/[^a-z0-9]+/i).filter(Boolean).map(normTok).join(' '), title: pt });
     }
     for (const k of chunk) {

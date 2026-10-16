@@ -7373,7 +7373,10 @@ async function handleRequest(req: Request): Promise<Response> {
         );
       }
 
-      blocks.push(wpHtml(bodyParts.join('')));
+      // Each card section is its own native wp:html block (same markup, same look)
+      // so the WP editor shows separate blocks and ad injectors get slots between them.
+      blocks.push(wpHtml(bodyParts[0] + (bodyParts[1] || '')));
+      for (const part of bodyParts.slice(2)) blocks.push(wpHtml(part));
 
       // -------- YouTube video (heading + body) --------
       if (youtubeContent) {

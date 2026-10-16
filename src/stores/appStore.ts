@@ -665,14 +665,30 @@ export const useAppStore = create<AppState>()((set, get) => ({
   },
 
   dedupeAgainstSlugCache: async (siteId) => {
-    const { data, error } = await supabase.rpc('delete_topics_matching_slug_cache', {
-      p_site_id: siteId,
-    });
-    if (error) {
-      console.warn('dedupeAgainstSlugCache failed', error);
-      throw error;
+    // Variant-aware: same rules as bulk generation (plurals, filler, name order).
+    const { loadAllSiteSlugs } = await import('@/components/topics/Topics');
+    const { findDuplicateSlug } = await import('@/lib/slugify');
+    const existing = await loadAllSiteSlugs(siteId);
+    const dupIds: string[] = [];
+    const PAGE = 1000;
+    for (let from = 0; ; from += PAGE) {
+      const { data, error } = await supabase
+        .from('topics')
+        .select('id, name, is_skip')
+        .eq('site_id', siteId)
+        .order('id')
+        .range(from, from + PAGE - 1);
+      if (error) throw error;
+      for (const t of data ?? []) {
+        if (!t.is_skip && findDuplicateSlug(t.name, existing)) dupIds.push(t.id);
+      }
+      if (!data || data.length < PAGE) break;
     }
-    const deleted = Number(data) || 0;
+    for (let i = 0; i < dupIds.length; i += 200) {
+      const { error } = await supabase.from('topics').delete().in('id', dupIds.slice(i, i + 200));
+      if (error) throw error;
+    }
+    const deleted = dupIds.length;
     await get().loadTopicCounts();
     set((state) => ({
       topics: state.topics.filter((t) => t.siteId !== siteId),

@@ -70,19 +70,35 @@ async function processJob(jobId: string) {
 
   while (Date.now() - start < MAX_RUN_MS) {
     const pageNums = Array.from({ length: PARALLEL_PAGES }, (_, i) => page + i);
-    const results = await Promise.all(
-      pageNums.map((p) => fetchPage(wpUrl, credentials, p).catch((e) => {
-        console.error(`page ${p} error:`, e);
-        return { posts: [], totalEstimated: 0, status: 0 };
-      }))
-    );
+    // A failed page (timeout / 5xx / rate limit) must never be treated as "end of
+    // posts" — that silently stopped earlier syncs ~2,000 posts short. Retry each
+    // failed page up to 3 times with backoff.
+    const fetchWithRetry = async (p: number) => {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try { return await fetchPage(wpUrl, credentials, p); }
+        catch (e) {
+          console.error(`page ${p} attempt ${attempt + 1} error:`, e);
+          await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
+        }
+      }
+      return { posts: [], totalEstimated: 0, status: 0 };
+    };
+    const results = await Promise.all(pageNums.map(fetchWithRetry));
 
-    let allEmpty = true;
+    // Still-failed pages: stop this run and resume from the first failed page.
+    const firstFailed = results.findIndex((r) => r.status === 0);
+    if (firstFailed !== -1) {
+      const okSlice = results.slice(0, firstFailed);
+      results.length = 0;
+      results.push(...okSlice);
+    }
+
+    let allEmpty = firstFailed === -1;
     const rowsToUpsert: any[] = [];
     for (const r of results) {
       if (r.totalEstimated && !totalEstimated) totalEstimated = r.totalEstimated;
       if (r.posts.length > 0) {
-        allEmpty = false;
+        if (firstFailed !== -1 || r.posts.length >= PER_PAGE) allEmpty = false;
         for (const p of r.posts) {
           if (!p?.slug) continue;
           rowsToUpsert.push({
@@ -96,6 +112,18 @@ async function processJob(jobId: string) {
       }
     }
 
+    // WordPress can return the same slug twice (draft + published copies, or a
+    // page shift mid-sync). One repeated slug made Postgres reject the whole
+    // 500-row chunk, which is why ~2,000 posts were missing. Keep one per slug.
+    {
+      const bySlug = new Map<string, any>();
+      for (const r of rowsToUpsert) {
+        const prev = bySlug.get(r.slug);
+        if (!prev || r.status === 'publish') bySlug.set(r.slug, r);
+      }
+      rowsToUpsert.length = 0;
+      rowsToUpsert.push(...bySlug.values());
+    }
     if (rowsToUpsert.length > 0) {
       // Chunk upserts to keep payloads small
       for (let i = 0; i < rowsToUpsert.length; i += 500) {
@@ -111,7 +139,8 @@ async function processJob(jobId: string) {
       }
     }
 
-    page += PARALLEL_PAGES;
+    page += firstFailed === -1 ? PARALLEL_PAGES : firstFailed;
+    if (firstFailed !== -1) await new Promise((r) => setTimeout(r, 3000));
 
     await supabase.from('wp_slug_sync_jobs').update({
       current_page: page,

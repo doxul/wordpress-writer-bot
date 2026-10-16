@@ -2610,7 +2610,7 @@ async function visionAttempt(imageUrl: string, subjectName: string, model: strin
 async function visionCacheKey(imageUrl: string, subjectName: string): Promise<string> {
   // Character mode judges by different rules, so its verdicts live in a separate
   // keyspace — a strict-mode "movie still" reject must not block a character.
-  const mode = isFoodImageMode() ? 'food' : FICTIONAL_IMAGE_CTX ? 'fiction' : 'real';
+  const mode = isFoodImageMode() ? 'food2' : FICTIONAL_IMAGE_CTX ? 'fiction' : 'real';
   const norm = `${mode}|${bioSubjectKey(subjectName)}|${String(imageUrl || '').trim().toLowerCase()}`;
   const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(norm));
   return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');

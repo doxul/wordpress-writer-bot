@@ -12,29 +12,28 @@ import { Switch } from '@/components/ui/switch';
 import { useToast } from '@/hooks/use-toast';
 import { useAppStore } from '@/stores/appStore';
 import { supabase } from '@/integrations/supabase/client';
-import { slugifyTopic } from '@/lib/slugify';
+import { findDuplicateSlug } from '@/lib/slugify';
 
 interface SkippedTopic {
   topicName: string;
   slug: string;
 }
 
-const SLUG_LOOKUP_BATCH = 500;
-
-async function findExistingSlugs(siteId: string, slugs: string[]): Promise<Set<string>> {
+// Loads every known slug for the site (paged) so imports can apply the same
+// variant-aware duplicate check that bulk generation uses.
+export async function loadAllSiteSlugs(siteId: string): Promise<Set<string>> {
   const found = new Set<string>();
-  for (let i = 0; i < slugs.length; i += SLUG_LOOKUP_BATCH) {
-    const batch = slugs.slice(i, i + SLUG_LOOKUP_BATCH);
+  const PAGE = 1000;
+  for (let from = 0; ; from += PAGE) {
     const { data, error } = await supabase
       .from('wp_slug_cache')
       .select('slug')
       .eq('site_id', siteId)
-      .in('slug', batch);
-    if (error) {
-      console.warn('wp_slug_cache lookup failed', error);
-      continue;
-    }
-    (data ?? []).forEach((r) => found.add(r.slug));
+      .order('slug')
+      .range(from, from + PAGE - 1);
+    if (error) { console.warn('wp_slug_cache lookup failed', error); break; }
+    (data ?? []).forEach((r) => found.add(String(r.slug).toLowerCase()));
+    if (!data || data.length < PAGE) break;
   }
   return found;
 }
@@ -96,16 +95,15 @@ export function Topics() {
 
     // Slugify and look up against wp_slug_cache for this site.
     // Skip-topic mode bypasses dedup so duplicates can be force-published with -2 suffix.
-    const slugs = uniqueLines.map((line) => slugifyTopic(line));
     const existingSlugs = markAsSkip
       ? new Set<string>()
-      : await findExistingSlugs(bulkSiteId, slugs);
+      : await loadAllSiteSlugs(bulkSiteId);
 
     const toAdd: { name: string; keywords: string[]; postsCount: number; siteId: string; isSkip?: boolean }[] = [];
     const skipped: SkippedTopic[] = [];
     uniqueLines.forEach((line, i) => {
-      const slug = slugs[i];
-      if (existingSlugs.has(slug)) {
+      const slug = findDuplicateSlug(line, existingSlugs);
+      if (slug) {
         skipped.push({ topicName: line, slug });
       } else {
         toAdd.push({ name: line, keywords: [], postsCount: 0, siteId: bulkSiteId, isSkip: markAsSkip });

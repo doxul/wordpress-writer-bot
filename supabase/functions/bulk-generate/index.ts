@@ -10,7 +10,7 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
 
-const BULK_BUILD_TAG = 'v2026-09-09-grounding-gate';
+const BULK_BUILD_TAG = 'v2026-10-16-deepinfra-batch';
 console.log(`bulk-generate BUILD=${BULK_BUILD_TAG} (module load)`);
 
 // Wrap the source URL through images.weserv.nl so hotlink-protected hosts
@@ -111,6 +111,7 @@ const RATE_LIMIT_RETRY_DELAY = 45000;
 const RATE_LIMIT_COOLDOWN = 60000;
 // Number of topics to check for duplicates in one burst (decoupled from generation batch size)
 const DUPLICATE_CHECK_BATCH_SIZE = 25;
+const DEEPINFRA_DUP_SCAN_SIZE = 150;
 
 // ===== Mistral batch mode (50% pricing) =====
 // Poll budget per invocation — leaves headroom under MAX_EXECUTION_TIME so we can
@@ -166,6 +167,73 @@ async function mistralDownloadFile(fileId: string): Promise<string> {
   const res = await fetch(`${MISTRAL_API}/files/${fileId}/content`, { headers: mistralHeaders() });
   if (!res.ok) throw new Error(`Mistral file download failed ${res.status}: ${(await res.text()).slice(0, 300)}`);
   return await res.text();
+}
+
+// ===== DeepInfra batch (OpenAI-compatible, DeepSeek-V4-Flash, batch pricing) =====
+const DEEPINFRA_API = 'https://api.deepinfra.com/v1/openai';
+const DEEPINFRA_MODEL = 'deepseek-ai/DeepSeek-V4-Flash';
+// Max topics submitted in one DeepInfra batch (all remaining job topics, capped).
+const DEEPINFRA_MAX_PER_BATCH = 2000;
+function deepinfraHeaders(): Record<string, string> {
+  const key = Deno.env.get('DEEPINFRA_API_KEY');
+  if (!key) throw new Error('DEEPINFRA_API_KEY is not configured');
+  return { Authorization: `Bearer ${key}` };
+}
+async function deepinfraUpload(jsonl: string, filename: string): Promise<string> {
+  const form = new FormData();
+  form.append('purpose', 'batch');
+  form.append('file', new Blob([jsonl], { type: 'application/jsonl' }), filename);
+  const res = await fetch(`${DEEPINFRA_API}/files`, { method: 'POST', headers: deepinfraHeaders(), body: form });
+  if (!res.ok) throw new Error(`DeepInfra file upload failed ${res.status}: ${(await res.text()).slice(0, 300)}`);
+  const data = await res.json();
+  if (!data?.id) throw new Error('DeepInfra file upload returned no id');
+  return data.id as string;
+}
+async function deepinfraCreateBatch(fileId: string, metadata: Record<string, string>): Promise<string> {
+  const res = await fetch(`${DEEPINFRA_API}/batches`, {
+    method: 'POST',
+    headers: { ...deepinfraHeaders(), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ input_file_id: fileId, endpoint: '/v1/chat/completions', completion_window: '24h', metadata }),
+  });
+  if (!res.ok) throw new Error(`DeepInfra batch create failed ${res.status}: ${(await res.text()).slice(0, 300)}`);
+  const data = await res.json();
+  if (!data?.id) throw new Error('DeepInfra batch create returned no id');
+  return data.id as string;
+}
+async function deepinfraGetBatch(batchId: string): Promise<any> {
+  const res = await fetch(`${DEEPINFRA_API}/batches/${batchId}`, { headers: deepinfraHeaders() });
+  if (!res.ok) throw new Error(`DeepInfra batch fetch failed ${res.status}: ${(await res.text()).slice(0, 300)}`);
+  return await res.json();
+}
+async function deepinfraDownload(fileId: string): Promise<string> {
+  const res = await fetch(`${DEEPINFRA_API}/files/${fileId}/content`, { headers: deepinfraHeaders() });
+  if (!res.ok) throw new Error(`DeepInfra file download failed ${res.status}: ${(await res.text()).slice(0, 300)}`);
+  return await res.text();
+}
+// One combined JSON request per recipe topic, built from the template prompts.
+function buildDeepinfraRecipeRequest(topic: string, tpl: any): { system: string; user: string } {
+  const fill = (x: string) => (x || '').replace(/\{\{TOPIC\}\}/gi, topic).replace(/\{topic\}/gi, topic);
+  const system = 'You are an expert food blog writer. You will be given a recipe topic. ' +
+    'Return ONLY a single valid JSON object (no markdown, no code fences, no commentary) ' +
+    'with exactly these keys: blogIntro (string, plain text), recipe (object), ' +
+    'faq (string, raw HTML), conclusion (string, plain text). ' +
+    'Follow every instruction block below exactly. Never use em dashes, double asterisks, ' +
+    'AI phrases, idioms, or inverted commas.';
+  const user = `Topic: "${topic}"\n\nReturn a single JSON object:\n{\n  "blogIntro": "<see INTRO instructions>",\n  "recipe":    { ...see RECIPE JSON schema... },\n  "faq":       "<see FAQ instructions, raw HTML>",\n  "conclusion":"<see CONCLUSION instructions>"\n}\n\n` +
+    `=== INTRO instructions ===\n${fill(tpl?.content_prompt || '')}\n\n` +
+    `=== RECIPE JSON instructions ===\n${fill(tpl?.recipe_prompt || '')}\n(Place that recipe object as the value of "recipe". Do not nest it under another key.)\n\n` +
+    `=== FAQ instructions ===\n${fill(tpl?.section_2_prompt || '')}\n(Return the FAQ as a single HTML string in "faq".)\n\n` +
+    `=== CONCLUSION instructions ===\n${fill(tpl?.conclusion_prompt || '')}\n\nOutput ONLY the JSON object.`;
+  return { system, user };
+}
+function parseCombinedJSON(raw: string): any | null {
+  if (!raw) return null;
+  let t = raw.replace(/```json|```/gi, '').trim();
+  const a = t.indexOf('{'), b = t.lastIndexOf('}');
+  if (a === -1 || b <= a) return null;
+  t = t.slice(a, b + 1);
+  for (const c of [t, t.replace(/,\s*([}\]])/g, '$1')]) { try { return JSON.parse(c); } catch { /* next */ } }
+  return null;
 }
 
 // Parse a batch output .jsonl into { custom_id: { text, prompt_tokens, completion_tokens } }
@@ -1672,8 +1740,9 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
   // Phase C: poll; if the poll budget runs out, persist and self-continue.
   // Phase D: feed the returned texts back into generate-post mode 'assemble'
   //          and publish through the normal save/publish path.
-  const useBatch = (job as any).use_batch === true && (job.ai_provider || 'mistral') === 'mistral';
-  const batchModel = job.ai_model || 'mistral-large-2512';
+  const isDI = job.ai_provider === 'deepinfra';
+  const useBatch = isDI || ((job as any).use_batch === true && (job.ai_provider || 'mistral') === 'mistral');
+  const batchModel = isDI ? DEEPINFRA_MODEL : (job.ai_model || 'mistral-large-2512');
 
   type BatchWindowResult =
     | { kind: 'results'; results: Array<{ topic: TopicItem; topicIndex: number; success: boolean; completedPost?: any; failedPost?: any }> }
@@ -1706,7 +1775,10 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         .select('topic_name')
         .eq('batch_job_id', candidate.id);
       const candNames = new Set((candTopics || []).map((r: any) => r.topic_name));
-      const sameWindow = candNames.size === new Set(names).size && names.every((n) => candNames.has(n));
+      // DeepInfra batches hold every remaining job topic; any later window is a subset.
+      const sameWindow = isDI
+        ? names.every((n) => candNames.has(n))
+        : (candNames.size === new Set(names).size && names.every((n) => candNames.has(n)));
       if (sameWindow) {
         batchRow = candidate;
         console.log(`Batch: resuming batch job ${candidate.id} (status=${candidate.status})`);
@@ -1731,15 +1803,28 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         .single();
       if (createErr || !created) throw new Error(`Could not create batch job row: ${createErr?.message || 'unknown'}`);
       batchRow = created;
-      await supabase.from('mistral_batch_topics').insert(
-        genBatch.map((t, i) => ({
+      let toInsert: TopicItem[] = genBatch;
+      if (isDI) {
+        const seen = new Set<string>();
+        const handled = new Set(completedPosts.map((c: any) => c?.topic).filter(Boolean));
+        toInsert = [];
+        for (const t of [...genBatch, ...topics.slice(baseIndex)]) {
+          if (seen.has(t.name) || handled.has(t.name)) continue;
+          seen.add(t.name);
+          toInsert.push(t);
+          if (toInsert.length >= DEEPINFRA_MAX_PER_BATCH) break;
+        }
+      }
+      for (let c = 0; c < toInsert.length; c += 200) await supabase.from('mistral_batch_topics').insert(
+        toInsert.slice(c, c + 200).map((t, j) => { const i = c + j; return ({
           batch_job_id: batchRow.id,
           bulk_job_id: jobId,
           topic_index: indexFor(t, i),
           topic_name: t.name,
           topic_keywords: t.keywords || [],
-          status: 'preparing',
-        }))
+          status: isDI ? 'prepared' : 'preparing',
+          ...(isDI ? { prepared: { deepinfra: true }, prompts: [{ label: 'combined' }] } : {}),
+        }); })
       );
     }
 
@@ -1755,7 +1840,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
     // ---------- PHASE A: prepare ----------
     if (batchRow.status === 'preparing') {
       let rows = await loadTopicRows();
-      const pending = rows.filter((r: any) => r.status === 'preparing');
+      const pending = isDI ? [] : rows.filter((r: any) => r.status === 'preparing');
       console.log(`Batch phase A: preparing ${pending.length}/${rows.length} topic(s)`);
       await setBatchPhase('preparing');
       for (let i = 0; i < pending.length; i += PARALLEL_BATCH_SIZE) {
@@ -1812,9 +1897,26 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
 
       // ---------- PHASE B: upload + submit ----------
       await setBatchPhase('submitting');
-      await setActivity(`Batch mode — submitting ${prepared.length} topic(s) to Mistral batch API`);
+      await setActivity(`Batch mode — submitting ${prepared.length} topic(s) to ${isDI ? 'DeepInfra' : 'Mistral'} batch API`);
       const lines: string[] = [];
-      for (const r of prepared) {
+      if (isDI) {
+        for (const r of prepared) {
+          const { system, user } = buildDeepinfraRecipeRequest(r.topic_name, template);
+          lines.push(JSON.stringify({
+            custom_id: `${r.id}::combined`,
+            method: 'POST',
+            url: '/v1/chat/completions',
+            body: {
+              model: DEEPINFRA_MODEL,
+              messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
+              temperature: 0.7,
+              max_tokens: 6000,
+              response_format: { type: 'json_object' },
+            },
+          }));
+        }
+      }
+      for (const r of (isDI ? [] : prepared)) {
         for (const pr of (r.prompts || [])) {
           const messages = pr.systemPrompt
             ? [{ role: 'system', content: pr.systemPrompt }, { role: 'user', content: pr.prompt }]
@@ -1830,8 +1932,12 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           }));
         }
       }
-      const fileId = await mistralUploadBatchFile(lines.join('\n') + '\n', `bulk-${jobId}-${batchRow.id}.jsonl`);
-      const mistralBatchId = await mistralCreateBatchJob(fileId, batchModel, { bulk_job_id: jobId, batch_row: batchRow.id });
+      const fileId = isDI
+        ? await deepinfraUpload(lines.join('\n') + '\n', `bulk-${jobId}-${batchRow.id}.jsonl`)
+        : await mistralUploadBatchFile(lines.join('\n') + '\n', `bulk-${jobId}-${batchRow.id}.jsonl`);
+      const mistralBatchId = isDI
+        ? await deepinfraCreateBatch(fileId, { bulk_job_id: jobId, batch_row: batchRow.id })
+        : await mistralCreateBatchJob(fileId, batchModel, { bulk_job_id: jobId, batch_row: batchRow.id });
       console.log(`Batch phase B: uploaded ${lines.length} request(s), Mistral batch ${mistralBatchId}`);
       const { data: updated } = await supabase
         .from('mistral_batch_jobs')
@@ -1848,14 +1954,22 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       await setBatchPhase('waiting');
       const pollStart = Date.now();
       while (true) {
-        const info = await mistralGetBatchJob(batchRow.mistral_batch_id);
+        const rawInfo = isDI ? await deepinfraGetBatch(batchRow.mistral_batch_id) : await mistralGetBatchJob(batchRow.mistral_batch_id);
+        // Normalise DeepInfra (OpenAI-style) status onto the Mistral vocabulary.
+        const info = isDI ? {
+          ...rawInfo,
+          status: ({ completed: 'SUCCESS', failed: 'FAILED', cancelled: 'CANCELLED', expired: 'TIMEOUT_EXCEEDED' } as Record<string, string>)[String(rawInfo?.status)] || String(rawInfo?.status || 'running'),
+          succeeded_requests: rawInfo?.request_counts?.completed ?? 0,
+          failed_requests: rawInfo?.request_counts?.failed ?? 0,
+          output_file: rawInfo?.output_file_id || null,
+        } : rawInfo;
         const st = String(info?.status || '').toUpperCase();
         const done = Number(info?.succeeded_requests ?? 0) + Number(info?.failed_requests ?? 0);
         await supabase
           .from('mistral_batch_jobs')
           .update({ status: st === 'SUCCESS' ? 'returned' : 'running', returned_count: done })
           .eq('id', batchRow.id);
-        await setActivity(`Batch mode — waiting on Mistral batch (${st}, ${done}/${batchRow.request_count} done)`);
+        await setActivity(`Batch mode — waiting on ${isDI ? 'DeepInfra' : 'Mistral'} batch (${st.toLowerCase()}, ${done}/${batchRow.request_count} done)`);
         console.log(`Batch phase C: status=${st} ${done}/${batchRow.request_count}`);
 
         if (st === 'SUCCESS' || st === 'FAILED' || st === 'CANCELLED' || st === 'TIMEOUT_EXCEEDED') {
@@ -1873,13 +1987,13 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
             };
           }
           const outputFileId = info?.output_file;
-          const jsonl = await mistralDownloadFile(outputFileId);
+          const jsonl = isDI ? await deepinfraDownload(outputFileId) : await mistralDownloadFile(outputFileId);
           const parsed = parseBatchOutput(jsonl);
           const rows = await loadTopicRows();
           for (const r of rows) {
             const texts: Record<string, any> = {};
             for (const pr of (r.prompts || [])) {
-              const hit = parsed[`${r.id}::${pr.label}`];
+              const hit = parsed[pr.customId || `${r.id}::${pr.label}`];
               if (hit) texts[pr.label] = hit;
             }
             await supabase.from('mistral_batch_topics').update({ results: texts, status: Object.keys(texts).length ? 'returned' : 'failed', error: Object.keys(texts).length ? null : 'No batch output returned' }).eq('id', r.id);
@@ -1904,6 +2018,61 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
 
     // ---------- PHASE D: assemble + publish ----------
     await setBatchPhase('assembling');
+    if (isDI) {
+      // Only this window's topics; results are recorded straight into the job so a
+      // mid-window hand-off never loses or double-counts a published post.
+      const wanted = new Set(names);
+      const all = await loadTopicRows();
+      const todo = all.filter((r: any) => wanted.has(r.topic_name) && r.status === 'returned');
+      for (const r of all) {
+        if (wanted.has(r.topic_name) && r.status === 'failed' && !failedPosts.some((f: any) => f.topic === r.topic_name) && !completedPosts.some((c: any) => c.topic === r.topic_name)) {
+          failedPosts.push({ topic: r.topic_name, error: r.error || 'DeepInfra request failed' });
+          await supabase.from('mistral_batch_topics').update({ status: 'assembled' }).eq('id', r.id);
+        }
+      }
+      for (let i = 0; i < todo.length; i += PARALLEL_BATCH_SIZE) {
+        if (Date.now() - startTime > MAX_EXECUTION_TIME - 45000) {
+          await persistCounts();
+          return { kind: 'continue' };
+        }
+        const status = await readJobStatus();
+        if (status === 'paused' || status === 'cancelled') { await persistCounts(); return { kind: 'continue' }; }
+        const slice = todo.slice(i, i + PARALLEL_BATCH_SIZE);
+        await setActivity(`DeepInfra — assembling & publishing: ${slice.map((r: any) => r.topic_name).join(', ')}`);
+        await Promise.all(slice.map(async (r: any) => {
+          const topic: TopicItem = { name: r.topic_name, keywords: r.topic_keywords || [] };
+          const hit = (r.results || {}).combined;
+          const pre = parseCombinedJSON(hit?.text || '');
+          let outcome: any;
+          if (!pre || (!pre.recipe && !pre.blogIntro)) {
+            outcome = { failedPost: { topic: r.topic_name, error: hit?.error || 'DeepInfra returned unreadable JSON' } };
+          } else {
+            const gen = await processSingleTopic(r.topic_index, topic, {
+              precomputed: pre, aiProvider: 'deepseek', aiModel: 'deepseek-v4-flash',
+            });
+            if (!gen.success || !gen.result) {
+              outcome = { failedPost: { topic: r.topic_name, error: gen.error || 'Assemble failed' } };
+            } else {
+              const gr = gen.result;
+              gr.usage = gr.usage || {};
+              gr.usage.prompt_tokens = (Number(gr.usage.prompt_tokens) || 0) + (Number(hit?.promptTokens) || 0);
+              gr.usage.completion_tokens = (Number(gr.usage.completion_tokens) || 0) + (Number(hit?.completionTokens) || 0);
+              gr.usage.calls = (Number(gr.usage.calls) || 0) + 1;
+              gr.usage.batch = true;
+              outcome = await saveAndPublishPost(r.topic_index, topic, gr);
+            }
+          }
+          if (outcome.completedPost && !completedPosts.some((c: any) => c.topic === r.topic_name && !c.skipped)) completedPosts.push(outcome.completedPost);
+          if (outcome.failedPost) failedPosts.push(outcome.failedPost);
+          await supabase.from('mistral_batch_topics').update({ status: 'assembled', error: outcome.failedPost?.error?.slice(0, 500) || null }).eq('id', r.id);
+        }));
+        await persistCounts();
+      }
+      const left = (await loadTopicRows()).filter((r: any) => r.status !== 'assembled').length;
+      if (left === 0) await supabase.from('mistral_batch_jobs').update({ status: 'assembled' }).eq('id', batchRow.id);
+      await setBatchPhase(null);
+      return { kind: 'results', results: [] };
+    }
     const rows = await loadTopicRows();
     const results: Array<{ topic: TopicItem; topicIndex: number; success: boolean; completedPost?: any; failedPost?: any }> = [];
     for (const r of rows) {
@@ -2033,7 +2202,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
     }
 
     // === PHASE 1: DUPLICATE SCAN (up to DUPLICATE_CHECK_BATCH_SIZE topics) ===
-    const scanEnd = Math.min(scanIndex + DUPLICATE_CHECK_BATCH_SIZE, topics.length);
+    const scanEnd = Math.min(scanIndex + (isDI ? DEEPINFRA_DUP_SCAN_SIZE : DUPLICATE_CHECK_BATCH_SIZE), topics.length);
     const rawScanBatch = topics.slice(scanIndex, scanEnd);
 
     // RESUME-SAFE FILTER: drop topics already handled in a prior pass of this job

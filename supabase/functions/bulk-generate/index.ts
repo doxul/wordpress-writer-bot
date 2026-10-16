@@ -2142,6 +2142,31 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
   console.log(`Pacing config: PARALLEL_BATCH_SIZE=${PARALLEL_BATCH_SIZE}, INTER_TOPIC_DELAY=${INTER_TOPIC_DELAY}ms, INTER_BATCH_DELAY=${INTER_BATCH_DELAY}ms, MAX_RETRIES=${MAX_RETRIES}`);
   let lastCompletedIndex = currentIndex - 1; // tracks highest absolute index successfully published
 
+  // DeepInfra: while the batch is still running, only poll (no duplicate scans,
+  // no WordPress traffic). Hand off at the poll budget; fall through once done.
+  if (isDI) {
+    const { data: waitRows } = await supabase
+      .from('mistral_batch_jobs').select('*').eq('bulk_job_id', jobId)
+      .in('status', ['submitted', 'running']).order('created_at', { ascending: false }).limit(1);
+    const w = Array.isArray(waitRows) && waitRows[0];
+    if (w?.mistral_batch_id) {
+      await setBatchPhase('waiting');
+      const pollStart = Date.now();
+      while (true) {
+        const info = await deepinfraGetBatch(w.mistral_batch_id);
+        const st = String(info?.status || '');
+        const done = Number(info?.request_counts?.completed ?? 0) + Number(info?.request_counts?.failed ?? 0);
+        await supabase.from('mistral_batch_jobs').update({ status: 'running', returned_count: done }).eq('id', w.id);
+        await setActivity(`Waiting on DeepInfra (${st}, ${done}/${w.request_count} done)`);
+        if (['completed', 'failed', 'cancelled', 'expired'].includes(st)) break;
+        const js = await readJobStatus();
+        if (js === 'paused' || js === 'cancelled') return;
+        if (Date.now() - pollStart > BATCH_POLL_BUDGET) { await handOffOrStop(scanIndex); return; }
+        await new Promise((r) => setTimeout(r, 30000));
+      }
+    }
+  }
+
   while (scanIndex < topics.length) {
     // === TIME/BATCH LIMIT CHECK ===
     const elapsedTime = Date.now() - startTime;
@@ -2434,7 +2459,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
     const effectiveInterBatchDelay = template.type === 'joke' ? 500 : INTER_BATCH_DELAY;
     console.log(`Pacing: standard ladder=[${CONCURRENCY_LADDER.join(',')}] start=${CONCURRENCY_LADDER[ladderIndex]} ceiling=${providerCeiling}`);
     let effectiveBatchSize = useBatch
-      ? Math.max(1, Math.min(BATCH_WINDOW_SIZE, nonDuplicateTopics.length))
+      ? Math.max(1, Math.min(isDI ? nonDuplicateTopics.length : BATCH_WINDOW_SIZE, nonDuplicateTopics.length))
       : CONCURRENCY_LADDER[ladderIndex];
     for (let genStart = 0; genStart < nonDuplicateTopics.length; genStart += effectiveBatchSize) {
       if (!useBatch) effectiveBatchSize = CONCURRENCY_LADDER[ladderIndex];

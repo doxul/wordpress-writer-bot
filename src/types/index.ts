@@ -1,4 +1,4 @@
-export type AIProvider = 'mistral' | 'claude' | 'deepseek' | 'lovable-ai' | 'openai' | 'zai';
+export type AIProvider = 'mistral' | 'claude' | 'deepseek' | 'lovable-ai' | 'openai' | 'zai' | 'deepinfra';
 
 export type ZaiModel = 'glm-4.7-flash' | 'glm-4.5-flash' | 'glm-5.3-flash';
 

@@ -12,7 +12,7 @@ import { Switch } from '@/components/ui/switch';
 import { useToast } from '@/hooks/use-toast';
 import { useAppStore } from '@/stores/appStore';
 import { supabase } from '@/integrations/supabase/client';
-import { findDuplicateSlug } from '@/lib/slugify';
+import { findDuplicateSlug, slugVariants } from '@/lib/slugify';
 
 interface SkippedTopic {
   topicName: string;
@@ -84,14 +84,7 @@ export function Topics() {
     setIsBulkAdding(true);
     setSkippedTopics([]);
 
-    // De-dupe input lines case-insensitively to avoid double-inserting.
-    const seen = new Set<string>();
-    const uniqueLines = topicLines.filter((line) => {
-      const key = line.toLowerCase();
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
+    const uniqueLines = topicLines;
 
     // Slugify and look up against wp_slug_cache for this site.
     // Skip-topic mode bypasses dedup so duplicates can be force-published with -2 suffix.
@@ -101,13 +94,16 @@ export function Topics() {
 
     const toAdd: { name: string; keywords: string[]; postsCount: number; siteId: string; isSkip?: boolean }[] = [];
     const skipped: SkippedTopic[] = [];
-    uniqueLines.forEach((line, i) => {
-      const slug = findDuplicateSlug(line, existingSlugs);
-      if (slug) {
-        skipped.push({ topicName: line, slug });
-      } else {
-        toAdd.push({ name: line, keywords: [], postsCount: 0, siteId: bulkSiteId, isSkip: markAsSkip });
-      }
+    // Slugs of topics already accepted from THIS upload, so variants within the
+    // pasted list ("chicken & rice" vs "chicken rice") are caught too.
+    const uploadSlugs = new Set<string>();
+    uniqueLines.forEach((line) => {
+      const liveHit = markAsSkip ? null : findDuplicateSlug(line, existingSlugs);
+      if (liveHit) { skipped.push({ topicName: line, slug: liveHit }); return; }
+      const listHit = findDuplicateSlug(line, uploadSlugs);
+      if (listHit) { skipped.push({ topicName: line, slug: `${listHit} (repeated in list)` }); return; }
+      for (const v of slugVariants(line).slice(0, 2)) uploadSlugs.add(v);
+      toAdd.push({ name: line, keywords: [], postsCount: 0, siteId: bulkSiteId, isSkip: markAsSkip });
     });
 
     if (toAdd.length > 0) {

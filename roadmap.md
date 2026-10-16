@@ -1,4 +1,9 @@
 
+## DeepSeek batch via DeepInfra (2026-10-16)
+- [x] Topics tab: dedupe within the pasted list too
+- [x] 500-recipe batch file prepared
+- [ ] Send batch to DeepInfra, collect results, add photos, publish to WordPress (needs DEEPINFRA_API_KEY)
+
 ## Mistral batch mode for bulk generate (2026-09-04)
 - [ ] Batch toggle in Bulk Generate, Mistral batch API (50% rate), 3-phase run
 - [ ] Test run: 13 CineNetWorth topics, batch ON, publish straight to WordPress

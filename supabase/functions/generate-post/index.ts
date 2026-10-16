@@ -2467,6 +2467,9 @@ async function checkImageDelivery(src: string): Promise<'proxy' | 'direct' | nul
 
 
 
+// Recipe template → photos are judged and searched as food, never as people.
+function isFoodImageMode(): boolean { return currentTemplateType === 'recipe'; }
+
 async function visionAttempt(imageUrl: string, subjectName: string, model: string = VISION_MODEL_CHEAP): Promise<VisionVerdict> {
   const apiKey = Deno.env.get('LOVABLE_API_KEY');
   const zaiKey = Deno.env.get('ZAI_API_KEY');
@@ -2484,10 +2487,13 @@ async function visionAttempt(imageUrl: string, subjectName: string, model: strin
 
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), 15000);
+    const foodMode = isFoodImageMode();
     const visionMessages = [
           {
             role: 'system',
-            content: FICTIONAL_IMAGE_CTX
+            content: foodMode
+              ? 'You validate featured photos for recipe blog posts. The photo must show the finished dish named in the subject. Reply with ONLY a JSON object {"ok":bool,"person":"the dish you see","reason":"..."}.'
+              : FICTIONAL_IMAGE_CTX
               ? 'You validate featured images for blog articles about fictional characters from films, TV, animation, comics and games. Film stills, promotional stills, key art and character artwork are ALL acceptable here. Be strict about identity: an image of a different character or an unrelated person must be rejected. Reply with ONLY a JSON object {"ok":bool,"person":"who/what you see, or unknown","reason":"..."}.'
               : 'You validate featured photos for blog articles about public figures. Be strict about identity: an image of a DIFFERENT person must always be rejected. Reply with ONLY a JSON object {"ok":bool,"person":"who you see, or unknown","reason":"..."}.',
           },
@@ -2496,7 +2502,9 @@ async function visionAttempt(imageUrl: string, subjectName: string, model: strin
             content: [
               {
                 type: 'text',
-                text: FICTIONAL_IMAGE_CTX
+                text: foodMode
+                  ? `Recipe: "${subjectName}".\n\nDoes this image satisfy ALL of:\n1. A real photograph of food (not a cartoon, illustration, 3D render or obviously AI-generated image) and not blurry, pixelated or low-resolution.\n2. Shows the prepared dish "${subjectName}" (or a very close match of the same dish) as the main subject. Reject a different dish, raw ingredients only, a person as the main subject, a restaurant exterior, or packaging.\n3. Reject collages, grids, before/after splits, step-by-step multi-photo images, and YouTube-style thumbnails.\n4. Reject large text overlays, titles, banners, or big watermarks burned into the image. A small corner logo is acceptable.\n\nReply with JSON: {"ok": true, "person": "<dish you see>"} if ALL pass. Otherwise {"ok": false, "person": "<dish you see>", "reason": "<short reason>"}.`
+                  : FICTIONAL_IMAGE_CTX
                   ? `Subject: the fictional character "${subjectName}"${FICTIONAL_IMAGE_CTX.franchise ? ` from ${FICTIONAL_IMAGE_CTX.franchise}` : ''}${FICTIONAL_IMAGE_CTX.portrayedBy ? `, played by ${FICTIONAL_IMAGE_CTX.portrayedBy}` : ''}.\n\nDoes this image satisfy ALL of:\n1. Horizontal/landscape orientation (wider than tall) and not blurry, pixelated or low-resolution.\n2. Shows the character clearly — a film/TV still, promotional still, key art, or animated/illustrated artwork of the character are all FINE. Reject only if no character is discernible.\n3. Reject collages, grids of multiple images, split images, and images that are mostly text (title treatments, credits blocks, tour/ticket banners).\n4. Reject large watermarks or stock-agency watermarking burned into the pixels. Small corner logos are acceptable.\n5. IDENTITY: the figure shown must be "${subjectName}"${FICTIONAL_IMAGE_CTX.portrayedBy ? ` (or ${FICTIONAL_IMAGE_CTX.portrayedBy} in that role)` : ''}. If you recognise a different character or an unrelated person, REJECT.\n\nReply with JSON: {"ok": true, "person": "<who you see>"} if ALL pass. Otherwise {"ok": false, "person": "<who you see, or unknown>", "reason": "<short reason>"}.`
                   : `Subject: "${subjectName}".\n\nDoes this image satisfy ALL of:\n1. Horizontal/landscape orientation (wider than tall) and not blurry, pixelated, compressed, or low-resolution.\n2. Shows a real person — not AI-generated, not a 3D render, not a cartoon.\n3. Person is facing the camera (front or 3/4 view). REJECT if shot from behind, back of head, or only side profile.\n4. Framing is head-and-shoulders or wider — NOT a tight face-only crop, mugshot, or extreme close-up.\n5. No logos, no large text overlays, no watermarks, no captions, no song lyrics, no movie posters, no album covers, no collages.\n6. Must be a public appearance, event, interview, press, candid, or single portrait photo. REJECT movie/TV/film stills, scenes from films, screenshots, character shots, promotional posters, or images where the person appears as a fictional role.\n7. IDENTITY: the person shown must actually be "${subjectName}". First identify who is in the photo. If you recognise a different public figure, or the person clearly cannot be "${subjectName}" (wrong gender, wrong ethnicity, wrong era, wrong age), REJECT. Do NOT accept an image just because it is a nice celebrity portrait. If the subject is not famous enough for you to recognise and nothing contradicts the identity, you may accept.\n\nReply with JSON: {"ok": true, "person": "<who you see>"} if ALL pass. Otherwise {"ok": false, "person": "<who you see, or unknown>", "reason": "<short reason>"}.`,
               },
@@ -2573,7 +2581,7 @@ async function visionAttempt(imageUrl: string, subjectName: string, model: strin
     // Second identity guard in code: if the model names a person whose name shares
     // no token with the subject, treat it as a wrong-person rejection even when it
     // answered ok (e.g. "Willie Nelson" returned for "DC Curry").
-    if (ok && person && !/^(unknown|n\/?a|not sure|unrecognis|unrecogniz)/i.test(person)) {
+    if (ok && !foodMode && person && !/^(unknown|n\/?a|not sure|unrecognis|unrecogniz)/i.test(person)) {
       const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').split(/\s+/).filter(t => t.length >= 3);
       const subjTok = norm(subjectName);
       const seenTok = norm(person);
@@ -2602,7 +2610,7 @@ async function visionAttempt(imageUrl: string, subjectName: string, model: strin
 async function visionCacheKey(imageUrl: string, subjectName: string): Promise<string> {
   // Character mode judges by different rules, so its verdicts live in a separate
   // keyspace — a strict-mode "movie still" reject must not block a character.
-  const mode = FICTIONAL_IMAGE_CTX ? 'fiction' : 'real';
+  const mode = isFoodImageMode() ? 'food' : FICTIONAL_IMAGE_CTX ? 'fiction' : 'real';
   const norm = `${mode}|${bioSubjectKey(subjectName)}|${String(imageUrl || '').trim().toLowerCase()}`;
   const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(norm));
   return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
@@ -2792,7 +2800,10 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
   console.log(`Searching featured image for: "${cleanQuery}" (original topic: "${topic}")`);
 
   const subj = normalizeImageSubject(subjectName || cleanQuery || '').toLowerCase();
-  const TOKEN_STOPWORDS = new Set(['and', 'the', 'of', 'with', 'net', 'worth', 'bio', 'biography', 'wiki']);
+  const foodMode = isFoodImageMode();
+  if (foodMode) console.log(`Image: FOOD mode (recipe template) for "${topic}"`);
+  const TOKEN_STOPWORDS = new Set(['and', 'the', 'of', 'with', 'net', 'worth', 'bio', 'biography', 'wiki',
+    ...(foodMode ? ['recipe', 'recipes', 'easy', 'best', 'homemade', 'how', 'to', 'make', 'simple', 'quick', 'ever', 'perfect', 'oven', 'baked', 'in', 'a', 'for'] : [])]);
   const allTokens = subj.split(/[\s\-_'.]+/).filter(t => t && !TOKEN_STOPWORDS.has(t));
   // Normally require ≥4-char tokens to avoid noise (e.g. "the", "of"). But if a
   // subject contains a short token like "DC" or "JJ", the long-token filter
@@ -2885,7 +2896,7 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
   const cutoffYear = currentYear - 5;
   const isOldImage = (url: string): boolean => {
     if (!url) return false;
-    if (fictionalMode) return false; // a character's only images may be decades old
+    if (fictionalMode || foodMode) return false; // a character's only images may be decades old
     const yearMatches = url.match(/(?:^|[^0-9])(19\d{2}|20\d{2})(?:[^0-9]|$)/g);
     if (!yearMatches) return false;
     for (const ym of yearMatches) {
@@ -2922,7 +2933,7 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
     'panel', 'hosts', 'guests',
   ];
   const isLikelyGroup = (url: string): boolean => {
-    if (!url) return false;
+    if (!url || foodMode) return false;
     const u = url.toLowerCase();
     return GROUP_HINTS.some(h => u.includes(h));
   };
@@ -2952,9 +2963,15 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
   const FICTION_ALLOWED_VISUAL_HINTS = new Set([
     'poster', 'cover', 'vector', 'illustration', 'graphic', 'wiki', 'timeline', 'closeup', 'close-up', 'close_up',
   ]);
+  const FOOD_ALLOWED_VISUAL_HINTS = new Set([
+    'closeup', 'close-up', 'close_up', 'cover', 'biography', 'from-behind', 'from_behind', 'back-view', 'rear-view', 'rearview', 'backview',
+    'face-only', 'face_only', 'faceonly', 'face-crop', 'face_crop', 'facecrop', 'face-portrait', 'tight-crop', 'extreme-closeup',
+  ]);
   const ACTIVE_BAD_VISUAL_HINTS = fictionalMode
     ? BAD_VISUAL_HINTS.filter(h => !FICTION_ALLOWED_VISUAL_HINTS.has(h))
-    : BAD_VISUAL_HINTS;
+    : foodMode
+      ? BAD_VISUAL_HINTS.filter(h => !FOOD_ALLOWED_VISUAL_HINTS.has(h))
+      : BAD_VISUAL_HINTS;
   const hasBadVisualHints = (candidate: ImageCandidate | string): boolean => {
     const meta = typeof candidate === 'string' ? candidateMeta.get(candidate) : candidate;
     const blob = [typeof candidate === 'string' ? candidate : candidate.url, meta?.title || '', meta?.pageUrl || '']
@@ -3144,6 +3161,15 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
       `"${name}" poster art landscape`,
       `"${name}" wallpaper wide`,
     ]).slice(0, 6);
+  }
+
+  if (foodMode) {
+    // Recipes: search for photos of the finished dish, never portraits.
+    const dish = stripTopicSuffixes(topic || '').replace(/\brecipes?\b/ig, '').replace(/\s+/g, ' ').trim() || topic;
+    passARecentQueries = [`${dish} recipe food photography`, `${dish} plated dish photo -youtube`];
+    passBBaselineQueries = [`${dish} recipe`, `homemade ${dish} photo`];
+    passCWideQueries = [`${dish}`, `${dish} food photo`];
+    passDPressQueries = [`"${dish}" dish photo -youtube -thumbnail`, `best ${dish} recipe photo`];
   }
 
   const groupFallback: string[] = [];

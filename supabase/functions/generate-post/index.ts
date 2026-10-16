@@ -528,6 +528,7 @@ interface GenerateRequest {
   batchMode?: 'prepare' | 'assemble'; // Mistral batch mode phase (see resetBatchState)
   batchPrepared?: BatchPreparedContext; // Research/bio/image context captured during 'prepare'
   batchTexts?: Record<string, string>; // Writer texts returned by the Mistral batch job
+  precomputed?: { blogIntro?: string; recipe?: any; faq?: string; conclusion?: string }; // DeepInfra batch output (recipe template)
   jobId?: string; // Optional bulk_generation_jobs.id — when present, real-time progress lines are written back to current_activity.
 }
 
@@ -6976,13 +6977,22 @@ async function handleRequest(req: Request): Promise<Response> {
       const retrySuffix = `\n\nIMPORTANT: Return ONLY a single valid JSON object. No prose, no markdown fences, no commentary. Ensure ingredientGroups has items, instructions are listed, equipment has 3-5 items and nutrition has all 9 fields populated with realistic numeric estimates.`;
 
       // Parallel calls — recipe uses user's selected model (no upfront upgrade)
-      const aiCalls: Promise<string>[] = [
-        generateWithAI(filledBlogPrompt),
-        generateWithAI(filledRecipePrompt, true, undefined, undefined, true),
-      ];
-      if (section2Prompt) {
+      // DeepInfra batch: the writer texts arrive precomputed; no live AI calls.
+      const pre = request.precomputed && typeof request.precomputed === 'object' ? request.precomputed : null;
+      const aiCalls: Promise<string>[] = pre
+        ? [
+            Promise.resolve(String(pre.blogIntro || '')),
+            Promise.resolve(typeof pre.recipe === 'string' ? pre.recipe : JSON.stringify(pre.recipe || {})),
+            ...(section2Prompt ? [Promise.resolve(String(pre.faq || ''))] : []),
+          ]
+        : [
+            generateWithAI(filledBlogPrompt),
+            generateWithAI(filledRecipePrompt, true, undefined, undefined, true),
+          ];
+      if (section2Prompt && !pre) {
         aiCalls.push(generateWithAI(section2Prompt.replace(/\{\{TOPIC\}\}/g, topic).replace(/\{topic\}/g, topic)));
       }
+      if (pre) progress('Using DeepInfra batch text for intro, recipe, FAQ and conclusion');
 
       const [aiResults, youtubeContent, recipeImageUrl] = await Promise.all([
         Promise.all(aiCalls),
@@ -7000,7 +7010,7 @@ async function handleRequest(req: Request): Promise<Response> {
       console.log(`Recipe JSON attempt 1/4 with ${currentModel}: complete=${missing.length === 0}, missing=[${missing.join(',')}]`);
 
       // Attempts 2-4: retry on SAME user-selected model with stricter prompt
-      for (let attempt = 2; attempt <= 4 && missing.length > 0; attempt++) {
+      for (let attempt = 2; attempt <= 4 && missing.length > 0 && !pre; attempt++) {
         try {
           const retryRaw = await generateWithAI(filledRecipePrompt + retrySuffix, true, undefined, undefined, true);
           const retryData = parseRecipeJSON(retryRaw);
@@ -7025,7 +7035,7 @@ async function handleRequest(req: Request): Promise<Response> {
       }
 
       // Attempt 5: stronger-model fallback (only if tiny model was selected AND still incomplete)
-      if (missing.length > 0) {
+      if (missing.length > 0 && !pre) {
         const fallbackModel = getFallbackModel();
         if (fallbackModel) {
           try {
@@ -7417,7 +7427,7 @@ async function handleRequest(req: Request): Promise<Response> {
       const conclusionPrompt = request.conclusionPrompt?.trim();
       if (conclusionPrompt) {
         const filledConclusionPrompt = conclusionPrompt.replace(/\{\{TOPIC\}\}/gi, topic).replace(/\{topic\}/gi, topic);
-        const conclusionContent = await generateWithAI(filledConclusionPrompt);
+        const conclusionContent = (pre && typeof pre.conclusion === 'string' && pre.conclusion.trim()) ? pre.conclusion : await generateWithAI(filledConclusionPrompt);
         const cleanConclusion = conclusionContent.replace(/\*\*/g, '').replace(/\*/g, '').trim();
         blocks.push(wpProseBlocks(cleanConclusion));
       }

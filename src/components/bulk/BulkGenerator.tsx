@@ -39,6 +39,10 @@ const zaiModels = [
   { value: 'glm-4.5-flash', label: 'GLM 4.5 Flash (Free — experimental)' },
 ];
 
+const deepinfraModels = [
+  { value: 'deepseek-ai/DeepSeek-V4-Flash', label: 'DeepSeek V4 Flash (batch rate, results within 24h)' },
+];
+
 const deepseekModels = [
   { value: 'deepseek-chat', label: 'DeepSeek V3 (Chat)' },
   { value: 'deepseek-reasoner', label: 'DeepSeek R1 (Reasoner)' },
@@ -246,6 +250,7 @@ export function BulkGenerator() {
     else if (newProvider === 'lovable-ai') setModel('google/gemini-3-flash-preview');
     else if (newProvider === 'openai') setModel(aiSettings.defaultOpenAIModel);
     else if (newProvider === 'zai') setModel('glm-5.3-flash');
+    else if (newProvider === 'deepinfra') setModel('deepseek-ai/DeepSeek-V4-Flash');
     else setModel(aiSettings.defaultClaudeModel);
   };
 
@@ -468,7 +473,7 @@ export function BulkGenerator() {
     }
   };
 
-  const models = provider === 'mistral' ? mistralModels : provider === 'deepseek' ? deepseekModels : provider === 'lovable-ai' ? googleModels : provider === 'openai' ? openaiModels : provider === 'zai' ? zaiModels : claudeModels;
+  const models = provider === 'mistral' ? mistralModels : provider === 'deepseek' ? deepseekModels : provider === 'lovable-ai' ? googleModels : provider === 'openai' ? openaiModels : provider === 'zai' ? zaiModels : provider === 'deepinfra' ? deepinfraModels : claudeModels;
   const selectedCount = topicStatuses.filter(t => t.selected).length;
 
   const getSiteName = (siteId: string | null) => {
@@ -820,6 +825,7 @@ export function BulkGenerator() {
                   <SelectItem value="lovable-ai">🌐 Google Gemini (Lovable AI)</SelectItem>
                   <SelectItem value="openai">🟢 OpenAI</SelectItem>
                   <SelectItem value="zai">🟣 Z.ai (GLM)</SelectItem>
+                  <SelectItem value="deepinfra">📦 DeepInfra Batch (DeepSeek, recipes)</SelectItem>
                 </SelectContent>
               </Select>
             </div>

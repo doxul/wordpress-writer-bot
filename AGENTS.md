@@ -1,0 +1,1 @@
+- DeepInfra Batch (`ai_provider='deepinfra'`) reuses the Mistral batch tables/phases in bulk-generate and feeds results to generate-post via `precomputed` (recipe template only) — one assembly path keeps batch posts identical to live ones.

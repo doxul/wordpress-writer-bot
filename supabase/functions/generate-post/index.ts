@@ -6976,13 +6976,22 @@ async function handleRequest(req: Request): Promise<Response> {
       const retrySuffix = `\n\nIMPORTANT: Return ONLY a single valid JSON object. No prose, no markdown fences, no commentary. Ensure ingredientGroups has items, instructions are listed, equipment has 3-5 items and nutrition has all 9 fields populated with realistic numeric estimates.`;
 
       // Parallel calls — recipe uses user's selected model (no upfront upgrade)
-      const aiCalls: Promise<string>[] = [
-        generateWithAI(filledBlogPrompt),
-        generateWithAI(filledRecipePrompt, true, undefined, undefined, true),
-      ];
-      if (section2Prompt) {
+      // DeepInfra batch: the writer texts arrive precomputed; no live AI calls.
+      const pre = request.precomputed && typeof request.precomputed === 'object' ? request.precomputed : null;
+      const aiCalls: Promise<string>[] = pre
+        ? [
+            Promise.resolve(String(pre.blogIntro || '')),
+            Promise.resolve(typeof pre.recipe === 'string' ? pre.recipe : JSON.stringify(pre.recipe || {})),
+            ...(section2Prompt ? [Promise.resolve(String(pre.faq || ''))] : []),
+          ]
+        : [
+            generateWithAI(filledBlogPrompt),
+            generateWithAI(filledRecipePrompt, true, undefined, undefined, true),
+          ];
+      if (section2Prompt && !pre) {
         aiCalls.push(generateWithAI(section2Prompt.replace(/\{\{TOPIC\}\}/g, topic).replace(/\{topic\}/g, topic)));
       }
+      if (pre) progress('Using DeepInfra batch text for intro, recipe, FAQ and conclusion');
 
       const [aiResults, youtubeContent, recipeImageUrl] = await Promise.all([
         Promise.all(aiCalls),
@@ -7000,7 +7009,7 @@ async function handleRequest(req: Request): Promise<Response> {
       console.log(`Recipe JSON attempt 1/4 with ${currentModel}: complete=${missing.length === 0}, missing=[${missing.join(',')}]`);
 
       // Attempts 2-4: retry on SAME user-selected model with stricter prompt
-      for (let attempt = 2; attempt <= 4 && missing.length > 0; attempt++) {
+      for (let attempt = 2; attempt <= 4 && missing.length > 0 && !pre; attempt++) {
         try {
           const retryRaw = await generateWithAI(filledRecipePrompt + retrySuffix, true, undefined, undefined, true);
           const retryData = parseRecipeJSON(retryRaw);

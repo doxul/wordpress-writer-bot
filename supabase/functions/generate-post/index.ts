@@ -2467,6 +2467,9 @@ async function checkImageDelivery(src: string): Promise<'proxy' | 'direct' | nul
 
 
 
+// Recipe template → photos are judged and searched as food, never as people.
+function isFoodImageMode(): boolean { return currentTemplateType === 'recipe'; }
+
 async function visionAttempt(imageUrl: string, subjectName: string, model: string = VISION_MODEL_CHEAP): Promise<VisionVerdict> {
   const apiKey = Deno.env.get('LOVABLE_API_KEY');
   const zaiKey = Deno.env.get('ZAI_API_KEY');
@@ -2578,7 +2581,7 @@ async function visionAttempt(imageUrl: string, subjectName: string, model: strin
     // Second identity guard in code: if the model names a person whose name shares
     // no token with the subject, treat it as a wrong-person rejection even when it
     // answered ok (e.g. "Willie Nelson" returned for "DC Curry").
-    if (ok && person && !/^(unknown|n\/?a|not sure|unrecognis|unrecogniz)/i.test(person)) {
+    if (ok && !foodMode && person && !/^(unknown|n\/?a|not sure|unrecognis|unrecogniz)/i.test(person)) {
       const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').split(/\s+/).filter(t => t.length >= 3);
       const subjTok = norm(subjectName);
       const seenTok = norm(person);
@@ -2607,7 +2610,7 @@ async function visionAttempt(imageUrl: string, subjectName: string, model: strin
 async function visionCacheKey(imageUrl: string, subjectName: string): Promise<string> {
   // Character mode judges by different rules, so its verdicts live in a separate
   // keyspace — a strict-mode "movie still" reject must not block a character.
-  const mode = FICTIONAL_IMAGE_CTX ? 'fiction' : 'real';
+  const mode = isFoodImageMode() ? 'food' : FICTIONAL_IMAGE_CTX ? 'fiction' : 'real';
   const norm = `${mode}|${bioSubjectKey(subjectName)}|${String(imageUrl || '').trim().toLowerCase()}`;
   const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(norm));
   return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
@@ -2797,7 +2800,10 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
   console.log(`Searching featured image for: "${cleanQuery}" (original topic: "${topic}")`);
 
   const subj = normalizeImageSubject(subjectName || cleanQuery || '').toLowerCase();
-  const TOKEN_STOPWORDS = new Set(['and', 'the', 'of', 'with', 'net', 'worth', 'bio', 'biography', 'wiki']);
+  const foodMode = isFoodImageMode();
+  if (foodMode) console.log(`Image: FOOD mode (recipe template) for "${topic}"`);
+  const TOKEN_STOPWORDS = new Set(['and', 'the', 'of', 'with', 'net', 'worth', 'bio', 'biography', 'wiki',
+    ...(foodMode ? ['recipe', 'recipes', 'easy', 'best', 'homemade', 'how', 'to', 'make', 'simple', 'quick', 'ever', 'perfect', 'oven', 'baked', 'in', 'a', 'for'] : [])]);
   const allTokens = subj.split(/[\s\-_'.]+/).filter(t => t && !TOKEN_STOPWORDS.has(t));
   // Normally require ≥4-char tokens to avoid noise (e.g. "the", "of"). But if a
   // subject contains a short token like "DC" or "JJ", the long-token filter
@@ -2890,7 +2896,7 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
   const cutoffYear = currentYear - 5;
   const isOldImage = (url: string): boolean => {
     if (!url) return false;
-    if (fictionalMode) return false; // a character's only images may be decades old
+    if (fictionalMode || foodMode) return false; // a character's only images may be decades old
     const yearMatches = url.match(/(?:^|[^0-9])(19\d{2}|20\d{2})(?:[^0-9]|$)/g);
     if (!yearMatches) return false;
     for (const ym of yearMatches) {
@@ -2927,7 +2933,7 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
     'panel', 'hosts', 'guests',
   ];
   const isLikelyGroup = (url: string): boolean => {
-    if (!url) return false;
+    if (!url || foodMode) return false;
     const u = url.toLowerCase();
     return GROUP_HINTS.some(h => u.includes(h));
   };
@@ -2957,9 +2963,15 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
   const FICTION_ALLOWED_VISUAL_HINTS = new Set([
     'poster', 'cover', 'vector', 'illustration', 'graphic', 'wiki', 'timeline', 'closeup', 'close-up', 'close_up',
   ]);
+  const FOOD_ALLOWED_VISUAL_HINTS = new Set([
+    'closeup', 'close-up', 'close_up', 'cover', 'biography', 'from-behind', 'from_behind', 'back-view', 'rear-view', 'rearview', 'backview',
+    'face-only', 'face_only', 'faceonly', 'face-crop', 'face_crop', 'facecrop', 'face-portrait', 'tight-crop', 'extreme-closeup',
+  ]);
   const ACTIVE_BAD_VISUAL_HINTS = fictionalMode
     ? BAD_VISUAL_HINTS.filter(h => !FICTION_ALLOWED_VISUAL_HINTS.has(h))
-    : BAD_VISUAL_HINTS;
+    : foodMode
+      ? BAD_VISUAL_HINTS.filter(h => !FOOD_ALLOWED_VISUAL_HINTS.has(h))
+      : BAD_VISUAL_HINTS;
   const hasBadVisualHints = (candidate: ImageCandidate | string): boolean => {
     const meta = typeof candidate === 'string' ? candidateMeta.get(candidate) : candidate;
     const blob = [typeof candidate === 'string' ? candidate : candidate.url, meta?.title || '', meta?.pageUrl || '']
@@ -3149,6 +3161,15 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
       `"${name}" poster art landscape`,
       `"${name}" wallpaper wide`,
     ]).slice(0, 6);
+  }
+
+  if (foodMode) {
+    // Recipes: search for photos of the finished dish, never portraits.
+    const dish = stripTopicSuffixes(topic || '').replace(/\brecipes?\b/ig, '').replace(/\s+/g, ' ').trim() || topic;
+    passARecentQueries = [`${dish} recipe food photography`, `${dish} plated dish photo -youtube`];
+    passBBaselineQueries = [`${dish} recipe`, `homemade ${dish} photo`];
+    passCWideQueries = [`${dish}`, `${dish} food photo`];
+    passDPressQueries = [`"${dish}" dish photo -youtube -thumbnail`, `best ${dish} recipe photo`];
   }
 
   const groupFallback: string[] = [];

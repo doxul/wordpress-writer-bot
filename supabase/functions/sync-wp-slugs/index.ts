@@ -98,7 +98,7 @@ async function processJob(jobId: string) {
     for (const r of results) {
       if (r.totalEstimated && !totalEstimated) totalEstimated = r.totalEstimated;
       if (r.posts.length > 0) {
-        allEmpty = false;
+        if (firstFailed !== -1 || r.posts.length >= PER_PAGE) allEmpty = false;
         for (const p of r.posts) {
           if (!p?.slug) continue;
           rowsToUpsert.push({
@@ -127,7 +127,8 @@ async function processJob(jobId: string) {
       }
     }
 
-    page += PARALLEL_PAGES;
+    page += firstFailed === -1 ? PARALLEL_PAGES : firstFailed;
+    if (firstFailed !== -1) await new Promise((r) => setTimeout(r, 3000));
 
     await supabase.from('wp_slug_sync_jobs').update({
       current_page: page,

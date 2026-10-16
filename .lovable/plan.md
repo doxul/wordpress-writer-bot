@@ -19,7 +19,9 @@ That's why the intro, the recipe steps, the FAQ and the conclusion all came out 
 Longer articles use more output, so the cost goes back to the original estimate: about $10.80 per 10,000 recipes (about $0.54 per 500), instead of the $0.11 this shorter batch cost.
 
 ## About the 500 already posted
-The current run will keep going unless you say otherwise. Optionally, I can pause it, regenerate the remaining unpublished topics with the fixed method, and rewrite the short posts that are already live (about $0.54). I'll only do this if you approve.
+The run is still going: 270 of the 500 are on WordPress so far (269 scheduled, 1 published). 5 were skipped as duplicates and 7 failed. The other 222 are still to come, about 1 every few seconds.
+
+Optionally, I can pause it, regenerate the remaining unpublished topics with the fixed method, and rewrite the short posts that are already live (about $0.54). I'll only do this if you approve.
 
 ## Technical details
 - `bulk-generate/index.ts`: replace `buildDeepinfraRecipeRequest` (one combined JSON prompt with max_tokens 4000) with 4 lines per topic (`<id>-intro`, `-recipe`, `-faq`, `-conclusion`). Each line uses the same system prompts, filled template prompts, and max_tokens/json mode as the live DeepSeek path in `generate-post`. Gather the 4 outputs per topic into `precomputed`.

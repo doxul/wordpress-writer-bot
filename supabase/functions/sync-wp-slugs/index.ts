@@ -112,6 +112,18 @@ async function processJob(jobId: string) {
       }
     }
 
+    // WordPress can return the same slug twice (draft + published copies, or a
+    // page shift mid-sync). One repeated slug made Postgres reject the whole
+    // 500-row chunk, which is why ~2,000 posts were missing. Keep one per slug.
+    {
+      const bySlug = new Map<string, any>();
+      for (const r of rowsToUpsert) {
+        const prev = bySlug.get(r.slug);
+        if (!prev || r.status === 'publish') bySlug.set(r.slug, r);
+      }
+      rowsToUpsert.length = 0;
+      rowsToUpsert.push(...bySlug.values());
+    }
     if (rowsToUpsert.length > 0) {
       // Chunk upserts to keep payloads small
       for (let i = 0; i < rowsToUpsert.length; i += 500) {

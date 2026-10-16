@@ -2977,6 +2977,8 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
     const blob = [typeof candidate === 'string' ? candidate : candidate.url, meta?.title || '', meta?.pageUrl || '']
       .join(' ')
       .toLowerCase();
+    // Recipes: never YouTube/video thumbnails or AI-made images.
+    if (foodMode && /(ytimg\.com|youtube\.com|youtu\.be|tiktok|chatgpt|openai|dall-?e|midjourney|ai[-_ ]generated|leonardo\.ai|firefly|gemini[-_ ]generated|pinimg\.com)/.test(blob)) return true;
     return ACTIVE_BAD_VISUAL_HINTS.some(h => blob.includes(h));
   };
 
@@ -3164,12 +3166,12 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
   }
 
   if (foodMode) {
-    // Recipes: search for photos of the finished dish, never portraits.
-    const dish = stripTopicSuffixes(topic || '').replace(/\brecipes?\b/ig, '').replace(/\s+/g, ' ').trim() || topic;
-    passARecentQueries = [`${dish} recipe food photography`, `${dish} plated dish photo -youtube`];
-    passBBaselineQueries = [`${dish} recipe`, `homemade ${dish} photo`];
-    passCWideQueries = [`${dish}`, `${dish} food photo`];
-    passDPressQueries = [`"${dish}" dish photo -youtube -thumbnail`, `best ${dish} recipe photo`];
+    // Recipes: search the topic exactly as written — no extra words.
+    const q = (topic || '').trim();
+    passARecentQueries = [q];
+    passBBaselineQueries = [];
+    passCWideQueries = [];
+    passDPressQueries = [];
   }
 
   const groupFallback: string[] = [];

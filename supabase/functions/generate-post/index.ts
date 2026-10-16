@@ -528,6 +528,7 @@ interface GenerateRequest {
   batchMode?: 'prepare' | 'assemble'; // Mistral batch mode phase (see resetBatchState)
   batchPrepared?: BatchPreparedContext; // Research/bio/image context captured during 'prepare'
   batchTexts?: Record<string, string>; // Writer texts returned by the Mistral batch job
+  precomputed?: { blogIntro?: string; recipe?: any; faq?: string; conclusion?: string }; // DeepInfra batch output (recipe template)
   jobId?: string; // Optional bulk_generation_jobs.id — when present, real-time progress lines are written back to current_activity.
 }
 
@@ -7034,7 +7035,7 @@ async function handleRequest(req: Request): Promise<Response> {
       }
 
       // Attempt 5: stronger-model fallback (only if tiny model was selected AND still incomplete)
-      if (missing.length > 0) {
+      if (missing.length > 0 && !pre) {
         const fallbackModel = getFallbackModel();
         if (fallbackModel) {
           try {
@@ -7426,7 +7427,7 @@ async function handleRequest(req: Request): Promise<Response> {
       const conclusionPrompt = request.conclusionPrompt?.trim();
       if (conclusionPrompt) {
         const filledConclusionPrompt = conclusionPrompt.replace(/\{\{TOPIC\}\}/gi, topic).replace(/\{topic\}/gi, topic);
-        const conclusionContent = await generateWithAI(filledConclusionPrompt);
+        const conclusionContent = (pre && typeof pre.conclusion === 'string' && pre.conclusion.trim()) ? pre.conclusion : await generateWithAI(filledConclusionPrompt);
         const cleanConclusion = conclusionContent.replace(/\*\*/g, '').replace(/\*/g, '').trim();
         blocks.push(wpProseBlocks(cleanConclusion));
       }

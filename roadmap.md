@@ -1,3 +1,7 @@
+## Automatic DeepInfra fallback
+- [ ] Retry empty or unreadable DeepInfra recipe results through normal DeepSeek; preserve valid batch recipes.
+- [ ] Test and deploy fallback, verify on the current job.
+
 
 ## DeepSeek batch via DeepInfra (2026-10-16)
 - [x] Topics tab: dedupe within the pasted list too

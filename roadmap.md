@@ -1,3 +1,6 @@
+## Power Net Worth slug sync
+- [ ] Update request headers and canonical host, stop endless failed retries, test and restart the sync.
+
 ## Automatic DeepInfra fallback
 - [x] Retry empty or unreadable DeepInfra recipe results through normal DeepSeek; preserve valid batch recipes.
 - [x] Test and deploy fallback, verify on the current job.

@@ -4,49 +4,24 @@
 // the WordPress REST API. Long-running jobs self-continue under the 50s budget.
 
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { createClient } from 'npm:@supabase/supabase-js@2';
+import { corsHeaders } from 'npm:@supabase/supabase-js@2/cors';
+import { z } from 'npm:zod@3';
+import { normalizeWpUrl, fetchWpPage as fetchPage } from './wp-request.ts';
 
 declare const EdgeRuntime: { waitUntil(promise: Promise<unknown>): void };
 
-const corsHeaders = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-};
-
 const PER_PAGE = 100;
 const PARALLEL_PAGES = 5;
-const MAX_RUN_MS = 45_000;
+const MAX_RUN_MS = 30_000;
 
+const backendUrl = Deno.env.get('SUPABASE_URL');
+const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+if (!backendUrl || !serviceKey) throw new Error('Missing backend configuration');
 const supabase = createClient(
-  Deno.env.get('SUPABASE_URL')!,
-  Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
+  backendUrl,
+  serviceKey
 );
-
-function normalizeWpUrl(raw: string): string {
-  let u = raw.trim();
-  if (!u.startsWith('http://') && !u.startsWith('https://')) u = 'https://' + u;
-  if (!u.endsWith('/')) u += '/';
-  return u;
-}
-
-async function fetchPage(
-  wpUrl: string,
-  credentials: string,
-  page: number,
-): Promise<{ posts: any[]; totalEstimated: number; status: number }> {
-  const url = `${wpUrl}wp-json/wp/v2/posts?status=publish,future,draft,pending,private&_fields=id,slug,status&per_page=${PER_PAGE}&page=${page}`;
-  const resp = await fetch(url, { headers: { 'Authorization': `Basic ${credentials}` } });
-  if (resp.status === 400) {
-    // WP returns 400 when paging past the end
-    return { posts: [], totalEstimated: 0, status: 400 };
-  }
-  if (!resp.ok) {
-    throw new Error(`page ${page} failed: ${resp.status} ${(await resp.text()).slice(0, 200)}`);
-  }
-  const posts = await resp.json();
-  const totalEstimated = parseInt(resp.headers.get('X-WP-Total') || '0', 10);
-  return { posts: Array.isArray(posts) ? posts : [], totalEstimated, status: resp.status };
-}
 
 async function processJob(jobId: string) {
   const { data: job, error: jobErr } = await supabase
@@ -69,24 +44,30 @@ async function processJob(jobId: string) {
   let totalEstimated = job.total_estimated || 0;
 
   while (Date.now() - start < MAX_RUN_MS) {
+    const { data: active } = await supabase.from('wp_slug_sync_jobs').select('status').eq('id', jobId).maybeSingle();
+    if (!active || active.status !== 'running') return;
     const pageNums = Array.from({ length: PARALLEL_PAGES }, (_, i) => page + i);
     // A failed page (timeout / 5xx / rate limit) must never be treated as "end of
     // posts" — that silently stopped earlier syncs ~2,000 posts short. Retry each
     // failed page up to 3 times with backoff.
     const fetchWithRetry = async (p: number) => {
+      let lastError = 'WordPress request failed';
       for (let attempt = 0; attempt < 3; attempt++) {
         try { return await fetchPage(wpUrl, credentials, p); }
         catch (e) {
           console.error(`page ${p} attempt ${attempt + 1} error:`, e);
-          await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
+          lastError = e instanceof Error ? e.message : String(e);
+          if (lastError.includes('HTTP 401') || lastError.includes('HTTP 403')) break;
+          if (attempt < 2) await new Promise((r) => setTimeout(r, 500 * (attempt + 1)));
         }
       }
-      return { posts: [], totalEstimated: 0, status: 0 };
+      return { posts: [], totalEstimated: 0, status: 0, error: lastError };
     };
     const results = await Promise.all(pageNums.map(fetchWithRetry));
 
     // Still-failed pages: stop this run and resume from the first failed page.
     const firstFailed = results.findIndex((r) => r.status === 0);
+    const failure = firstFailed === -1 ? null : results[firstFailed];
     if (firstFailed !== -1) {
       const okSlice = results.slice(0, firstFailed);
       results.length = 0;
@@ -132,7 +113,7 @@ async function processJob(jobId: string) {
           .from('wp_slug_cache')
           .upsert(chunk, { onConflict: 'site_id,slug' });
         if (upErr) {
-          console.error('upsert error:', upErr);
+          throw new Error(`Could not cache WordPress slugs: ${upErr.message}`);
         } else {
           totalSynced += chunk.length;
         }
@@ -140,13 +121,14 @@ async function processJob(jobId: string) {
     }
 
     page += firstFailed === -1 ? PARALLEL_PAGES : firstFailed;
-    if (firstFailed !== -1) await new Promise((r) => setTimeout(r, 3000));
 
     await supabase.from('wp_slug_sync_jobs').update({
       current_page: page,
       total_synced: totalSynced,
       total_estimated: totalEstimated,
     }).eq('id', jobId);
+
+    if (failure && 'error' in failure) throw new Error(failure.error);
 
     if (allEmpty) {
       await supabase.from('wp_slug_sync_jobs').update({ status: 'completed' }).eq('id', jobId);
@@ -164,7 +146,11 @@ async function processJob(jobId: string) {
         'Authorization': `Bearer ${Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')}`,
       },
       body: JSON.stringify({ job_id: jobId, _continue: true }),
-    }).catch((e) => console.error('self-continue failed:', e))
+    }).then((response) => {
+      if (!response.ok) throw new Error(`Sync continuation failed: HTTP ${response.status}`);
+    }).catch(async (e) => {
+      await supabase.from('wp_slug_sync_jobs').update({ status: 'failed', error: e.message }).eq('id', jobId);
+    })
   );
 }
 
@@ -172,8 +158,18 @@ serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
 
   try {
-    const body = await req.json().catch(() => ({}));
-    let { job_id, site_id, user_id } = body || {};
+    const token = req.headers.get('Authorization')?.replace(/^Bearer /, '');
+    if (!token) return new Response(JSON.stringify({ error: 'Unauthorized' }), { status: 401, headers: corsHeaders });
+    let callerId: string | undefined;
+    if (token !== serviceKey) {
+      const { data, error } = await supabase.auth.getUser(token);
+      if (error || !data.user) return new Response(JSON.stringify({ error: 'Unauthorized' }), { status: 401, headers: corsHeaders });
+      callerId = data.user.id;
+    }
+    const parsed = z.object({ job_id: z.string().uuid().optional(), site_id: z.string().uuid().optional(), user_id: z.string().uuid().optional(), _continue: z.boolean().optional() }).safeParse(await req.json().catch(() => null));
+    if (!parsed.success) return new Response(JSON.stringify({ error: 'Invalid sync request' }), { status: 400, headers: corsHeaders });
+    let { job_id, site_id, user_id } = parsed.data;
+    user_id = callerId || user_id;
 
     if (!job_id) {
       if (!site_id || !user_id) {

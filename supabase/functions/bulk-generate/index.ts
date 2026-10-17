@@ -1,16 +1,13 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { corsHeaders } from 'npm:@supabase/supabase-js@2/cors';
+import { deepinfraRecipeBody } from './deepinfra-recipe.ts';
 
 declare const EdgeRuntime: {
   waitUntil(promise: Promise<unknown>): void;
 };
 
-const corsHeaders = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-};
-
-const BULK_BUILD_TAG = 'v2026-10-16-deepinfra-batch';
+const BULK_BUILD_TAG = 'v2026-10-17-deepinfra-live-fallback';
 console.log(`bulk-generate BUILD=${BULK_BUILD_TAG} (module load)`);
 
 // Wrap the source URL through images.weserv.nl so hotlink-protected hosts
@@ -225,15 +222,6 @@ function buildDeepinfraRecipeRequest(topic: string, tpl: any): { system: string;
     `=== FAQ instructions ===\n${fill(tpl?.section_2_prompt || '')}\n(Return the FAQ as a single HTML string in "faq".)\n\n` +
     `=== CONCLUSION instructions ===\n${fill(tpl?.conclusion_prompt || '')}\n\nOutput ONLY the JSON object.`;
   return { system, user };
-}
-function parseCombinedJSON(raw: string): any | null {
-  if (!raw) return null;
-  let t = raw.replace(/```json|```/gi, '').trim();
-  const a = t.indexOf('{'), b = t.lastIndexOf('}');
-  if (a === -1 || b <= a) return null;
-  t = t.slice(a, b + 1);
-  for (const c of [t, t.replace(/,\s*([}\]])/g, '$1')]) { try { return JSON.parse(c); } catch { /* next */ } }
-  return null;
 }
 
 // Parse a batch output .jsonl into { custom_id: { text, prompt_tokens, completion_tokens } }
@@ -2023,13 +2011,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       // mid-window hand-off never loses or double-counts a published post.
       const wanted = new Set(names);
       const all = await loadTopicRows();
-      const todo = all.filter((r: any) => wanted.has(r.topic_name) && r.status === 'returned');
-      for (const r of all) {
-        if (wanted.has(r.topic_name) && r.status === 'failed' && !failedPosts.some((f: any) => f.topic === r.topic_name) && !completedPosts.some((c: any) => c.topic === r.topic_name)) {
-          failedPosts.push({ topic: r.topic_name, error: r.error || 'DeepInfra request failed' });
-          await supabase.from('mistral_batch_topics').update({ status: 'assembled' }).eq('id', r.id);
-        }
-      }
+      const todo = all.filter((r: any) => wanted.has(r.topic_name) && (r.status === 'returned' || r.status === 'failed'));
       for (let i = 0; i < todo.length; i += PARALLEL_BATCH_SIZE) {
         if (Date.now() - startTime > MAX_EXECUTION_TIME - 45000) {
           await persistCounts();
@@ -2042,16 +2024,17 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         await Promise.all(slice.map(async (r: any) => {
           const topic: TopicItem = { name: r.topic_name, keywords: r.topic_keywords || [] };
           const hit = (r.results || {}).combined;
-          const pre = parseCombinedJSON(hit?.text || '');
+          const generationBody = deepinfraRecipeBody(hit);
+          const liveFallback = !generationBody.precomputed;
           let outcome: any;
-          if (!pre || (!pre.recipe && !pre.blogIntro)) {
-            outcome = { failedPost: { topic: r.topic_name, error: hit?.error || 'DeepInfra returned unreadable JSON' } };
-          } else {
-            const gen = await processSingleTopic(r.topic_index, topic, {
-              precomputed: pre, aiProvider: 'deepseek', aiModel: 'deepseek-v4-flash',
-            });
+          {
+            if (liveFallback) {
+              console.log(`DeepInfra empty/unreadable output — normal DeepSeek fallback: ${r.topic_name}`);
+              await setActivity(`DeepSeek — retrying empty batch recipe: ${r.topic_name}`);
+            }
+            const gen = await processSingleTopic(r.topic_index, topic, generationBody);
             if (!gen.success || !gen.result) {
-              outcome = { failedPost: { topic: r.topic_name, error: gen.error || 'Assemble failed' } };
+              outcome = { failedPost: { topic: r.topic_name, error: liveFallback ? `DeepSeek fallback failed: ${gen.error || 'Generation failed'}` : (gen.error || 'Assemble failed') } };
             } else {
               const gr = gen.result;
               gr.usage = gr.usage || {};
@@ -2059,6 +2042,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
               gr.usage.completion_tokens = (Number(gr.usage.completion_tokens) || 0) + (Number(hit?.completionTokens) || 0);
               gr.usage.calls = (Number(gr.usage.calls) || 0) + 1;
               gr.usage.batch = true;
+              if (liveFallback) gr.usage.live_fallback = true;
               outcome = await saveAndPublishPost(r.topic_index, topic, gr);
             }
           }

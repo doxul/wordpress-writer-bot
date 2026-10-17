@@ -13,7 +13,8 @@ declare const EdgeRuntime: { waitUntil(promise: Promise<unknown>): void };
 
 const PER_PAGE = 100;
 const PARALLEL_PAGES = 5;
-const MAX_RUN_MS = 30_000;
+// Reserve 26s for the final group's bounded retries and 4s for persistence.
+const MAX_RUN_MS = 20_000;
 
 const backendUrl = Deno.env.get('SUPABASE_URL');
 const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
@@ -65,7 +66,7 @@ async function processJob(jobId: string) {
     };
     const results = await Promise.all(pageNums.map(fetchWithRetry));
 
-    // Still-failed pages: stop this run and resume from the first failed page.
+    // Persist only contiguous successful pages, then fail visibly for retry.
     const firstFailed = results.findIndex((r) => r.status === 0);
     const failure = firstFailed === -1 ? null : results[firstFailed];
     if (firstFailed !== -1) {
@@ -181,7 +182,9 @@ serve(async (req) => {
         .select('id').eq('site_id', site_id).in('status', ['pending', 'running'])
         .maybeSingle();
       if (existing) {
-        job_id = existing.id;
+        return new Response(JSON.stringify({ job_id: existing.id, started: true }), {
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
       } else {
         const { data: created, error } = await supabase.from('wp_slug_sync_jobs').insert({
           user_id, site_id, status: 'pending',

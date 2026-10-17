@@ -1,26 +1,27 @@
-# Redirect and make private the pages from your v15 checked files
+# Publish draft-only winners, one full redirect file, then make every redirected page private
 
-## What I read in your files
-Only the main group sheets count ("people", "two-people", "shows-topics"). "Not grouped" and "Pages to rename" are left alone.
+## Starting point (your files)
+- `cinenetworth-redirects-import.csv`: 8,449 redirects, all to published winners, no loops, no duplicate sources.
+- `cinenetworth-draft-only-groups.csv`: 95 groups (195 pages) where nothing is published — 95 winners and 100 redirected pages.
 
-- People: 7,927 pages marked "Redirect to winner"
-- Two People: 207
-- Shows/Topics: 415
-- **Total: 8,549 pages to redirect**, each with a winner URL. Winners are never touched.
+## Step 1 — Publish the 95 draft-only winners
+Each "Keep as winner" page in the draft-only list is set to published on CineNetWorth. Its old status is saved first so it can be undone. Any winner that fails to publish is listed, and its group's redirects are left out of the final file so nothing points at a missing page.
 
-## Step 1 — Redirection plugin import file
-One CSV with `source, target, regex, code` (301), relative paths like `/shaquille-o-neal-net-worth/ → /shaquille-oneal-net-worth/`. Before writing it I check:
-- no page is both a winner and a redirected page (no loops or chains)
-- every target is a "Keep as winner" page in your files
-- no duplicate source URLs
+## Step 2 — One complete redirect file
+`cinenetworth-redirects-all.csv` = your 8,449 rules + the 100 new rules from the draft-only groups (only for winners that published). Same format: `source, target, regex 0, code 301`, relative paths. Checked again for loops, chains and duplicate sources before handing over. You import this one file into the Redirection plugin.
 
-Any conflict is listed for you instead of guessed. You import this file first.
+## Step 3 — Make every redirected page private
+After you confirm the import, a background run sets all redirected pages to private in batches of 100 with pause/resume:
+- 7,682 published, 15 scheduled and 749 drafts from your file
+- the 100 redirected pages from the draft-only groups
+- the 3 already-private pages are skipped
 
-## Step 2 — Set redirected pages to private
-After you confirm the import, a background run sets those 8,549 pages to private on CineNetWorth in batches of 100. It saves each page's current status (published, draft, scheduled or private) so everything can be put back later. Nothing is deleted. Pages already private (3) are skipped. Draft and scheduled pages (864) become private too — tell me if you want them left as they are.
+Each page's original status is saved so it can be reverted. Nothing is deleted, winners are never made private.
 
-## Step 3 — Results
-A CSV listing each page, its old status, new status and any failures. I spot-check a few URLs to confirm a 301 to the winner.
+## Step 4 — Results
+A CSV listing each page, old status, new status and any failures, plus a spot-check that sample old URLs give a 301 to the winner.
 
 ## Technical notes
-- Load the rows into a new `post_merge_jobs` row with `post_merge_actions` (role `loser`, `post_status` = original, `winner_url`), resolve `wp_post_id` by slug via the site REST API, then run the existing `post-merge` worker (non-revert mode). No code changes needed beyond loading data.
+- Resolve `wp_post_id` by slug via the site REST API (posts, then pages, `status=any`).
+- Winner publishing: direct REST `POST {status:'publish'}`, logged in a `post_merge_jobs` row (mode `publish-winners`) with `post_merge_actions` holding original status.
+- Privatize: new `post_merge_jobs` row with `post_merge_actions` (role `loser`, `post_status` = original, `winner_url`), run by the existing `post-merge` worker in non-revert mode. No app code changes.

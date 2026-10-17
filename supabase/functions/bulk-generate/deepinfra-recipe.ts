@@ -19,7 +19,3 @@ export function deepinfraRecipeBody(hit?: { text?: string; error?: string }): Re
   if (!hit?.error && pre && (pre.recipe || pre.blogIntro)) body.precomputed = pre;
   return body;
 }
-
-export function isRecoverableDeepinfraFailure(row: { status: string; error?: string | null }): boolean {
-  return row.status === 'assembled' && row.error === 'DeepInfra returned unreadable JSON';
-}

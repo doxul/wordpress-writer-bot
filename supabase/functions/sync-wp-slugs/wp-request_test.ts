@@ -11,8 +11,9 @@ Deno.test('WordPress requests send a browser header and include all five statuse
   globalThis.fetch = (input, init) => {
     const url = new URL(String(input));
     assertEquals(url.searchParams.get('status'), 'publish,future,draft,pending,private');
-    assertEquals(new Headers(init?.headers).get('User-Agent')?.startsWith('Mozilla/5.0'), true);
-    assertEquals(new Headers(init?.headers).get('Authorization'), 'Basic test');
+    const headers = new Headers(init && 'headers' in init ? init.headers : undefined);
+    assertEquals(headers.get('User-Agent')?.startsWith('Mozilla/5.0'), true);
+    assertEquals(headers.get('Authorization'), 'Basic test');
     return Promise.resolve(new Response(JSON.stringify([{ id: 1, slug: 'test' }]), { headers: { 'X-WP-Total': '5734' } }));
   };
   try { assertEquals((await fetchWpPage('https://www.powernetworth.com/', 'test', 1)).totalEstimated, 5734); }

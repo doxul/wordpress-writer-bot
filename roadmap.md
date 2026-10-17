@@ -1,6 +1,6 @@
 ## Automatic DeepInfra fallback
-- [ ] Retry empty or unreadable DeepInfra recipe results through normal DeepSeek; preserve valid batch recipes.
-- [ ] Test and deploy fallback, verify on the current job.
+- [x] Retry empty or unreadable DeepInfra recipe results through normal DeepSeek; preserve valid batch recipes.
+- [x] Test and deploy fallback, verify on the current job.
 
 
 ## DeepSeek batch via DeepInfra (2026-10-16)

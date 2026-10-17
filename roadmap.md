@@ -1,3 +1,7 @@
+## Power Net Worth slug sync
+- [x] Update request headers and canonical host; stop endless failed retries; pass three request tests and deploy.
+- [ ] Restart Power Net Worth sync and verify live imports — blocked by missing authorized preview session; user must sign in and click Sync slugs from WordPress.
+
 ## Automatic DeepInfra fallback
 - [x] Retry empty or unreadable DeepInfra recipe results through normal DeepSeek; preserve valid batch recipes.
 - [x] Test and deploy fallback, verify on the current job.

@@ -1,5 +1,5 @@
 import { useState, useMemo, useCallback } from 'react';
-import { Tags, Plus, Trash2, FileText, Globe, CheckSquare, XSquare, Loader2, AlertCircle, ChevronLeft, ChevronRight, Filter, RefreshCw, FlaskConical } from 'lucide-react';
+import { Tags, Plus, Trash2, FileText, Globe, CheckSquare, XSquare, Loader2, AlertCircle, ChevronLeft, ChevronRight, Filter, RefreshCw, FlaskConical, Download } from 'lucide-react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
@@ -13,6 +13,9 @@ import { useToast } from '@/hooks/use-toast';
 import { useAppStore } from '@/stores/appStore';
 import { supabase } from '@/integrations/supabase/client';
 import { findDuplicateSlug, slugVariants } from '@/lib/slugify';
+import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from '@/components/ui/dropdown-menu';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
+import { createTopicsCsv, topicExportHeaders, topicExportValues, deliverTopicExport, type TopicExportRow } from '@/lib/topicExport';
 
 interface SkippedTopic {
   topicName: string;
@@ -66,6 +69,8 @@ export function Topics() {
   const [deletingAllSiteId, setDeletingAllSiteId] = useState<string | null>(null);
   const [loadingSelectSiteId, setLoadingSelectSiteId] = useState<string | null>(null);
   const [fullySelectedSiteId, setFullySelectedSiteId] = useState<string | null>(null);
+  const [isExporting, setIsExporting] = useState(false);
+  const [preparedExport, setPreparedExport] = useState<{ blob: Blob; filename: string; count: number } | null>(null);
 
   const sites = wordpressConfig?.sites || [];
 
@@ -303,6 +308,64 @@ export function Topics() {
 
   const headerTotal = remainingTotalAcrossSites || topicCountTotal || topics.length;
 
+  const handleExportTopics = async (format: 'csv' | 'xlsx') => {
+    const siteId = fullySelectedSiteId;
+    const ids = Array.from(selectedTopicIds);
+    if (!siteId && ids.length === 0) return;
+    setIsExporting(true);
+    try {
+      const rows: TopicExportRow[] = [];
+      const append = (data: { name: string; keywords: string[] | null; site_id: string | null }[]) => {
+        data.forEach((row) => rows.push({ name: row.name, keywords: row.keywords ?? [], website: getSiteName(row.site_id ?? undefined) }));
+      };
+      if (siteId) {
+        // Selecting a website means ALL its topics, not just the loaded preview.
+        for (let from = 0; ; from += 1000) {
+          let query = supabase.from('topics').select('name, keywords, site_id').order('id').range(from, from + 999);
+          query = siteId === 'unassigned' ? query.is('site_id', null) : query.eq('site_id', siteId);
+          const { data, error } = await query;
+          if (error) throw error;
+          append(data ?? []);
+          if (!data || data.length < 1000) break;
+        }
+      } else {
+        for (let from = 0; from < ids.length; from += 200) {
+          const { data, error } = await supabase.from('topics').select('name, keywords, site_id')
+            .in('id', ids.slice(from, from + 200)).order('id');
+          if (error) throw error;
+          append(data ?? []);
+        }
+      }
+      if (rows.length === 0) {
+        toast({ title: 'No selected topics found', variant: 'destructive' });
+        return;
+      }
+      let blob: Blob;
+      if (format === 'csv') {
+        blob = new Blob([createTopicsCsv(rows)], { type: 'text/csv;charset=utf-8' });
+      } else {
+        const { Workbook } = await import('exceljs');
+        const workbook = new Workbook();
+        const sheet = workbook.addWorksheet('Topics');
+        sheet.addRow(topicExportHeaders);
+        rows.forEach((row) => sheet.addRow(topicExportValues(row)));
+        sheet.getRow(1).font = { bold: true };
+        sheet.columns = [{ width: 60 }, { width: 60 }, { width: 30 }];
+        sheet.views = [{ state: 'frozen', ySplit: 1 }];
+        sheet.autoFilter = 'A1:C1';
+        const buffer = await workbook.xlsx.writeBuffer();
+        blob = new Blob([new Uint8Array(buffer)], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+      }
+      const label = siteId ? (siteId === 'unassigned' ? 'unassigned' : getSiteName(siteId)) : 'selected';
+      const safeLabel = label.replace(/[^\p{L}\p{N}_-]+/gu, '-');
+      setPreparedExport({ blob, filename: `topics-${safeLabel}-${new Date().toISOString().slice(0, 10)}.${format}`, count: rows.length });
+    } catch {
+      toast({ title: 'Download could not be prepared', description: 'Please try again. No topics were changed.', variant: 'destructive' });
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       {/* Bulk Add Topics */}
@@ -465,6 +528,20 @@ export function Topics() {
                   {isDeleting ? 'Deleting...' : `Delete ${selectedTopicIds.size} Selected`}
                 </Button>
               ) : null}
+              {(fullySelectedSiteId || selectedTopicIds.size > 0) && (
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button variant="outline" size="sm" className="text-xs" disabled={isExporting}>
+                      {isExporting ? <Loader2 className="w-3 h-3 mr-1 animate-spin" /> : <Download className="w-3 h-3 mr-1" />}
+                      {isExporting ? 'Preparing...' : 'Download keywords'}
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">
+                    <DropdownMenuItem onSelect={() => void handleExportTopics('csv')}>CSV (.csv)</DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => void handleExportTopics('xlsx')}>Excel (.xlsx)</DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              )}
             </div>
           )}
           {visibleSiteIds.length > 0 && (
@@ -736,6 +813,19 @@ export function Topics() {
           </ScrollArea>
         </CardContent>
       </Card>
+      <Dialog open={preparedExport !== null} onOpenChange={(open) => { if (!open) setPreparedExport(null); }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Keywords ready</DialogTitle>
+            <DialogDescription>{preparedExport?.count.toLocaleString()} topics · {preparedExport?.filename}</DialogDescription>
+          </DialogHeader>
+          <Button onClick={() => {
+            if (preparedExport) void deliverTopicExport(preparedExport.blob, preparedExport.filename);
+          }}>
+            <Download className="w-4 h-4 mr-2" /> Download file
+          </Button>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

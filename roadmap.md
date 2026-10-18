@@ -1,3 +1,7 @@
+## Selected topic downloads
+- [x] Add CSV and Excel downloads beside bulk delete; export whole websites or selected topics without modifying them.
+- [x] Verify both downloads using selected live topics; test CSV escaping and spreadsheet safety.
+
 ## Power Net Worth slug sync
 - [x] Update request headers and canonical host; stop endless failed retries; pass three request tests and deploy.
 - [ ] Restart Power Net Worth sync and verify live imports — blocked by missing authorized preview session; user must sign in and click Sync slugs from WordPress.

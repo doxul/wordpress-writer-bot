@@ -1,3 +1,4 @@
 - DeepInfra Batch (`ai_provider='deepinfra'`) reuses the Mistral batch tables/phases in bulk-generate and feeds results to generate-post via `precomputed` (recipe template only) — one assembly path keeps batch posts identical to live ones.
 - Route unusable DeepInfra recipe output through the existing normal DeepSeek generator without `precomputed`; isolate and test the routing helper so fallback cannot silently bypass live writing.
 - Keep WordPress slug request normalization and response validation in the sync function's tested local helper; bounded retries must fail visibly rather than self-continue without progress.
+- Topic exports fetch all rows for website-wide selection, or only selected IDs otherwise; prepare files before the final download click to retain mobile browser user activation.

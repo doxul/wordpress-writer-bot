@@ -10,7 +10,7 @@ Both scans stay report-only. No WordPress posts are changed.
 
 ## 2. Speed up the duplicate scan
 - This scan works from the post list it has already saved, so it barely touches the CineNetWorth site. It can run with more workers at once: 5 instead of 3.
-- Searlo searches (which cost money) keep their current limits. This only speeds up the free work.
+- LiteScrape searches (which cost money) keep their current limits. This only speeds up the free work.
 
 ## 3. Speed up the quality check without overloading the site
 - Right now each round reads only 10 articles from WordPress, at about 1–2% progress an hour.

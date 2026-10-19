@@ -14,6 +14,13 @@ export function inspectQuality(titleHtml: string, slug: string, html: string): Q
   if (/lorem ipsum|insert (?:name|content|text) here|\{\{\s*(?:name|subject|content)\s*\}\}|\[insert [^\]]+\]/i.test(text)) add('placeholder_content', 'high', 'Article contains unfinished template or placeholder text.');
   if (!title || /^(?:how much(?: is)?|net worth|what is|untitled)(?:\s+\d{4})?\??$/i.test(title) || /\b(?:of|and|with|for|is)\s*[?:-]?$/i.test(title)) add('incomplete_title', 'medium', `Title appears empty or unfinished: ${title || '(empty)'}`);
   if (/\b(?:asdf|qwerty|blah blah|lorem ipsum)\b/i.test(`${title} ${slug}`) || /\b(?:asdf|qwerty|blah blah)\b/i.test(text)) add('nonsense_text', 'high', 'Recognizable filler or keyboard-mash text found in title, slug or article.');
+  const normalizedTitle = normalize(title);
+  const normalizedSlug = normalize(slug);
+  const titleIdentity = normalizedTitle.split(' ').filter((t) => !GENERIC.has(t) && !/^\d+$/.test(t));
+  const slugIdentity = normalizedSlug.split(' ').filter((t) => !GENERIC.has(t) && !/^\d+$/.test(t));
+  if (titleIdentity.length >= 2 && slugIdentity.length >= 2 && !titleIdentity.some((t) => slugIdentity.includes(t))) add('title_slug_mismatch', 'medium', `Title and address have no subject words in common: ${title} / ${slug}. Review old addresses and aliases.`);
+  const corruptTokens = words.filter((w) => /^[a-z]{10,}$/i.test(w) && !/[aeiouy]/i.test(w));
+  if (corruptTokens.length >= 10 && corruptTokens.length / Math.max(1, words.length) > 0.2) add('gibberish_body', 'medium', `${corruptTokens.length} unusually long vowel-free words comprise over 20% of the body. Review for corrupted text.`);
   const offTopic = /\b(?:recipe|ingredients|cooking instructions|coupon code|download apk|weather forecast)\b/i;
   if (offTopic.test(title) && !NET_WORTH.test(title)) add('off_topic', 'medium', `Title suggests unrelated material rather than net-worth coverage: ${title}`);
   else if (offTopic.test(text) && !NET_WORTH.test(`${title} ${text}`)) add('off_topic', 'medium', 'Article contains unrelated topic indicators and no net-worth/wealth context.');

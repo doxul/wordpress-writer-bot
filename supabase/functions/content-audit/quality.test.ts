@@ -15,3 +15,6 @@ test('empty body flagged', () => expect(inspectQuality('Tom Cruise Net Worth', '
 test('unfinished title flagged', () => expect(inspectQuality('How Much Is', 'how-much-is', wrongBody).some((f) => f.verdict === 'incomplete_title')).toBe(true));
 test('unrelated recipe flagged', () => expect(inspectQuality('Chicken Soup Recipe', 'chicken-soup-recipe', '<p>Ingredients and cooking instructions.</p>').some((f) => f.verdict === 'off_topic')).toBe(true));
 test('company is not judged as a person', () => expect(inspectQuality('Rockstar Games Net Worth', 'rockstar-games-net-worth', wrongBody).some((f) => f.verdict === 'subject_mismatch')).toBe(false));
+test('different title and slug subjects flagged', () => expect(inspectQuality('Tom Cruise Net Worth', 'brad-pitt-net-worth', wrongBody).some((f) => f.verdict === 'title_slug_mismatch')).toBe(true));
+test('corrupt gibberish body flagged', () => expect(inspectQuality('Tom Cruise Net Worth', 'tom-cruise-net-worth', 'bczdfghjklmn '.repeat(15)).some((f) => f.verdict === 'gibberish_body')).toBe(true));
+test('unfamiliar accented name not called gibberish', () => expect(inspectQuality('Nijirō Murakami Net Worth', 'nijiro-murakami-net-worth', '<p>Nijirō Murakami is a Japanese actor.</p>').some((f) => ['gibberish_body', 'title_slug_mismatch', 'subject_mismatch'].includes(f.verdict))).toBe(false));

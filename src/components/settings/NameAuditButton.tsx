@@ -459,6 +459,7 @@ export const NameAuditButton = ({ siteId, siteName }: Props) => {
   })();
 
   const stageLabel = isDone ? 'Finished'
+    : job?.stage === 'active_inventory' ? 'Listing published and scheduled posts'
     : job?.stage === 'grouping' ? 'Step 1 of 4 — grouping posts by person'
     : job?.stage === 'linking' ? `Step 2 of 4 — ${sub?.text || 'linking names'}`
     : job?.stage === 'lookalike' ? 'Step 3 of 4 — comparing names against each other (free)'
@@ -559,7 +560,7 @@ export const NameAuditButton = ({ siteId, siteName }: Props) => {
                 className="h-1.5"
               />
               <div className="text-xs text-muted-foreground">
-                {job.stage === 'grouping'
+                {['grouping', 'active_inventory'].includes(job.stage)
                   ? `Loaded ${job.total_slugs.toLocaleString()} posts so far…`
                   : job.stage === 'linking'
                     ? `${job.distinct_names.toLocaleString()} names being tidied up${sub?.cursor && sub.cursor !== 'done' ? ` · currently around “${String(sub.cursor).slice(0, 18)}”` : ''}${g.verifyMerged ? ` · ${Number(g.verifyMerged).toLocaleString()} names folded into the right person` : ''} · name checks start after this step`

@@ -13,7 +13,7 @@ import { inspectQuality } from './quality.ts'
 // behind a lease, exactly like name-audit.
 // ============================================================================
 
-const BATCH_POSTS = 40;        // posts claimed per worker batch
+const BATCH_POSTS = 10;        // posts claimed per worker batch
 const WP_PAGE = 20;            // posts per WordPress REST request
 const WIKI_CONC = 10;
 const TIME_BUDGET_MS = 34000;
@@ -333,7 +333,7 @@ serve(async (req) => {
           try {
             const r = await fetch(
               `${siteUrl}/wp-json/wp/v2/posts?include=${ids.join(',')}&per_page=${WP_PAGE}&status=publish,future&_fields=id,slug,status,title,content`,
-              { headers: { Authorization: auth, Accept: 'application/json' } },
+              { headers: { Authorization: auth, Accept: 'application/json' }, signal: AbortSignal.timeout(8000) },
             );
             if (!r.ok) throw new Error(`WordPress body fetch [${r.status}]: ${(await r.text()).slice(0, 250)}`);
             const rows = await r.json();

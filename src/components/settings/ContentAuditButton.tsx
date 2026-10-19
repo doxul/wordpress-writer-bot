@@ -100,6 +100,14 @@ const parseAnalyticsCsv = (text: string): Map<string, LocalTraffic> => {
 };
 
 const VERDICT_LABEL: Record<string, string> = {
+  empty_body: 'Empty article',
+  stub_article: 'Possibly incomplete article',
+  placeholder_content: 'Unfinished placeholder text',
+  incomplete_title: 'Incomplete title',
+  nonsense_text: 'Nonsense or filler text',
+  off_topic: 'Possibly unrelated to net worth',
+  subject_mismatch: 'Article about a different subject',
+  unverified_content: 'Information needs verification',
   fake_info: 'Likely made-up information',
   fictional_money_claim: 'Fictional character given real money figures',
   thin_no_sources: 'Too little real content',
@@ -209,7 +217,7 @@ export const ContentAuditButton = ({ siteId, siteName }: Props) => {
         'Why', 'Unsupported share', 'Article length', 'Views (90 days)', 'Visitors (90 days)', 'Traffic source'];
       const lines = [header.join(',')];
       for (const r of rows) {
-        const t = hasLocal ? localTraffic!.get(r.slug) : undefined;
+        const t = hasLocal ? localTraffic?.get(r.slug) : undefined;
         lines.push([
           r.title, r.post_url, r.wp_post_id, r.post_status,
           VERDICT_LABEL[r.verdict] || r.verdict, r.confidence, r.missing, r.evidence,
@@ -307,16 +315,16 @@ export const ContentAuditButton = ({ siteId, siteName }: Props) => {
         <div className="rounded-lg border bg-muted/30 p-3 space-y-2">
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <div className="text-xs font-medium text-foreground">
-              {isDone ? 'Finished' : job.stage === 'staging' ? 'Step 1 of 2 — listing posts' : 'Step 2 of 2 — reading each article'}
+              {isDone ? 'Finished' : ['staging', 'active_staging'].includes(job.stage) ? 'Step 1 of 2 — listing posts' : 'Step 2 of 2 — reading each article'}
             </div>
             {statusChip && <span className={`text-[10px] px-2 py-0.5 rounded-full font-medium ${statusChip.cls}`}>{statusChip.text}</span>}
           </div>
 
           {(isActive || isPaused) && (
             <>
-              <Progress value={job.stage === 'staging' ? (job.total_posts ? 6 : 3) : pct} className="h-1.5" />
+                <Progress value={['staging', 'active_staging'].includes(job.stage) ? (job.total_posts ? 6 : 3) : pct} className="h-1.5" />
               <div className="text-xs text-muted-foreground">
-                {job.stage === 'staging'
+                {['staging', 'active_staging'].includes(job.stage)
                   ? `Loaded ${job.total_posts.toLocaleString()} posts so far…`
                   : `${job.processed_posts.toLocaleString()} done · ${left.toLocaleString()} remaining of ${job.total_posts.toLocaleString()} (${pct}%)`}
                 {eta && ` · about ${eta} left`}

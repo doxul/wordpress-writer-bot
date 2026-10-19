@@ -1087,12 +1087,22 @@ serve(async (req) => {
           canonKey = null;
           await supabase.from('name_audit_jobs').update({ groups: state() }).eq('id', job.id);
         }
+        let canonLimit: number = Number(cur.canonLimit || 200);
         while (canonKey !== 'done') {
 
           const { data: cc, error: caErr } = await supabase.rpc('name_audit_canonicalize_chunk', {
-            p_job_id: job.id, p_after_key: canonKey === 'done' ? null : canonKey, p_limit: 500,
+            p_job_id: job.id, p_after_key: canonKey === 'done' ? null : canonKey, p_limit: canonLimit,
           });
-          if (caErr) throw new Error(`canonicalize chunk: ${caErr.message}`);
+          if (caErr) {
+            const smaller = isStatementTimeout(caErr.message)
+              ? (canonLimit <= 10 ? null : Math.max(10, Math.floor(canonLimit / 2)))
+              : null;
+            if (smaller == null) throw new Error(`canonicalize chunk: ${caErr.message}`);
+            canonLimit = smaller;
+            await supabase.from('name_audit_jobs').update({ groups: { ...state(), canonLimit } }).eq('id', job.id);
+            await heartbeat();
+            continue;
+          }
           const c2 = (cc || {}) as { updated: number; last_key: string | null };
           if (!c2.last_key) { canonKey = 'done'; break; }
           canonKey = c2.last_key;

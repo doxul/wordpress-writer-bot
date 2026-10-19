@@ -1,4 +1,5 @@
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts'
+import { COUPLE_LIMIT_START, shrinkCoupleLimit, isStatementTimeout } from './couples-limit.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { corsHeaders } from 'npm:@supabase/supabase-js@2/cors'
 import { fetchActivePage } from '../_shared/active-audit.ts'
@@ -15,7 +16,7 @@ const BATCH_NAMES = 120;
 const TIME_BUDGET_MS = 34000;
 const LEASE_MS = 90000;
 const WORKER_MAX_MS = 40000;
-const WORKER_FANOUT = 3;      // parallel scan workers (paid pool is shared)
+const WORKER_FANOUT = 5;      // parallel scan workers (paid pool is shared)
 const NAME_CACHE_SOURCE = 'nameaudit-v7';   // v7 never flags a name that is itself a real person
 const NAME_CACHE_READ = ['nameaudit-v6', 'nameaudit-v5', 'nameaudit-v4'];  // older answers stay reusable so nothing is paid twice
 const WRITER_CACHE_SOURCE = 'namefix-v4';   // decisions remembered by the writer
@@ -955,17 +956,24 @@ serve(async (req) => {
         // taken out of grouping so nothing is ever merged into them.
         let coupleSlug: string | null = cur.coupleSlug ?? null;
         let coupleMarked: number = Number(cur.coupleMarked || 0);
+        let coupleLimit: number = Number(cur.coupleLimit || COUPLE_LIMIT_START);
         while (coupleSlug !== 'done') {
           const { data: cp, error: cpErr } = await supabase.rpc('name_audit_mark_couples', {
             p_job_id: job.id, p_site_id: job.site_id, p_site_url: siteUrl,
-            p_after_slug: coupleSlug, p_limit: 3000,
+            p_after_slug: coupleSlug, p_limit: coupleLimit,
           });
-          if (cpErr) throw new Error(`couples chunk: ${cpErr.message}`);
+          if (cpErr) {
+            const smaller = isStatementTimeout(cpErr.message) ? shrinkCoupleLimit(coupleLimit) : null;
+            if (smaller === null) throw new Error(`couples chunk: ${cpErr.message}`);
+            coupleLimit = smaller;
+            await supabase.from('name_audit_jobs').update({ groups: { ...cur, afterSlug: after, coupleSlug, coupleMarked, coupleLimit } }).eq('id', job.id);
+            continue;
+          }
           const cpr = (cp || {}) as { marked: number; last_slug: string | null };
           if (!cpr.last_slug) { coupleSlug = 'done'; }
           else { coupleMarked += cpr.marked || 0; coupleSlug = cpr.last_slug; }
           await supabase.from('name_audit_jobs').update({
-            groups: { ...cur, afterSlug: after, coupleSlug, coupleMarked },
+            groups: { ...cur, afterSlug: after, coupleSlug, coupleMarked, coupleLimit },
           }).eq('id', job.id);
           await heartbeat();
           if (coupleSlug !== 'done' && Date.now() - started > TIME_BUDGET_MS) {

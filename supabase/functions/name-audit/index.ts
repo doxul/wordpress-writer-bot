@@ -982,18 +982,25 @@ serve(async (req) => {
           }
         }
 
+        let queueLimit: number = Number(cur.queueLimit || COUPLE_LIMIT_START);
         for (;;) {
           const { data: nc, error: nErr } = await supabase.rpc('name_audit_names_chunk', {
-            p_job_id: job.id, p_after_key: nameCursor, p_start_idx: nextIdx, p_limit: 3000,
+            p_job_id: job.id, p_after_key: nameCursor, p_start_idx: nextIdx, p_limit: queueLimit,
           });
-          if (nErr) throw new Error(`queue chunk: ${nErr.message}`);
+          if (nErr) {
+            const smaller = isStatementTimeout(nErr.message) ? shrinkCoupleLimit(queueLimit) : null;
+            if (smaller === null) throw new Error(`queue chunk: ${nErr.message}`);
+            queueLimit = smaller;
+            await supabase.from('name_audit_jobs').update({ groups: { ...cur, afterSlug: after, coupleSlug, coupleMarked, coupleLimit, queueLimit, afterKey: nameCursor, nextIdx, dupeKey: cur.dupeKey ?? null } }).eq('id', job.id);
+            continue;
+          }
           const n = (nc || {}) as { inserted: number; last_key: string | null };
           if (!n.last_key) break;
           nextIdx += n.inserted || 0;
           nameCursor = n.last_key;
           await supabase.from('name_audit_jobs').update({
             distinct_names: nextIdx,
-            groups: { ...cur, afterSlug: after, coupleSlug, coupleMarked, afterKey: nameCursor, nextIdx, dupeKey: cur.dupeKey ?? null },
+            groups: { ...cur, afterSlug: after, coupleSlug, coupleMarked, coupleLimit, queueLimit, afterKey: nameCursor, nextIdx, dupeKey: cur.dupeKey ?? null },
           }).eq('id', job.id);
           await heartbeat();
 

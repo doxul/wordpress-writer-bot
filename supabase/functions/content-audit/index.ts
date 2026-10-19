@@ -188,9 +188,11 @@ serve(async (req) => {
   const json = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), { status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
 
+  let currentJobId: string | null = null;
   try {
     const body = await req.json().catch(() => ({}));
     const action = String(body?.action || '');
+    currentJobId = typeof body.jobId === 'string' ? body.jobId : null;
     const supabase = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
 
     if (action === 'status') {
@@ -400,6 +402,10 @@ serve(async (req) => {
     return json({ error: `Unknown action "${action}"` }, 400);
   } catch (e) {
     console.error('content-audit error:', e);
+    if (currentJobId) {
+      const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
+      await db.from('content_audit_jobs').update({ error: (e as Error)?.message || String(e), heartbeat_at: new Date().toISOString() }).eq('id', currentJobId);
+    }
     return json({ error: (e as Error)?.message || String(e) }, 500);
   }
 });

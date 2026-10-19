@@ -358,7 +358,10 @@ serve(async (req) => {
         for (let i = 0; i < batch.length; i++) {
           const b = batch[i];
           const post = b.wp_post_id ? bodies.get(Number(b.wp_post_id)) : undefined;
-          if (!post) continue;
+          if (!post) {
+            rows.push({ job_id: job.id, site_id: job.site_id, slug: b.slug, wp_post_id: b.wp_post_id, title: subjects[i], post_url: `${siteUrl}/${b.slug}/`, verdict: 'fetch_unavailable', confidence: 'low', missing: 'body unavailable', evidence: 'Post was not returned by the active-status request: it may have changed status or been removed. Not quality-checked.', grounding_ratio: 0, body_chars: null, post_status: b.status });
+            continue;
+          }
           const quality = inspectQuality(post.title, b.slug, post.content);
           const v = judgeArticle(post.title, post.content, subjects[i], wikiResults[i]);
           const verdicts = [...quality.map((q) => ({ ...q, missing: '', groundingRatio: 0, bodyChars: stripHtml(post.content).length })), ...(v.verdict === 'ok' ? [] : [v])];

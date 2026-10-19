@@ -1,6 +1,7 @@
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { corsHeaders } from 'npm:@supabase/supabase-js@2/cors'
+import { fetchActivePage } from '../_shared/active-audit.ts'
 
 // ============================================================================
 // name-audit — full-site name/duplicate scanner for CineNetWorth. REPORT ONLY:
@@ -782,7 +783,7 @@ serve(async (req) => {
     }
 
 
-    if (action === 'start') {
+    if (action === 'start' || action === 'active_start') {
       const siteId = String(body?.siteId || '');
       if (!siteId) return json({ error: 'siteId required' }, 400);
       // Validate the caller owns the site.
@@ -801,7 +802,7 @@ serve(async (req) => {
       if (existing) return json({ job: existing, resumed: true });
 
       const { data: job, error } = await supabase.from('name_audit_jobs')
-        .insert({ user_id: ownerId, site_id: siteId, status: 'pending', stage: 'grouping' })
+        .insert({ user_id: ownerId, site_id: siteId, status: 'pending', stage: action === 'active_start' ? 'active_inventory' : 'grouping' })
         .select().single();
       if (error) return json({ error: error.message }, 500);
       await invokeWorker(job.id);
@@ -902,11 +903,32 @@ serve(async (req) => {
       const workerAbort = workerCtl.signal;
       setTimeout(() => workerCtl.abort(), WORKER_MAX_MS);
 
+      if (job.stage === 'active_inventory') {
+        let page = Number((job.groups as any)?.inventoryPage || 1), loaded = job.total_slugs || 0;
+        let done = false;
+        while (Date.now() - started < 20000) {
+          const auth = 'Basic ' + btoa(`${site?.username}:${site?.application_password}`);
+          const inventory = await fetchActivePage(siteUrl, auth, page);
+          const rows = inventory.posts.map((p) => ({ job_id: job.id, slug: p.slug, wp_post_id: p.id, status: p.status, person_key: personKey(p.slug).sort().join(' ') }));
+          if (rows.length) {
+            const { error } = await supabase.from('name_audit_slug_keys').upsert(rows, { onConflict: 'job_id,slug' });
+            if (error) throw error;
+          }
+          loaded += rows.length; page++; done = inventory.done;
+          const { error } = await supabase.from('name_audit_jobs').update({ total_slugs: loaded, stage: done ? 'grouping' : 'active_inventory', groups: { inventoryPage: page, afterSlug: done ? '\uffff' : null, allowedStatuses: ['publish', 'future'] } }).eq('id', job.id);
+          if (error) throw error;
+          await heartbeat();
+          if (done) break;
+        }
+        await invokeWorker(job.id, token);
+        return json({ ok: true, loaded, stage: done ? 'grouping' : 'active_inventory' });
+      }
+
       // ===== Stage A: grouping, chunked in the database (no CPU blowup) =====
       if (job.stage === 'grouping' || job.stage === 'linking') {
         let after: string | null = (job.groups as any)?.afterSlug ?? null;
         let loaded = job.total_slugs || 0;
-        for (;;) {
+        while (after !== '\uffff') {
           const { data: chunk, error: cErr } = await supabase.rpc('name_audit_group_chunk', {
             p_job_id: job.id, p_site_id: job.site_id, p_after_slug: after, p_limit: 4000,
           });

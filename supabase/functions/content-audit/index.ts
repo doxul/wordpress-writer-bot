@@ -2,6 +2,8 @@ import { serve } from 'https://deno.land/std@0.168.0/http/server.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { corsHeaders } from 'npm:@supabase/supabase-js@2/cors'
 import { stripHtml, extractClaims, HEDGE_PHRASES, fold } from '../_shared/grounding.ts'
+import { fetchActivePage, isActivePost } from '../_shared/active-audit.ts'
+import { inspectQuality } from './quality.ts'
 
 // ============================================================================
 // content-audit — site-wide, REPORT ONLY scan of published/scheduled articles
@@ -49,7 +51,7 @@ async function wikiEvidence(name: string): Promise<{ found: boolean; text: strin
   try {
     const s = await fetch(
       `https://en.wikipedia.org/w/api.php?action=query&format=json&origin=*&list=search&srlimit=3&srsearch=${encodeURIComponent(name)}`,
-      { headers: { 'User-Agent': 'cnw-content-audit/1.0' } },
+      { headers: { 'User-Agent': 'cnw-content-audit/1.0' }, signal: AbortSignal.timeout(3500) },
     );
     if (!s.ok) return { found: false, text: '' };
     const sd = await s.json();
@@ -62,7 +64,7 @@ async function wikiEvidence(name: string): Promise<{ found: boolean; text: strin
     if (!hit) return { found: false, text: '' };
     const e = await fetch(
       `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(hit.title)}`,
-      { headers: { 'User-Agent': 'cnw-content-audit/1.0' } },
+      { headers: { 'User-Agent': 'cnw-content-audit/1.0' }, signal: AbortSignal.timeout(3500) },
     );
     if (!e.ok) return { found: true, text: String(hit.snippet || '') };
     const ed = await e.json();
@@ -132,7 +134,7 @@ function judgeArticle(title: string, html: string, subject: string, wiki: { foun
   // Long article, no encyclopedia record and almost nothing checkable lines up.
   if (bodyChars > 8000 && !wiki.found && (missing.length >= 3 || claims.names.length < 4)) {
     return {
-      verdict: 'fake_info', confidence: claims.names.length < 4 ? 'high' : 'medium',
+      verdict: 'unverified_content', confidence: 'low',
       missing: missing.join(', '),
       evidence: `full-length article about an unverifiable subject (no encyclopedia page; ${claims.names.length} named entities, ${claims.years.length} dates)${examples.length ? `; unsupported: ${examples.join(', ')}` : ''}`,
       groundingRatio: ratio, bodyChars,
@@ -144,7 +146,7 @@ function judgeArticle(title: string, html: string, subject: string, wiki: { foun
   // ratio there says nothing about the article being invented.
   if (bodyChars > 8000 && wiki.text.length >= 2000 && checkable.length >= 12 && ratio >= 0.9) {
     return {
-      verdict: 'fake_info', confidence: 'low',
+      verdict: 'unverified_content', confidence: 'low',
       missing: missing.join(', '),
       evidence: `${ungrounded}/${checkable.length} specifics appear in no source (e.g. ${examples.join(', ')})`,
       groundingRatio: ratio, bodyChars,
@@ -153,7 +155,7 @@ function judgeArticle(title: string, html: string, subject: string, wiki: { foun
 
   if (repeatedMoney && !wiki.found) {
     return {
-      verdict: 'fake_info', confidence: 'medium',
+      verdict: 'unverified_content', confidence: 'low',
       missing: missing.join(', '),
       evidence: 'the same money figure is repeated throughout and the subject has no encyclopedia record',
       groundingRatio: ratio, bodyChars,
@@ -196,7 +198,7 @@ serve(async (req) => {
       return json({ job });
     }
 
-    if (action === 'start') {
+    if (action === 'start' || action === 'active_start') {
       const siteId = String(body?.siteId || '');
       if (!siteId) return json({ error: 'siteId required' }, 400);
       const authHeader = req.headers.get('Authorization') || '';
@@ -213,7 +215,7 @@ serve(async (req) => {
       if (existing) return json({ job: existing, resumed: true });
 
       const { data: job, error } = await supabase.from('content_audit_jobs')
-        .insert({ user_id: site.user_id || user.id, site_id: siteId, status: 'pending', stage: 'staging' })
+        .insert({ user_id: site.user_id || user.id, site_id: siteId, status: 'pending', stage: action === 'active_start' ? 'active_staging' : 'staging' })
         .select().single();
       if (error) return json({ error: error.message }, 500);
       await invokeWorker(job.id);
@@ -226,7 +228,7 @@ serve(async (req) => {
       if (action === 'pause') {
         await supabase.from('content_audit_jobs').update({ status: 'paused' }).eq('id', job.id);
       } else {
-        await supabase.from('content_audit_jobs').update({ status: 'pending', error: null }).eq('id', job.id);
+        await supabase.from('content_audit_jobs').update({ status: 'pending', error: null, worker_token: null, lease_expires_at: null }).eq('id', job.id);
         const fan = job.stage === 'scanning' ? WORKER_FANOUT : 1;
         for (let i = 0; i < fan; i++) await invokeWorker(job.id);
       }
@@ -258,6 +260,25 @@ serve(async (req) => {
       const siteUrl = (site?.site_url || '').replace(/\/+$/, '');
       const auth = 'Basic ' + btoa(`${site?.username}:${site?.application_password}`);
 
+      if (job.stage === 'active_staging') {
+        let page = Number(job.last_slug || '1'), idx = job.total_posts || 0;
+        let done = false;
+        while (Date.now() - started < 20000) {
+          const inventory = await fetchActivePage(siteUrl, auth, page);
+          const rows = inventory.posts.map((p, offset) => ({ job_id: job.id, idx: idx + offset, slug: p.slug, wp_post_id: p.id, status: p.status }));
+          if (rows.length) {
+            const { error } = await supabase.from('content_audit_posts').upsert(rows, { onConflict: 'job_id,idx' });
+            if (error) throw error;
+          }
+          idx += rows.length; page++; done = inventory.done;
+          const { error } = await supabase.from('content_audit_jobs').update({ last_slug: String(page), total_posts: idx, heartbeat_at: new Date().toISOString(), stage: done ? 'scanning' : 'active_staging' }).eq('id', job.id);
+          if (error) throw error;
+          if (done) break;
+        }
+        await invokeWorker(job.id, token);
+        return json({ ok: true, staged: idx, stage: done ? 'scanning' : 'active_staging' });
+      }
+
       // ---- staging: copy the cached slug list into the work queue ----------
       if (job.stage === 'staging') {
         let after = job.last_slug || '';
@@ -281,13 +302,13 @@ serve(async (req) => {
         const { data: prog } = await supabase.rpc('content_audit_progress', { p_job_id: job.id });
         const remaining = Number((prog as any)?.[0]?.remaining || 0);
         const done = Number((prog as any)?.[0]?.done || 0);
-        const stillStaging = remaining + done < idx || (await supabase.from('wp_slug_cache')
-          .select('slug', { count: 'exact', head: true }).eq('site_id', job.site_id).gt('slug', after)).count! > 0;
+        const cacheCount = (await supabase.from('wp_slug_cache').select('slug', { count: 'exact', head: true }).eq('site_id', job.site_id).gt('slug', after)).count ?? 0;
+        const stillStaging = remaining + done < idx || cacheCount > 0;
         await supabase.from('content_audit_jobs').update({
           total_posts: idx, last_slug: after, stage: stillStaging ? 'staging' : 'scanning',
         }).eq('id', job.id);
         const fan = stillStaging ? 1 : WORKER_FANOUT;
-        for (let i = 0; i < fan; i++) await invokeWorker(job.id);
+        for (let i = 0; i < fan; i++) await invokeWorker(job.id, token);
         return json({ ok: true, stage: stillStaging ? 'staging' : 'scanning', staged: idx });
       }
 
@@ -311,19 +332,21 @@ serve(async (req) => {
           const ids = withIds.slice(i, i + WP_PAGE).map((b) => b.wp_post_id);
           try {
             const r = await fetch(
-              `${siteUrl}/wp-json/wp/v2/posts?include=${ids.join(',')}&per_page=${WP_PAGE}&status=publish,future,draft,private&_fields=id,slug,status,title,content`,
+              `${siteUrl}/wp-json/wp/v2/posts?include=${ids.join(',')}&per_page=${WP_PAGE}&status=publish,future&_fields=id,slug,status,title,content`,
               { headers: { Authorization: auth, Accept: 'application/json' } },
             );
-            if (!r.ok) continue;
+            if (!r.ok) throw new Error(`WordPress body fetch [${r.status}]: ${(await r.text()).slice(0, 250)}`);
             const rows = await r.json();
-            for (const p of rows || []) {
+            if (!Array.isArray(rows)) throw new Error('WordPress body response is not a list');
+            for (const p of rows) {
+              if (!isActivePost(p.status)) continue;
               bodies.set(Number(p.id), {
                 title: String(p?.title?.rendered || ''),
                 content: String(p?.content?.rendered || ''),
                 status: String(p?.status || ''),
               });
             }
-          } catch { /* skip page */ }
+          } catch (e) { throw e; }
         }
 
         // Free encyclopedia evidence per subject.
@@ -335,10 +358,11 @@ serve(async (req) => {
         for (let i = 0; i < batch.length; i++) {
           const b = batch[i];
           const post = b.wp_post_id ? bodies.get(Number(b.wp_post_id)) : undefined;
-          if (!post || !post.content) continue;
+          if (!post) continue;
+          const quality = inspectQuality(post.title, b.slug, post.content);
           const v = judgeArticle(post.title, post.content, subjects[i], wikiResults[i]);
-          if (v.verdict === 'ok') continue;
-          rows.push({
+          const verdicts = [...quality.map((q) => ({ ...q, missing: '', groundingRatio: 0, bodyChars: stripHtml(post.content).length })), ...(v.verdict === 'ok' ? [] : [v])];
+          for (const v of verdicts) rows.push({
             job_id: job.id, site_id: job.site_id, slug: b.slug, wp_post_id: b.wp_post_id,
             title: post.title || subjects[i],
             post_url: b.wp_post_id ? `${siteUrl}/?p=${b.wp_post_id}` : `${siteUrl}/${b.slug}/`,
@@ -348,7 +372,8 @@ serve(async (req) => {
           });
         }
         if (rows.length) {
-          await supabase.from('content_audit_findings').insert(rows);
+          const { error } = await supabase.from('content_audit_findings').insert(rows);
+          if (error) throw error;
           findings += rows.length;
         }
         await supabase.rpc('content_audit_mark_done', { p_job_id: job.id, p_idxs: batch.map((b) => b.idx) });
@@ -376,7 +401,7 @@ serve(async (req) => {
   }
 });
 
-async function invokeWorker(jobId: string) {
+async function invokeWorker(jobId: string, token?: string) {
   const url = `${Deno.env.get('SUPABASE_URL')}/functions/v1/content-audit`;
   const ctl = new AbortController();
   const t = setTimeout(() => ctl.abort(), 1500);
@@ -389,7 +414,7 @@ async function invokeWorker(jobId: string) {
         'Authorization': `Bearer ${Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')}`,
         'apikey': Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,
       },
-      body: JSON.stringify({ action: 'work', jobId }),
+      body: JSON.stringify({ action: 'work', jobId, token }),
     });
   } catch { /* expected */ } finally { clearTimeout(t); }
 }

@@ -1,4 +1,5 @@
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts'
+import { isSiteStrained, STRAIN_PAUSE_MS } from './site-strain.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { corsHeaders } from 'npm:@supabase/supabase-js@2/cors'
 import { stripHtml, extractClaims, HEDGE_PHRASES, fold } from '../_shared/grounding.ts'
@@ -13,12 +14,12 @@ import { inspectQuality } from './quality.ts'
 // behind a lease, exactly like name-audit.
 // ============================================================================
 
-const BATCH_POSTS = 10;        // posts claimed per worker batch
+const BATCH_POSTS = 40;        // posts claimed per worker batch
 const WP_PAGE = 20;            // posts per WordPress REST request
 const WIKI_CONC = 10;
 const TIME_BUDGET_MS = 34000;
 const LEASE_MS = 90000;
-const WORKER_FANOUT = 3;
+const WORKER_FANOUT = 4;
 
 const FILLER = new Set([
   'net', 'worth', 'networth', 'biography', 'bio', 'birthday', 'age', 'height',
@@ -319,7 +320,8 @@ serve(async (req) => {
       let processed = 0;
       let findings = 0;
 
-      while (Date.now() - started < TIME_BUDGET_MS) {
+      let strained = false;
+      while (!strained && Date.now() - started < TIME_BUDGET_MS) {
         const { data: claimed, error: cErr } = await supabase.rpc('content_audit_claim_batch', {
           p_job_id: job.id, p_worker: token, p_limit: BATCH_POSTS, p_stale_seconds: 240,
         });
@@ -333,10 +335,13 @@ serve(async (req) => {
         for (let i = 0; i < withIds.length; i += WP_PAGE) {
           const ids = withIds.slice(i, i + WP_PAGE).map((b) => b.wp_post_id);
           try {
+            const t0 = Date.now();
             const r = await fetch(
               `${siteUrl}/wp-json/wp/v2/posts?include=${ids.join(',')}&per_page=${WP_PAGE}&status=publish,future&_fields=id,slug,status,title,content`,
               { headers: { Authorization: auth, Accept: 'application/json' }, signal: AbortSignal.timeout(8000) },
             );
+            if (isSiteStrained(r.status, Date.now() - t0)) strained = true;
+            if (r.status === 429 || r.status === 503) break;
             if (!r.ok) throw new Error(`WordPress body fetch [${r.status}]: ${(await r.text()).slice(0, 250)}`);
             const rows = await r.json();
             if (!Array.isArray(rows)) throw new Error('WordPress body response is not a list');
@@ -350,6 +355,9 @@ serve(async (req) => {
             }
           } catch (e) { throw e; }
         }
+
+        // Site throttled: leave this batch unmarked (reclaimed later) and back off.
+        if (strained && bodies.size < withIds.length) break;
 
         // Free encyclopedia evidence per subject.
         const subjects = batch.map((b) => subjectFromSlug(b.slug));
@@ -394,6 +402,12 @@ serve(async (req) => {
       if (remaining === 0) {
         await supabase.from('content_audit_jobs').update({ status: 'done', stage: 'done' }).eq('id', job.id);
         return json({ ok: true, done: true, processed: done });
+      }
+      if (strained) {
+        // Back off: this worker retires so concurrency drops; one survivor resumes after the pause.
+        await supabase.from('content_audit_jobs').update({ heartbeat_at: new Date().toISOString() }).eq('id', job.id);
+        if (Math.random() < 1 / WORKER_FANOUT) { await new Promise((r) => setTimeout(r, Math.min(STRAIN_PAUSE_MS, 8000))); await invokeWorker(job.id); }
+        return json({ ok: true, backedOff: true, processed, remaining });
       }
       await invokeWorker(job.id);
       return json({ ok: true, processed, findings, searches, remaining });

@@ -1,7 +1,7 @@
 ## Fresh CineNetWorth active-post scan
-- [ ] Fetch only live published/scheduled posts, reuse conservative duplicate/name rules, and start a fresh report-only run.
-- [ ] Check titles, slugs and full bodies for empty/stub content, nonsense, off-topic material and subject mismatches; test safeguards.
-- [ ] Verify saved scope and live progress; keep WordPress unchanged.
+- [x] Fetch only live published/scheduled posts, reuse conservative duplicate/name rules, and start a fresh report-only run.
+- [x] Check titles, slugs and full bodies for empty/stub content, nonsense, off-topic material and subject mismatches; test safeguards.
+- [x] Verify saved scope and live progress; keep WordPress unchanged. Full reports await completion of the running scans.
 
 ## Selected topic downloads
 - [x] Add CSV and Excel downloads beside bulk delete; export whole websites or selected topics without modifying them.

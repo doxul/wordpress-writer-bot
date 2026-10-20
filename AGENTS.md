@@ -3,3 +3,4 @@
 - Keep WordPress slug request normalization and response validation in the sync function's tested local helper; bounded retries must fail visibly rather than self-continue without progress.
 - Topic exports fetch all rows for website-wide selection, or only selected IDs otherwise; prepare files before the final download click to retain mobile browser user activation.
 - Fresh active audits stage their own live WordPress inventory rather than using the all-status slug cache; quality rules stay local and tested so generation templates and unrelated scans remain unchanged.
+- Name-audit duo protection uses indexed two-token array lookups rather than full-pool self-joins; preserve distinct-person and complete-token-union safeguards across all canonicalization paths.

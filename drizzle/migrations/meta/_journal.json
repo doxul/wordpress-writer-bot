@@ -274,6 +274,13 @@
       "when": 1792178388189,
       "tag": "0038_migration",
       "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1792524784777,
+      "tag": "0039_optimize_name_audit_duo_lookup",
+      "breakpoints": true
     }
   ]
 }

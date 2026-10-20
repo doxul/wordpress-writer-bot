@@ -1011,10 +1011,11 @@ serve(async (req) => {
         }
 
         // Phase 2b: link stage names / nicknames to the real name (free).
+        let canonLimit: number = Number(cur.canonLimit || 200);
         const state = () => ({
           afterSlug: after, afterKey: nameCursor, nextIdx, coupleSlug, coupleMarked,
           amountSlug, amountMarked, amountNearDone,
-          aliasKey, poolKey, poolDone, canonKey, fuzzyKey, collapsed,
+          aliasKey, poolKey, poolDone, canonKey, canonLimit, fuzzyKey, collapsed,
           verified, unmerged, verifyKey, verifyMerged, dupeKey: dupeCursorRef.v,
         });
         let amountSlug: string | null = cur.amountSlug ?? null;
@@ -1087,7 +1088,6 @@ serve(async (req) => {
           canonKey = null;
           await supabase.from('name_audit_jobs').update({ groups: state() }).eq('id', job.id);
         }
-        let canonLimit: number = Number(cur.canonLimit || 200);
         while (canonKey !== 'done') {
 
           const { data: cc, error: caErr } = await supabase.rpc('name_audit_canonicalize_chunk', {

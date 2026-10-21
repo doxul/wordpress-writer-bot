@@ -12,7 +12,7 @@ import { fetchActivePage } from '../_shared/active-audit.ts'
 // stage could confirm. Runs in small self-invoking batches behind a lease.
 // ============================================================================
 
-const BATCH_NAMES = 120;
+const BATCH_NAMES = 30;
 const TIME_BUDGET_MS = 34000;
 const LEASE_MS = 90000;
 const WORKER_MAX_MS = 40000;

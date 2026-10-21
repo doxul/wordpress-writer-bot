@@ -12,11 +12,11 @@ import { fetchActivePage } from '../_shared/active-audit.ts'
 // stage could confirm. Runs in small self-invoking batches behind a lease.
 // ============================================================================
 
-const BATCH_NAMES = 120;
+const BATCH_NAMES = 30;
 const TIME_BUDGET_MS = 34000;
 const LEASE_MS = 90000;
 const WORKER_MAX_MS = 40000;
-const WORKER_FANOUT = 5;      // parallel scan workers (paid pool is shared)
+const WORKER_FANOUT = 2;      // parallel scan workers (paid pool is shared)
 const NAME_CACHE_SOURCE = 'nameaudit-v7';   // v7 never flags a name that is itself a real person
 const NAME_CACHE_READ = ['nameaudit-v6', 'nameaudit-v5', 'nameaudit-v4'];  // older answers stay reusable so nothing is paid twice
 const WRITER_CACHE_SOURCE = 'namefix-v4';   // decisions remembered by the writer

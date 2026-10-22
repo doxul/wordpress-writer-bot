@@ -1,8 +1,9 @@
 ## Fresh CineNetWorth active-post scan
+- [x] Compile and validate the completed duplicate/typo and full-body quality reports as color-coded Excel and CSV files; retain original findings and mark identity conflicts for review.
 - [x] Optimize the stalled canonicalization safeguard, resume the existing scan, and verify durable cursor movement without changing WordPress.
 - [x] Fetch only live published/scheduled posts, reuse conservative duplicate/name rules, and start a fresh report-only run.
 - [x] Check titles, slugs and full bodies for empty/stub content, nonsense, off-topic material and subject mismatches; test safeguards.
-- [x] Verify saved scope and live progress; keep WordPress unchanged. Full reports await completion of the running scans.
+- [x] Verify saved scope and completed scans; keep WordPress unchanged. Reports delivered 22 October 2026.
 
 ## Selected topic downloads
 - [x] Add CSV and Excel downloads beside bulk delete; export whole websites or selected topics without modifying them.

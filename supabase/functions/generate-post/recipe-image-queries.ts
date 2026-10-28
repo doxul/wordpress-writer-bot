@@ -36,8 +36,10 @@ export function recipeImageQueries(topic: string): string[] {
   push(core.join(' '));
   if (head.length && head.length < core.length) push(head.join(' '));
   if (meaningful.length > 2) push(meaningful.slice(-2).join(' '));
+  // A bare last word ("pies") loses the flavour and finds the wrong dish, so it
+  // is only tried after the dish-plus-"food photo" query.
+  push(`${(meaningful.length > 2 ? meaningful.slice(-2) : meaningful.length ? meaningful : core).join(' ') || base.join(' ')} food photo`);
   const last = meaningful[meaningful.length - 1];
-  if (last) push(/s$/.test(last) ? last : `${last}s`);
-  push(`${(meaningful.length ? meaningful : core).join(' ') || base.join(' ')} food photo`);
+  if (last && meaningful.length < 2) push(/s$/.test(last) ? last : `${last}s`);
   return out.slice(0, 6);
 }

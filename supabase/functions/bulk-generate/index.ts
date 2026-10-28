@@ -1,7 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { corsHeaders } from 'npm:@supabase/supabase-js@2/cors';
-import { deepinfraRecipeBody } from './deepinfra-recipe.ts';
+import { deepinfraRecipeBody, mergeHybridHits } from './deepinfra-recipe.ts';
 
 declare const EdgeRuntime: {
   waitUntil(promise: Promise<unknown>): void;
@@ -208,7 +208,8 @@ async function deepinfraDownload(fileId: string): Promise<string> {
   return await res.text();
 }
 // One combined JSON request per recipe topic, built from the template prompts.
-function buildDeepinfraRecipeRequest(topic: string, tpl: any): { system: string; user: string } {
+function buildDeepinfraRecipeRequest(topic: string, tpl: any, part: 'all' | 'prose' | 'recipe' = 'all'): { system: string; user: string } {
+  if (part !== 'all') return buildDeepinfraPartRequest(topic, tpl, part);
   const fill = (x: string) => (x || '').replace(/\{\{TOPIC\}\}/gi, topic).replace(/\{topic\}/gi, topic);
   const system = 'You are an expert food blog writer. You will be given a recipe topic. ' +
     'Return ONLY a single valid JSON object (no markdown, no code fences, no commentary) ' +
@@ -228,6 +229,31 @@ function buildDeepinfraRecipeRequest(topic: string, tpl: any): { system: string;
     `- conclusion: at least 2 full paragraphs, 150 to 200 words, on storage, reheating and serving ideas.\n\n` +
     `Output ONLY the JSON object.`;
   return { system, user };
+}
+
+// Hybrid split: prose (intro/FAQ/conclusion) from the job model, recipe card
+// (ingredients, directions, equipment, nutrition, notes) from DeepSeek.
+function buildDeepinfraPartRequest(topic: string, tpl: any, part: 'prose' | 'recipe'): { system: string; user: string } {
+  const fill = (x: string) => (x || '').replace(/\{\{TOPIC\}\}/gi, topic).replace(/\{topic\}/gi, topic);
+  const rules = 'Never use em dashes, double asterisks, AI phrases, idioms, or inverted commas.';
+  if (part === 'recipe') {
+    return {
+      system: 'You are an expert recipe developer. Return ONLY a single valid JSON object (no markdown, no code fences) with exactly one key: recipe (object). ' + rules,
+      user: `Topic: "${topic}"\n\nReturn {"recipe": { ...see RECIPE JSON schema... }}\n\n=== RECIPE JSON instructions ===\n${fill(tpl?.recipe_prompt || '')}\n(Place that recipe object as the value of "recipe". Do not nest it under another key.)\n\n` +
+        `=== LENGTH REQUIREMENTS ===\n- recipe instructions: every step must be 2 to 3 complete sentences with heat levels, timings and visual signs of doneness.\n\nOutput ONLY the JSON object.`,
+    };
+  }
+  return {
+    system: 'You are an expert food blog writer. Return ONLY a single valid JSON object (no markdown, no code fences) with exactly these keys: blogIntro (string, plain text), faq (string, raw HTML), conclusion (string, plain text). ' + rules,
+    user: `Topic: "${topic}"\n\nReturn {"blogIntro": "...", "faq": "...", "conclusion": "..."}\n\n` +
+      `=== INTRO instructions ===\n${fill(tpl?.content_prompt || '')}\n\n` +
+      `=== FAQ instructions ===\n${fill(tpl?.section_2_prompt || '')}\n(Return the FAQ as a single HTML string in "faq".)\n\n` +
+      `=== CONCLUSION instructions ===\n${fill(tpl?.conclusion_prompt || '')}\n\n` +
+      `=== LENGTH REQUIREMENTS (mandatory, do not shorten) ===\n` +
+      `- blogIntro: at least 4 full paragraphs, 350 to 450 words total, covering where the dish comes from, how it tastes and feels, and the key home cooking technique. Separate paragraphs with a blank line.\n` +
+      `- faq: at least 5 question and answer pairs, each answer 2 to 4 sentences, 300 words or more in total.\n` +
+      `- conclusion: at least 2 full paragraphs, 150 to 200 words, on storage, reheating and serving ideas.\n\nOutput ONLY the JSON object.`,
+  };
 }
 
 // Parse a batch output .jsonl into { custom_id: { text, prompt_tokens, completion_tokens } }
@@ -1737,6 +1763,8 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
   const isDI = job.ai_provider === 'deepinfra';
   const useBatch = isDI || ((job as any).use_batch === true && (job.ai_provider || 'mistral') === 'mistral');
   const diModel = isDI && /^[\w.-]+\/[\w.-]+$/.test(String(job.ai_model || '')) ? String(job.ai_model) : DEEPINFRA_MODEL;
+  // Non-DeepSeek writer models only write prose; the recipe card always comes from DeepSeek.
+  const diHybrid = isDI && !/deepseek/i.test(diModel);
   const batchModel = isDI ? diModel : (job.ai_model || 'mistral-large-2512');
 
   type BatchWindowResult =
@@ -1818,7 +1846,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           topic_name: t.name,
           topic_keywords: t.keywords || [],
           status: isDI ? 'prepared' : 'preparing',
-          ...(isDI ? { prepared: { deepinfra: true }, prompts: [{ label: 'combined' }] } : {}),
+          ...(isDI ? { prepared: { deepinfra: true, hybrid: diHybrid }, prompts: diHybrid ? [{ label: 'combined' }, { label: 'recipe' }] : [{ label: 'combined' }] } : {}),
         }); })
       );
     }
@@ -1896,7 +1924,22 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       const lines: string[] = [];
       if (isDI) {
         for (const r of prepared) {
-          const { system, user } = buildDeepinfraRecipeRequest(r.topic_name, template);
+          if (diHybrid) {
+            const rp = buildDeepinfraRecipeRequest(r.topic_name, template, 'recipe');
+            lines.push(JSON.stringify({
+              custom_id: `${r.id}::recipe`,
+              method: 'POST',
+              url: '/v1/chat/completions',
+              body: {
+                model: DEEPINFRA_MODEL,
+                messages: [{ role: 'system', content: rp.system }, { role: 'user', content: rp.user }],
+                temperature: 0.5,
+                max_tokens: 4000,
+                response_format: { type: 'json_object' },
+              },
+            }));
+          }
+          const { system, user } = buildDeepinfraRecipeRequest(r.topic_name, template, diHybrid ? 'prose' : 'all');
           lines.push(JSON.stringify({
             custom_id: `${r.id}::combined`,
             method: 'POST',
@@ -1927,12 +1970,30 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           }));
         }
       }
-      const fileId = isDI
-        ? await deepinfraUpload(lines.join('\n') + '\n', `bulk-${jobId}-${batchRow.id}.jsonl`)
-        : await mistralUploadBatchFile(lines.join('\n') + '\n', `bulk-${jobId}-${batchRow.id}.jsonl`);
-      const mistralBatchId = isDI
-        ? await deepinfraCreateBatch(fileId, { bulk_job_id: jobId, batch_row: batchRow.id })
-        : await mistralCreateBatchJob(fileId, batchModel, { bulk_job_id: jobId, batch_row: batchRow.id });
+      let fileId: string;
+      let mistralBatchId: string;
+      if (isDI) {
+        // DeepInfra requires one model per batch: group lines by model and submit
+        // one batch each; ids are stored comma-joined and polled together.
+        const byModel = new Map<string, string[]>();
+        for (const l of lines) {
+          const m = String(JSON.parse(l)?.body?.model || diModel);
+          if (!byModel.has(m)) byModel.set(m, []);
+          byModel.get(m)!.push(l);
+        }
+        const fids: string[] = [], bids: string[] = [];
+        let k = 0;
+        for (const [, group] of byModel) {
+          const fid = await deepinfraUpload(group.join('\n') + '\n', `bulk-${jobId}-${batchRow.id}-${k++}.jsonl`);
+          fids.push(fid);
+          bids.push(await deepinfraCreateBatch(fid, { bulk_job_id: jobId, batch_row: batchRow.id }));
+        }
+        fileId = fids.join(',');
+        mistralBatchId = bids.join(',');
+      } else {
+        fileId = await mistralUploadBatchFile(lines.join('\n') + '\n', `bulk-${jobId}-${batchRow.id}.jsonl`);
+        mistralBatchId = await mistralCreateBatchJob(fileId, batchModel, { bulk_job_id: jobId, batch_row: batchRow.id });
+      }
       console.log(`Batch phase B: uploaded ${lines.length} request(s), Mistral batch ${mistralBatchId}`);
       const { data: updated } = await supabase
         .from('mistral_batch_jobs')
@@ -1949,15 +2010,25 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       await setBatchPhase('waiting');
       const pollStart = Date.now();
       while (true) {
-        const rawInfo = isDI ? await deepinfraGetBatch(batchRow.mistral_batch_id) : await mistralGetBatchJob(batchRow.mistral_batch_id);
-        // Normalise DeepInfra (OpenAI-style) status onto the Mistral vocabulary.
-        const info = isDI ? {
-          ...rawInfo,
-          status: ({ completed: 'SUCCESS', failed: 'FAILED', cancelled: 'CANCELLED', expired: 'TIMEOUT_EXCEEDED' } as Record<string, string>)[String(rawInfo?.status)] || String(rawInfo?.status || 'running'),
-          succeeded_requests: rawInfo?.request_counts?.completed ?? 0,
-          failed_requests: rawInfo?.request_counts?.failed ?? 0,
-          output_file: rawInfo?.output_file_id || null,
-        } : rawInfo;
+        let info: any;
+        if (isDI) {
+          // Normalise DeepInfra (OpenAI-style) status onto the Mistral vocabulary;
+          // several per-model batches are combined (all must finish).
+          const infos = await Promise.all(String(batchRow.mistral_batch_id).split(',').map((id) => deepinfraGetBatch(id)));
+          const map: Record<string, string> = { completed: 'SUCCESS', failed: 'FAILED', cancelled: 'CANCELLED', expired: 'TIMEOUT_EXCEEDED' };
+          const sts = infos.map((x) => map[String(x?.status)] || 'running');
+          const outs = infos.map((x) => x?.output_file_id || null);
+          const allDone = sts.every((x) => x !== 'running');
+          info = {
+            status: !allDone ? 'running' : (sts.every((x) => x === 'SUCCESS') ? 'SUCCESS' : (sts.find((x) => x !== 'SUCCESS') as string)),
+            succeeded_requests: infos.reduce((a, x) => a + (x?.request_counts?.completed ?? 0), 0),
+            failed_requests: infos.reduce((a, x) => a + (x?.request_counts?.failed ?? 0), 0),
+            output_file: outs.some(Boolean) ? outs.filter(Boolean).join(',') : null,
+          };
+          if (allDone) console.log('DeepInfra batch errors:', JSON.stringify(infos.map((x) => x?.errors?.data?.[0] || null)));
+        } else {
+          info = await mistralGetBatchJob(batchRow.mistral_batch_id);
+        }
         const st = String(info?.status || '').toUpperCase();
         const done = Number(info?.succeeded_requests ?? 0) + Number(info?.failed_requests ?? 0);
         await supabase
@@ -1982,7 +2053,9 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
             };
           }
           const outputFileId = info?.output_file;
-          const jsonl = isDI ? await deepinfraDownload(outputFileId) : await mistralDownloadFile(outputFileId);
+          const jsonl = isDI
+            ? (await Promise.all(String(outputFileId).split(',').map((f) => deepinfraDownload(f)))).join('\n')
+            : await mistralDownloadFile(outputFileId);
           const parsed = parseBatchOutput(jsonl);
           const rows = await loadTopicRows();
           for (const r of rows) {
@@ -2031,7 +2104,9 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         await Promise.all(slice.map(async (r: any) => {
           const src = topics.find((t) => t.name === r.topic_name);
           const topic: TopicItem = { name: r.topic_name, keywords: r.topic_keywords || [], is_skip: !!src?.is_skip };
-          const hit = (r.results || {}).combined;
+          const hit = (r.prepared?.hybrid || (r.prompts || []).some((p: any) => p?.label === 'recipe'))
+            ? mergeHybridHits((r.results || {}).combined, (r.results || {}).recipe)
+            : (r.results || {}).combined;
           const generationBody = deepinfraRecipeBody(hit);
           const liveFallback = !generationBody.precomputed;
           let outcome: any;
@@ -2145,9 +2220,11 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       await setBatchPhase('waiting');
       const pollStart = Date.now();
       while (true) {
-        const info = await deepinfraGetBatch(w.mistral_batch_id);
-        const st = String(info?.status || '');
-        const done = Number(info?.request_counts?.completed ?? 0) + Number(info?.request_counts?.failed ?? 0);
+        // Hybrid runs store several per-model batch ids comma-joined; all must finish.
+        const infos = await Promise.all(String(w.mistral_batch_id).split(',').map((id) => deepinfraGetBatch(id)));
+        const terminal = ['completed', 'failed', 'cancelled', 'expired'];
+        const st = infos.every((x) => terminal.includes(String(x?.status))) ? 'completed' : 'in_progress';
+        const done = infos.reduce((a, x) => a + Number(x?.request_counts?.completed ?? 0) + Number(x?.request_counts?.failed ?? 0), 0);
         await supabase.from('mistral_batch_jobs').update({ status: 'running', returned_count: done }).eq('id', w.id);
         await setActivity(`Waiting on DeepInfra (${st}, ${done}/${w.request_count} done)`);
         if (['completed', 'failed', 'cancelled', 'expired'].includes(st)) break;

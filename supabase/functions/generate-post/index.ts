@@ -1,4 +1,5 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import { recipeImageQueries } from './recipe-image-queries.ts';
 import { spreadParagraphs, stepLinesHtml, wordCount, flattenSteps } from './recipe-spacing.ts';
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { scoreResearch, groundingReport } from "../_shared/grounding.ts";
@@ -2494,7 +2495,7 @@ async function visionAttempt(imageUrl: string, subjectName: string, model: strin
           {
             role: 'system',
             content: foodMode
-              ? 'You validate featured photos for recipe blog posts. The photo must show the finished dish named in the subject. Reply with ONLY a JSON object {"ok":bool,"person":"the dish you see","reason":"..."}.'
+              ? 'You validate featured photos for recipe blog posts. Accept any clear, appetizing real photo of food of the same kind or closely related to the dish named in the subject (it does NOT need to be the exact recipe or brand). Reject only: not food, collages, screenshots, AI-generated art, or images covered in text. Reply with ONLY a JSON object {"ok":bool,"person":"the dish you see","reason":"..."}.'
               : FICTIONAL_IMAGE_CTX
               ? 'You validate featured images for blog articles about fictional characters from films, TV, animation, comics and games. Film stills, promotional stills, key art and character artwork are ALL acceptable here. Be strict about identity: an image of a different character or an unrelated person must be rejected. Reply with ONLY a JSON object {"ok":bool,"person":"who/what you see, or unknown","reason":"..."}.'
               : 'You validate featured photos for blog articles about public figures. Be strict about identity: an image of a DIFFERENT person must always be rejected. Reply with ONLY a JSON object {"ok":bool,"person":"who you see, or unknown","reason":"..."}.',
@@ -2700,6 +2701,22 @@ async function validateImageWithVision(imageUrl: string, subjectName: string): P
 // Combined image search: Google → Bing → DDG, with on-subject preference and
 // a soft fallback so we always return a URL if any source produced one.
 async function searchFeaturedImage(topic: string, subjectName?: string): Promise<string> {
+  const first = await searchFeaturedImageOnce(topic, subjectName);
+  if (first || !isFoodImageMode() || (batchMode === 'assemble' && batchPrepared.image)) return first;
+  const ladder = recipeImageQueries(topic).slice(1);
+  for (const q of ladder) {
+    console.log(`Recipe image ladder: retrying with "${q}"`);
+    const u = await searchFeaturedImageOnce(q, q);
+    if (u) {
+      const d = (searchFeaturedImage as any)._lastImageDiag;
+      if (d) d.chosen_tier = `ladder:${q}|${d.chosen_tier}`;
+      return u;
+    }
+  }
+  return '';
+}
+
+async function searchFeaturedImageOnce(topic: string, subjectName?: string): Promise<string> {
   if (batchMode === 'assemble' && batchPrepared.image) {
     (searchFeaturedImage as any)._lastAlternates = Array.isArray(batchPrepared.image.alternates) ? batchPrepared.image.alternates : [];
     (searchFeaturedImage as any)._lastImageDiag = batchPrepared.image.diag || null;
@@ -3488,6 +3505,18 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
     }
   }
 
+  // Recipe last chance: any loadable food candidate beats no photo.
+  if (foodMode) {
+    const pool = [...sortedFresh, ...relaxedFallbacks.map(c => c.url), ...groupFallback, softFallback]
+      .filter((u, i, a) => u && a.indexOf(u) === i && !isDeprioritizedHost(u));
+    for (const u of pool.slice(0, 6)) {
+      if (await passesDelivery(u)) {
+        console.log(`Recipe last-chance tier: accepting ${u.substring(0, 80)}`);
+        (searchFeaturedImage as any)._lastAlternates = pool.filter(x => x !== u).slice(0, 6);
+        return finishDiag('recipe-last-chance', u);
+      }
+    }
+  }
   const k = diag.reject_kinds;
   diag.empty_reason = diag.candidates_seen === 0
     ? 'no_candidates'
@@ -7457,6 +7486,7 @@ async function handleRequest(req: Request): Promise<Response> {
           content,
           excerpt,
           featuredImageUrl: recipeImageUrl || null,
+          featuredImageDiag: (searchFeaturedImage as any)._lastImageDiag || null,
           products: [],
           tags: [],
           keywords: keywords || [],

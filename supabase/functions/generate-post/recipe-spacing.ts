@@ -37,3 +37,30 @@ export function stepLinesHtml(text: string): string {
 export function wordCount(text: string): number {
   return String(text || '').replace(/<[^>]*>/g, ' ').split(/\s+/).filter(Boolean).length;
 }
+
+// Split step text into sentences without breaking on decimals ("1.5"),
+// temperatures ("350°F.") mid-text or common abbreviations.
+const ABBR = /\b(?:approx|appr|tbsp|tsp|oz|lb|lbs|min|mins|hr|hrs|fig|no|vs|e\.g|i\.e|etc|deg|pkg|qt|pt|st|dr|mr|mrs)\.$/i;
+export function splitStepSentences(text: string): string[] {
+  const t = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!t) return [];
+  const pieces = t.split(/(?<=[.!?]["')\]]*)\s+(?=["'(]?[A-Z0-9])/);
+  const out: string[] = [];
+  for (const p of pieces) {
+    const prev = out[out.length - 1];
+    if (prev && ABBR.test(prev)) out[out.length - 1] = `${prev} ${p}`;
+    else out.push(p);
+  }
+  // Merge tiny fragments (< 3 words) into the previous sentence.
+  const merged: string[] = [];
+  for (const s of out) {
+    if (merged.length && wordCount(s) < 3) merged[merged.length - 1] += ` ${s}`;
+    else merged.push(s);
+  }
+  return merged;
+}
+
+export function flattenSteps(steps: Array<{ text?: string } | string>): Array<{ step: number; text: string }> {
+  const sentences = (steps || []).flatMap((s: any) => splitStepSentences(typeof s === 'string' ? s : s?.text));
+  return sentences.map((text, i) => ({ step: i + 1, text }));
+}

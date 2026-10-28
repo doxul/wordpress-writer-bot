@@ -16,3 +16,12 @@ Deno.test("conclusion becomes 3-4 paragraphs", () => {
 Deno.test("direction step puts each sentence on its own line", () => {
   assertEquals(stepLinesHtml("Preheat oven. Mix well."), "Preheat oven.<br>Mix well.");
 });
+
+import { flattenSteps as _fs } from './recipe-spacing.ts';
+Deno.test('flattenSteps: each sentence becomes its own numbered step', () => {
+  const r = _fs([{ text: 'Preheat oven to 350°F. Grease a pan. Mix 1.5 cups flour with sugar.' }, { text: 'Bake for 20 mins. until golden. Let it cool completely.' }]);
+  if (r.length !== 5) throw new Error(JSON.stringify(r));
+  if (r.map(s => s.step).join() !== '1,2,3,4,5') throw new Error('numbering');
+  if (r[2].text !== 'Mix 1.5 cups flour with sugar.') throw new Error(r[2].text);
+  if (r[3].text !== 'Bake for 20 mins. until golden.') throw new Error(r[3].text);
+});

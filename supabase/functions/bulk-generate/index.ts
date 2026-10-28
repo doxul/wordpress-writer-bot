@@ -1970,12 +1970,30 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           }));
         }
       }
-      const fileId = isDI
-        ? await deepinfraUpload(lines.join('\n') + '\n', `bulk-${jobId}-${batchRow.id}.jsonl`)
-        : await mistralUploadBatchFile(lines.join('\n') + '\n', `bulk-${jobId}-${batchRow.id}.jsonl`);
-      const mistralBatchId = isDI
-        ? await deepinfraCreateBatch(fileId, { bulk_job_id: jobId, batch_row: batchRow.id })
-        : await mistralCreateBatchJob(fileId, batchModel, { bulk_job_id: jobId, batch_row: batchRow.id });
+      let fileId: string;
+      let mistralBatchId: string;
+      if (isDI) {
+        // DeepInfra requires one model per batch: group lines by model and submit
+        // one batch each; ids are stored comma-joined and polled together.
+        const byModel = new Map<string, string[]>();
+        for (const l of lines) {
+          const m = String(JSON.parse(l)?.body?.model || diModel);
+          if (!byModel.has(m)) byModel.set(m, []);
+          byModel.get(m)!.push(l);
+        }
+        const fids: string[] = [], bids: string[] = [];
+        let k = 0;
+        for (const [, group] of byModel) {
+          const fid = await deepinfraUpload(group.join('\n') + '\n', `bulk-${jobId}-${batchRow.id}-${k++}.jsonl`);
+          fids.push(fid);
+          bids.push(await deepinfraCreateBatch(fid, { bulk_job_id: jobId, batch_row: batchRow.id }));
+        }
+        fileId = fids.join(',');
+        mistralBatchId = bids.join(',');
+      } else {
+        fileId = await mistralUploadBatchFile(lines.join('\n') + '\n', `bulk-${jobId}-${batchRow.id}.jsonl`);
+        mistralBatchId = await mistralCreateBatchJob(fileId, batchModel, { bulk_job_id: jobId, batch_row: batchRow.id });
+      }
       console.log(`Batch phase B: uploaded ${lines.length} request(s), Mistral batch ${mistralBatchId}`);
       const { data: updated } = await supabase
         .from('mistral_batch_jobs')
@@ -1992,15 +2010,25 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       await setBatchPhase('waiting');
       const pollStart = Date.now();
       while (true) {
-        const rawInfo = isDI ? await deepinfraGetBatch(batchRow.mistral_batch_id) : await mistralGetBatchJob(batchRow.mistral_batch_id);
-        // Normalise DeepInfra (OpenAI-style) status onto the Mistral vocabulary.
-        const info = isDI ? {
-          ...rawInfo,
-          status: ({ completed: 'SUCCESS', failed: 'FAILED', cancelled: 'CANCELLED', expired: 'TIMEOUT_EXCEEDED' } as Record<string, string>)[String(rawInfo?.status)] || String(rawInfo?.status || 'running'),
-          succeeded_requests: rawInfo?.request_counts?.completed ?? 0,
-          failed_requests: rawInfo?.request_counts?.failed ?? 0,
-          output_file: rawInfo?.output_file_id || null,
-        } : rawInfo;
+        let info: any;
+        if (isDI) {
+          // Normalise DeepInfra (OpenAI-style) status onto the Mistral vocabulary;
+          // several per-model batches are combined (all must finish).
+          const infos = await Promise.all(String(batchRow.mistral_batch_id).split(',').map((id) => deepinfraGetBatch(id)));
+          const map: Record<string, string> = { completed: 'SUCCESS', failed: 'FAILED', cancelled: 'CANCELLED', expired: 'TIMEOUT_EXCEEDED' };
+          const sts = infos.map((x) => map[String(x?.status)] || 'running');
+          const outs = infos.map((x) => x?.output_file_id || null);
+          const allDone = sts.every((x) => x !== 'running');
+          info = {
+            status: !allDone ? 'running' : (sts.every((x) => x === 'SUCCESS') ? 'SUCCESS' : (sts.find((x) => x !== 'SUCCESS') as string)),
+            succeeded_requests: infos.reduce((a, x) => a + (x?.request_counts?.completed ?? 0), 0),
+            failed_requests: infos.reduce((a, x) => a + (x?.request_counts?.failed ?? 0), 0),
+            output_file: outs.some(Boolean) ? outs.filter(Boolean).join(',') : null,
+          };
+          if (allDone) console.log('DeepInfra batch errors:', JSON.stringify(infos.map((x) => x?.errors?.data?.[0] || null)));
+        } else {
+          info = await mistralGetBatchJob(batchRow.mistral_batch_id);
+        }
         const st = String(info?.status || '').toUpperCase();
         const done = Number(info?.succeeded_requests ?? 0) + Number(info?.failed_requests ?? 0);
         await supabase
@@ -2025,7 +2053,9 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
             };
           }
           const outputFileId = info?.output_file;
-          const jsonl = isDI ? await deepinfraDownload(outputFileId) : await mistralDownloadFile(outputFileId);
+          const jsonl = isDI
+            ? (await Promise.all(String(outputFileId).split(',').map((f) => deepinfraDownload(f)))).join('\n')
+            : await mistralDownloadFile(outputFileId);
           const parsed = parseBatchOutput(jsonl);
           const rows = await loadTopicRows();
           for (const r of rows) {

@@ -7109,10 +7109,10 @@ async function handleRequest(req: Request): Promise<Response> {
       // Per-item HTML fragments (only the "visual marker" spans — dots, circles,
       // arrows — stay inline so the design survives; the text itself becomes
       // editable WP list-item/paragraph content).
-      const dotSpan = `<span style="display:inline-block;width:10px;height:10px;min-width:10px;flex:0 0 10px;border-radius:50%;background:${colorAccent};margin-top:0.5em;"></span>`;
-      const arrowSpan = `<span style="display:inline-block;width:0;height:0;flex:0 0 auto;border-top:5px solid transparent;border-bottom:5px solid transparent;border-left:8px solid ${colorAccent};margin-top:0.5em;"></span>`;
+      const dotSpan = `<span style="display:inline-block;width:10px;height:10px;min-width:10px;flex:0 0 10px;border-radius:50%;background:${colorAccent};margin-top:0.75em;"></span>`;
+      const arrowSpan = `<span style="display:inline-block;width:0;height:0;flex:0 0 auto;border-top:5px solid transparent;border-bottom:5px solid transparent;border-left:8px solid ${colorAccent};margin-top:0.75em;"></span>`;
       const stepCircleSpan = (n: number | string) =>
-        `<span style="display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;min-width:28px;flex:0 0 28px;background:${colorAccent};color:#fff;border-radius:50%;font-weight:700;font-size:0.8rem;line-height:1;margin-top:0.05em;">${n}</span>`;
+        `<span style="display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;min-width:28px;flex:0 0 28px;background:${colorAccent};color:#fff;border-radius:50%;font-weight:700;font-size:0.8rem;line-height:1;margin-top:0.12em;">${n}</span>`;
 
       // Build nutrition data (rendered later as a single wp:html block — grid layout)
       const nutrition = recipeData.nutrition || {};
@@ -7251,7 +7251,7 @@ async function handleRequest(req: Request): Promise<Response> {
         const renderList = (arr: any[]): string => {
           const items = arr.map(extract).filter(Boolean);
           if (!items.length) return '';
-          return `<div role="list" style="margin:0;padding:0;display:flex;flex-direction:column;gap:6px;">${items.map(i => `<div role="listitem" style="margin:0;padding:0;display:flex;align-items:flex-start;gap:8px;line-height:1.6;"><span style="display:inline-block;width:7px;height:7px;min-width:7px;flex:0 0 7px;border-radius:50%;background:${colorAccent};margin-top:0.55em;"></span><span style="display:block;min-width:0;flex:1;">${i}</span></div>`).join('')}</div>`;
+          return `<div role="list" style="margin:0;padding:0;display:flex;flex-direction:column;gap:6px;">${items.map(i => `<div role="listitem" style="margin:0;padding:0;display:flex;align-items:flex-start;gap:8px;line-height:2em;"><span style="display:inline-block;width:7px;height:7px;min-width:7px;flex:0 0 7px;border-radius:50%;background:${colorAccent};margin-top:0.85em;"></span><span style="display:block;min-width:0;flex:1;">${i}</span></div>`).join('')}</div>`;
         };
         if (Array.isArray(n)) return renderList(n);
         if (typeof n === 'object') {
@@ -7342,7 +7342,7 @@ async function handleRequest(req: Request): Promise<Response> {
         `margin:0;padding:0 32px 24px 32px;background:${colorBgLight};${cardSide}border-bottom:1px solid ${colorBorder};${extra}`;
       const radiusStyleRaw = `border-bottom-left-radius:8px;border-bottom-right-radius:8px;`;
       const listReset = `margin:0;padding:0;display:flex;flex-direction:column;gap:8px;`;
-      const itemReset = `margin:0;padding:0;display:flex;align-items:flex-start;gap:10px;line-height:1.6;`;
+      const itemReset = `margin:0;padding:0;display:flex;align-items:flex-start;gap:10px;line-height:2em;`;
       const itemTextStyle = `display:block;min-width:0;flex:1;`;
 
       const renderRawList = (items: string[], ordered: boolean) => {

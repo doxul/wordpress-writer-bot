@@ -1,7 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { corsHeaders } from 'npm:@supabase/supabase-js@2/cors';
-import { deepinfraRecipeBody } from './deepinfra-recipe.ts';
+import { deepinfraRecipeBody, mergeHybridHits } from './deepinfra-recipe.ts';
 
 declare const EdgeRuntime: {
   waitUntil(promise: Promise<unknown>): void;
@@ -208,7 +208,8 @@ async function deepinfraDownload(fileId: string): Promise<string> {
   return await res.text();
 }
 // One combined JSON request per recipe topic, built from the template prompts.
-function buildDeepinfraRecipeRequest(topic: string, tpl: any): { system: string; user: string } {
+function buildDeepinfraRecipeRequest(topic: string, tpl: any, part: 'all' | 'prose' | 'recipe' = 'all'): { system: string; user: string } {
+  if (part !== 'all') return buildDeepinfraPartRequest(topic, tpl, part);
   const fill = (x: string) => (x || '').replace(/\{\{TOPIC\}\}/gi, topic).replace(/\{topic\}/gi, topic);
   const system = 'You are an expert food blog writer. You will be given a recipe topic. ' +
     'Return ONLY a single valid JSON object (no markdown, no code fences, no commentary) ' +
@@ -228,6 +229,31 @@ function buildDeepinfraRecipeRequest(topic: string, tpl: any): { system: string;
     `- conclusion: at least 2 full paragraphs, 150 to 200 words, on storage, reheating and serving ideas.\n\n` +
     `Output ONLY the JSON object.`;
   return { system, user };
+}
+
+// Hybrid split: prose (intro/FAQ/conclusion) from the job model, recipe card
+// (ingredients, directions, equipment, nutrition, notes) from DeepSeek.
+function buildDeepinfraPartRequest(topic: string, tpl: any, part: 'prose' | 'recipe'): { system: string; user: string } {
+  const fill = (x: string) => (x || '').replace(/\{\{TOPIC\}\}/gi, topic).replace(/\{topic\}/gi, topic);
+  const rules = 'Never use em dashes, double asterisks, AI phrases, idioms, or inverted commas.';
+  if (part === 'recipe') {
+    return {
+      system: 'You are an expert recipe developer. Return ONLY a single valid JSON object (no markdown, no code fences) with exactly one key: recipe (object). ' + rules,
+      user: `Topic: "${topic}"\n\nReturn {"recipe": { ...see RECIPE JSON schema... }}\n\n=== RECIPE JSON instructions ===\n${fill(tpl?.recipe_prompt || '')}\n(Place that recipe object as the value of "recipe". Do not nest it under another key.)\n\n` +
+        `=== LENGTH REQUIREMENTS ===\n- recipe instructions: every step must be 2 to 3 complete sentences with heat levels, timings and visual signs of doneness.\n\nOutput ONLY the JSON object.`,
+    };
+  }
+  return {
+    system: 'You are an expert food blog writer. Return ONLY a single valid JSON object (no markdown, no code fences) with exactly these keys: blogIntro (string, plain text), faq (string, raw HTML), conclusion (string, plain text). ' + rules,
+    user: `Topic: "${topic}"\n\nReturn {"blogIntro": "...", "faq": "...", "conclusion": "..."}\n\n` +
+      `=== INTRO instructions ===\n${fill(tpl?.content_prompt || '')}\n\n` +
+      `=== FAQ instructions ===\n${fill(tpl?.section_2_prompt || '')}\n(Return the FAQ as a single HTML string in "faq".)\n\n` +
+      `=== CONCLUSION instructions ===\n${fill(tpl?.conclusion_prompt || '')}\n\n` +
+      `=== LENGTH REQUIREMENTS (mandatory, do not shorten) ===\n` +
+      `- blogIntro: at least 4 full paragraphs, 350 to 450 words total, covering where the dish comes from, how it tastes and feels, and the key home cooking technique. Separate paragraphs with a blank line.\n` +
+      `- faq: at least 5 question and answer pairs, each answer 2 to 4 sentences, 300 words or more in total.\n` +
+      `- conclusion: at least 2 full paragraphs, 150 to 200 words, on storage, reheating and serving ideas.\n\nOutput ONLY the JSON object.`,
+  };
 }
 
 // Parse a batch output .jsonl into { custom_id: { text, prompt_tokens, completion_tokens } }
@@ -1737,6 +1763,8 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
   const isDI = job.ai_provider === 'deepinfra';
   const useBatch = isDI || ((job as any).use_batch === true && (job.ai_provider || 'mistral') === 'mistral');
   const diModel = isDI && /^[\w.-]+\/[\w.-]+$/.test(String(job.ai_model || '')) ? String(job.ai_model) : DEEPINFRA_MODEL;
+  // Non-DeepSeek writer models only write prose; the recipe card always comes from DeepSeek.
+  const diHybrid = isDI && !/deepseek/i.test(diModel);
   const batchModel = isDI ? diModel : (job.ai_model || 'mistral-large-2512');
 
   type BatchWindowResult =
@@ -1818,7 +1846,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           topic_name: t.name,
           topic_keywords: t.keywords || [],
           status: isDI ? 'prepared' : 'preparing',
-          ...(isDI ? { prepared: { deepinfra: true }, prompts: [{ label: 'combined' }] } : {}),
+          ...(isDI ? { prepared: { deepinfra: true, hybrid: diHybrid }, prompts: diHybrid ? [{ label: 'combined' }, { label: 'recipe' }] : [{ label: 'combined' }] } : {}),
         }); })
       );
     }
@@ -1896,7 +1924,22 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       const lines: string[] = [];
       if (isDI) {
         for (const r of prepared) {
-          const { system, user } = buildDeepinfraRecipeRequest(r.topic_name, template);
+          if (diHybrid) {
+            const rp = buildDeepinfraRecipeRequest(r.topic_name, template, 'recipe');
+            lines.push(JSON.stringify({
+              custom_id: `${r.id}::recipe`,
+              method: 'POST',
+              url: '/v1/chat/completions',
+              body: {
+                model: DEEPINFRA_MODEL,
+                messages: [{ role: 'system', content: rp.system }, { role: 'user', content: rp.user }],
+                temperature: 0.5,
+                max_tokens: 4000,
+                response_format: { type: 'json_object' },
+              },
+            }));
+          }
+          const { system, user } = buildDeepinfraRecipeRequest(r.topic_name, template, diHybrid ? 'prose' : 'all');
           lines.push(JSON.stringify({
             custom_id: `${r.id}::combined`,
             method: 'POST',
@@ -2031,7 +2074,9 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         await Promise.all(slice.map(async (r: any) => {
           const src = topics.find((t) => t.name === r.topic_name);
           const topic: TopicItem = { name: r.topic_name, keywords: r.topic_keywords || [], is_skip: !!src?.is_skip };
-          const hit = (r.results || {}).combined;
+          const hit = (r.prepared?.hybrid || (r.prompts || []).some((p: any) => p?.label === 'recipe'))
+            ? mergeHybridHits((r.results || {}).combined, (r.results || {}).recipe)
+            : (r.results || {}).combined;
           const generationBody = deepinfraRecipeBody(hit);
           const liveFallback = !generationBody.precomputed;
           let outcome: any;

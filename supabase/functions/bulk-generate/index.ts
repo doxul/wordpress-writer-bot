@@ -2220,9 +2220,11 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       await setBatchPhase('waiting');
       const pollStart = Date.now();
       while (true) {
-        const info = await deepinfraGetBatch(w.mistral_batch_id);
-        const st = String(info?.status || '');
-        const done = Number(info?.request_counts?.completed ?? 0) + Number(info?.request_counts?.failed ?? 0);
+        // Hybrid runs store several per-model batch ids comma-joined; all must finish.
+        const infos = await Promise.all(String(w.mistral_batch_id).split(',').map((id) => deepinfraGetBatch(id)));
+        const terminal = ['completed', 'failed', 'cancelled', 'expired'];
+        const st = infos.every((x) => terminal.includes(String(x?.status))) ? 'completed' : 'in_progress';
+        const done = infos.reduce((a, x) => a + Number(x?.request_counts?.completed ?? 0) + Number(x?.request_counts?.failed ?? 0), 0);
         await supabase.from('mistral_batch_jobs').update({ status: 'running', returned_count: done }).eq('id', w.id);
         await setActivity(`Waiting on DeepInfra (${st}, ${done}/${w.request_count} done)`);
         if (['completed', 'failed', 'cancelled', 'expired'].includes(st)) break;

@@ -6866,7 +6866,7 @@ async function handleRequest(req: Request): Promise<Response> {
       const content = prev ? raw.replace(prev, img) : `<!-- wp:html -->\n${img}\n<!-- /wp:html -->\n${raw}`;
       const u = await fetch(`${base}/wp-json/wp/v2/posts/${repair.wpPostId}`, { method: 'POST', headers: { ...auth, 'Content-Type': 'application/json' }, body: JSON.stringify({ content }) });
       if (!u.ok) return new Response(JSON.stringify({ success: false, error: `wp update ${u.status}`, details: (await u.text()).slice(0, 300) }), { headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
-      await sb.from('posts').update({ featured_image_url: url }).eq('wordpress_post_id', repair.wpPostId).eq('wordpress_site_id', repair.siteId);
+      await sb.from('posts').update({ featured_image_url: url }).eq('wordpress_post_id', repair.wpPostId).eq('site_id', repair.siteId);
       return new Response(JSON.stringify({ success: true, url, replaced: !!prev, tier: diag?.chosen_tier || null }), { headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
     }
     openaiKeys = Array.isArray(request.openaiApiKeys) ? request.openaiApiKeys.filter((k) => typeof k === 'string' && k.trim().length > 0) : [];

@@ -2494,7 +2494,7 @@ async function visionAttempt(imageUrl: string, subjectName: string, model: strin
           {
             role: 'system',
             content: foodMode
-              ? 'You validate featured photos for recipe blog posts. The photo must show the finished dish named in the subject. Reply with ONLY a JSON object {"ok":bool,"person":"the dish you see","reason":"..."}.'
+              ? 'You validate featured photos for recipe blog posts. Accept any clear, appetizing real photo of food of the same kind or closely related to the dish named in the subject (it does NOT need to be the exact recipe or brand). Reject only: not food, collages, screenshots, AI-generated art, or images covered in text. Reply with ONLY a JSON object {"ok":bool,"person":"the dish you see","reason":"..."}.'
               : FICTIONAL_IMAGE_CTX
               ? 'You validate featured images for blog articles about fictional characters from films, TV, animation, comics and games. Film stills, promotional stills, key art and character artwork are ALL acceptable here. Be strict about identity: an image of a different character or an unrelated person must be rejected. Reply with ONLY a JSON object {"ok":bool,"person":"who/what you see, or unknown","reason":"..."}.'
               : 'You validate featured photos for blog articles about public figures. Be strict about identity: an image of a DIFFERENT person must always be rejected. Reply with ONLY a JSON object {"ok":bool,"person":"who you see, or unknown","reason":"..."}.',

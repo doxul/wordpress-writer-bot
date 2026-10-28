@@ -220,7 +220,13 @@ function buildDeepinfraRecipeRequest(topic: string, tpl: any): { system: string;
     `=== INTRO instructions ===\n${fill(tpl?.content_prompt || '')}\n\n` +
     `=== RECIPE JSON instructions ===\n${fill(tpl?.recipe_prompt || '')}\n(Place that recipe object as the value of "recipe". Do not nest it under another key.)\n\n` +
     `=== FAQ instructions ===\n${fill(tpl?.section_2_prompt || '')}\n(Return the FAQ as a single HTML string in "faq".)\n\n` +
-    `=== CONCLUSION instructions ===\n${fill(tpl?.conclusion_prompt || '')}\n\nOutput ONLY the JSON object.`;
+    `=== CONCLUSION instructions ===\n${fill(tpl?.conclusion_prompt || '')}\n\n` +
+    `=== LENGTH REQUIREMENTS (mandatory, do not shorten) ===\n` +
+    `- blogIntro: at least 4 full paragraphs, 350 to 450 words total, covering where the dish comes from, how it tastes and feels, and the key home cooking technique. Separate paragraphs with a blank line.\n` +
+    `- recipe instructions: every step must be 2 to 3 complete sentences with heat levels, timings and visual signs of doneness.\n` +
+    `- faq: at least 5 question and answer pairs, each answer 2 to 4 sentences, 300 words or more in total.\n` +
+    `- conclusion: at least 2 full paragraphs, 150 to 200 words, on storage, reheating and serving ideas.\n\n` +
+    `Output ONLY the JSON object.`;
   return { system, user };
 }
 
@@ -2023,7 +2029,8 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         const slice = todo.slice(i, i + PARALLEL_BATCH_SIZE);
         await setActivity(`DeepInfra — assembling & publishing: ${slice.map((r: any) => r.topic_name).join(', ')}`);
         await Promise.all(slice.map(async (r: any) => {
-          const topic: TopicItem = { name: r.topic_name, keywords: r.topic_keywords || [] };
+          const src = topics.find((t) => t.name === r.topic_name);
+          const topic: TopicItem = { name: r.topic_name, keywords: r.topic_keywords || [], is_skip: !!src?.is_skip };
           const hit = (r.results || {}).combined;
           const generationBody = deepinfraRecipeBody(hit);
           const liveFallback = !generationBody.precomputed;

@@ -251,8 +251,9 @@ function buildDeepinfraPartRequest(topic: string, tpl: any, part: 'prose' | 'rec
       `=== CONCLUSION instructions ===\n${fill(tpl?.conclusion_prompt || '')}\n\n` +
       `=== LENGTH REQUIREMENTS (mandatory, do not shorten) ===\n` +
       `- blogIntro: at least 4 full paragraphs, 350 to 450 words total, covering where the dish comes from, how it tastes and feels, and the key home cooking technique. Separate paragraphs with a blank line.\n` +
-      `- faq: at least 5 question and answer pairs, each answer 2 to 4 sentences, 300 words or more in total.\n` +
-      `- conclusion: at least 2 full paragraphs, 150 to 200 words, on storage, reheating and serving ideas.\n\nOutput ONLY the JSON object.`,
+      `- faq: exactly 5 to 6 distinct question and answer pairs, each answer 2 to 4 sentences, 300 words or more in total. Never repeat a question, answer or sentence.\n` +
+      `- conclusion: at least 2 full paragraphs, 150 to 200 words, on storage, reheating and serving ideas.\n` +
+      `- Never repeat any sentence anywhere in the output. Stop once each section is complete and close the JSON.\n\nOutput ONLY the JSON object.`,
   };
 }
 
@@ -1948,7 +1949,9 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
               model: diModel,
               messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
               temperature: 0.7,
-              max_tokens: 6000,
+              // Hybrid prose (Llama) can loop on FAQs; cap length and penalise repeats.
+              max_tokens: diHybrid ? 2500 : 6000,
+              ...(diHybrid ? { presence_penalty: 0.3, frequency_penalty: 0.3 } : {}),
               response_format: { type: 'json_object' },
             },
           }));

@@ -1,5 +1,5 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
-import { spreadParagraphs, stepLinesHtml, wordCount } from './recipe-spacing.ts';
+import { spreadParagraphs, stepLinesHtml, wordCount, flattenSteps } from './recipe-spacing.ts';
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { scoreResearch, groundingReport } from "../_shared/grounding.ts";
 
@@ -7071,6 +7071,8 @@ async function handleRequest(req: Request): Promise<Response> {
       if (!Array.isArray(recipeData.instructions) || recipeData.instructions.length === 0) {
         recipeData.instructions = [{ step: 1, text: 'Prepare and measure all ingredients.' }, { step: 2, text: 'Follow standard cooking steps for this dish.' }, { step: 3, text: 'Serve and enjoy.' }];
       }
+      // One sentence = one numbered step (also feeds HowToStep schema).
+      recipeData.instructions = flattenSteps(recipeData.instructions);
       const n = recipeData.nutrition || {};
       recipeData.nutrition = {
         calories: n.calories || '350 kcal',

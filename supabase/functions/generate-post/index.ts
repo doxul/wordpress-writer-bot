@@ -1,4 +1,5 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import { spreadParagraphs, stepLinesHtml, wordCount } from './recipe-spacing.ts';
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { scoreResearch, groundingReport } from "../_shared/grounding.ts";
 
@@ -6983,7 +6984,7 @@ async function handleRequest(req: Request): Promise<Response> {
         ? [
             Promise.resolve(String(pre.blogIntro || '')),
             Promise.resolve(typeof pre.recipe === 'string' ? pre.recipe : JSON.stringify(pre.recipe || {})),
-            ...(section2Prompt ? [Promise.resolve(String(pre.faq || ''))] : []),
+            ...(section2Prompt ? [String(pre.faq || '').trim().length > 80 ? Promise.resolve(String(pre.faq)) : generateWithAI(section2Prompt.replace(/\{\{TOPIC\}\}/g, topic).replace(/\{topic\}/g, topic))] : []),
           ]
         : [
             generateWithAI(filledBlogPrompt),
@@ -7209,7 +7210,7 @@ async function handleRequest(req: Request): Promise<Response> {
       // "The Best {topic}" heading + intro blog content as real heading + paragraphs
       // (no inline typography → WP font-size dropdown wins)
       blocks.push(wpHeading(2, `The Best ${topic}`, 'line-height:1.3;'));
-      blocks.push(wpProseBlocks(blogContent));
+      blocks.push(wpProseBlocks(spreadParagraphs(blogContent, 5, 6).join('\n\n')));
 
       // ========== RECIPE CARD — WPRM Meadow Style ==========
       const rating = (4.5 + Math.random() * 0.45).toFixed(1);
@@ -7373,7 +7374,7 @@ async function handleRequest(req: Request): Promise<Response> {
 
       // Directions
       {
-        const items = (recipeData.instructions || []).map((inst: any) => `${stepCircleSpan(inst.step)}<span style="${itemTextStyle}">${inst.text}</span>`);
+        const items = (recipeData.instructions || []).map((inst: any) => `${stepCircleSpan(inst.step)}<span style="${itemTextStyle}">${stepLinesHtml(inst.text)}</span>`);
         const isLast = lastCardKey === 'instructions';
         bodyParts.push(
           `<h2 style="${sectionTitleStyle}"><span style="color:#3498DB;margin-right:8px;">👨‍🍳</span>Directions</h2>` +
@@ -7427,9 +7428,9 @@ async function handleRequest(req: Request): Promise<Response> {
       const conclusionPrompt = request.conclusionPrompt?.trim();
       if (conclusionPrompt) {
         const filledConclusionPrompt = conclusionPrompt.replace(/\{\{TOPIC\}\}/gi, topic).replace(/\{topic\}/gi, topic);
-        const conclusionContent = (pre && typeof pre.conclusion === 'string' && pre.conclusion.trim()) ? pre.conclusion : await generateWithAI(filledConclusionPrompt);
+        const conclusionContent = (pre && typeof pre.conclusion === 'string' && wordCount(pre.conclusion) >= 60) ? pre.conclusion : await generateWithAI(filledConclusionPrompt);
         const cleanConclusion = conclusionContent.replace(/\*\*/g, '').replace(/\*/g, '').trim();
-        blocks.push(wpProseBlocks(cleanConclusion));
+        blocks.push(wpProseBlocks(spreadParagraphs(cleanConclusion, 3, 4).join('\n\n')));
       }
 
       // -------- FAQ (heading + body) --------

@@ -1,4 +1,5 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import { recipeImageQueries } from './recipe-image-queries.ts';
 import { spreadParagraphs, stepLinesHtml, wordCount, flattenSteps } from './recipe-spacing.ts';
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { scoreResearch, groundingReport } from "../_shared/grounding.ts";
@@ -2700,6 +2701,22 @@ async function validateImageWithVision(imageUrl: string, subjectName: string): P
 // Combined image search: Google → Bing → DDG, with on-subject preference and
 // a soft fallback so we always return a URL if any source produced one.
 async function searchFeaturedImage(topic: string, subjectName?: string): Promise<string> {
+  const first = await searchFeaturedImageOnce(topic, subjectName);
+  if (first || !isFoodImageMode() || (batchMode === 'assemble' && batchPrepared.image)) return first;
+  const ladder = recipeImageQueries(topic).slice(1);
+  for (const q of ladder) {
+    console.log(`Recipe image ladder: retrying with "${q}"`);
+    const u = await searchFeaturedImageOnce(q, q);
+    if (u) {
+      const d = (searchFeaturedImage as any)._lastImageDiag;
+      if (d) d.chosen_tier = `ladder:${q}|${d.chosen_tier}`;
+      return u;
+    }
+  }
+  return '';
+}
+
+async function searchFeaturedImageOnce(topic: string, subjectName?: string): Promise<string> {
   if (batchMode === 'assemble' && batchPrepared.image) {
     (searchFeaturedImage as any)._lastAlternates = Array.isArray(batchPrepared.image.alternates) ? batchPrepared.image.alternates : [];
     (searchFeaturedImage as any)._lastImageDiag = batchPrepared.image.diag || null;
@@ -3488,6 +3505,18 @@ async function searchFeaturedImage(topic: string, subjectName?: string): Promise
     }
   }
 
+  // Recipe last chance: any loadable food candidate beats no photo.
+  if (foodMode) {
+    const pool = [...sortedFresh, ...relaxedFallbacks.map(c => c.url), ...groupFallback, softFallback]
+      .filter((u, i, a) => u && a.indexOf(u) === i && !isDeprioritizedHost(u));
+    for (const u of pool.slice(0, 6)) {
+      if (await passesDelivery(u)) {
+        console.log(`Recipe last-chance tier: accepting ${u.substring(0, 80)}`);
+        (searchFeaturedImage as any)._lastAlternates = pool.filter(x => x !== u).slice(0, 6);
+        return finishDiag('recipe-last-chance', u);
+      }
+    }
+  }
   const k = diag.reject_kinds;
   diag.empty_reason = diag.candidates_seen === 0
     ? 'no_candidates'
@@ -7457,6 +7486,7 @@ async function handleRequest(req: Request): Promise<Response> {
           content,
           excerpt,
           featuredImageUrl: recipeImageUrl || null,
+          featuredImageDiag: (searchFeaturedImage as any)._lastImageDiag || null,
           products: [],
           tags: [],
           keywords: keywords || [],

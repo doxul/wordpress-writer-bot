@@ -7251,7 +7251,7 @@ async function handleRequest(req: Request): Promise<Response> {
         const renderList = (arr: any[]): string => {
           const items = arr.map(extract).filter(Boolean);
           if (!items.length) return '';
-          return `<div role="list" style="margin:0;padding:0;display:flex;flex-direction:column;gap:6px;">${items.map(i => `<div role="listitem" style="margin:0;padding:0;display:flex;align-items:flex-start;gap:8px;line-height:2em;"><span style="display:inline-block;width:7px;height:7px;min-width:7px;flex:0 0 7px;border-radius:50%;background:${colorAccent};margin-top:0.85em;"></span><span style="display:block;min-width:0;flex:1;">${i}</span></div>`).join('')}</div>`;
+          return `<div role="list" style="margin:0;padding:0;display:flex;flex-direction:column;gap:6px;">${items.map(i => `<div role="listitem" style="margin:0;padding:0;display:flex;align-items:flex-start;gap:8px;line-height:2em !important;"><span style="display:inline-block;width:7px;height:7px;min-width:7px;flex:0 0 7px;border-radius:50%;background:${colorAccent};margin-top:0.85em;"></span><span style="display:block;min-width:0;flex:1;line-height:2em !important;">${i}</span></div>`).join('')}</div>`;
         };
         if (Array.isArray(n)) return renderList(n);
         if (typeof n === 'object') {
@@ -7273,13 +7273,13 @@ async function handleRequest(req: Request): Promise<Response> {
             const label = labelMap[norm] || titleCase(key);
             if (Array.isArray(val)) {
               const list = renderList(val);
-              if (list) parts.push(`<p style="margin:0 0 6px 0;"><strong>${label}</strong></p>${list}`);
+              if (list) parts.push(`<p style="margin:0 0 6px 0;line-height:3em !important;"><strong>${label}</strong></p>${list}`);
             } else if (typeof val === 'string') {
               const s = val.trim();
-              if (s) parts.push(`<p style="margin:0 0 8px 0;"><strong>${label}:</strong> ${s}</p>`);
+              if (s) parts.push(`<p style="margin:0 0 8px 0;line-height:2em !important;"><strong>${label}:</strong> ${s}</p>`);
             } else {
               const s = extract(val);
-              if (s) parts.push(`<p style="margin:0 0 8px 0;"><strong>${label}:</strong> ${s}</p>`);
+              if (s) parts.push(`<p style="margin:0 0 8px 0;line-height:2em !important;"><strong>${label}:</strong> ${s}</p>`);
             }
           }
           if (parts.length) return parts.join('');
@@ -7337,13 +7337,13 @@ async function handleRequest(req: Request): Promise<Response> {
       // in the card body so theme list CSS cannot misalign custom dots/numbers.
       // Version marker so we can confirm deployed function output: RECIPE-CARD-V4
       const sectionTitleStyle =
-        `margin:0;padding:20px 32px 12px 32px;background:${colorBgLight};${cardSide}line-height:1.3;font-family:${recipeFontCss};`;
+        `margin:0;padding:20px 32px 12px 32px;background:${colorBgLight};${cardSide}line-height:3em !important;font-family:${recipeFontCss};`;
       const sectionBodyStyle = (extra = '') =>
         `margin:0;padding:0 32px 24px 32px;background:${colorBgLight};${cardSide}border-bottom:1px solid ${colorBorder};${extra}`;
       const radiusStyleRaw = `border-bottom-left-radius:8px;border-bottom-right-radius:8px;`;
       const listReset = `margin:0;padding:0;display:flex;flex-direction:column;gap:8px;`;
-      const itemReset = `margin:0;padding:0;display:flex;align-items:flex-start;gap:10px;line-height:2em;`;
-      const itemTextStyle = `display:block;min-width:0;flex:1;`;
+      const itemReset = `margin:0;padding:0;display:flex;align-items:flex-start;gap:10px;line-height:2em !important;`;
+      const itemTextStyle = `display:block;min-width:0;flex:1;line-height:2em !important;`;
 
       const renderRawList = (items: string[], ordered: boolean) => {
         const rows = items.map((inner, i) => {
@@ -7361,7 +7361,7 @@ async function handleRequest(req: Request): Promise<Response> {
         const inner: string[] = [];
         for (const group of groups) {
           if (group?.heading) {
-            inner.push(`<h3 style="margin:0 0 8px 0;font-family:${recipeFontCss};">${group.heading}</h3>`);
+            inner.push(`<h3 style="margin:0 0 8px 0;line-height:3em !important;font-family:${recipeFontCss};">${group.heading}</h3>`);
           }
           const items = (group?.items || []).map((item: string) => `${dotSpan}<span style="${itemTextStyle}">${item}</span>`);
           if (items.length) inner.push(renderRawList(items, false));

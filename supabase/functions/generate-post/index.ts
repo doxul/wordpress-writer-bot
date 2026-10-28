@@ -3509,7 +3509,21 @@ async function searchFeaturedImageOnce(topic: string, subjectName?: string): Pro
   if (foodMode) {
     const pool = [...sortedFresh, ...relaxedFallbacks.map(c => c.url), ...groupFallback, softFallback]
       .filter((u, i, a) => u && a.indexOf(u) === i && !isDeprioritizedHost(u));
-    for (const u of pool.slice(0, 6)) {
+    // Never reuse a photo vision already judged off-subject (wrong food, not food,
+    // collage); only cosmetic complaints (small text, orientation) are forgiven.
+    const rejectedHard = new Set(visionRejectLog.filter(r => r.kind !== 'minor_text' && r.kind !== 'orientation').map(r => r.url));
+    const softRejected = new Set(visionRejectLog.filter(r => r.kind === 'minor_text' || r.kind === 'orientation').map(r => r.url));
+    let checks = 0;
+    for (const u of pool.filter(x => !rejectedHard.has(x)).slice(0, 8)) {
+      if (!softRejected.has(u)) {
+        if (checks >= 4) continue;
+        checks++;
+        const v = await checkVision(u);
+        if (!v.ok && !v.unavailable) {
+          const kind = classifyReject(v.reason || '');
+          if (kind !== 'minor_text' && kind !== 'orientation') continue;
+        }
+      }
       if (await passesDelivery(u)) {
         console.log(`Recipe last-chance tier: accepting ${u.substring(0, 80)}`);
         (searchFeaturedImage as any)._lastAlternates = pool.filter(x => x !== u).slice(0, 6);

@@ -1,5 +1,5 @@
 // Fallback search ladder for recipe featured photos: from the full dish name
-// down to the main food word, so a related photo is always findable.
+// down to the main dish noun, so a related photo is always findable.
 const FILLER = new Set([
   'recipe', 'recipes', 'copycat', 'easy', 'best', 'homemade', 'simple', 'quick', 'ever',
   'perfect', 'how', 'to', 'make', 'the', 'a', 'an', 'my', 'our', 'ultimate', 'classic',
@@ -12,21 +12,32 @@ const FILLER = new Set([
 ]);
 // Brand words that are also foods: only drop when another food word remains.
 const SOFT_BRANDS = new Set(['cheesecake', 'taco', 'olive', 'chipotle', 'garden']);
+// Words that start a side/topping clause: the dish itself comes before them.
+const CLAUSE = new Set(['with', 'and', 'in', 'topped', 'using', 'served', 'over', 'on']);
 
-const words = (s: string) => s.toLowerCase().replace(/[^a-z0-9' ]+/g, ' ').split(/\s+/).filter(Boolean);
+const words = (s: string) => s.toLowerCase()
+  // Keep ampersand food names whole: "m&ms" / "m&m's" -> "m&m", "mac & cheese" -> "mac and cheese".
+  .replace(/\bm\s*&\s*m'?s?\b/g, 'm&m')
+  .replace(/\s&\s/g, ' and ')
+  .replace(/[^a-z0-9'& ]+/g, ' ').split(/\s+/).filter(Boolean);
 
 export function recipeImageQueries(topic: string): string[] {
   const all = words(topic).filter(w => !/^\d+$/.test(w));
   const base = all.filter(w => w !== 'recipe' && w !== 'recipes');
   let core = all.filter(w => !FILLER.has(w));
   if (core.length === 0) core = all.filter(w => SOFT_BRANDS.has(w) || !FILLER.has(w));
+  // Main dish = words before the first side/topping clause ("cookies with m&ms" -> "cookies").
+  const cut = core.findIndex((w, i) => i > 0 && CLAUSE.has(w));
+  const head = (cut > 0 ? core.slice(0, cut) : core).filter(w => !CLAUSE.has(w));
+  const meaningful = head.filter(w => w.length > 2);
   const out: string[] = [];
   const push = (q: string) => { const t = q.trim(); if (t && !out.includes(t)) out.push(t); };
   push(base.join(' '));
   push(core.join(' '));
-  if (core.length > 2) push(core.slice(-2).join(' '));
-  const last = core[core.length - 1];
+  if (head.length && head.length < core.length) push(head.join(' '));
+  if (meaningful.length > 2) push(meaningful.slice(-2).join(' '));
+  const last = meaningful[meaningful.length - 1];
   if (last) push(/s$/.test(last) ? last : `${last}s`);
-  push(`${core.join(' ') || base.join(' ')} food photo`);
-  return out.slice(0, 5);
+  push(`${(meaningful.length ? meaningful : core).join(' ') || base.join(' ')} food photo`);
+  return out.slice(0, 6);
 }

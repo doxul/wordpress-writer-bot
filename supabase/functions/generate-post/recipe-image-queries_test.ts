@@ -12,3 +12,10 @@ Deno.test("filler words are dropped", () => {
   const q = recipeImageQueries("best easy homemade chili dip recipe");
   assert(q.includes("chili dip"));
 });
+
+Deno.test("m&ms topping never becomes the search", () => {
+  const q = recipeImageQueries("peanut butter cookies with m&ms recipe");
+  assert(q.includes("peanut butter cookies"));
+  assert(!q.some(x => x === "ms" || x === "m ms" || x === "mss"));
+  assert(q.includes("cookies"));
+});

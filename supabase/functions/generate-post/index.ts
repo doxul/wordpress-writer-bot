@@ -3509,7 +3509,21 @@ async function searchFeaturedImageOnce(topic: string, subjectName?: string): Pro
   if (foodMode) {
     const pool = [...sortedFresh, ...relaxedFallbacks.map(c => c.url), ...groupFallback, softFallback]
       .filter((u, i, a) => u && a.indexOf(u) === i && !isDeprioritizedHost(u));
-    for (const u of pool.slice(0, 6)) {
+    // Never reuse a photo vision already judged off-subject (wrong food, not food,
+    // collage); only cosmetic complaints (small text, orientation) are forgiven.
+    const rejectedHard = new Set(visionRejectLog.filter(r => r.kind !== 'minor_text' && r.kind !== 'orientation').map(r => r.url));
+    const softRejected = new Set(visionRejectLog.filter(r => r.kind === 'minor_text' || r.kind === 'orientation').map(r => r.url));
+    let checks = 0;
+    for (const u of pool.filter(x => !rejectedHard.has(x)).slice(0, 8)) {
+      if (!softRejected.has(u)) {
+        if (checks >= 4) continue;
+        checks++;
+        const v = await checkVision(u);
+        if (!v.ok && !v.unavailable) {
+          const kind = classifyReject(v.reason || '');
+          if (kind !== 'minor_text' && kind !== 'orientation') continue;
+        }
+      }
       if (await passesDelivery(u)) {
         console.log(`Recipe last-chance tier: accepting ${u.substring(0, 80)}`);
         (searchFeaturedImage as any)._lastAlternates = pool.filter(x => x !== u).slice(0, 6);
@@ -6828,6 +6842,33 @@ async function handleRequest(req: Request): Promise<Response> {
     resetFactsModel(request.factsModel);
     console.log(`Facts model: ${currentFactsModel}`);
     currentTemplateType = (request.templateType || '').toString().trim().toLowerCase();
+    // Photo repair: re-run the recipe photo search for one live WordPress post and
+    // swap only its lead featured image; article text is left untouched.
+    const repair = (request as any).imageRepair;
+    if (repair && repair.siteId && Number.isInteger(repair.wpPostId) && typeof repair.topic === 'string' && repair.topic.length < 300) {
+      currentTemplateType = 'recipe';
+      const url = await searchFeaturedImage(repair.topic);
+      const diag = (searchFeaturedImage as any)._lastImageDiag || null;
+      if (!url) return new Response(JSON.stringify({ success: false, error: 'no photo found', diag }), { headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
+      const sb = createAuthClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
+      const { data: site } = await sb.from('wordpress_sites').select('site_url, username, application_password').eq('id', repair.siteId).single();
+      if (!site) return new Response(JSON.stringify({ success: false, error: 'site not found' }), { status: 404, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
+      let base = site.site_url.trim(); if (!/^https?:\/\//.test(base)) base = 'https://' + base; base = base.replace(/\/+$/, '');
+      const auth = { Authorization: `Basic ${btoa(`${site.username}:${site.application_password}`)}` };
+      const r = await fetch(`${base}/wp-json/wp/v2/posts/${repair.wpPostId}?context=edit&_fields=id,title,content`, { headers: auth });
+      if (!r.ok) return new Response(JSON.stringify({ success: false, error: `wp get ${r.status}`, details: (await r.text()).slice(0, 300) }), { headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
+      const wp = await r.json();
+      const raw: string = wp?.content?.raw || '';
+      const prev = raw.match(/<img\b[^>]*class="[^"]*hotlinked-featured[^"]*"[^>]*>/i)?.[0] || '';
+      const proxied = `https://images.weserv.nl/?url=${encodeURIComponent(url.replace(/^https?:\/\//i, ''))}&w=1600&we&output=jpg&q=88`;
+      const alt = String(wp?.title?.raw || repair.topic).replace(/"/g, '&quot;');
+      const img = `<img src="${proxied}" alt="${alt}" class="hotlinked-featured skip-lazy no-lazyload" style="width:100%;max-width:100%;height:auto;display:block;margin-bottom:1rem;" />`;
+      const content = prev ? raw.replace(prev, img) : `<!-- wp:html -->\n${img}\n<!-- /wp:html -->\n${raw}`;
+      const u = await fetch(`${base}/wp-json/wp/v2/posts/${repair.wpPostId}`, { method: 'POST', headers: { ...auth, 'Content-Type': 'application/json' }, body: JSON.stringify({ content }) });
+      if (!u.ok) return new Response(JSON.stringify({ success: false, error: `wp update ${u.status}`, details: (await u.text()).slice(0, 300) }), { headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
+      await sb.from('posts').update({ featured_image_url: url }).eq('wordpress_post_id', repair.wpPostId).eq('site_id', repair.siteId);
+      return new Response(JSON.stringify({ success: true, url, replaced: !!prev, tier: diag?.chosen_tier || null }), { headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
+    }
     openaiKeys = Array.isArray(request.openaiApiKeys) ? request.openaiApiKeys.filter((k) => typeof k === 'string' && k.trim().length > 0) : [];
     openaiKeyIndex = 0;
     console.log(`Using AI provider: ${currentProvider}, model: ${currentModel}, templateType: ${currentTemplateType || 'none'}${currentProvider === 'openai' ? ` (${openaiKeys.length} key(s) for rotation)` : ''}`);

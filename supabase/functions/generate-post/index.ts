@@ -6850,7 +6850,7 @@ async function handleRequest(req: Request): Promise<Response> {
       const url = await searchFeaturedImage(repair.topic);
       const diag = (searchFeaturedImage as any)._lastImageDiag || null;
       if (!url) return new Response(JSON.stringify({ success: false, error: 'no photo found', diag }), { headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
-      const sb = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
+      const sb = createAuthClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
       const { data: site } = await sb.from('wordpress_sites').select('site_url, username, application_password').eq('id', repair.siteId).single();
       if (!site) return new Response(JSON.stringify({ success: false, error: 'site not found' }), { status: 404, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
       let base = site.site_url.trim(); if (!/^https?:\/\//.test(base)) base = 'https://' + base; base = base.replace(/\/+$/, '');
@@ -6863,7 +6863,7 @@ async function handleRequest(req: Request): Promise<Response> {
       const proxied = `https://images.weserv.nl/?url=${encodeURIComponent(url.replace(/^https?:\/\//i, ''))}&w=1600&we&output=jpg&q=88`;
       const alt = String(wp?.title?.raw || repair.topic).replace(/"/g, '&quot;');
       const img = `<img src="${proxied}" alt="${alt}" class="hotlinked-featured skip-lazy no-lazyload" style="width:100%;max-width:100%;height:auto;display:block;margin-bottom:1rem;" />`;
-      const content = prev ? raw.replace(prev, img) : (raw.match(/^\s*<!-- wp:html -->/) ? raw : '') ? raw : `<!-- wp:html -->\n${img}\n<!-- /wp:html -->\n${raw}`;
+      const content = prev ? raw.replace(prev, img) : `<!-- wp:html -->\n${img}\n<!-- /wp:html -->\n${raw}`;
       const u = await fetch(`${base}/wp-json/wp/v2/posts/${repair.wpPostId}`, { method: 'POST', headers: { ...auth, 'Content-Type': 'application/json' }, body: JSON.stringify({ content }) });
       if (!u.ok) return new Response(JSON.stringify({ success: false, error: `wp update ${u.status}`, details: (await u.text()).slice(0, 300) }), { headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
       await sb.from('posts').update({ featured_image_url: url }).eq('wordpress_post_id', repair.wpPostId).eq('wordpress_site_id', repair.siteId);

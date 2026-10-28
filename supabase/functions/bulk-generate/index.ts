@@ -1730,7 +1730,8 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
   //          and publish through the normal save/publish path.
   const isDI = job.ai_provider === 'deepinfra';
   const useBatch = isDI || ((job as any).use_batch === true && (job.ai_provider || 'mistral') === 'mistral');
-  const batchModel = isDI ? DEEPINFRA_MODEL : (job.ai_model || 'mistral-large-2512');
+  const diModel = isDI && /^[\w.-]+\/[\w.-]+$/.test(String(job.ai_model || '')) ? String(job.ai_model) : DEEPINFRA_MODEL;
+  const batchModel = isDI ? diModel : (job.ai_model || 'mistral-large-2512');
 
   type BatchWindowResult =
     | { kind: 'results'; results: Array<{ topic: TopicItem; topicIndex: number; success: boolean; completedPost?: any; failedPost?: any }> }
@@ -1895,7 +1896,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
             method: 'POST',
             url: '/v1/chat/completions',
             body: {
-              model: DEEPINFRA_MODEL,
+              model: diModel,
               messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
               temperature: 0.7,
               max_tokens: 6000,

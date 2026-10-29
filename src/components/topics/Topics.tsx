@@ -20,6 +20,7 @@ import { createTopicsCsv, topicExportHeaders, topicExportValues, deliverTopicExp
 interface SkippedTopic {
   topicName: string;
   slug: string;
+  reason: 'live' | 'list';
 }
 
 // Loads every known slug for the site (paged) so imports can apply the same
@@ -104,9 +105,9 @@ export function Topics() {
     const uploadSlugs = new Set<string>();
     uniqueLines.forEach((line) => {
       const liveHit = markAsSkip ? null : findDuplicateSlug(line, existingSlugs);
-      if (liveHit) { skipped.push({ topicName: line, slug: liveHit }); return; }
+      if (liveHit) { skipped.push({ topicName: line, slug: liveHit, reason: 'live' }); return; }
       const listHit = findDuplicateSlug(line, uploadSlugs);
-      if (listHit) { skipped.push({ topicName: line, slug: `${listHit} (repeated in list)` }); return; }
+      if (listHit) { skipped.push({ topicName: line, slug: listHit, reason: 'list' }); return; }
       for (const v of slugVariants(line).slice(0, 2)) uploadSlugs.add(v);
       toAdd.push({ name: line, keywords: [], postsCount: 0, siteId: bulkSiteId, isSkip: markAsSkip });
     });
@@ -122,11 +123,13 @@ export function Topics() {
     setSkippedTopics(skipped);
     setIsBulkAdding(false);
 
+    const liveSkipped = skipped.filter((s) => s.reason === 'live').length;
+    const listSkipped = skipped.length - liveSkipped;
     toast({
       title: markAsSkip ? 'Skip topics added' : 'Bulk topics processed',
       description: markAsSkip
         ? `Added ${toAdd.length.toLocaleString()} skip topics (dup check bypassed). Toggle "Skip Duplicate Check" in Bulk Generate to publish with -2 slugs.`
-        : `Added ${toAdd.length.toLocaleString()}, skipped ${skipped.length.toLocaleString()} already published, total ${uniqueLines.length.toLocaleString()}.`,
+        : `Added ${toAdd.length.toLocaleString()} of ${uniqueLines.length.toLocaleString()}. Skipped: ${liveSkipped.toLocaleString()} already live on WordPress, ${listSkipped.toLocaleString()} repeated or a spelling variant within your list.`,
     });
   };
 
@@ -450,26 +453,56 @@ export function Topics() {
             )}
           </Button>
 
-          {skippedTopics.length > 0 && (
-            <div className="p-3 rounded-lg bg-destructive/10 border border-destructive/20">
-              <div className="flex items-center gap-2 text-destructive text-sm font-medium mb-2">
-                <AlertCircle className="w-4 h-4" />
-                {skippedTopics.length.toLocaleString()} topic(s) skipped (already published)
-              </div>
-              <div className="space-y-1 text-xs text-muted-foreground">
-                {skippedTopics.slice(0, 5).map((post, idx) => (
-                  <div key={idx} className="truncate">
-                    "{post.topicName}" → /{post.slug}/
+          {skippedTopics.length > 0 && (() => {
+            const liveGroup = skippedTopics.filter((s) => s.reason === 'live');
+            const listGroup = skippedTopics.filter((s) => s.reason === 'list');
+            return (
+              <div className="p-3 rounded-lg bg-destructive/10 border border-destructive/20 space-y-3">
+                <div className="flex items-center gap-2 text-destructive text-sm font-medium">
+                  <AlertCircle className="w-4 h-4" />
+                  {skippedTopics.length.toLocaleString()} topic(s) skipped
+                </div>
+                {liveGroup.length > 0 && (
+                  <div>
+                    <div className="text-xs font-medium text-foreground mb-1">
+                      {liveGroup.length.toLocaleString()} already live on WordPress:
+                    </div>
+                    <div className="space-y-1 text-xs text-muted-foreground">
+                      {liveGroup.slice(0, 5).map((post, idx) => (
+                        <div key={idx} className="truncate">
+                          "{post.topicName}" → /{post.slug}/
+                        </div>
+                      ))}
+                      {liveGroup.length > 5 && (
+                        <div className="text-muted-foreground">
+                          ...and {(liveGroup.length - 5).toLocaleString()} more
+                        </div>
+                      )}
+                    </div>
                   </div>
-                ))}
-                {skippedTopics.length > 5 && (
-                  <div className="text-muted-foreground">
-                    ...and {(skippedTopics.length - 5).toLocaleString()} more
+                )}
+                {listGroup.length > 0 && (
+                  <div>
+                    <div className="text-xs font-medium text-foreground mb-1">
+                      {listGroup.length.toLocaleString()} repeated or a spelling variant within your list:
+                    </div>
+                    <div className="space-y-1 text-xs text-muted-foreground">
+                      {listGroup.slice(0, 5).map((post, idx) => (
+                        <div key={idx} className="truncate">
+                          "{post.topicName}" → matches /{post.slug}/
+                        </div>
+                      ))}
+                      {listGroup.length > 5 && (
+                        <div className="text-muted-foreground">
+                          ...and {(listGroup.length - 5).toLocaleString()} more
+                        </div>
+                      )}
+                    </div>
                   </div>
                 )}
               </div>
-            </div>
-          )}
+            );
+          })()}
         </CardContent>
       </Card>
 

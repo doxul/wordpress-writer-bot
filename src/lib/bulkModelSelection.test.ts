@@ -1,0 +1,24 @@
+/// <reference types="bun" />
+import { describe, expect, test } from 'bun:test';
+import { resolveBulkModel } from './bulkModelSelection';
+
+describe('automatic DeepInfra recipe hybrid', () => {
+  test('selects Llama prose with the existing DeepSeek card trigger for Recipe templates', () => {
+    expect(resolveBulkModel('deepinfra', 'recipe', 'deepseek-ai/DeepSeek-V4-Flash'))
+      .toBe('meta-llama/Meta-Llama-3.1-8B-Instruct');
+  });
+
+  test('restores DeepSeek when switching away from a Recipe template', () => {
+    expect(resolveBulkModel('deepinfra', 'article', 'meta-llama/Meta-Llama-3.1-8B-Instruct'))
+      .toBe('deepseek-ai/DeepSeek-V4-Flash');
+  });
+
+  test('uses the DeepInfra default while templates are still loading', () => {
+    expect(resolveBulkModel('deepinfra', undefined, 'claude-sonnet-4-20250514'))
+      .toBe('deepseek-ai/DeepSeek-V4-Flash');
+  });
+
+  test('preserves manual model selection for other providers on recipes', () => {
+    expect(resolveBulkModel('deepseek', 'recipe', 'deepseek-chat')).toBe('deepseek-chat');
+  });
+});

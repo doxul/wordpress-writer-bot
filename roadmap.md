@@ -1,5 +1,5 @@
 ## Seal Beach bulk topics
-- [ ] Load selected website topics independently of the global preview; verify Seal Beach topics appear without starting a run.
+- [x] Load selected website topics independently of the global preview; verified all 4,778 Seal Beach topics appear in the signed-in Bulk page without starting a run (7 tests passed).
 
 ## Fresh CineNetWorth active-post scan
 - [x] Compile and validate the completed duplicate/typo and full-body quality reports as color-coded Excel and CSV files; retain original findings and mark identity conflicts for review.

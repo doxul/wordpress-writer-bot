@@ -123,11 +123,13 @@ export function Topics() {
     setSkippedTopics(skipped);
     setIsBulkAdding(false);
 
+    const liveSkipped = skipped.filter((s) => s.reason === 'live').length;
+    const listSkipped = skipped.length - liveSkipped;
     toast({
       title: markAsSkip ? 'Skip topics added' : 'Bulk topics processed',
       description: markAsSkip
         ? `Added ${toAdd.length.toLocaleString()} skip topics (dup check bypassed). Toggle "Skip Duplicate Check" in Bulk Generate to publish with -2 slugs.`
-        : `Added ${toAdd.length.toLocaleString()}, skipped ${skipped.length.toLocaleString()} already published, total ${uniqueLines.length.toLocaleString()}.`,
+        : `Added ${toAdd.length.toLocaleString()} of ${uniqueLines.length.toLocaleString()}. Skipped: ${liveSkipped.toLocaleString()} already live on WordPress, ${listSkipped.toLocaleString()} repeated or a spelling variant within your list.`,
     });
   };
 

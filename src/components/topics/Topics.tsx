@@ -20,6 +20,7 @@ import { createTopicsCsv, topicExportHeaders, topicExportValues, deliverTopicExp
 interface SkippedTopic {
   topicName: string;
   slug: string;
+  reason: 'live' | 'list';
 }
 
 // Loads every known slug for the site (paged) so imports can apply the same
@@ -104,9 +105,9 @@ export function Topics() {
     const uploadSlugs = new Set<string>();
     uniqueLines.forEach((line) => {
       const liveHit = markAsSkip ? null : findDuplicateSlug(line, existingSlugs);
-      if (liveHit) { skipped.push({ topicName: line, slug: liveHit }); return; }
+      if (liveHit) { skipped.push({ topicName: line, slug: liveHit, reason: 'live' }); return; }
       const listHit = findDuplicateSlug(line, uploadSlugs);
-      if (listHit) { skipped.push({ topicName: line, slug: `${listHit} (repeated in list)` }); return; }
+      if (listHit) { skipped.push({ topicName: line, slug: listHit, reason: 'list' }); return; }
       for (const v of slugVariants(line).slice(0, 2)) uploadSlugs.add(v);
       toAdd.push({ name: line, keywords: [], postsCount: 0, siteId: bulkSiteId, isSkip: markAsSkip });
     });

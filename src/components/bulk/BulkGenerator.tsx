@@ -1,4 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { loadBulkTopicPages } from '@/lib/bulkTopics';
 import { FileStack, Play, Clock, Sparkles, Globe, LayoutTemplate, Check, X, Loader2, Pause, Trash2, Calendar, AlertTriangle, RotateCcw, ChevronLeft, ChevronRight } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -111,7 +113,7 @@ function isJobStuck(job: BulkJob): boolean {
 }
 
 export function BulkGenerator() {
-  const { aiSettings, wordpressConfig, templates, topics, topicCountsBySite } = useAppStore();
+  const { aiSettings, wordpressConfig, templates } = useAppStore();
   const { toast } = useToast();
   
   const [topicStatuses, setTopicStatuses] = useState<TopicStatus[]>([]);
@@ -159,11 +161,29 @@ export function BulkGenerator() {
   const isDeepinfraRecipe = provider === 'deepinfra' && selectedTemplate?.type === 'recipe';
   const selectedModel = resolveBulkModel(provider, selectedTemplate?.type, model);
 
-  // Get topics filtered by selected site
+  // The global store is a recent-topic preview and may contain none for this site.
+  // Separate query keys prevent a slow previous website request replacing this list.
+  const siteTopicsQuery = useQuery({
+    queryKey: ['bulk-topics', selectedSiteId],
+    enabled: !!selectedSiteId,
+    queryFn: () => loadBulkTopicPages(async (from, to) => {
+      const { data, error } = await supabase
+        .from('topics')
+        .select('id, name, is_skip')
+        .eq('site_id', selectedSiteId)
+        .order('sort_order', { ascending: true, nullsFirst: false })
+        .order('created_at', { ascending: true })
+        .order('id', { ascending: true })
+        .range(from, to);
+      if (error) throw error;
+      return data ?? [];
+    }),
+  });
   const filteredTopics = useMemo(() => {
-    if (!selectedSiteId) return [];
-    return topics.filter(t => t.siteId === selectedSiteId);
-  }, [topics, selectedSiteId]);
+    return (siteTopicsQuery.data ?? []).map(t => ({
+      id: t.id, name: t.name, isSkip: t.is_skip,
+    }));
+  }, [siteTopicsQuery.data]);
 
   // Update topic statuses when site changes
   useEffect(() => {
@@ -301,7 +321,7 @@ export function BulkGenerator() {
       // If user selected ALL loaded topics and the site has more topics in DB
       // than were loaded into memory, fetch the full list from DB so the bulk
       // job runs against every topic for this site.
-      const fullSiteCount = topicCountsBySite[selectedSiteId] ?? topicStatuses.length;
+      const fullSiteCount = filteredTopics.length;
       let topicsForJob: Array<{ name: string; keywords: string[]; is_skip?: boolean }> =
         selectedTopics.map(t => ({ name: t.name, keywords: [], is_skip: !!t.isSkip }));
 
@@ -666,7 +686,7 @@ export function BulkGenerator() {
               <div className="flex items-center gap-2">
                 {selectedSiteId && (
                   <Badge variant="outline" className="border-primary/40 text-primary">
-                    {(topicCountsBySite[selectedSiteId] ?? topicStatuses.length).toLocaleString()} total
+                    {filteredTopics.length.toLocaleString()} total
                   </Badge>
                 )}
                 <Badge variant="secondary">
@@ -681,6 +701,18 @@ export function BulkGenerator() {
                 <Globe className="w-12 h-12 mx-auto mb-3 opacity-50" />
                 <p>Select a website first</p>
                 <p className="text-sm mt-1">Topics are grouped by website</p>
+              </div>
+            ) : siteTopicsQuery.isFetching ? (
+              <div className="text-center py-12 text-muted-foreground" role="status">
+                <Loader2 className="w-8 h-8 mx-auto mb-3 animate-spin" />
+                <p>Loading website topics…</p>
+              </div>
+            ) : siteTopicsQuery.isError ? (
+              <div className="text-center py-12 text-muted-foreground" role="alert">
+                <p>Could not load topics for this website.</p>
+                <Button variant="outline" className="mt-3" onClick={() => siteTopicsQuery.refetch()}>
+                  <RotateCcw className="w-4 h-4 mr-2" />Retry
+                </Button>
               </div>
             ) : topicStatuses.length === 0 ? (
               <div className="text-center py-12 text-muted-foreground">
@@ -1037,7 +1069,7 @@ export function BulkGenerator() {
               size="lg"
               className="w-full"
               onClick={handleStartBulkGeneration}
-              disabled={isStartingJob || selectedCount === 0}
+              disabled={isStartingJob || siteTopicsQuery.isFetching || siteTopicsQuery.isError || selectedCount === 0}
             >
               {isStartingJob ? (
                 <>

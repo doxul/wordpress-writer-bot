@@ -7388,16 +7388,16 @@ async function handleRequest(req: Request): Promise<Response> {
         `<a class="recipe-header-btn" href="javascript:void(function(){if(window.sidebar&&window.sidebar.addPanel){window.sidebar.addPanel(document.title,window.location.href,\'\')}else if(window.external&&(\'AddFavorite\' in window.external)){window.external.AddFavorite(window.location.href,document.title)}else{alert(\'Press \'+(/Mac/i.test(navigator.platform)?\'Cmd\':\'Ctrl\')+\'+D to bookmark this page.\')}}())" style="font-size:10px;display:inline-flex;align-items:center;gap:6px;padding:8px 16px;line-height:1.2 !important;white-space:nowrap;height:auto !important;min-height:0 !important;border-radius:50px;text-decoration:none;font-weight:600;color:${colorTextDark};background:transparent;border:1.5px solid ${colorTextDark};font-family:${recipeFontCss};">❤️ Add to Collection</a>` +
         `</div></div></div>` +
         `<div class="wprm-recipe-times-container recipe-header-times" style="display:flex;flex-wrap:wrap;border-top:1px solid ${colorAccent};border-bottom:1px solid ${colorAccent};margin-top:24px;">` +
-        `<div class="recipe-header-time" style="flex:1;min-width:80px;padding:10px 16px;text-align:center;border-right:1px solid ${colorAccent};"><span class="recipe-header-time-label" style="font-size:16px;display:block;color:${colorTextLight};font-weight:400;font-family:${recipeFontCss};">Prep Time</span><span class="recipe-header-time-value" style="font-size:16px;display:block;font-weight:600;color:${colorTextDark};font-family:${recipeFontCss};">${recipeData.prepTime || 'N/A'}</span></div>` +
-        `<div class="recipe-header-time" style="flex:1;min-width:80px;padding:10px 16px;text-align:center;border-right:1px solid ${colorAccent};"><span class="recipe-header-time-label" style="font-size:16px;display:block;color:${colorTextLight};font-weight:400;font-family:${recipeFontCss};">Cook Time</span><span class="recipe-header-time-value" style="font-size:16px;display:block;font-weight:600;color:${colorTextDark};font-family:${recipeFontCss};">${cookTime}</span></div>` +
-        `<div class="recipe-header-time" style="flex:1;min-width:80px;padding:10px 16px;text-align:center;border-right:1px solid ${colorAccent};"><span class="recipe-header-time-label" style="font-size:16px;display:block;color:${colorTextLight};font-weight:400;font-family:${recipeFontCss};">Resting Time</span><span class="recipe-header-time-value" style="font-size:16px;display:block;font-weight:600;color:${colorTextDark};font-family:${recipeFontCss};">${restingTime}</span></div>` +
-        `<div class="recipe-header-time" style="flex:1;min-width:80px;padding:10px 16px;text-align:center;"><span class="recipe-header-time-label" style="font-size:16px;display:block;color:${colorTextLight};font-weight:400;font-family:${recipeFontCss};">Total Time</span><span class="recipe-header-time-value" style="font-size:16px;display:block;font-weight:600;color:${colorTextDark};font-family:${recipeFontCss};">${recipeData.totalTime || 'N/A'}</span></div>` +
+        `<div class="recipe-header-time" style="flex:1;min-width:80px;padding:10px 16px;text-align:center;border-right:1px solid ${colorAccent};"><span class="recipe-header-time-label" style="display:block;color:${colorTextLight};font-weight:400;font-family:${recipeFontCss};">Prep Time</span><span class="recipe-header-time-value" style="display:block;font-weight:600;color:${colorTextDark};font-family:${recipeFontCss};">${recipeData.prepTime || 'N/A'}</span></div>` +
+        `<div class="recipe-header-time" style="flex:1;min-width:80px;padding:10px 16px;text-align:center;border-right:1px solid ${colorAccent};"><span class="recipe-header-time-label" style="display:block;color:${colorTextLight};font-weight:400;font-family:${recipeFontCss};">Cook Time</span><span class="recipe-header-time-value" style="display:block;font-weight:600;color:${colorTextDark};font-family:${recipeFontCss};">${cookTime}</span></div>` +
+        `<div class="recipe-header-time" style="flex:1;min-width:80px;padding:10px 16px;text-align:center;border-right:1px solid ${colorAccent};"><span class="recipe-header-time-label" style="display:block;color:${colorTextLight};font-weight:400;font-family:${recipeFontCss};">Resting Time</span><span class="recipe-header-time-value" style="display:block;font-weight:600;color:${colorTextDark};font-family:${recipeFontCss};">${restingTime}</span></div>` +
+        `<div class="recipe-header-time" style="flex:1;min-width:80px;padding:10px 16px;text-align:center;"><span class="recipe-header-time-label" style="display:block;color:${colorTextLight};font-weight:400;font-family:${recipeFontCss};">Total Time</span><span class="recipe-header-time-value" style="display:block;font-weight:600;color:${colorTextDark};font-family:${recipeFontCss};">${recipeData.totalTime || 'N/A'}</span></div>` +
         `</div>` +
         `<div class="recipe-header-chips" style="display:flex;flex-wrap:wrap;gap:8px;margin-top:16px;justify-content:center;">` +
-        `<span class="recipe-header-chip" style="font-size:16px;display:inline-block;padding:4px 14px;border-radius:50px;background:${colorAccent};color:#fff;font-family:${recipeFontCss};">Servings: ${recipeData.servings || 'N/A'}</span>` +
-        `${recipeData.course ? `<span class="recipe-header-chip" style="font-size:16px;display:inline-block;padding:4px 14px;border-radius:50px;background:${colorAccent};color:#fff;font-family:${recipeFontCss};">Course: ${recipeData.course}</span>` : ''}` +
-        `<span class="recipe-header-chip" style="font-size:16px;display:inline-block;padding:4px 14px;border-radius:50px;background:${colorAccent};color:#fff;font-family:${recipeFontCss};">Cuisine: ${recipeData.cuisine || 'International'}</span>` +
-        `${recipeData.calories ? `<span class="recipe-header-chip" style="font-size:16px;display:inline-block;padding:4px 14px;border-radius:50px;background:${colorAccent};color:#fff;font-family:${recipeFontCss};">Calories: ${recipeData.calories}</span>` : ''}` +
+        `<span class="recipe-header-chip" style="display:inline-block;padding:4px 14px;border-radius:50px;background:${colorAccent};color:#fff;font-family:${recipeFontCss};">Servings: ${recipeData.servings || 'N/A'}</span>` +
+        `${recipeData.course ? `<span class="recipe-header-chip" style="display:inline-block;padding:4px 14px;border-radius:50px;background:${colorAccent};color:#fff;font-family:${recipeFontCss};">Course: ${recipeData.course}</span>` : ''}` +
+        `<span class="recipe-header-chip" style="display:inline-block;padding:4px 14px;border-radius:50px;background:${colorAccent};color:#fff;font-family:${recipeFontCss};">Cuisine: ${recipeData.cuisine || 'International'}</span>` +
+        `${recipeData.calories ? `<span class="recipe-header-chip" style="display:inline-block;padding:4px 14px;border-radius:50px;background:${colorAccent};color:#fff;font-family:${recipeFontCss};">Calories: ${recipeData.calories}</span>` : ''}` +
         `</div></div></div>`;
       blocks.push(wpHtml(headerBlock));
 
@@ -7413,8 +7413,8 @@ async function handleRequest(req: Request): Promise<Response> {
       const sectionBodyStyle = (extra = '') =>
         `margin:0;padding:0 32px 24px 32px;background:${colorBgLight};${cardSide}border-bottom:1px solid ${colorBorder};${extra}`;
       const radiusStyleRaw = `border-bottom-left-radius:8px;border-bottom-right-radius:8px;`;
-      const listReset = `margin:0;padding:0;display:flex;flex-direction:column;gap:8px;`;
-      const itemReset = `margin:0;padding:0;display:flex;align-items:flex-start;gap:10px;line-height:2em !important;`;
+      const listReset = `margin:0;padding:0;display:flex;flex-direction:column;gap:0;`;
+      const itemReset = `margin:0;padding:8px 0;border-bottom:1px solid ${colorBorder};display:flex;align-items:flex-start;gap:10px;line-height:2em !important;`;
       const itemTextStyle = `display:block;min-width:0;flex:1;line-height:2em !important;`;
 
       const renderRawList = (items: string[], ordered: boolean) => {
@@ -7433,7 +7433,7 @@ async function handleRequest(req: Request): Promise<Response> {
         const inner: string[] = [];
         for (const group of groups) {
           if (group?.heading) {
-            inner.push(`<h3 style="margin:0 0 8px 0;line-height:3em !important;font-family:${recipeFontCss};">${group.heading}</h3>`);
+            inner.push(`<h3 style="margin:8px 0 0 0;font-weight:700;color:${colorAccent};line-height:3em !important;font-family:${recipeFontCss};">${group.heading}</h3>`);
           }
           const items = (group?.items || []).map((item: string) => `${dotSpan}<span style="${itemTextStyle}">${item}</span>`);
           if (items.length) inner.push(renderRawList(items, false));

@@ -7,10 +7,11 @@
 ## What I'll change
 1. **Template setting:** change the Recipe template font from Delius to Poppins and the colour from #6767AB to #CF6272. Every future post on every site using this template will pick this up.
 2. **Card styling for future posts:** bring back the old card's look in the recipe card code. That means:
-   - ingredient rows at 2em with thin grey dividers and pink dots
-   - small bold pink group names
-   - section headings at 3em
-   - direction steps with a divider under each, 0.95rem text, and a 1.7 line height
+   - no fixed text sizes in the card; all text and heading sizes come from the WordPress theme
+   - line height 2em for all text, 3em for all headings
+   - ingredient rows with thin grey dividers and pink dots
+   - bold pink group names
+   - direction steps with a divider under each
    - pink time borders and chips
    
    The editable block structure and the rest of the article stay as they are.

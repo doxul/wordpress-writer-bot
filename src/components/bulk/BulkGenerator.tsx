@@ -18,6 +18,7 @@ import { useAppStore } from '@/stores/appStore';
 import { useToast } from '@/hooks/use-toast';
 import { supabase } from '@/integrations/supabase/client';
 import type { AIProvider } from '@/types';
+import { DEEPINFRA_DEFAULT_MODEL, DEEPINFRA_RECIPE_HYBRID_MODEL, resolveBulkModel } from '@/lib/bulkModelSelection';
 
 const mistralModels = [
   { value: 'mistral-large-2512', label: 'mistral-large-2512 (mistral large 3)' },
@@ -40,7 +41,11 @@ const zaiModels = [
 ];
 
 const deepinfraModels = [
-  { value: 'deepseek-ai/DeepSeek-V4-Flash', label: 'DeepSeek V4 Flash (batch rate, results within 24h)' },
+  { value: DEEPINFRA_DEFAULT_MODEL, label: 'DeepSeek V4 Flash (batch rate, results within 24h)' },
+];
+
+const deepinfraRecipeModels = [
+  { value: DEEPINFRA_RECIPE_HYBRID_MODEL, label: 'Hybrid: Llama 3.1 8B + DeepSeek V4 Flash' },
 ];
 
 const deepseekModels = [
@@ -119,6 +124,7 @@ export function BulkGenerator() {
     provider === 'lovable-ai' ? 'google/gemini-3-flash-preview' :
     provider === 'openai' ? aiSettings.defaultOpenAIModel :
     provider === 'zai' ? 'glm-5.3-flash' :
+    provider === 'deepinfra' ? DEEPINFRA_DEFAULT_MODEL :
     aiSettings.defaultClaudeModel
   );
   const [factsModel, setFactsModel] = useState<string>('mistral-large-2512');
@@ -150,6 +156,8 @@ export function BulkGenerator() {
   const sites = wordpressConfig?.sites || [];
   const selectedSite = sites.find(s => s.id === selectedSiteId);
   const selectedTemplate = templates?.find(t => t.id === selectedTemplateId);
+  const isDeepinfraRecipe = provider === 'deepinfra' && selectedTemplate?.type === 'recipe';
+  const selectedModel = resolveBulkModel(provider, selectedTemplate?.type, model);
 
   // Get topics filtered by selected site
   const filteredTopics = useMemo(() => {
@@ -250,7 +258,7 @@ export function BulkGenerator() {
     else if (newProvider === 'lovable-ai') setModel('google/gemini-3-flash-preview');
     else if (newProvider === 'openai') setModel(aiSettings.defaultOpenAIModel);
     else if (newProvider === 'zai') setModel('glm-5.3-flash');
-    else if (newProvider === 'deepinfra') setModel('deepseek-ai/DeepSeek-V4-Flash');
+    else if (newProvider === 'deepinfra') setModel(DEEPINFRA_DEFAULT_MODEL);
     else setModel(aiSettings.defaultClaudeModel);
   };
 
@@ -342,7 +350,7 @@ export function BulkGenerator() {
           schedule_first_immediate: true,
           schedule_start_at: scheduleEnabled ? (scheduleStartAt ? scheduleStartAt.toISOString() : null) : null,
           ai_provider: provider,
-          ai_model: model,
+          ai_model: selectedModel,
           facts_model: factsModel,
           skip_duplicate_check: skipDuplicateCheck,
           use_research: useResearch,
@@ -473,7 +481,7 @@ export function BulkGenerator() {
     }
   };
 
-  const models = provider === 'mistral' ? mistralModels : provider === 'deepseek' ? deepseekModels : provider === 'lovable-ai' ? googleModels : provider === 'openai' ? openaiModels : provider === 'zai' ? zaiModels : provider === 'deepinfra' ? deepinfraModels : claudeModels;
+  const models = provider === 'mistral' ? mistralModels : provider === 'deepseek' ? deepseekModels : provider === 'lovable-ai' ? googleModels : provider === 'openai' ? openaiModels : provider === 'zai' ? zaiModels : provider === 'deepinfra' ? (isDeepinfraRecipe ? deepinfraRecipeModels : deepinfraModels) : claudeModels;
   const selectedCount = topicStatuses.filter(t => t.selected).length;
 
   const getSiteName = (siteId: string | null) => {
@@ -825,14 +833,14 @@ export function BulkGenerator() {
                   <SelectItem value="lovable-ai">🌐 Google Gemini (Lovable AI)</SelectItem>
                   <SelectItem value="openai">🟢 OpenAI</SelectItem>
                   <SelectItem value="zai">🟣 Z.ai (GLM)</SelectItem>
-                  <SelectItem value="deepinfra">📦 DeepInfra Batch (DeepSeek, recipes)</SelectItem>
+                  <SelectItem value="deepinfra">📦 DeepInfra Batch</SelectItem>
                 </SelectContent>
               </Select>
             </div>
 
             <div className="space-y-2">
               <Label>Model</Label>
-              <Select value={model} onValueChange={setModel}>
+              <Select value={selectedModel} onValueChange={setModel} disabled={isDeepinfraRecipe}>
                 <SelectTrigger className="bg-input">
                   <SelectValue />
                 </SelectTrigger>

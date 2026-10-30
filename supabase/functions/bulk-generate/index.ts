@@ -1,3 +1,4 @@
+import { decideBatchWindow, shouldPauseForWaste } from './batch-window.ts';
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { corsHeaders } from 'npm:@supabase/supabase-js@2/cors';
@@ -2158,6 +2159,10 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       const left = (await loadTopicRows()).filter((r: any) => r.status !== 'assembled').length;
       if (left === 0) await supabase.from('mistral_batch_jobs').update({ status: 'assembled' }).eq('id', batchRow.id);
       await setBatchPhase(null);
+      // Topics past the end of the reused batch go into the next batch, once this one is used up.
+      if (leftoverTopics.length && left === 0 && depth < 1) {
+        return runBatchWindow(leftoverTopics, baseIndex, indexFor, depth + 1);
+      }
       return { kind: 'results', results: [] };
     }
     const rows = await loadTopicRows();

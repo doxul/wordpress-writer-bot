@@ -1,3 +1,4 @@
+import { decideBatchWindow, shouldPauseForWaste } from './batch-window.ts';
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { corsHeaders } from 'npm:@supabase/supabase-js@2/cors';
@@ -1780,10 +1781,11 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
     }
   }
 
-  async function runBatchWindow(genBatch: TopicItem[], baseIndex: number, indexFor: (t: TopicItem, i: number) => number): Promise<BatchWindowResult> {
-    const names = genBatch.map((t) => t.name);
+  async function runBatchWindow(genBatch: TopicItem[], baseIndex: number, indexFor: (t: TopicItem, i: number) => number, depth = 0): Promise<BatchWindowResult> {
+    let names = genBatch.map((t) => t.name);
+    let leftoverTopics: TopicItem[] = [];
 
-    // --- find a resumable batch row for exactly this window ---
+    // --- find a resumable batch row for this window (always scoped to this job) ---
     let batchRow: any = null;
     const { data: openRows } = await supabase
       .from('mistral_batch_jobs')
@@ -1797,18 +1799,34 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       const { data: candTopics } = await supabase
         .from('mistral_batch_topics')
         .select('topic_name')
-        .eq('batch_job_id', candidate.id);
+        .eq('batch_job_id', candidate.id)
+        .eq('bulk_job_id', jobId);
       const candNames = new Set((candTopics || []).map((r: any) => r.topic_name));
-      // DeepInfra batches hold every remaining job topic; any later window is a subset.
-      const sameWindow = isDI
-        ? names.every((n) => candNames.has(n))
-        : (candNames.size === new Set(names).size && names.every((n) => candNames.has(n)));
-      if (sameWindow) {
+      const decision = decideBatchWindow(isDI, names, candNames);
+      if (decision.action === 'reuse') {
         batchRow = candidate;
-        console.log(`Batch: resuming batch job ${candidate.id} (status=${candidate.status})`);
+        if (isDI && decision.leftover.length) {
+          const left = new Set(decision.leftover);
+          leftoverTopics = genBatch.filter((t) => left.has(t.name));
+          names = decision.overlap;
+        }
+        console.log(`Batch: resuming batch job ${candidate.id} (status=${candidate.status}, leftover=${leftoverTopics.length})`);
       } else {
+        if (isDI) {
+          const { count } = await supabase
+            .from('mistral_batch_jobs')
+            .select('id', { count: 'exact', head: true })
+            .eq('bulk_job_id', jobId)
+            .eq('status', 'failed')
+            .gt('returned_count', 0);
+          if (shouldPauseForWaste((count || 0) + (Number(candidate.returned_count) > 0 ? 1 : 0))) {
+            const msg = 'Paused: a paid DeepInfra batch would be discarded and re-ordered. Stopped to protect your balance.';
+            await fencedJobUpdate({ status: 'paused', error: msg, current_activity: msg });
+            throw new Error(msg);
+          }
+        }
         console.log(`Batch: abandoning stale batch job ${candidate.id} (different window)`);
-        await supabase.from('mistral_batch_jobs').update({ status: 'failed', error: 'Superseded by a new window' }).eq('id', candidate.id);
+        await supabase.from('mistral_batch_jobs').update({ status: 'failed', error: 'Superseded by a new window' }).eq('id', candidate.id).eq('bulk_job_id', jobId);
       }
     }
 
@@ -2141,6 +2159,10 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       const left = (await loadTopicRows()).filter((r: any) => r.status !== 'assembled').length;
       if (left === 0) await supabase.from('mistral_batch_jobs').update({ status: 'assembled' }).eq('id', batchRow.id);
       await setBatchPhase(null);
+      // Topics past the end of the reused batch go into the next batch, once this one is used up.
+      if (leftoverTopics.length && left === 0 && depth < 1) {
+        return runBatchWindow(leftoverTopics, baseIndex, indexFor, depth + 1);
+      }
       return { kind: 'results', results: [] };
     }
     const rows = await loadTopicRows();

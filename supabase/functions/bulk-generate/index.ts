@@ -1,4 +1,5 @@
 import { decideBatchWindow, shouldPauseForWaste } from './batch-window.ts';
+const PAID_SUPERSEDED = 'Superseded by a new window (paid batch discarded)';
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { corsHeaders } from 'npm:@supabase/supabase-js@2/cors';
@@ -1818,7 +1819,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
             .select('id', { count: 'exact', head: true })
             .eq('bulk_job_id', jobId)
             .eq('status', 'failed')
-            .gt('returned_count', 0);
+            .eq('error', PAID_SUPERSEDED);
           if (shouldPauseForWaste((count || 0) + (Number(candidate.returned_count) > 0 ? 1 : 0))) {
             const msg = 'Paused: a paid DeepInfra batch would be discarded and re-ordered. Stopped to protect your balance.';
             await fencedJobUpdate({ status: 'paused', error: msg, current_activity: msg });
@@ -1826,7 +1827,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           }
         }
         console.log(`Batch: abandoning stale batch job ${candidate.id} (different window)`);
-        await supabase.from('mistral_batch_jobs').update({ status: 'failed', error: 'Superseded by a new window' }).eq('id', candidate.id).eq('bulk_job_id', jobId);
+        await supabase.from('mistral_batch_jobs').update({ status: 'failed', error: isDI && Number(candidate.returned_count) > 0 ? PAID_SUPERSEDED : 'Superseded by a new window' }).eq('id', candidate.id).eq('bulk_job_id', jobId);
       }
     }
 

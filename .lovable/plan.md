@@ -19,6 +19,7 @@ The earlier 1,000-post Shebas run didn't hit this. It had exactly 1,000 topics, 
 3. Add a spending guard: pause the job if the number of AI requests ordered goes above about 2.2× the posts published.
 4. Add tests for these cases: more than 1,000 topics, a check partway through, and resuming after a pause.
 5. Leave both jobs paused. They resume only when you say so, after you top up DeepInfra.
+6. Keep every bulk run fully separate. The records show the two sites were **not** mixed and similar keywords were **not** the cause. Each job already orders and tracks its own batches, and each job repeated its own batch by itself. To make sure runs never mix, batch lookups and results will always be matched by both the job and the batch, and a test will check that two runs going at once never touch each other's batches.
 
 ## Technical details
 - Bug location: `supabase/functions/bulk-generate/index.ts` `runBatchWindow`, the `sameWindow` check against the newest open `mistral_batch_jobs` row. When the current window has topics outside the candidate batch, the batch is marked `failed: Superseded by a new window` and a new one is submitted.

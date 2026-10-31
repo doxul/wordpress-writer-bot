@@ -34,3 +34,31 @@ export function mergeHybridHits(prose?: Hit, recipe?: Hit): Hit {
   if (!p?.blogIntro || !card) return { text: '', ...tokens };
   return { text: JSON.stringify({ blogIntro: p.blogIntro, recipe: card, faq: p.faq || '', conclusion: p.conclusion || '' }), ...tokens };
 }
+
+// ---- Repair routing (DeepInfra runs never call direct DeepSeek) ----
+// Mirrors generate-post's own acceptance thresholds: FAQ > 80 chars, conclusion >= 60 words.
+export type RepairKind = 'full' | 'prose';
+const words = (s: unknown) => String(s || '').replace(/<[^>]*>/g, ' ').trim().split(/\s+/).filter(Boolean).length;
+
+export function repairKindFor(body: Record<string, unknown>): RepairKind | null {
+  const pre = body.precomputed as any;
+  if (!pre) return 'full';
+  if (String(pre.faq || '').trim().length <= 80 || words(pre.conclusion) < 60) return 'prose';
+  return null;
+}
+
+// Fold a repair-batch hit into the original output. 'full' replaces it; 'prose'
+// only fills the FAQ/conclusion that were missing or short.
+export function applyRepair(base: Hit, repair: Hit | undefined, kind: RepairKind): Hit {
+  if (!repair) return base;
+  const tokens = {
+    promptTokens: (Number(base?.promptTokens) || 0) + (Number(repair?.promptTokens) || 0),
+    completionTokens: (Number(base?.completionTokens) || 0) + (Number(repair?.completionTokens) || 0),
+  };
+  if (kind === 'full') return { text: repair.error ? '' : (repair.text || ''), ...tokens };
+  const b = parseCombinedJSON(base?.text || '') || {};
+  const r = repair.error ? {} : (parseCombinedJSON(repair.text || '') || {});
+  const faq = String(b.faq || '').trim().length > 80 ? b.faq : (r.faq || b.faq || '');
+  const conclusion = words(b.conclusion) >= 60 ? b.conclusion : (r.conclusion || b.conclusion || '');
+  return { text: JSON.stringify({ ...b, faq, conclusion }), ...tokens };
+}

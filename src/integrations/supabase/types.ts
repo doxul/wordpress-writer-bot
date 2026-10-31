@@ -649,6 +649,9 @@ export type Database = {
           mistral_batch_id: string | null
           mistral_file_id: string | null
           model: string | null
+          repair_batch_id: string | null
+          repair_file_id: string | null
+          repair_status: string | null
           request_count: number
           returned_count: number
           status: string
@@ -664,6 +667,9 @@ export type Database = {
           mistral_batch_id?: string | null
           mistral_file_id?: string | null
           model?: string | null
+          repair_batch_id?: string | null
+          repair_file_id?: string | null
+          repair_status?: string | null
           request_count?: number
           returned_count?: number
           status?: string
@@ -679,6 +685,9 @@ export type Database = {
           mistral_batch_id?: string | null
           mistral_file_id?: string | null
           model?: string | null
+          repair_batch_id?: string | null
+          repair_file_id?: string | null
+          repair_status?: string | null
           request_count?: number
           returned_count?: number
           status?: string
@@ -706,6 +715,7 @@ export type Database = {
           prepare_searlo_calls: number
           prepared: Json | null
           prompts: Json
+          repair_kind: string | null
           results: Json
           status: string
           topic_index: number
@@ -722,6 +732,7 @@ export type Database = {
           prepare_searlo_calls?: number
           prepared?: Json | null
           prompts?: Json
+          repair_kind?: string | null
           results?: Json
           status?: string
           topic_index?: number
@@ -738,6 +749,7 @@ export type Database = {
           prepare_searlo_calls?: number
           prepared?: Json | null
           prompts?: Json
+          repair_kind?: string | null
           results?: Json
           status?: string
           topic_index?: number

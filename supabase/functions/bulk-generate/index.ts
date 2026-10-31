@@ -2111,52 +2111,119 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
     if (isDI) {
       // Only this window's topics; results are recorded straight into the job so a
       // mid-window hand-off never loses or double-counts a published post.
+      // Unusable/short output is never sent to live DeepSeek: it is held as
+      // 'needs_repair' and regenerated in one DeepSeek repair batch (batch rate).
       const wanted = new Set(names);
+      const assembleRows = async (todo: any[]): Promise<'continue' | 'done'> => {
+        for (let i = 0; i < todo.length; i += PARALLEL_BATCH_SIZE) {
+          if (Date.now() - startTime > MAX_EXECUTION_TIME - 45000) { await persistCounts(); return 'continue'; }
+          const status = await readJobStatus();
+          if (status === 'paused' || status === 'cancelled') { await persistCounts(); return 'continue'; }
+          const slice = todo.slice(i, i + PARALLEL_BATCH_SIZE);
+          await setActivity(`DeepInfra — assembling & publishing: ${slice.map((r: any) => r.topic_name).join(', ')}`);
+          await Promise.all(slice.map(async (r: any) => {
+            const src = topics.find((t) => t.name === r.topic_name);
+            const topic: TopicItem = { name: r.topic_name, keywords: r.topic_keywords || [], is_skip: !!src?.is_skip };
+            const base = (r.prepared?.hybrid || (r.prompts || []).some((p: any) => p?.label === 'recipe'))
+              ? mergeHybridHits((r.results || {}).combined, (r.results || {}).recipe)
+              : (r.results || {}).combined;
+            const repaired = !!r.repair_kind && !!(r.results || {}).repair;
+            const hit = repaired ? applyRepair(base, (r.results || {}).repair, r.repair_kind) : base;
+            const generationBody: Record<string, unknown> = { ...deepinfraRecipeBody(hit), noLiveTopup: true };
+            const kind = repairKindFor(generationBody);
+            if (kind && !repaired) {
+              await supabase.from('mistral_batch_topics').update({ status: 'needs_repair', repair_kind: kind }).eq('id', r.id);
+              return;
+            }
+            let outcome: any;
+            if (kind) {
+              outcome = { failedPost: { topic: r.topic_name, error: 'Still unusable after DeepSeek repair batch' } };
+            } else {
+              const gen = await processSingleTopic(r.topic_index, topic, generationBody);
+              if (!gen.success || !gen.result) {
+                outcome = { failedPost: { topic: r.topic_name, error: gen.error || 'Assemble failed' } };
+              } else {
+                const gr = gen.result;
+                gr.usage = gr.usage || {};
+                gr.usage.prompt_tokens = (Number(gr.usage.prompt_tokens) || 0) + (Number(hit?.promptTokens) || 0);
+                gr.usage.completion_tokens = (Number(gr.usage.completion_tokens) || 0) + (Number(hit?.completionTokens) || 0);
+                gr.usage.calls = (Number(gr.usage.calls) || 0) + 1;
+                gr.usage.batch = true;
+                if (repaired) {
+                  const rp = (r.results || {}).repair || {};
+                  gr.usage.repair_batch = { kind: r.repair_kind, prompt_tokens: Number(rp.promptTokens) || 0, completion_tokens: Number(rp.completionTokens) || 0 };
+                }
+                outcome = await saveAndPublishPost(r.topic_index, topic, gr);
+              }
+            }
+            if (outcome.completedPost && !completedPosts.some((c: any) => c.topic === r.topic_name && !c.skipped)) completedPosts.push(outcome.completedPost);
+            if (outcome.failedPost) failedPosts.push(outcome.failedPost);
+            await supabase.from('mistral_batch_topics').update({ status: 'assembled', error: outcome.failedPost?.error?.slice(0, 500) || null }).eq('id', r.id);
+          }));
+          await persistCounts();
+        }
+        return 'done';
+      };
+
       const all = await loadTopicRows();
       const todo = all.filter((r: any) => wanted.has(r.topic_name) && (r.status === 'returned' || r.status === 'failed'));
-      for (let i = 0; i < todo.length; i += PARALLEL_BATCH_SIZE) {
-        if (Date.now() - startTime > MAX_EXECUTION_TIME - 45000) {
-          await persistCounts();
-          return { kind: 'continue' };
+      if (await assembleRows(todo) === 'continue') return { kind: 'continue' };
+
+      // ---------- PHASE E: DeepSeek repair batch ----------
+      const needRepair = (await loadTopicRows()).filter((r: any) => r.status === 'needs_repair');
+      if (needRepair.length) {
+        const js = await readJobStatus();
+        if (js === 'paused' || js === 'cancelled') { await persistCounts(); return { kind: 'continue' }; }
+        await setBatchPhase('repairing');
+        if (!batchRow.repair_batch_id) {
+          const lines = needRepair.map((r: any) => {
+            const rp = buildDeepinfraRecipeRequest(r.topic_name, template, r.repair_kind === 'full' ? 'all' : 'prose');
+            return JSON.stringify({
+              custom_id: `${r.id}::repair`, method: 'POST', url: '/v1/chat/completions',
+              body: {
+                model: DEEPINFRA_MODEL,
+                messages: [{ role: 'system', content: rp.system }, { role: 'user', content: rp.user }],
+                temperature: 0.6, max_tokens: r.repair_kind === 'full' ? 6000 : 3000,
+                response_format: { type: 'json_object' },
+              },
+            });
+          });
+          const fid = await deepinfraUpload(lines.join('\n') + '\n', `bulk-${jobId}-${batchRow.id}-repair.jsonl`);
+          const bid = await deepinfraCreateBatch(fid, { bulk_job_id: jobId, batch_row: batchRow.id, repair: 'true' });
+          await supabase.from('mistral_batch_jobs').update({ repair_batch_id: bid, repair_file_id: fid, repair_status: 'submitted' }).eq('id', batchRow.id);
+          batchRow = { ...batchRow, repair_batch_id: bid, repair_status: 'submitted' };
+          console.log(`Repair batch: submitted ${lines.length} DeepSeek request(s) as ${bid}`);
         }
-        const status = await readJobStatus();
-        if (status === 'paused' || status === 'cancelled') { await persistCounts(); return { kind: 'continue' }; }
-        const slice = todo.slice(i, i + PARALLEL_BATCH_SIZE);
-        await setActivity(`DeepInfra — assembling & publishing: ${slice.map((r: any) => r.topic_name).join(', ')}`);
-        await Promise.all(slice.map(async (r: any) => {
-          const src = topics.find((t) => t.name === r.topic_name);
-          const topic: TopicItem = { name: r.topic_name, keywords: r.topic_keywords || [], is_skip: !!src?.is_skip };
-          const hit = (r.prepared?.hybrid || (r.prompts || []).some((p: any) => p?.label === 'recipe'))
-            ? mergeHybridHits((r.results || {}).combined, (r.results || {}).recipe)
-            : (r.results || {}).combined;
-          const generationBody = deepinfraRecipeBody(hit);
-          const liveFallback = !generationBody.precomputed;
-          let outcome: any;
-          {
-            if (liveFallback) {
-              console.log(`DeepInfra empty/unreadable output — normal DeepSeek fallback: ${r.topic_name}`);
-              await setActivity(`DeepSeek — retrying empty batch recipe: ${r.topic_name}`);
+        const pollStart = Date.now();
+        while (true) {
+          const info = await deepinfraGetBatch(batchRow.repair_batch_id);
+          const st = String(info?.status || '');
+          const done = Number(info?.request_counts?.completed ?? 0) + Number(info?.request_counts?.failed ?? 0);
+          await setActivity(`DeepSeek repair batch — ${st} (${done}/${needRepair.length} done)`);
+          if (['completed', 'failed', 'cancelled', 'expired'].includes(st)) {
+            const parsed = info?.output_file_id ? parseBatchOutput(await deepinfraDownload(info.output_file_id)) : {};
+            for (const r of needRepair) {
+              const rep = parsed[`${r.id}::repair`] || { error: `Repair batch ${st}: no output` };
+              await supabase.from('mistral_batch_topics').update({ results: { ...(r.results || {}), repair: rep }, status: 'returned' }).eq('id', r.id);
             }
-            const gen = await processSingleTopic(r.topic_index, topic, generationBody);
-            if (!gen.success || !gen.result) {
-              outcome = { failedPost: { topic: r.topic_name, error: liveFallback ? `DeepSeek fallback failed: ${gen.error || 'Generation failed'}` : (gen.error || 'Assemble failed') } };
-            } else {
-              const gr = gen.result;
-              gr.usage = gr.usage || {};
-              gr.usage.prompt_tokens = (Number(gr.usage.prompt_tokens) || 0) + (Number(hit?.promptTokens) || 0);
-              gr.usage.completion_tokens = (Number(gr.usage.completion_tokens) || 0) + (Number(hit?.completionTokens) || 0);
-              gr.usage.calls = (Number(gr.usage.calls) || 0) + 1;
-              gr.usage.batch = true;
-              if (liveFallback) gr.usage.live_fallback = true;
-              outcome = await saveAndPublishPost(r.topic_index, topic, gr);
-            }
+            await supabase.from('mistral_batch_jobs').update({ repair_status: 'returned' }).eq('id', batchRow.id);
+            break;
           }
-          if (outcome.completedPost && !completedPosts.some((c: any) => c.topic === r.topic_name && !c.skipped)) completedPosts.push(outcome.completedPost);
-          if (outcome.failedPost) failedPosts.push(outcome.failedPost);
-          await supabase.from('mistral_batch_topics').update({ status: 'assembled', error: outcome.failedPost?.error?.slice(0, 500) || null }).eq('id', r.id);
-        }));
-        await persistCounts();
+          if (Date.now() - pollStart > BATCH_POLL_BUDGET || Date.now() - startTime > MAX_EXECUTION_TIME) {
+            await persistCounts();
+            return { kind: 'continue' };
+          }
+          await new Promise((res) => setTimeout(res, BATCH_POLL_INTERVAL));
+        }
+        await setBatchPhase('assembling');
+        const again = (await loadTopicRows()).filter((r: any) => wanted.has(r.topic_name) && r.status === 'returned');
+        if (await assembleRows(again) === 'continue') return { kind: 'continue' };
+      } else {
+        // Rows already repaired in an earlier invocation that still need publishing.
+        const again = (await loadTopicRows()).filter((r: any) => wanted.has(r.topic_name) && r.status === 'returned' && r.repair_kind);
+        if (again.length && await assembleRows(again) === 'continue') return { kind: 'continue' };
       }
+
       const left = (await loadTopicRows()).filter((r: any) => r.status !== 'assembled').length;
       if (left === 0) await supabase.from('mistral_batch_jobs').update({ status: 'assembled' }).eq('id', batchRow.id);
       await setBatchPhase(null);

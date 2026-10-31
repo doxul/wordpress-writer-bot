@@ -1,0 +1,2 @@
+ALTER TABLE public.mistral_batch_jobs ADD COLUMN IF NOT EXISTS repair_batch_id text, ADD COLUMN IF NOT EXISTS repair_file_id text, ADD COLUMN IF NOT EXISTS repair_status text;
+ALTER TABLE public.mistral_batch_topics ADD COLUMN IF NOT EXISTS repair_kind text;

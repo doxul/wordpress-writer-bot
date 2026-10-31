@@ -288,6 +288,13 @@
       "when": 1793425913560,
       "tag": "0040_migration",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1793441470182,
+      "tag": "0041_batch_topic_carry_count",
+      "breakpoints": true
     }
   ]
 }

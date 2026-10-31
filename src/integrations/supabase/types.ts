@@ -709,6 +709,7 @@ export type Database = {
         Row: {
           batch_job_id: string
           bulk_job_id: string
+          carry_count: number
           created_at: string
           error: string | null
           id: string
@@ -726,6 +727,7 @@ export type Database = {
         Insert: {
           batch_job_id: string
           bulk_job_id: string
+          carry_count?: number
           created_at?: string
           error?: string | null
           id?: string
@@ -743,6 +745,7 @@ export type Database = {
         Update: {
           batch_job_id?: string
           bulk_job_id?: string
+          carry_count?: number
           created_at?: string
           error?: string | null
           id?: string

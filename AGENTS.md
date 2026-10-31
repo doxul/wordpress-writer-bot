@@ -7,3 +7,4 @@
 - Fresh active audits stage their own live WordPress inventory rather than using the all-status slug cache; quality rules stay local and tested so generation templates and unrelated scans remain unchanged.
 - Name-audit duo protection uses indexed two-token array lookups rather than full-pool self-joins; preserve distinct-person and complete-token-union safeguards across all canonicalization paths.
 - DeepInfra batch windows reuse any open batch they overlap (`bulk-generate/batch-window.ts`, tested) and pause instead of discarding a second paid batch — resubmitting paid batches multiplied cost.
+- DeepInfra items that fail temporarily (timeout, capacity, 5xx, expired) are classified by `bulk-generate/batch-carry.ts` (tested) and carried into the next batch at most twice before failing visibly — dropped paid requests should be retried at batch rate, never live.

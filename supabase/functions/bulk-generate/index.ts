@@ -3,13 +3,13 @@ const PAID_SUPERSEDED = 'Superseded by a new window (paid batch discarded)';
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { corsHeaders } from 'npm:@supabase/supabase-js@2/cors';
-import { deepinfraRecipeBody, mergeHybridHits } from './deepinfra-recipe.ts';
+import { deepinfraRecipeBody, mergeHybridHits, repairKindFor, applyRepair } from './deepinfra-recipe.ts';
 
 declare const EdgeRuntime: {
   waitUntil(promise: Promise<unknown>): void;
 };
 
-const BULK_BUILD_TAG = 'v2026-10-17-deepinfra-live-fallback';
+const BULK_BUILD_TAG = 'v2026-10-31-deepinfra-repair-batch';
 console.log(`bulk-generate BUILD=${BULK_BUILD_TAG} (module load)`);
 
 // Wrap the source URL through images.weserv.nl so hotlink-protected hosts

@@ -7054,7 +7054,7 @@ async function handleRequest(req: Request): Promise<Response> {
         ? [
             Promise.resolve(String(pre.blogIntro || '')),
             Promise.resolve(typeof pre.recipe === 'string' ? pre.recipe : JSON.stringify(pre.recipe || {})),
-            ...(section2Prompt ? [String(pre.faq || '').trim().length > 80 ? Promise.resolve(String(pre.faq)) : generateWithAI(section2Prompt.replace(/\{\{TOPIC\}\}/g, topic).replace(/\{topic\}/g, topic))] : []),
+            ...(section2Prompt ? [String(pre.faq || '').trim().length > 80 ? Promise.resolve(String(pre.faq)) : (request as any).noLiveTopup ? Promise.reject(new Error('FAQ too short and live top-up disabled for DeepInfra batch')) : generateWithAI(section2Prompt.replace(/\{\{TOPIC\}\}/g, topic).replace(/\{topic\}/g, topic))] : []),
           ]
         : [
             generateWithAI(filledBlogPrompt),
@@ -7500,7 +7500,7 @@ async function handleRequest(req: Request): Promise<Response> {
       const conclusionPrompt = request.conclusionPrompt?.trim();
       if (conclusionPrompt) {
         const filledConclusionPrompt = conclusionPrompt.replace(/\{\{TOPIC\}\}/gi, topic).replace(/\{topic\}/gi, topic);
-        const conclusionContent = (pre && typeof pre.conclusion === 'string' && wordCount(pre.conclusion) >= 60) ? pre.conclusion : await generateWithAI(filledConclusionPrompt);
+        const conclusionContent = (pre && typeof pre.conclusion === 'string' && wordCount(pre.conclusion) >= 60) ? pre.conclusion : (pre && (request as any).noLiveTopup) ? (() => { throw new Error('Conclusion too short and live top-up disabled for DeepInfra batch'); })() : await generateWithAI(filledConclusionPrompt);
         const cleanConclusion = conclusionContent.replace(/\*\*/g, '').replace(/\*/g, '').trim();
         blocks.push(wpProseBlocks(spreadParagraphs(cleanConclusion, 3, 4).join('\n\n')));
       }

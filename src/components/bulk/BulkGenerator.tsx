@@ -598,7 +598,7 @@ export function BulkGenerator() {
                 <div className="space-y-1">
                   <div className="flex items-center justify-between text-sm">
                     <span className="text-muted-foreground">
-                      {job.current_index} / {job.total_count} topics processed
+                      Topics sent to batch: {job.current_index} / {job.total_count}
                     </span>
                     <span className="font-medium">
                       {job.total_count > 0 ? Math.round((job.current_index / job.total_count) * 100) : 0}%
@@ -608,6 +608,20 @@ export function BulkGenerator() {
                     value={job.total_count > 0 ? (job.current_index / job.total_count) * 100 : 0} 
                     className="h-2" 
                   />
+                  {(() => {
+                    const published = (job.completed_posts || []).filter((p: any) => !p.skipped).length;
+                    const pct = job.total_count > 0 ? (published / job.total_count) * 100 : 0;
+                    return (
+                      <>
+                        <div className="flex items-center justify-between text-sm pt-1">
+                          <span className="text-muted-foreground">Published: {published} / {job.total_count}</span>
+                          <span className="font-medium">{Math.round(pct)}%</span>
+                        </div>
+                        <Progress value={pct} className="h-2" />
+                      </>
+                    );
+                  })()}
+                  <BatchBreakdown jobId={job.id} />
                 </div>
                 {job.current_activity && job.status === 'running' && (
                   <div className="flex items-start gap-2 text-xs text-foreground bg-primary/5 border border-primary/20 rounded-md px-3 py-2">

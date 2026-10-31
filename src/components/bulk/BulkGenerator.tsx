@@ -1231,3 +1231,35 @@ function JobIssuesList({ skippedPosts, failedPosts, siteUrl }: { skippedPosts: a
   );
 }
 
+
+function BatchBreakdown({ jobId }: { jobId: string }) {
+  const [c, setC] = useState<{ w: number; r: number; k: number } | null>(null);
+  useEffect(() => {
+    let alive = true;
+    const count = async (statuses: string[]) => {
+      const { count } = await supabase
+        .from('mistral_batch_topics')
+        .select('id', { count: 'exact', head: true })
+        .eq('bulk_job_id', jobId)
+        .in('status', statuses);
+      return count ?? 0;
+    };
+    const load = async () => {
+      const [w, r, k] = await Promise.all([
+        count(['submitted', 'pending', 'prepared']),
+        count(['returned', 'needs_repair']),
+        count(['carried', 'retry_next_batch']),
+      ]);
+      if (alive) setC({ w, r, k });
+    };
+    load();
+    const t = setInterval(load, 30000);
+    return () => { alive = false; clearInterval(t); };
+  }, [jobId]);
+  if (!c || c.w + c.r + c.k === 0) return null;
+  return (
+    <p className="text-xs text-muted-foreground pt-1">
+      Waiting at DeepInfra: {c.w} · Back, not published yet: {c.r} · Carried to next batch: {c.k}
+    </p>
+  );
+}

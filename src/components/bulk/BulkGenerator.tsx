@@ -598,7 +598,7 @@ export function BulkGenerator() {
                 <div className="space-y-1">
                   <div className="flex items-center justify-between text-sm">
                     <span className="text-muted-foreground">
-                      {job.current_index} / {job.total_count} topics processed
+                      Topics sent to batch: {job.current_index} / {job.total_count}
                     </span>
                     <span className="font-medium">
                       {job.total_count > 0 ? Math.round((job.current_index / job.total_count) * 100) : 0}%
@@ -608,6 +608,20 @@ export function BulkGenerator() {
                     value={job.total_count > 0 ? (job.current_index / job.total_count) * 100 : 0} 
                     className="h-2" 
                   />
+                  {(() => {
+                    const published = (job.completed_posts || []).filter((p: any) => !p.skipped).length;
+                    const pct = job.total_count > 0 ? (published / job.total_count) * 100 : 0;
+                    return (
+                      <>
+                        <div className="flex items-center justify-between text-sm pt-1">
+                          <span className="text-muted-foreground">Published: {published} / {job.total_count}</span>
+                          <span className="font-medium">{Math.round(pct)}%</span>
+                        </div>
+                        <Progress value={pct} className="h-2" />
+                      </>
+                    );
+                  })()}
+                  <BatchBreakdown jobId={job.id} />
                 </div>
                 {job.current_activity && job.status === 'running' && (
                   <div className="flex items-start gap-2 text-xs text-foreground bg-primary/5 border border-primary/20 rounded-md px-3 py-2">
@@ -1217,3 +1231,35 @@ function JobIssuesList({ skippedPosts, failedPosts, siteUrl }: { skippedPosts: a
   );
 }
 
+
+function BatchBreakdown({ jobId }: { jobId: string }) {
+  const [c, setC] = useState<{ w: number; r: number; k: number } | null>(null);
+  useEffect(() => {
+    let alive = true;
+    const count = async (statuses: string[]) => {
+      const { count } = await supabase
+        .from('mistral_batch_topics')
+        .select('id', { count: 'exact', head: true })
+        .eq('bulk_job_id', jobId)
+        .in('status', statuses);
+      return count ?? 0;
+    };
+    const load = async () => {
+      const [w, r, k] = await Promise.all([
+        count(['submitted', 'pending', 'prepared']),
+        count(['returned', 'needs_repair']),
+        count(['carried', 'retry_next_batch']),
+      ]);
+      if (alive) setC({ w, r, k });
+    };
+    load();
+    const t = setInterval(load, 30000);
+    return () => { alive = false; clearInterval(t); };
+  }, [jobId]);
+  if (!c || c.w + c.r + c.k === 0) return null;
+  return (
+    <p className="text-xs text-muted-foreground pt-1">
+      Waiting at DeepInfra: {c.w} · Back, not published yet: {c.r} · Carried to next batch: {c.k}
+    </p>
+  );
+}

@@ -2038,7 +2038,11 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
     }
 
     // ---------- PHASE C: poll ----------
-    if (batchRow.status === 'submitted' || batchRow.status === 'running') {
+    // Earlier truncated reads left paid output rows marked submitted even though
+    // the provider finished. Re-download existing files, never re-submit them.
+    const pendingOutputRows = isDI && batchRow.status === 'awaiting_assembly'
+      ? (await loadTopicRows()).some((r: any) => r.status === 'submitted') : false;
+    if (batchRow.status === 'submitted' || batchRow.status === 'running' || pendingOutputRows) {
       await setBatchPhase('waiting');
       const pollStart = Date.now();
       let errorFiles: string[] = [];
@@ -2096,6 +2100,8 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           const parsed = parseBatchOutput(jsonl);
           const rows = await loadTopicRows();
           for (const r of rows) {
+            // Preserve completed posts, repairs and carry decisions on re-import.
+            if (isDI && r.status !== 'submitted' && r.status !== 'prepared') continue;
             const texts: Record<string, any> = {};
             let failure: { error: string; statusCode?: number } | null = null;
             for (const pr of (r.prompts || [])) {
@@ -2142,6 +2148,10 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       // Unusable/short output is never sent to live DeepSeek: it is held as
       // 'needs_repair' and regenerated in one DeepSeek repair batch (batch rate).
       const wanted = new Set(names);
+      // Recover earlier outputs/carry topics whose cursor was already passed.
+      for (const r of await loadTopicRows()) {
+        if (r.topic_index < baseIndex && !completedPosts.some((c: any) => c.topic === r.topic_name)) wanted.add(r.topic_name);
+      }
       const assembleRows = async (todo: any[]): Promise<'continue' | 'done'> => {
         for (let i = 0; i < todo.length; i += PARALLEL_BATCH_SIZE) {
           if (Date.now() - startTime > MAX_EXECUTION_TIME - 45000) { await persistCounts(); return 'continue'; }

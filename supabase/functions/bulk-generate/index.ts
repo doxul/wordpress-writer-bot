@@ -3,6 +3,7 @@ const PAID_SUPERSEDED = 'Superseded by a new window (paid batch discarded)';
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { corsHeaders } from 'npm:@supabase/supabase-js@2/cors';
+import { classifyBatchFailure, shouldCarry, orderNextBatch } from './batch-carry.ts';
 import { deepinfraRecipeBody, mergeHybridHits, repairKindFor, applyRepair } from './deepinfra-recipe.ts';
 
 declare const EdgeRuntime: {
@@ -260,8 +261,8 @@ function buildDeepinfraPartRequest(topic: string, tpl: any, part: 'prose' | 'rec
 }
 
 // Parse a batch output .jsonl into { custom_id: { text, prompt_tokens, completion_tokens } }
-function parseBatchOutput(jsonl: string): Record<string, { text: string; promptTokens: number; completionTokens: number; error?: string }> {
-  const out: Record<string, { text: string; promptTokens: number; completionTokens: number; error?: string }> = {};
+function parseBatchOutput(jsonl: string): Record<string, { text: string; promptTokens: number; completionTokens: number; error?: string; statusCode?: number }> {
+  const out: Record<string, { text: string; promptTokens: number; completionTokens: number; error?: string; statusCode?: number }> = {};
   for (const line of jsonl.split('\n')) {
     const t = line.trim();
     if (!t) continue;
@@ -276,7 +277,8 @@ function parseBatchOutput(jsonl: string): Record<string, { text: string; promptT
         text: typeof text === 'string' ? text : '',
         promptTokens: Number(usage.prompt_tokens) || 0,
         completionTokens: Number(usage.completion_tokens) || 0,
-        error: row?.error ? String(row.error).slice(0, 300) : (body?.error ? String(body.error?.message || body.error).slice(0, 300) : undefined),
+        statusCode: Number(row?.response?.status_code) || undefined,
+        error: row?.error ? String(row.error?.message || (typeof row.error === 'object' ? JSON.stringify(row.error) : row.error)).slice(0, 300) : (body?.error ? String(body.error?.message || body.error).slice(0, 300) : undefined),
       };
     } catch (_e) {
       console.warn('Unparseable batch output line');
@@ -1782,8 +1784,9 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
     }
   }
 
-  async function runBatchWindow(genBatch: TopicItem[], baseIndex: number, indexFor: (t: TopicItem, i: number) => number, depth = 0): Promise<BatchWindowResult> {
+  async function runBatchWindow(genBatch: TopicItem[], baseIndex: number, indexFor: (t: TopicItem, i: number) => number, depth = 0, carryOnly = false): Promise<BatchWindowResult> {
     let names = genBatch.map((t) => t.name);
+    const carryInfo = new Map<string, { index: number; count: number }>();
     let leftoverTopics: TopicItem[] = [];
 
     // --- find a resumable batch row for this window (always scoped to this job) ---
@@ -1850,19 +1853,23 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       if (isDI) {
         const seen = new Set<string>();
         const handled = new Set(completedPosts.map((c: any) => c?.topic).filter(Boolean));
-        toInsert = [];
-        for (const t of [...genBatch, ...topics.slice(baseIndex)]) {
-          if (seen.has(t.name) || handled.has(t.name)) continue;
-          seen.add(t.name);
-          toInsert.push(t);
-          if (toInsert.length >= DEEPINFRA_MAX_PER_BATCH) break;
+        // Topics that failed temporarily (timeout/capacity) in an earlier batch go first.
+        const { data: carryRows } = await supabase.from('mistral_batch_topics').select('id, topic_name, topic_keywords, topic_index, carry_count')
+          .eq('bulk_job_id', jobId).eq('status', 'retry_next_batch').neq('batch_job_id', batchRow.id);
+        for (const c of carryRows || []) carryInfo.set(c.topic_name, { index: c.topic_index, count: (Number(c.carry_count) || 0) + 1 });
+        const carried: TopicItem[] = (carryRows || []).map((c: any) => ({ name: c.topic_name, keywords: c.topic_keywords || [] }));
+        toInsert = orderNextBatch(carried, carryOnly ? genBatch : [...genBatch, ...topics.slice(baseIndex)], handled, DEEPINFRA_MAX_PER_BATCH);
+        if (carryRows?.length) {
+          await supabase.from('mistral_batch_topics').update({ status: 'carried' }).in('id', carryRows.map((c: any) => c.id));
+          console.log(`Batch: carried ${carryRows.length} timed-out/capacity topic(s) into batch ${batchRow.id}`);
         }
       }
       for (let c = 0; c < toInsert.length; c += 200) await supabase.from('mistral_batch_topics').insert(
         toInsert.slice(c, c + 200).map((t, j) => { const i = c + j; return ({
           batch_job_id: batchRow.id,
           bulk_job_id: jobId,
-          topic_index: indexFor(t, i),
+          topic_index: carryInfo.get(t.name)?.index ?? indexFor(t, i),
+          carry_count: carryInfo.get(t.name)?.count ?? 0,
           topic_name: t.name,
           topic_keywords: t.keywords || [],
           status: isDI ? 'prepared' : 'preparing',
@@ -2031,6 +2038,8 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
     if (batchRow.status === 'submitted' || batchRow.status === 'running') {
       await setBatchPhase('waiting');
       const pollStart = Date.now();
+      let errorFiles: string[] = [];
+      let batchErrorStatus = '';
       while (true) {
         let info: any;
         if (isDI) {
@@ -2040,6 +2049,8 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           const map: Record<string, string> = { completed: 'SUCCESS', failed: 'FAILED', cancelled: 'CANCELLED', expired: 'TIMEOUT_EXCEEDED' };
           const sts = infos.map((x) => map[String(x?.status)] || 'running');
           const outs = infos.map((x) => x?.output_file_id || null);
+          errorFiles = infos.map((x) => x?.error_file_id || null).filter(Boolean);
+          batchErrorStatus = infos.map((x) => String(x?.status || '')).find((x) => x && x !== 'completed') || '';
           const allDone = sts.every((x) => x !== 'running');
           info = {
             status: !allDone ? 'running' : (sts.every((x) => x === 'SUCCESS') ? 'SUCCESS' : (sts.find((x) => x !== 'SUCCESS') as string)),
@@ -2061,7 +2072,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         console.log(`Batch phase C: status=${st} ${done}/${batchRow.request_count}`);
 
         if (st === 'SUCCESS' || st === 'FAILED' || st === 'CANCELLED' || st === 'TIMEOUT_EXCEEDED') {
-          if (st !== 'SUCCESS' && !info?.output_file) {
+          if (st !== 'SUCCESS' && !info?.output_file && !isDI) {
             await supabase.from('mistral_batch_jobs').update({ status: 'failed', error: `Mistral batch ${st}` }).eq('id', batchRow.id);
             const rows = await loadTopicRows();
             return {
@@ -2075,16 +2086,30 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
             };
           }
           const outputFileId = info?.output_file;
+          const fileIds = isDI ? [...(outputFileId ? String(outputFileId).split(',') : []), ...errorFiles] : [];
           const jsonl = isDI
-            ? (await Promise.all(String(outputFileId).split(',').map((f) => deepinfraDownload(f)))).join('\n')
+            ? (await Promise.all(fileIds.map((f) => deepinfraDownload(f).catch(() => '')))).join('\n')
             : await mistralDownloadFile(outputFileId);
           const parsed = parseBatchOutput(jsonl);
           const rows = await loadTopicRows();
           for (const r of rows) {
             const texts: Record<string, any> = {};
+            let failure: { error: string; statusCode?: number } | null = null;
             for (const pr of (r.prompts || [])) {
               const hit = parsed[pr.customId || `${r.id}::${pr.label}`];
-              if (hit) texts[pr.label] = hit;
+              if (hit && hit.text) texts[pr.label] = hit;
+              else if (isDI) failure = { error: hit?.error || (batchErrorStatus ? `Batch ${batchErrorStatus}: no output` : 'No output'), statusCode: hit?.statusCode };
+            }
+            if (isDI && failure) {
+              const kind = classifyBatchFailure(failure.error, failure.statusCode);
+              if (shouldCarry(kind, r.carry_count)) {
+                await supabase.from('mistral_batch_topics').update({ results: texts, status: 'retry_next_batch', error: `Carried to next batch: ${failure.error}`.slice(0, 500) }).eq('id', r.id);
+                continue;
+              }
+              if (kind !== 'content' && !Object.keys(texts).length) {
+                await supabase.from('mistral_batch_topics').update({ results: texts, status: 'failed', error: `DeepInfra: ${failure.error}`.slice(0, 500) }).eq('id', r.id);
+                continue;
+              }
             }
             await supabase.from('mistral_batch_topics').update({ results: texts, status: Object.keys(texts).length ? 'returned' : 'failed', error: Object.keys(texts).length ? null : 'No batch output returned' }).eq('id', r.id);
           }
@@ -2204,6 +2229,13 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
             const parsed = info?.output_file_id ? parseBatchOutput(await deepinfraDownload(info.output_file_id)) : {};
             for (const r of needRepair) {
               const rep = parsed[`${r.id}::repair`] || { error: `Repair batch ${st}: no output` };
+              if (!rep.text) {
+                const kind = classifyBatchFailure(rep.error, (rep as any).statusCode);
+                if (shouldCarry(kind, r.carry_count)) {
+                  await supabase.from('mistral_batch_topics').update({ status: 'retry_next_batch', error: `Carried to next batch: ${rep.error || 'no output'}`.slice(0, 500) }).eq('id', r.id);
+                  continue;
+                }
+              }
               await supabase.from('mistral_batch_topics').update({ results: { ...(r.results || {}), repair: rep }, status: 'returned' }).eq('id', r.id);
             }
             await supabase.from('mistral_batch_jobs').update({ repair_status: 'returned' }).eq('id', batchRow.id);
@@ -2224,9 +2256,16 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         if (again.length && await assembleRows(again) === 'continue') return { kind: 'continue' };
       }
 
-      const left = (await loadTopicRows()).filter((r: any) => r.status !== 'assembled').length;
+      const finalRows = await loadTopicRows();
+      const left = finalRows.filter((r: any) => r.status !== 'assembled' && r.status !== 'retry_next_batch' && r.status !== 'carried').length;
       if (left === 0) await supabase.from('mistral_batch_jobs').update({ status: 'assembled' }).eq('id', batchRow.id);
       await setBatchPhase(null);
+      // Failed-for-a-timeout topics: bundle into the next batch (or one small catch-up batch).
+      const carryNow = finalRows.filter((r: any) => r.status === 'retry_next_batch');
+      if (carryNow.length && left === 0 && !leftoverTopics.length && depth < 4) {
+        console.log(`Batch: sending catch-up batch for ${carryNow.length} carried topic(s)`);
+        return runBatchWindow([], baseIndex, indexFor, depth + 1, true);
+      }
       // Topics past the end of the reused batch go into the next batch, once this one is used up.
       if (leftoverTopics.length && left === 0 && depth < 1) {
         return runBatchWindow(leftoverTopics, baseIndex, indexFor, depth + 1);

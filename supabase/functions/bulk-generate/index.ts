@@ -1,6 +1,7 @@
 import { decideBatchWindow, shouldPauseForWaste } from './batch-window.ts';
 import { loadAllBatchRows } from './batch-pagination.ts';
 import { shouldImportBatchOutput } from './batch-recovery.ts';
+import { canCloseOpenWindow } from './batch-window.ts';
 const PAID_SUPERSEDED = 'Superseded by a new window (paid batch discarded)';
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
@@ -1813,6 +1814,20 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         const match = decideBatchWindow(isDI, names, new Set(candTopics.map((r: any) => r.topic_name)));
         if (match.action === 'reuse') { candidate = row; decision = match; break; }
       }
+      // A paid window with unpublished results is drained first, never discarded.
+      if (isDI && decision.action === 'supersede') {
+        for (const row of openRows) {
+          const st = await loadAllBatchRows<any>((from, to) => supabase
+            .from('mistral_batch_topics').select('status')
+            .eq('batch_job_id', row.id).eq('bulk_job_id', jobId)
+            .order('topic_index', { ascending: true }).order('id', { ascending: true }).range(from, to));
+          if (!canCloseOpenWindow(st.map((r: any) => r.status))) {
+            candidate = row;
+            decision = { action: 'reuse', overlap: [], leftover: names };
+            break;
+          }
+        }
+      }
       if (decision.action === 'reuse') {
         batchRow = candidate;
         if (isDI && decision.leftover.length) {
@@ -2153,6 +2168,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       const wanted = new Set(names);
       // Recover earlier outputs/carry topics whose cursor was already passed.
       for (const r of await loadTopicRows()) {
+        if (isDI && r.status === 'returned' && !completedPosts.some((c: any) => c.topic === r.topic_name)) wanted.add(r.topic_name);
         if (r.topic_index < baseIndex && !completedPosts.some((c: any) => c.topic === r.topic_name)) wanted.add(r.topic_name);
       }
       const assembleRows = async (todo: any[]): Promise<'continue' | 'done'> => {

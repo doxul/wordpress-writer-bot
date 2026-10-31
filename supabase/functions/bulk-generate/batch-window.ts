@@ -20,3 +20,8 @@ export const MAX_WASTED_PAID_BATCHES = 1;
 export function shouldPauseForWaste(wastedPaidBatches: number): boolean {
   return wastedPaidBatches > MAX_WASTED_PAID_BATCHES;
 }
+
+// An open paid window may only be closed once it holds no unpublished paid output.
+export function canCloseOpenWindow(statuses: string[]): boolean {
+  return !statuses.some((s) => s === 'returned' || s === 'submitted' || s === 'prepared' || s === 'needs_repair');
+}

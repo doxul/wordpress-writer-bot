@@ -28,3 +28,10 @@ Deno.test('Pause after more than one wasted paid batch', () => {
   assertEquals(shouldPauseForWaste(1), false);
   assertEquals(shouldPauseForWaste(2), true);
 });
+
+import { canCloseOpenWindow as _cc } from './batch-window.ts';
+Deno.test('open window with unpublished paid results is not closable', () => {
+  if (_cc(['assembled', 'returned'])) throw new Error('returned must block');
+  if (_cc(['submitted'])) throw new Error('submitted must block');
+  if (!_cc(['assembled', 'retry_next_batch', 'carried'])) throw new Error('fully handled closable');
+});

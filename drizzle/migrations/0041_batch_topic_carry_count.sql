@@ -1,0 +1,1 @@
+ALTER TABLE public.mistral_batch_topics ADD COLUMN IF NOT EXISTS carry_count integer NOT NULL DEFAULT 0;

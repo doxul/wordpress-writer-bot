@@ -1,5 +1,6 @@
 import { decideBatchWindow, shouldPauseForWaste } from './batch-window.ts';
 import { loadAllBatchRows } from './batch-pagination.ts';
+import { shouldImportBatchOutput } from './batch-recovery.ts';
 const PAID_SUPERSEDED = 'Superseded by a new window (paid batch discarded)';
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
@@ -1792,24 +1793,26 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
 
     // --- find a resumable batch row for this window (always scoped to this job) ---
     let batchRow: any = null;
-    const { data: openRows } = await supabase
+    const openRows = await loadAllBatchRows<any>((from, to) => supabase
       .from('mistral_batch_jobs')
       .select('*')
       .eq('bulk_job_id', jobId)
       .not('status', 'in', '("assembled","failed")')
       .order('created_at', { ascending: false })
-      .limit(1);
+      .order('id', { ascending: true }).range(from, to));
     if (Array.isArray(openRows) && openRows.length > 0) {
-      const candidate = openRows[0];
-      const candTopics = await loadAllBatchRows<any>((from, to) => supabase
-        .from('mistral_batch_topics')
-        .select('topic_name')
-        .eq('batch_job_id', candidate.id)
-        .eq('bulk_job_id', jobId)
-        .order('topic_index', { ascending: true }).order('id', { ascending: true })
-        .range(from, to));
-      const candNames = new Set((candTopics || []).map((r: any) => r.topic_name));
-      const decision = decideBatchWindow(isDI, names, candNames);
+      let candidate = openRows[0];
+      let decision: ReturnType<typeof decideBatchWindow> = { action: 'supersede' };
+      // Recovery may leave multiple paid windows open. Find the matching one,
+      // rather than discarding the newest merely because an older one overlaps.
+      for (const row of isDI ? openRows : openRows.slice(0, 1)) {
+        const candTopics = await loadAllBatchRows<any>((from, to) => supabase
+          .from('mistral_batch_topics').select('topic_name')
+          .eq('batch_job_id', row.id).eq('bulk_job_id', jobId)
+          .order('topic_index', { ascending: true }).order('id', { ascending: true }).range(from, to));
+        const match = decideBatchWindow(isDI, names, new Set(candTopics.map((r: any) => r.topic_name)));
+        if (match.action === 'reuse') { candidate = row; decision = match; break; }
+      }
       if (decision.action === 'reuse') {
         batchRow = candidate;
         if (isDI && decision.leftover.length) {
@@ -2101,7 +2104,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           const rows = await loadTopicRows();
           for (const r of rows) {
             // Preserve completed posts, repairs and carry decisions on re-import.
-            if (isDI && r.status !== 'submitted' && r.status !== 'prepared') continue;
+            if (!shouldImportBatchOutput(isDI, r.status)) continue;
             const texts: Record<string, any> = {};
             let failure: { error: string; statusCode?: number } | null = null;
             for (const pr of (r.prompts || [])) {

@@ -1,4 +1,6 @@
 import { decideBatchWindow, shouldPauseForWaste } from './batch-window.ts';
+import { loadAllBatchRows } from './batch-pagination.ts';
+import { shouldImportBatchOutput } from './batch-recovery.ts';
 const PAID_SUPERSEDED = 'Superseded by a new window (paid batch discarded)';
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
@@ -10,7 +12,7 @@ declare const EdgeRuntime: {
   waitUntil(promise: Promise<unknown>): void;
 };
 
-const BULK_BUILD_TAG = 'v2026-10-31-deepinfra-repair-batch';
+const BULK_BUILD_TAG = 'v2026-10-31-paginated-paid-batches';
 console.log(`bulk-generate BUILD=${BULK_BUILD_TAG} (module load)`);
 
 // Wrap the source URL through images.weserv.nl so hotlink-protected hosts
@@ -1791,22 +1793,26 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
 
     // --- find a resumable batch row for this window (always scoped to this job) ---
     let batchRow: any = null;
-    const { data: openRows } = await supabase
+    const openRows = await loadAllBatchRows<any>((from, to) => supabase
       .from('mistral_batch_jobs')
       .select('*')
       .eq('bulk_job_id', jobId)
       .not('status', 'in', '("assembled","failed")')
       .order('created_at', { ascending: false })
-      .limit(1);
+      .order('id', { ascending: true }).range(from, to));
     if (Array.isArray(openRows) && openRows.length > 0) {
-      const candidate = openRows[0];
-      const { data: candTopics } = await supabase
-        .from('mistral_batch_topics')
-        .select('topic_name')
-        .eq('batch_job_id', candidate.id)
-        .eq('bulk_job_id', jobId);
-      const candNames = new Set((candTopics || []).map((r: any) => r.topic_name));
-      const decision = decideBatchWindow(isDI, names, candNames);
+      let candidate = openRows[0];
+      let decision: ReturnType<typeof decideBatchWindow> = { action: 'supersede' };
+      // Recovery may leave multiple paid windows open. Find the matching one,
+      // rather than discarding the newest merely because an older one overlaps.
+      for (const row of isDI ? openRows : openRows.slice(0, 1)) {
+        const candTopics = await loadAllBatchRows<any>((from, to) => supabase
+          .from('mistral_batch_topics').select('topic_name')
+          .eq('batch_job_id', row.id).eq('bulk_job_id', jobId)
+          .order('topic_index', { ascending: true }).order('id', { ascending: true }).range(from, to));
+        const match = decideBatchWindow(isDI, names, new Set(candTopics.map((r: any) => r.topic_name)));
+        if (match.action === 'reuse') { candidate = row; decision = match; break; }
+      }
       if (decision.action === 'reuse') {
         batchRow = candidate;
         if (isDI && decision.leftover.length) {
@@ -1854,8 +1860,9 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         const seen = new Set<string>();
         const handled = new Set(completedPosts.map((c: any) => c?.topic).filter(Boolean));
         // Topics that failed temporarily (timeout/capacity) in an earlier batch go first.
-        const { data: carryRows } = await supabase.from('mistral_batch_topics').select('id, topic_name, topic_keywords, topic_index, carry_count')
-          .eq('bulk_job_id', jobId).eq('status', 'retry_next_batch').neq('batch_job_id', batchRow.id);
+        const carryRows = await loadAllBatchRows<any>((from, to) => supabase.from('mistral_batch_topics').select('id, topic_name, topic_keywords, topic_index, carry_count')
+          .eq('bulk_job_id', jobId).eq('status', 'retry_next_batch').neq('batch_job_id', batchRow.id)
+          .order('topic_index', { ascending: true }).order('id', { ascending: true }).range(from, to));
         for (const c of carryRows || []) carryInfo.set(c.topic_name, { index: c.topic_index, count: (Number(c.carry_count) || 0) + 1 });
         const carried: TopicItem[] = (carryRows || []).map((c: any) => ({ name: c.topic_name, keywords: c.topic_keywords || [] }));
         toInsert = orderNextBatch(carried, carryOnly ? genBatch : [...genBatch, ...topics.slice(baseIndex)], handled, DEEPINFRA_MAX_PER_BATCH);
@@ -1878,14 +1885,13 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       );
     }
 
-    const loadTopicRows = async () => {
-      const { data } = await supabase
+    const loadTopicRows = () => loadAllBatchRows<any>((from, to) => supabase
         .from('mistral_batch_topics')
         .select('*')
         .eq('batch_job_id', batchRow.id)
-        .order('topic_index', { ascending: true });
-      return data || [];
-    };
+        .eq('bulk_job_id', jobId)
+        .order('topic_index', { ascending: true }).order('id', { ascending: true })
+        .range(from, to));
 
     // ---------- PHASE A: prepare ----------
     if (batchRow.status === 'preparing') {
@@ -2035,7 +2041,11 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
     }
 
     // ---------- PHASE C: poll ----------
-    if (batchRow.status === 'submitted' || batchRow.status === 'running') {
+    // Earlier truncated reads left paid output rows marked submitted even though
+    // the provider finished. Re-download existing files, never re-submit them.
+    const pendingOutputRows = isDI && batchRow.status === 'awaiting_assembly'
+      ? (await loadTopicRows()).some((r: any) => r.status === 'submitted') : false;
+    if (batchRow.status === 'submitted' || batchRow.status === 'running' || pendingOutputRows) {
       await setBatchPhase('waiting');
       const pollStart = Date.now();
       let errorFiles: string[] = [];
@@ -2093,6 +2103,8 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           const parsed = parseBatchOutput(jsonl);
           const rows = await loadTopicRows();
           for (const r of rows) {
+            // Preserve completed posts, repairs and carry decisions on re-import.
+            if (!shouldImportBatchOutput(isDI, r.status)) continue;
             const texts: Record<string, any> = {};
             let failure: { error: string; statusCode?: number } | null = null;
             for (const pr of (r.prompts || [])) {
@@ -2139,6 +2151,10 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       // Unusable/short output is never sent to live DeepSeek: it is held as
       // 'needs_repair' and regenerated in one DeepSeek repair batch (batch rate).
       const wanted = new Set(names);
+      // Recover earlier outputs/carry topics whose cursor was already passed.
+      for (const r of await loadTopicRows()) {
+        if (r.topic_index < baseIndex && !completedPosts.some((c: any) => c.topic === r.topic_name)) wanted.add(r.topic_name);
+      }
       const assembleRows = async (todo: any[]): Promise<'continue' | 'done'> => {
         for (let i = 0; i < todo.length; i += PARALLEL_BATCH_SIZE) {
           if (Date.now() - startTime > MAX_EXECUTION_TIME - 45000) { await persistCounts(); return 'continue'; }

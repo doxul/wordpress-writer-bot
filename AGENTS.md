@@ -8,3 +8,4 @@
 - Name-audit duo protection uses indexed two-token array lookups rather than full-pool self-joins; preserve distinct-person and complete-token-union safeguards across all canonicalization paths.
 - DeepInfra batch windows reuse any open batch they overlap (`bulk-generate/batch-window.ts`, tested) and pause instead of discarding a second paid batch — resubmitting paid batches multiplied cost.
 - DeepInfra items that fail temporarily (timeout, capacity, 5xx, expired) are classified by `bulk-generate/batch-carry.ts` (tested) and carried into the next batch at most twice before failing visibly — dropped paid requests should be retried at batch rate, never live.
+- Batch-topic inventory, overlap and carry reads use stable ordered pagination via `batch-pagination.ts` and throw on page errors — truncated or failed reads must never discard paid results.

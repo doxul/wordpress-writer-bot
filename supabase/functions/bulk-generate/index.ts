@@ -1,4 +1,5 @@
 import { decideBatchWindow, shouldPauseForWaste } from './batch-window.ts';
+import { loadAllBatchRows } from './batch-pagination.ts';
 const PAID_SUPERSEDED = 'Superseded by a new window (paid batch discarded)';
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
@@ -10,7 +11,7 @@ declare const EdgeRuntime: {
   waitUntil(promise: Promise<unknown>): void;
 };
 
-const BULK_BUILD_TAG = 'v2026-10-31-deepinfra-repair-batch';
+const BULK_BUILD_TAG = 'v2026-10-31-paginated-paid-batches';
 console.log(`bulk-generate BUILD=${BULK_BUILD_TAG} (module load)`);
 
 // Wrap the source URL through images.weserv.nl so hotlink-protected hosts
@@ -1800,11 +1801,13 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       .limit(1);
     if (Array.isArray(openRows) && openRows.length > 0) {
       const candidate = openRows[0];
-      const { data: candTopics } = await supabase
+      const candTopics = await loadAllBatchRows<any>((from, to) => supabase
         .from('mistral_batch_topics')
         .select('topic_name')
         .eq('batch_job_id', candidate.id)
-        .eq('bulk_job_id', jobId);
+        .eq('bulk_job_id', jobId)
+        .order('topic_index', { ascending: true }).order('id', { ascending: true })
+        .range(from, to));
       const candNames = new Set((candTopics || []).map((r: any) => r.topic_name));
       const decision = decideBatchWindow(isDI, names, candNames);
       if (decision.action === 'reuse') {
@@ -1854,8 +1857,9 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         const seen = new Set<string>();
         const handled = new Set(completedPosts.map((c: any) => c?.topic).filter(Boolean));
         // Topics that failed temporarily (timeout/capacity) in an earlier batch go first.
-        const { data: carryRows } = await supabase.from('mistral_batch_topics').select('id, topic_name, topic_keywords, topic_index, carry_count')
-          .eq('bulk_job_id', jobId).eq('status', 'retry_next_batch').neq('batch_job_id', batchRow.id);
+        const carryRows = await loadAllBatchRows<any>((from, to) => supabase.from('mistral_batch_topics').select('id, topic_name, topic_keywords, topic_index, carry_count')
+          .eq('bulk_job_id', jobId).eq('status', 'retry_next_batch').neq('batch_job_id', batchRow.id)
+          .order('topic_index', { ascending: true }).order('id', { ascending: true }).range(from, to));
         for (const c of carryRows || []) carryInfo.set(c.topic_name, { index: c.topic_index, count: (Number(c.carry_count) || 0) + 1 });
         const carried: TopicItem[] = (carryRows || []).map((c: any) => ({ name: c.topic_name, keywords: c.topic_keywords || [] }));
         toInsert = orderNextBatch(carried, carryOnly ? genBatch : [...genBatch, ...topics.slice(baseIndex)], handled, DEEPINFRA_MAX_PER_BATCH);
@@ -1878,14 +1882,13 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       );
     }
 
-    const loadTopicRows = async () => {
-      const { data } = await supabase
+    const loadTopicRows = () => loadAllBatchRows<any>((from, to) => supabase
         .from('mistral_batch_topics')
         .select('*')
         .eq('batch_job_id', batchRow.id)
-        .order('topic_index', { ascending: true });
-      return data || [];
-    };
+        .eq('bulk_job_id', jobId)
+        .order('topic_index', { ascending: true }).order('id', { ascending: true })
+        .range(from, to));
 
     // ---------- PHASE A: prepare ----------
     if (batchRow.status === 'preparing') {

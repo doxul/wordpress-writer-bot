@@ -1,3 +1,7 @@
+## Sweet Stuff Candy and Hollys batch recovery
+- [ ] Paginate batch-topic overlap, assembly and carry reads; test and deploy without changing generation.
+- [ ] Remove only false safety-guard failures, restore unprocessed cursor positions and resume both existing jobs; verify publishing advances.
+
 ## Seal Beach bulk topics
 - [x] Load selected website topics independently of the global preview; verified all 4,778 Seal Beach topics appear in the signed-in Bulk page without starting a run (7 tests passed).
 

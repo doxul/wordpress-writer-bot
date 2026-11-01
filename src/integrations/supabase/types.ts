@@ -197,6 +197,7 @@ export type Database = {
           topics: Json
           total_count: number
           total_tokens: number
+          transient_retries: number
           updated_at: string
           use_batch: boolean
           use_research: boolean
@@ -234,6 +235,7 @@ export type Database = {
           topics?: Json
           total_count?: number
           total_tokens?: number
+          transient_retries?: number
           updated_at?: string
           use_batch?: boolean
           use_research?: boolean
@@ -271,6 +273,7 @@ export type Database = {
           topics?: Json
           total_count?: number
           total_tokens?: number
+          transient_retries?: number
           updated_at?: string
           use_batch?: boolean
           use_research?: boolean
@@ -1645,6 +1648,7 @@ export type Database = {
           topics: Json
           total_count: number
           total_tokens: number
+          transient_retries: number
           updated_at: string
           use_batch: boolean
           use_research: boolean

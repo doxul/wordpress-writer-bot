@@ -1,0 +1,1 @@
+ALTER TABLE public.bulk_generation_jobs ADD COLUMN IF NOT EXISTS transient_retries integer NOT NULL DEFAULT 0;

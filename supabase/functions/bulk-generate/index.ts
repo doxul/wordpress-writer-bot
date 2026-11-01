@@ -1,3 +1,4 @@
+import { transientAction, MAX_TRANSIENT_RETRIES } from './transient-errors.ts';
 import { decideBatchWindow, shouldPauseForWaste } from './batch-window.ts';
 import { loadAllBatchRows } from './batch-pagination.ts';
 import { shouldImportBatchOutput } from './batch-recovery.ts';
@@ -2800,6 +2801,14 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         } catch (batchErr) {
           const msg = batchErr instanceof Error ? batchErr.message : 'Batch mode failed';
           console.error('Batch mode error:', msg);
+          const retries = Number((job as any).transient_retries) || 0;
+          if (transientAction(msg, retries) === 'retry') {
+            console.warn(`Temporary batch error (retry ${retries + 1}/${MAX_TRANSIENT_RETRIES}); topics kept for next pass: ${msg}`);
+            await supabase.from('bulk_generation_jobs').update({ transient_retries: retries + 1 }).eq('id', jobId);
+            (job as any).transient_retries = retries + 1;
+            await handOffOrStop(Math.max(scanIndex, lastCompletedIndex + 1));
+            return;
+          }
           windowResult = {
             kind: 'results',
             results: genBatch.map((topic, idx) => ({
@@ -2818,6 +2827,10 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           return;
         }
         saveResults = windowResult.results;
+        if ((job as any).transient_retries) {
+          (job as any).transient_retries = 0;
+          await supabase.from('bulk_generation_jobs').update({ transient_retries: 0 }).eq('id', jobId);
+        }
       } else {
       const pipelinePromises = genBatch.map((topic, idx) => {
         const originalIdx = topics.findIndex(t => t.name === topic.name);

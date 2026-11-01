@@ -215,7 +215,7 @@ export function BulkGenerator() {
         .order('created_at', { ascending: false });
 
       if (!error && data) {
-        setActiveJobs(data as BulkJob[]);
+        setActiveJobs(data as unknown as BulkJob[]);
       }
     };
 

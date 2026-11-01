@@ -209,7 +209,8 @@ export function BulkGenerator() {
     const fetchJobs = async () => {
       const { data, error } = await supabase
         .from('bulk_generation_jobs')
-        .select('*')
+        // Skip the large `topics` list (not shown here) to keep this 10s poll light.
+        .select('id, user_id, site_id, template_id, status, current_index, total_count, completed_posts, failed_posts, error, auto_publish, created_at, updated_at, schedule_interval_hours, schedule_first_immediate, ai_provider, ai_model, skip_duplicate_check, prompt_tokens, completion_tokens, total_tokens, ai_calls_count, use_research, schedule_interval_minutes, current_activity, use_batch, batch_phase, schedule_start_at, facts_model, heartbeat_at, recipe_card_model')
         .in('status', ['pending', 'running', 'paused'])
         .order('created_at', { ascending: false });
 

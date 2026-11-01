@@ -1,3 +1,7 @@
+## Main Street Ingredients and Sweet Stuff remaining topics
+- [ ] Fix skipped duplicate batch rows and prevent zero-overlap cursor advancement; test and deploy without changing templates.
+- [ ] Resume both existing runs from their first unhandled topic, preserving paid outputs; verify new publishing progress.
+
 ## Sweet Stuff Candy and Hollys batch recovery
 - [x] Paginate batch-topic overlap, assembly and carry reads; 13 tests passed and deployed without changing generation.
 - [x] Remove only false safety-guard failures, restore unprocessed cursor positions, reopen saved paid windows and resume both existing jobs; verified completed totals advanced from 1,261 to 1,268 and 923 to 925.

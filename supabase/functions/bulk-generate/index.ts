@@ -176,7 +176,7 @@ async function mistralDownloadFile(fileId: string): Promise<string> {
 
 // ===== DeepInfra batch (OpenAI-compatible, DeepSeek-V4-Flash, batch pricing) =====
 const DEEPINFRA_API = 'https://api.deepinfra.com/v1/openai';
-const DEEPINFRA_MODEL = 'deepseek-ai/DeepSeek-V4-Flash';
+const DEEPINFRA_MODEL = 'deepseek-ai/DeepSeek-V4-Flash-0731';
 // Max topics submitted in one DeepInfra batch (all remaining job topics, capped).
 const DEEPINFRA_MAX_PER_BATCH = 2000;
 function deepinfraHeaders(): Record<string, string> {

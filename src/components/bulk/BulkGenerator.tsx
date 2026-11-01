@@ -43,7 +43,7 @@ const zaiModels = [
 ];
 
 const deepinfraModels = [
-  { value: DEEPINFRA_DEFAULT_MODEL, label: 'DeepSeek V4 Flash (batch rate, results within 24h)' },
+  { value: DEEPINFRA_DEFAULT_MODEL, label: 'DeepSeek V4 Flash 0731 (batch rate, results within 24h)' },
 ];
 
 const deepinfraRecipeModels = [

@@ -1,6 +1,7 @@
 import { decideBatchWindow, shouldPauseForWaste } from './batch-window.ts';
 import { loadAllBatchRows } from './batch-pagination.ts';
 import { shouldImportBatchOutput } from './batch-recovery.ts';
+import { firstUnhandledTopicIndex, shouldSettleBatchTopic } from './batch-progress.ts';
 import { canCloseOpenWindow } from './batch-window.ts';
 const PAID_SUPERSEDED = 'Superseded by a new window (paid batch discarded)';
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
@@ -13,7 +14,7 @@ declare const EdgeRuntime: {
   waitUntil(promise: Promise<unknown>): void;
 };
 
-const BULK_BUILD_TAG = 'v2026-10-31-paginated-paid-batches';
+const BULK_BUILD_TAG = 'v2026-11-01-reconciled-batch-progress';
 console.log(`bulk-generate BUILD=${BULK_BUILD_TAG} (module load)`);
 
 // Wrap the source URL through images.weserv.nl so hotlink-protected hosts
@@ -472,6 +473,9 @@ async function processJob(jobId: string, supabaseUrl: string, serviceRoleKey: st
   const completedPosts: any[] = job.completed_posts || [];
   const failedPosts: any[] = job.failed_posts || [];
   let currentIndex = job.current_index || 0;
+  if (job.ai_provider === 'deepinfra') {
+    currentIndex = Math.min(currentIndex, firstUnhandledTopicIndex(topics, completedPosts, failedPosts));
+  }
 
   const readJobStatus = async (): Promise<string | null> => {
     const { data } = await supabase
@@ -491,6 +495,9 @@ async function processJob(jobId: string, supabaseUrl: string, serviceRoleKey: st
     saveIndex: number,
     activity = 'Handing off automatically to the next worker',
   ): Promise<void> => {
+    if (job.ai_provider === 'deepinfra') {
+      saveIndex = Math.min(saveIndex, firstUnhandledTopicIndex(topics, completedPosts, failedPosts));
+    }
     const progress = {
       current_index: saveIndex,
       completed_posts: completedPosts,
@@ -2168,6 +2175,11 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       const wanted = new Set(names);
       // Recover earlier outputs/carry topics whose cursor was already passed.
       for (const r of await loadTopicRows()) {
+        if (shouldSettleBatchTopic(r.status, completedPosts.some((c: any) => c.topic === r.topic_name))) {
+          const { error } = await supabase.from('mistral_batch_topics').update({ status: 'assembled' }).eq('id', r.id).eq('bulk_job_id', jobId);
+          if (error) throw new Error(`Could not settle handled batch topic: ${error.message}`);
+          continue;
+        }
         if (isDI && r.status === 'returned' && !completedPosts.some((c: any) => c.topic === r.topic_name)) wanted.add(r.topic_name);
         if (r.topic_index < baseIndex && !completedPosts.some((c: any) => c.topic === r.topic_name)) wanted.add(r.topic_name);
       }
@@ -2302,6 +2314,8 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       if (leftoverTopics.length && left === 0 && depth < 1) {
         return runBatchWindow(leftoverTopics, baseIndex, indexFor, depth + 1);
       }
+      // Draining unrelated paid output never means this scan's topics were handled.
+      if (left > 0 || leftoverTopics.length > 0) return { kind: 'continue' };
       return { kind: 'results', results: [] };
     }
     const rows = await loadTopicRows();
@@ -2467,7 +2481,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
     // (published/scheduled/skipped/errored). Prevents re-checking WP and prevents
     // appending duplicate completed_posts entries when the job resumes from an earlier index.
     const handledTopicNames = new Set(
-      completedPosts
+      (isDI ? [...completedPosts, ...failedPosts] : completedPosts)
         .filter((cp: any) =>
           cp && typeof cp.topic === 'string' &&
           (cp.published === true || cp.scheduled === true || cp.skipped === true || cp.wordpressPostId || cp.error)
@@ -2639,6 +2653,11 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         }
         // Topics-tab cleanup: confirmed already on WordPress (always remove, even if previously recorded)
         await deleteTopicByName(dup.topic.name);
+        if (isDI) {
+          const { error } = await supabase.from('mistral_batch_topics')
+            .update({ status: 'assembled' }).eq('bulk_job_id', jobId).eq('topic_name', dup.topic.name).neq('status', 'assembled');
+          if (error) throw new Error(`Could not settle duplicate batch topic: ${error.message}`);
+        }
       }
       nonDuplicateTopics = scanBatch.filter(t => !duplicates.some(d => d.topic.name === t.name));
       
@@ -2945,6 +2964,13 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
     }
 
     // Update progress after processing the full scan batch
+    if (isDI) {
+      const firstUnhandled = firstUnhandledTopicIndex(topics, completedPosts, failedPosts);
+      if (firstUnhandled < scanEnd) {
+        await handOffOrStop(firstUnhandled, 'Continuing remaining topics without skipping unpaid or saved results');
+        return;
+      }
+    }
     scanIndex = scanEnd;
     
     await fencedJobUpdate({
@@ -2958,6 +2984,13 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
   }
   
   // Mark job as completed - ATOMIC: only if still running (prevents overwriting if another instance already completed)
+  if (isDI) {
+    const firstUnhandled = firstUnhandledTopicIndex(topics, completedPosts, failedPosts);
+    if (firstUnhandled < topics.length) {
+      await handOffOrStop(firstUnhandled, 'Recovering remaining topics before completing the run');
+      return;
+    }
+  }
   try {
     const { data: completionResult } = await fencedJobUpdate({
         status: 'completed',

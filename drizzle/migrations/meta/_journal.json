@@ -309,6 +309,13 @@
       "when": 1793558674097,
       "tag": "0043_add_recipe_card_model",
       "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1793558973661,
+      "tag": "0044_perf_indexes",
+      "breakpoints": true
     }
   ]
 }

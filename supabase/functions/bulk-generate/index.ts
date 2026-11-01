@@ -1,4 +1,5 @@
 import { transientAction, MAX_TRANSIENT_RETRIES } from './transient-errors.ts';
+import { resolveRecipeCardModel } from './recipe-card-model.ts';
 import { decideBatchWindow, shouldPauseForWaste } from './batch-window.ts';
 import { loadAllBatchRows } from './batch-pagination.ts';
 import { shouldImportBatchOutput } from './batch-recovery.ts';

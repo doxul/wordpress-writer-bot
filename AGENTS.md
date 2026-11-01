@@ -10,3 +10,4 @@
 - DeepInfra items that fail temporarily (timeout, capacity, 5xx, expired) are classified by `bulk-generate/batch-carry.ts` (tested) and carried into the next batch at most twice before failing visibly — dropped paid requests should be retried at batch rate, never live.
 - Batch-topic inventory, overlap and carry reads use stable ordered pagination via `batch-pagination.ts` and throw on page errors — truncated or failed reads must never discard paid results.
 - Paid-output recovery searches all open windows for overlap, imports only submitted/prepared rows via `batch-recovery.ts`, and includes unhandled earlier-index results — replay must preserve assembly, repairs and carry decisions.
+- DeepInfra cursor advancement and completion reconcile durable topic outcomes through `batch-progress.ts`; settle already-handled paid rows as assembled — unrelated drained windows must never skip remaining topics or regenerate duplicates.

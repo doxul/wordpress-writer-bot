@@ -185,6 +185,7 @@ export type Database = {
           id: string
           lease_expires_at: string | null
           prompt_tokens: number
+          recipe_card_model: string | null
           recovery_count: number
           schedule_first_immediate: boolean | null
           schedule_interval_hours: number | null
@@ -223,6 +224,7 @@ export type Database = {
           id?: string
           lease_expires_at?: string | null
           prompt_tokens?: number
+          recipe_card_model?: string | null
           recovery_count?: number
           schedule_first_immediate?: boolean | null
           schedule_interval_hours?: number | null
@@ -261,6 +263,7 @@ export type Database = {
           id?: string
           lease_expires_at?: string | null
           prompt_tokens?: number
+          recipe_card_model?: string | null
           recovery_count?: number
           schedule_first_immediate?: boolean | null
           schedule_interval_hours?: number | null
@@ -1636,6 +1639,7 @@ export type Database = {
           id: string
           lease_expires_at: string | null
           prompt_tokens: number
+          recipe_card_model: string | null
           recovery_count: number
           schedule_first_immediate: boolean | null
           schedule_interval_hours: number | null

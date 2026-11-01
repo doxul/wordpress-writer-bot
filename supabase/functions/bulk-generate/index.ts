@@ -1,4 +1,5 @@
 import { transientAction, MAX_TRANSIENT_RETRIES } from './transient-errors.ts';
+import { resolveRecipeCardModel } from './recipe-card-model.ts';
 import { decideBatchWindow, shouldPauseForWaste } from './batch-window.ts';
 import { loadAllBatchRows } from './batch-pagination.ts';
 import { shouldImportBatchOutput } from './batch-recovery.ts';
@@ -1987,7 +1988,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
               method: 'POST',
               url: '/v1/chat/completions',
               body: {
-                model: DEEPINFRA_MODEL,
+                model: resolveRecipeCardModel((job as any).recipe_card_model, DEEPINFRA_MODEL),
                 messages: [{ role: 'system', content: rp.system }, { role: 'user', content: rp.user }],
                 temperature: 0.5,
                 max_tokens: 4000,

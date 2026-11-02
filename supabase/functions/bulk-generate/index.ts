@@ -1,4 +1,5 @@
 import { transientAction, MAX_TRANSIENT_RETRIES } from './transient-errors.ts';
+import { returnedWindowFirst, shouldRunRecovery } from './worker-priority.ts';
 import { resolveRecipeCardModel } from './recipe-card-model.ts';
 import { decideBatchWindow, shouldPauseForWaste } from './batch-window.ts';
 import { loadAllBatchRows } from './batch-pagination.ts';
@@ -16,7 +17,7 @@ declare const EdgeRuntime: {
   waitUntil(promise: Promise<unknown>): void;
 };
 
-const BULK_BUILD_TAG = 'v2026-11-01-reconciled-batch-progress';
+const BULK_BUILD_TAG = 'v2026-11-02-drain-first-single-continuation';
 console.log(`bulk-generate BUILD=${BULK_BUILD_TAG} (module load)`);
 
 // Wrap the source URL through images.weserv.nl so hotlink-protected hosts
@@ -408,9 +409,8 @@ async function processJob(jobId: string, supabaseUrl: string, serviceRoleKey: st
   
   if (jobError || !job) {
     console.error('Failed to fetch job after all retries:', jobError);
-    // Try to self-continue after a delay - the job might still be valid
-    await new Promise(resolve => setTimeout(resolve, 5000));
-    selfContinue(jobId, supabaseUrl, anonKey);
+    // No lease was claimed: only the independent watchdog may retry this job.
+    // Self-continuing here would create competing unowned request chains.
     return;
   }
   
@@ -480,11 +480,16 @@ async function processJob(jobId: string, supabaseUrl: string, serviceRoleKey: st
   }
 
   const readJobStatus = async (): Promise<string | null> => {
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from('bulk_generation_jobs')
-      .select('status')
+      .select('status,worker_token')
       .eq('id', jobId)
       .maybeSingle();
+    if (error) throw new Error(`Worker status read failed: ${error.message}`);
+    if (!data || data.worker_token !== workerToken) {
+      leaseLost = true;
+      throw new Error('Worker lease lost; saved results left for the current owner');
+    }
     return data?.status ?? null;
   };
 
@@ -1796,14 +1801,14 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
     }
   }
 
-  async function runBatchWindow(genBatch: TopicItem[], baseIndex: number, indexFor: (t: TopicItem, i: number) => number, depth = 0, carryOnly = false): Promise<BatchWindowResult> {
+  async function runBatchWindow(genBatch: TopicItem[], baseIndex: number, indexFor: (t: TopicItem, i: number) => number, depth = 0, carryOnly = false, drainRow?: any): Promise<BatchWindowResult> {
     let names = genBatch.map((t) => t.name);
     const carryInfo = new Map<string, { index: number; count: number }>();
     let leftoverTopics: TopicItem[] = [];
 
     // --- find a resumable batch row for this window (always scoped to this job) ---
-    let batchRow: any = null;
-    const openRows = await loadAllBatchRows<any>((from, to) => supabase
+    let batchRow: any = drainRow || null;
+    const openRows = drainRow ? [] : await loadAllBatchRows<any>((from, to) => supabase
       .from('mistral_batch_jobs')
       .select('*')
       .eq('bulk_job_id', jobId)
@@ -2067,7 +2072,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
     // ---------- PHASE C: poll ----------
     // Earlier truncated reads left paid output rows marked submitted even though
     // the provider finished. Re-download existing files, never re-submit them.
-    const pendingOutputRows = isDI && batchRow.status === 'awaiting_assembly'
+    const pendingOutputRows = isDI && ['awaiting_assembly', 'returned'].includes(batchRow.status)
       ? (await loadTopicRows()).some((r: any) => r.status === 'submitted') : false;
     if (batchRow.status === 'submitted' || batchRow.status === 'running' || pendingOutputRows) {
       await setBatchPhase('waiting');
@@ -2183,6 +2188,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           continue;
         }
         if (isDI && r.status === 'returned' && !completedPosts.some((c: any) => c.topic === r.topic_name)) wanted.add(r.topic_name);
+        if (drainRow && !completedPosts.some((c: any) => c.topic === r.topic_name)) wanted.add(r.topic_name);
         if (r.topic_index < baseIndex && !completedPosts.some((c: any) => c.topic === r.topic_name)) wanted.add(r.topic_name);
       }
       const assembleRows = async (todo: any[]): Promise<'continue' | 'done'> => {
@@ -2190,6 +2196,8 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           if (Date.now() - startTime > MAX_EXECUTION_TIME - 45000) { await persistCounts(); return 'continue'; }
           const status = await readJobStatus();
           if (status === 'paused' || status === 'cancelled') { await persistCounts(); return 'continue'; }
+          await renewLease();
+          if (leaseLost) throw new Error('Worker lease lost before saved batch assembly');
           const slice = todo.slice(i, i + PARALLEL_BATCH_SIZE);
           await setActivity(`DeepInfra — assembling & publishing: ${slice.map((r: any) => r.topic_name).join(', ')}`);
           await Promise.all(slice.map(async (r: any) => {
@@ -2308,12 +2316,12 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       await setBatchPhase(null);
       // Failed-for-a-timeout topics: bundle into the next batch (or one small catch-up batch).
       const carryNow = finalRows.filter((r: any) => r.status === 'retry_next_batch');
-      if (carryNow.length && left === 0 && !leftoverTopics.length && depth < 4) {
+      if (!drainRow && carryNow.length && left === 0 && !leftoverTopics.length && depth < 4) {
         console.log(`Batch: sending catch-up batch for ${carryNow.length} carried topic(s)`);
         return runBatchWindow([], baseIndex, indexFor, depth + 1, true);
       }
       // Topics past the end of the reused batch go into the next batch, once this one is used up.
-      if (leftoverTopics.length && left === 0 && depth < 1) {
+      if (!drainRow && leftoverTopics.length && left === 0 && depth < 1) {
         return runBatchWindow(leftoverTopics, baseIndex, indexFor, depth + 1);
       }
       // Draining unrelated paid output never means this scan's topics were handled.
@@ -2392,6 +2400,33 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
   // DeepInfra: while the batch is still running, only poll (no duplicate scans,
   // no WordPress traffic). Hand off at the poll budget; fall through once done.
   if (isDI) {
+    // Resume paid, already-imported output before *any* new duplicate scan or
+    // polling a newer batch. The drain path never creates a fresh paid window.
+    try {
+      const openRows = await loadAllBatchRows<any>((from, to) => supabase
+        .from('mistral_batch_jobs').select('*').eq('bulk_job_id', jobId)
+        .not('status', 'in', '("assembled","failed")')
+        .order('created_at', { ascending: true }).order('id', { ascending: true }).range(from, to));
+      const ready = returnedWindowFirst(openRows);
+      if (ready) {
+        console.log(`Draining saved paid batch ${ready.id} before new duplicate scans`);
+        await runBatchWindow([], scanIndex, (topic) => topics.findIndex((t) => t.name === topic.name), 0, false, ready);
+        await fencedJobUpdate({ transient_retries: 0 });
+        await handOffOrStop(firstUnhandledTopicIndex(topics, completedPosts, failedPosts), 'Continuing after draining saved paid results');
+        return;
+      }
+    } catch (error) {
+      if (leaseLost) return;
+      const msg = error instanceof Error ? error.message : 'Saved batch recovery failed';
+      const retries = Number(job.transient_retries) || 0;
+      if (transientAction(msg, retries) === 'retry') {
+        await fencedJobUpdate({ transient_retries: retries + 1 });
+        await handOffOrStop(scanIndex, 'Retrying saved paid results after a temporary interruption');
+      } else {
+        await fencedJobUpdate({ status: 'paused', error: msg, current_activity: 'Saved paid results preserved; recovery needs attention', worker_token: null, lease_expires_at: null });
+      }
+      return;
+    }
     const { data: waitRows } = await supabase
       .from('mistral_batch_jobs').select('*').eq('bulk_job_id', jobId)
       .in('status', ['submitted', 'running']).order('created_at', { ascending: false }).limit(1);
@@ -2805,7 +2840,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           const retries = Number((job as any).transient_retries) || 0;
           if (transientAction(msg, retries) === 'retry') {
             console.warn(`Temporary batch error (retry ${retries + 1}/${MAX_TRANSIENT_RETRIES}); topics kept for next pass: ${msg}`);
-            await supabase.from('bulk_generation_jobs').update({ transient_retries: retries + 1 }).eq('id', jobId);
+            await fencedJobUpdate({ transient_retries: retries + 1 });
             (job as any).transient_retries = retries + 1;
             await handOffOrStop(Math.max(scanIndex, lastCompletedIndex + 1));
             return;
@@ -2830,7 +2865,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         saveResults = windowResult.results;
         if ((job as any).transient_retries) {
           (job as any).transient_retries = 0;
-          await supabase.from('bulk_generation_jobs').update({ transient_retries: 0 }).eq('id', jobId);
+          await fencedJobUpdate({ transient_retries: 0 });
         }
       } else {
       const pipelinePromises = genBatch.map((topic, idx) => {
@@ -3084,8 +3119,11 @@ serve(async (req) => {
     // Create a service client to check for stuck jobs
     const supabase = createClient(supabaseUrl, serviceRoleKey);
     
-    // Always check for and recover any stuck jobs
-    EdgeRuntime.waitUntil(recoverStuckJobs(supabase, supabaseUrl, anonKey));
+    // Only the independent watchdog recovers jobs. Direct starts and self-
+    // continuations must not recursively spawn a competing recovery request.
+    if (shouldRunRecovery(jobId)) {
+      EdgeRuntime.waitUntil(recoverStuckJobs(supabase, supabaseUrl, anonKey));
+    }
     
     if (jobId) {
       console.log(`Received bulk generation request for job: ${jobId}`);

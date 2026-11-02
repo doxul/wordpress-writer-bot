@@ -2188,6 +2188,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           continue;
         }
         if (isDI && r.status === 'returned' && !completedPosts.some((c: any) => c.topic === r.topic_name)) wanted.add(r.topic_name);
+        if (drainRow && !completedPosts.some((c: any) => c.topic === r.topic_name)) wanted.add(r.topic_name);
         if (r.topic_index < baseIndex && !completedPosts.some((c: any) => c.topic === r.topic_name)) wanted.add(r.topic_name);
       }
       const assembleRows = async (todo: any[]): Promise<'continue' | 'done'> => {

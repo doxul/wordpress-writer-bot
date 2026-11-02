@@ -4,5 +4,5 @@
 - [x] Prioritize returned paid rows before duplicate scans and eliminate competing self-continuations (38 checks passed; deployed drain path observed)
 - [x] Start 100-post published hybrid test on Seal Beach Food Tours with Mistral recipe cards (completed per verified history)
 - [x] Report test cost + quality vs DeepSeek (reported in preceding conversation)
-- [ ] Replace DeepInfra default, recipe-card default and repairs with Mistral Small 24B, preserving Llama prose and paid batches
-- [ ] Run model and repair regression checks and deploy worker
+- [x] Replace DeepInfra default, recipe-card default and repairs with Mistral Small 24B, preserving Llama prose and paid batches
+- [x] Run model and repair regression checks and deploy worker (46 checks passed; Bulk selector verified; new Mistral repair output not yet observed)

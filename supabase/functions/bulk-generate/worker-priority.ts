@@ -1,6 +1,6 @@
 // Drain saved output before querying WordPress for a new window.
 export function returnedWindowFirst<T extends { status: string }>(rows: T[]): T | undefined {
-  return rows.find((row) => row.status === 'returned');
+  return rows.find((row) => row.status === 'returned' || row.status === 'awaiting_assembly');
 }
 
 // A direct job request must not also launch the global watchdog, which would

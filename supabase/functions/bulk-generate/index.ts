@@ -2072,7 +2072,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
     // ---------- PHASE C: poll ----------
     // Earlier truncated reads left paid output rows marked submitted even though
     // the provider finished. Re-download existing files, never re-submit them.
-    const pendingOutputRows = isDI && batchRow.status === 'awaiting_assembly'
+    const pendingOutputRows = isDI && ['awaiting_assembly', 'returned'].includes(batchRow.status)
       ? (await loadTopicRows()).some((r: any) => r.status === 'submitted') : false;
     if (batchRow.status === 'submitted' || batchRow.status === 'running' || pendingOutputRows) {
       await setBatchPhase('waiting');

@@ -43,11 +43,11 @@ const zaiModels = [
 ];
 
 const deepinfraModels = [
-  { value: DEEPINFRA_DEFAULT_MODEL, label: 'DeepSeek V4 Flash 0731 (batch rate, results within 24h)' },
+  { value: DEEPINFRA_DEFAULT_MODEL, label: 'Mistral Small 24B (batch rate, results within 24h)' },
 ];
 
 const deepinfraRecipeModels = [
-  { value: DEEPINFRA_RECIPE_HYBRID_MODEL, label: 'Hybrid: Llama 3.1 8B + DeepSeek V4 Flash' },
+  { value: DEEPINFRA_RECIPE_HYBRID_MODEL, label: 'Hybrid: Llama 3.1 8B + Mistral Small 24B' },
 ];
 
 const deepseekModels = [

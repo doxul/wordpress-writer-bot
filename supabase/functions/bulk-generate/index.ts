@@ -1,6 +1,6 @@
 import { transientAction, MAX_TRANSIENT_RETRIES } from './transient-errors.ts';
 import { returnedWindowFirst, shouldRunRecovery } from './worker-priority.ts';
-import { resolveRecipeCardModel } from './recipe-card-model.ts';
+import { DEEPINFRA_DEFAULT_MODEL, resolveRecipeCardModel, resolveDeepinfraWriterModel, resolveDeepinfraRepairModel, usesHybridRecipe } from './recipe-card-model.ts';
 import { decideBatchWindow, shouldPauseForWaste } from './batch-window.ts';
 import { loadAllBatchRows } from './batch-pagination.ts';
 import { shouldImportBatchOutput } from './batch-recovery.ts';
@@ -17,7 +17,7 @@ declare const EdgeRuntime: {
   waitUntil(promise: Promise<unknown>): void;
 };
 
-const BULK_BUILD_TAG = 'v2026-11-02-drain-first-single-continuation';
+const BULK_BUILD_TAG = 'v2026-11-02-mistral-default-and-repairs';
 console.log(`bulk-generate BUILD=${BULK_BUILD_TAG} (module load)`);
 
 // Wrap the source URL through images.weserv.nl so hotlink-protected hosts
@@ -176,9 +176,9 @@ async function mistralDownloadFile(fileId: string): Promise<string> {
   return await res.text();
 }
 
-// ===== DeepInfra batch (OpenAI-compatible, DeepSeek-V4-Flash, batch pricing) =====
+// ===== DeepInfra batch (OpenAI-compatible, Mistral Small 24B, batch pricing) =====
 const DEEPINFRA_API = 'https://api.deepinfra.com/v1/openai';
-const DEEPINFRA_MODEL = 'deepseek-ai/DeepSeek-V4-Flash-0731';
+const DEEPINFRA_MODEL = DEEPINFRA_DEFAULT_MODEL;
 // Max topics submitted in one DeepInfra batch (all remaining job topics, capped).
 const DEEPINFRA_MAX_PER_BATCH = 2000;
 function deepinfraHeaders(): Record<string, string> {
@@ -242,7 +242,7 @@ function buildDeepinfraRecipeRequest(topic: string, tpl: any, part: 'all' | 'pro
 }
 
 // Hybrid split: prose (intro/FAQ/conclusion) from the job model, recipe card
-// (ingredients, directions, equipment, nutrition, notes) from DeepSeek.
+// (ingredients, directions, equipment, nutrition, notes) from the recipe-card model.
 function buildDeepinfraPartRequest(topic: string, tpl: any, part: 'prose' | 'recipe'): { system: string; user: string } {
   const fill = (x: string) => (x || '').replace(/\{\{TOPIC\}\}/gi, topic).replace(/\{topic\}/gi, topic);
   const rules = 'Never use em dashes, double asterisks, AI phrases, idioms, or inverted commas.';
@@ -1784,9 +1784,9 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
   //          and publish through the normal save/publish path.
   const isDI = job.ai_provider === 'deepinfra';
   const useBatch = isDI || ((job as any).use_batch === true && (job.ai_provider || 'mistral') === 'mistral');
-  const diModel = isDI && /^[\w.-]+\/[\w.-]+$/.test(String(job.ai_model || '')) ? String(job.ai_model) : DEEPINFRA_MODEL;
-  // Non-DeepSeek writer models only write prose; the recipe card always comes from DeepSeek.
-  const diHybrid = isDI && !/deepseek/i.test(diModel);
+  const diModel = resolveDeepinfraWriterModel(job.ai_model);
+  // Llama keeps its prose split; the default Mistral model writes combined output.
+  const diHybrid = isDI && usesHybridRecipe(diModel);
   const batchModel = isDI ? diModel : (job.ai_model || 'mistral-large-2512');
 
   type BatchWindowResult =
@@ -2178,7 +2178,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       // Only this window's topics; results are recorded straight into the job so a
       // mid-window hand-off never loses or double-counts a published post.
       // Unusable/short output is never sent to live DeepSeek: it is held as
-      // 'needs_repair' and regenerated in one DeepSeek repair batch (batch rate).
+      // 'needs_repair' and regenerated in one Mistral repair batch (batch rate).
       const wanted = new Set(names);
       // Recover earlier outputs/carry topics whose cursor was already passed.
       for (const r of await loadTopicRows()) {
@@ -2216,7 +2216,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
             }
             let outcome: any;
             if (kind) {
-              outcome = { failedPost: { topic: r.topic_name, error: 'Still unusable after DeepSeek repair batch' } };
+              outcome = { failedPost: { topic: r.topic_name, error: 'Still unusable after DeepInfra repair batch' } };
             } else {
               const gen = await processSingleTopic(r.topic_index, topic, generationBody);
               if (!gen.success || !gen.result) {
@@ -2248,7 +2248,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       const todo = all.filter((r: any) => wanted.has(r.topic_name) && (r.status === 'returned' || r.status === 'failed'));
       if (await assembleRows(todo) === 'continue') return { kind: 'continue' };
 
-      // ---------- PHASE E: DeepSeek repair batch ----------
+      // ---------- PHASE E: Mistral repair batch (preserve already-submitted repairs) ----------
       const needRepair = (await loadTopicRows()).filter((r: any) => r.status === 'needs_repair');
       if (needRepair.length) {
         const js = await readJobStatus();
@@ -2260,7 +2260,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
             return JSON.stringify({
               custom_id: `${r.id}::repair`, method: 'POST', url: '/v1/chat/completions',
               body: {
-                model: DEEPINFRA_MODEL,
+                model: resolveDeepinfraRepairModel(),
                 messages: [{ role: 'system', content: rp.system }, { role: 'user', content: rp.user }],
                 temperature: 0.6, max_tokens: r.repair_kind === 'full' ? 6000 : 3000,
                 response_format: { type: 'json_object' },
@@ -2271,14 +2271,14 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           const bid = await deepinfraCreateBatch(fid, { bulk_job_id: jobId, batch_row: batchRow.id, repair: 'true' });
           await supabase.from('mistral_batch_jobs').update({ repair_batch_id: bid, repair_file_id: fid, repair_status: 'submitted' }).eq('id', batchRow.id);
           batchRow = { ...batchRow, repair_batch_id: bid, repair_status: 'submitted' };
-          console.log(`Repair batch: submitted ${lines.length} DeepSeek request(s) as ${bid}`);
+          console.log(`Repair batch: submitted ${lines.length} Mistral request(s) as ${bid}`);
         }
         const pollStart = Date.now();
         while (true) {
           const info = await deepinfraGetBatch(batchRow.repair_batch_id);
           const st = String(info?.status || '');
           const done = Number(info?.request_counts?.completed ?? 0) + Number(info?.request_counts?.failed ?? 0);
-          await setActivity(`DeepSeek repair batch — ${st} (${done}/${needRepair.length} done)`);
+          await setActivity(`DeepInfra repair batch — ${st} (${done}/${needRepair.length} done)`);
           if (['completed', 'failed', 'cancelled', 'expired'].includes(st)) {
             const parsed = info?.output_file_id ? parseBatchOutput(await deepinfraDownload(info.output_file_id)) : {};
             for (const r of needRepair) {

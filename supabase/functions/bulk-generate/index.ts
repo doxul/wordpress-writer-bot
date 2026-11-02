@@ -480,11 +480,16 @@ async function processJob(jobId: string, supabaseUrl: string, serviceRoleKey: st
   }
 
   const readJobStatus = async (): Promise<string | null> => {
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from('bulk_generation_jobs')
-      .select('status')
+      .select('status,worker_token')
       .eq('id', jobId)
       .maybeSingle();
+    if (error) throw new Error(`Worker status read failed: ${error.message}`);
+    if (!data || data.worker_token !== workerToken) {
+      leaseLost = true;
+      throw new Error('Worker lease lost; saved results left for the current owner');
+    }
     return data?.status ?? null;
   };
 
@@ -2190,6 +2195,8 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           if (Date.now() - startTime > MAX_EXECUTION_TIME - 45000) { await persistCounts(); return 'continue'; }
           const status = await readJobStatus();
           if (status === 'paused' || status === 'cancelled') { await persistCounts(); return 'continue'; }
+          await renewLease();
+          if (leaseLost) throw new Error('Worker lease lost before saved batch assembly');
           const slice = todo.slice(i, i + PARALLEL_BATCH_SIZE);
           await setActivity(`DeepInfra — assembling & publishing: ${slice.map((r: any) => r.topic_name).join(', ')}`);
           await Promise.all(slice.map(async (r: any) => {
@@ -2403,10 +2410,12 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       if (ready) {
         console.log(`Draining saved paid batch ${ready.id} before new duplicate scans`);
         await runBatchWindow([], scanIndex, (topic) => topics.findIndex((t) => t.name === topic.name), 0, false, ready);
+        await fencedJobUpdate({ transient_retries: 0 });
         await handOffOrStop(firstUnhandledTopicIndex(topics, completedPosts, failedPosts), 'Continuing after draining saved paid results');
         return;
       }
     } catch (error) {
+      if (leaseLost) return;
       const msg = error instanceof Error ? error.message : 'Saved batch recovery failed';
       const retries = Number(job.transient_retries) || 0;
       if (transientAction(msg, retries) === 'retry') {

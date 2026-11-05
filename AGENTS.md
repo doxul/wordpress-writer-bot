@@ -14,3 +14,5 @@
 - Temporary infrastructure errors (DB statement timeouts, network, 5xx/429) in batch windows are classified by `bulk-generate/transient-errors.ts` (tested): page reads retry, and the window hands off with a bounded `transient_retries` counter instead of failing topics — paid topics must never be marked failed by a brief outage.
 - DeepInfra writer, recipe-card and repair defaults resolve through `bulk-generate/recipe-card-model.ts` (tested); upgrade saved legacy DeepSeek writer selections only on future submissions and preserve paid files/results so model changes never rebill work. Per-job card overrides remain allowlisted; the default writer uses combined output rather than two same-model requests.
 - Bulk workers drain returned paid windows before new duplicate scans; only watchdog requests launch global recovery, because self-continuation recovery recursively creates competing requests.
+
+- Photo checks (generate-post `visionAttempt`) try DeepInfra Gemma 3 12B, then 4B (`vision-chain.ts`, tested), with Lovable AI last; unreadable answers fall through rather than pass — keeps per-check cost low without loosening photo rules.

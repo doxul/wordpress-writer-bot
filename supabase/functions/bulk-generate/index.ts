@@ -2181,15 +2181,20 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       // 'needs_repair' and regenerated in one Mistral repair batch (batch rate).
       const wanted = new Set(names);
       // Recover earlier outputs/carry topics whose cursor was already passed.
+      // Set lookup + chunked settle: per-row array scans and single-row writes
+      // over 2,000-row windows exceeded the worker CPU limit.
+      const doneTopics = new Set<string>(completedPosts.map((c: any) => c.topic));
+      const toSettle: string[] = [];
       for (const r of await loadTopicRows()) {
-        if (shouldSettleBatchTopic(r.status, completedPosts.some((c: any) => c.topic === r.topic_name))) {
-          const { error } = await supabase.from('mistral_batch_topics').update({ status: 'assembled' }).eq('id', r.id).eq('bulk_job_id', jobId);
-          if (error) throw new Error(`Could not settle handled batch topic: ${error.message}`);
-          continue;
-        }
-        if (isDI && r.status === 'returned' && !completedPosts.some((c: any) => c.topic === r.topic_name)) wanted.add(r.topic_name);
-        if (drainRow && !completedPosts.some((c: any) => c.topic === r.topic_name)) wanted.add(r.topic_name);
-        if (r.topic_index < baseIndex && !completedPosts.some((c: any) => c.topic === r.topic_name)) wanted.add(r.topic_name);
+        const done = doneTopics.has(r.topic_name);
+        if (shouldSettleBatchTopic(r.status, done)) { toSettle.push(r.id); continue; }
+        if (done) continue;
+        if ((isDI && r.status === 'returned') || drainRow || r.topic_index < baseIndex) wanted.add(r.topic_name);
+      }
+      for (let i = 0; i < toSettle.length; i += 200) {
+        const { error } = await supabase.from('mistral_batch_topics').update({ status: 'assembled' })
+          .in('id', toSettle.slice(i, i + 200)).eq('bulk_job_id', jobId);
+        if (error) throw new Error(`Could not settle handled batch topic: ${error.message}`);
       }
       const assembleRows = async (todo: any[]): Promise<'continue' | 'done'> => {
         for (let i = 0; i < todo.length; i += PARALLEL_BATCH_SIZE) {

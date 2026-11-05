@@ -1,3 +1,4 @@
+import { DI_VISION_CHAIN, DI_VISION_PRIMARY, parseVisionJson } from './vision-chain.ts';
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { recipeImageQueries } from './recipe-image-queries.ts';
 import { spreadParagraphs, stepLinesHtml, wordCount, flattenSteps } from './recipe-spacing.ts';

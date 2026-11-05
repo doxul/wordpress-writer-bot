@@ -2377,6 +2377,8 @@ const VISION_MODEL_STRONG = 'google/gemini-3-flash-preview';
 // Per-invocation counters surfaced in image_diag.
 let VISION_CACHE_HITS = 0;
 let VISION_ESCALATIONS = 0;
+// Which checker answered each photo check in this invocation.
+let VISION_MODEL_COUNTS = { gemma12b: 0, gemma4b: 0, lovable: 0, zai: 0 };
 
 // Fictional-character mode for the featured-image pipeline. A character has no
 // candid press photography — the only images that exist are film/TV stills,
@@ -2479,7 +2481,8 @@ async function visionAttempt(imageUrl: string, subjectName: string, model: strin
   // When the run is on Z.ai, the photo check rides the same multimodal model as the
   // writing (covered by the usage bundle). Any Z.ai failure falls back to Lovable AI.
   const useZaiFirst = currentProvider === 'zai' && !!zaiKey;
-  if (!apiKey && !useZaiFirst) return { ok: false, reason: 'vision-unavailable: no LOVABLE_API_KEY', unavailable: true };
+  const diKey = Deno.env.get('DEEPINFRA_API_KEY');
+  if (!apiKey && !useZaiFirst && !diKey) return { ok: false, reason: 'vision-unavailable: no vision key', unavailable: true };
   if (!imageUrl) return { ok: false, reason: 'no-url' };
   try {
     const dataUrl = await fetchImageAsDataUrl(imageUrl);
@@ -2544,10 +2547,43 @@ async function visionAttempt(imageUrl: string, subjectName: string, model: strin
           console.log(`Vision (Z.ai ${visionModel}) failed: ${e instanceof Error ? e.message : e}`);
         }
       }
-      if (!resp) console.log('Vision (Z.ai) exhausted both models — falling back to Lovable AI');
+      if (!resp) console.log('Vision (Z.ai) exhausted both models — trying DeepInfra Gemma');
     }
 
-    if (!resp) {
+    // DeepInfra Gemma 12B → 4B before Lovable AI (last resort).
+    let raw: string | null = null;
+    if (resp) VISION_MODEL_COUNTS.zai++;
+    if (!resp && diKey) {
+      for (const diModel of DI_VISION_CHAIN) {
+        const dctl = new AbortController();
+        const dtimer = setTimeout(() => dctl.abort(), 15000);
+        try {
+          const dr = await fetch('https://api.deepinfra.com/v1/openai/chat/completions', {
+            method: 'POST',
+            signal: dctl.signal,
+            headers: { Authorization: `Bearer ${diKey}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ model: diModel, messages: visionMessages, temperature: 0, max_tokens: 300 }),
+          });
+          if (!dr.ok) {
+            const t = await dr.text().catch(() => '');
+            LAST_VISION_ERROR = `deepinfra ${diModel} http ${dr.status}: ${t.slice(0, 120)}`;
+            console.log(`Vision (DeepInfra ${diModel}) http ${dr.status}: ${t.slice(0, 160)}`);
+            continue;
+          }
+          const dj = await dr.json();
+          const p = parseVisionJson(dj?.choices?.[0]?.message?.content);
+          if (!p) { console.log(`Vision (DeepInfra ${diModel}) unparseable answer`); continue; }
+          raw = JSON.stringify(p);
+          if (diModel === DI_VISION_PRIMARY) VISION_MODEL_COUNTS.gemma12b++; else VISION_MODEL_COUNTS.gemma4b++;
+          break;
+        } catch (e) {
+          console.log(`Vision (DeepInfra ${diModel}) failed: ${e instanceof Error ? e.message : e}`);
+        } finally { clearTimeout(dtimer); }
+      }
+      if (raw === null) console.log('Vision (DeepInfra Gemma) exhausted — falling back to Lovable AI');
+    }
+
+    if (!resp && raw === null) {
       if (!apiKey) {
         clearTimeout(timer);
         LAST_VISION_ERROR = 'z.ai vision failed and no LOVABLE_API_KEY for fallback';
@@ -2563,19 +2599,20 @@ async function visionAttempt(imageUrl: string, subjectName: string, model: strin
         },
         body: JSON.stringify({ model, messages: visionMessages, response_format: { type: 'json_object' } }),
       });
+      if (resp.ok) VISION_MODEL_COUNTS.lovable++;
     }
     clearTimeout(timer);
-    if (!resp.ok) {
-      const txt = await resp.text().catch(() => '');
-      LAST_VISION_ERROR = `http ${resp.status}: ${txt.slice(0, 160)}`;
-      console.log(`Vision validate http ${resp.status}: ${txt.slice(0, 200)}`);
-      return { ok: false, reason: `vision-unavailable: http ${resp.status}`, unavailable: true };
+    if (raw === null) {
+      if (!resp!.ok) {
+        const txt = await resp!.text().catch(() => '');
+        LAST_VISION_ERROR = `http ${resp!.status}: ${txt.slice(0, 160)}`;
+        console.log(`Vision validate http ${resp!.status}: ${txt.slice(0, 200)}`);
+        return { ok: false, reason: `vision-unavailable: http ${resp!.status}`, unavailable: true };
+      }
+      const j = await resp!.json();
+      raw = String(j?.choices?.[0]?.message?.content || '{}');
     }
-
-    const j = await resp.json();
-    const raw = j?.choices?.[0]?.message?.content || '{}';
-    let parsed: any = {};
-    try { parsed = JSON.parse(raw); } catch { parsed = {}; }
+    const parsed: any = parseVisionJson(raw) || {};
     if (typeof parsed?.ok !== 'boolean') {
       return { ok: false, reason: 'vision-unavailable: unparseable response', unavailable: true };
     }
@@ -2731,6 +2768,7 @@ async function searchFeaturedImageOnce(topic: string, subjectName?: string): Pro
   // explained afterwards instead of only reporting "no result".
   VISION_CACHE_HITS = 0;
   VISION_ESCALATIONS = 0;
+  VISION_MODEL_COUNTS = { gemma12b: 0, gemma4b: 0, lovable: 0, zai: 0 };
   const diag: {
 
     subject: string;
@@ -2795,6 +2833,7 @@ async function searchFeaturedImageOnce(topic: string, subjectName?: string): Pro
     diag.chosen_delivery = delivery;
     diag.vision_cached = VISION_CACHE_HITS;
     diag.vision_escalated = VISION_ESCALATIONS;
+    (diag as any).vision_model_counts = { ...VISION_MODEL_COUNTS };
     if (diag.vision_unavailable > 0 && LAST_VISION_ERROR) diag.vision_error = LAST_VISION_ERROR.slice(0, 200);
     (searchFeaturedImage as any)._lastImageDiag = diag;
     (searchFeaturedImage as any)._lastDelivery = delivery;

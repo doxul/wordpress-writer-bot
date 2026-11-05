@@ -243,7 +243,21 @@ export function BulkGenerator() {
             if (updated.status === 'completed' || updated.status === 'cancelled') {
               setActiveJobs(prev => prev.filter(j => j.id !== updated.id));
             } else {
-              setActiveJobs(prev => prev.map(j => j.id === updated.id ? updated : j));
+              // Realtime omits large unchanged columns (completed_posts / failed_posts)
+              // on heartbeat updates. Merge and keep the last known arrays so the
+              // stats don't flash back to 0 until the next poll.
+              setActiveJobs(prev => prev.map(j => {
+                if (j.id !== updated.id) return j;
+                const merged: any = { ...j };
+                for (const [k, v] of Object.entries(updated)) {
+                  if (v !== undefined) merged[k] = v;
+                }
+                if (!Array.isArray((updated as any).completed_posts)) merged.completed_posts = j.completed_posts;
+                if (!Array.isArray((updated as any).failed_posts)) merged.failed_posts = j.failed_posts;
+                // Never let a shorter/empty payload wipe a longer known list
+                if ((merged.completed_posts?.length ?? 0) < (j.completed_posts?.length ?? 0)) merged.completed_posts = j.completed_posts;
+                return merged as BulkJob;
+              }));
             }
           } else if (payload.eventType === 'DELETE') {
             setActiveJobs(prev => prev.filter(j => j.id !== (payload.old as any).id));

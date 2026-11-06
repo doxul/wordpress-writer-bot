@@ -328,7 +328,9 @@ async function recoverStuckJobs(supabase: any, supabaseUrl: string, anonKey: str
       .from('bulk_generation_jobs')
       .select('id')
       .eq('status', 'pending')
-      .gt('current_index', 0)
+      // A started batch job can legitimately rewind its cursor to 0 while it
+      // revisits early topics, so a batch phase also marks it as in progress.
+      .or('current_index.gt.0,batch_phase.not.is.null')
       .limit(20);
     if (pendingError) {
       console.error('Error checking for stuck pending jobs:', pendingError);

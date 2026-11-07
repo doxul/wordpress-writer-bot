@@ -5,7 +5,7 @@ const TRANSIENT = [
   /statement timeout/i, /canceling statement/i, /connection (reset|refused|terminated|closed)/i,
   /ECONNRESET/i, /ETIMEDOUT/i, /fetch failed/i, /network/i, /timed? ?out/i,
   /\b50[0234]\b/, /\b429\b/, /rate limit/i, /too many requests/i, /temporarily unavailable/i,
-  /upstream/i, /socket hang up/i,
+  /upstream/i, /socket hang up/i, /unexpected\s+(end of file|eof)\b/i,
 ];
 
 export function isTransientError(msg: unknown): boolean {

@@ -1,4 +1,6 @@
 # Roadmap
+- [ ] Retry truncated network streams in all batch runs, test and deploy
+- [ ] Resume My Good Recipes from saved paid outputs and verify publishing advances
 - [x] Per-run recipe-card model option (Mistral Small 24B allowed), tested, worker deployed
 - [x] Add `recipe_card_model` field to bulk runs
 - [x] Prioritize returned paid rows before duplicate scans and eliminate competing self-continuations (38 checks passed; deployed drain path observed)

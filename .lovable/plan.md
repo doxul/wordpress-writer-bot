@@ -33,7 +33,7 @@ I'll check from outside the site that:
 - Nothing changes in WordPress post status, slugs or URLs. Nothing is changed in this app.
 
 ## Technical details
-- Hook `pre_get_posts`: if `!is_admin() && $q->is_main_query() && (is_home() || is_search() || is_archive())` and post_type is post (or unset), set `post__in` to the ID array. For search, also set `post_type` to post so pages still… no, keep pages: apply `post__in` only to the post type by switching to a `posts_where` clause `(post_type <> 'post' OR ID IN (...))`.
+- Hook `pre_get_posts`: if `!is_admin() && $q->is_main_query() && (is_home() || is_search() || is_archive())` and post_type is post (or unset), add a `posts_where` clause `(post_type <> 'post' OR ID IN (...))` so pages still appear in search.
 - Rank Math: `rank_math/sitemap/entry` returns false for post entries whose ID is not in the list. `rank_math/sitemap/posts_to_exclude` (or `exclude_post`) hides the rest from the index count.
 - Also hook the WP core sitemap with `wp_sitemaps_posts_query_args` as a fallback, plus the feed (`is_feed`).
 - Flush the LiteSpeed cache after activation; the instructions will say so.

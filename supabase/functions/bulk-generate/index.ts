@@ -578,12 +578,13 @@ async function processJob(jobId: string, supabaseUrl: string, serviceRoleKey: st
   // published on WordPress (or skipped because it already exists on WordPress).
   // Matches on user_id + site_id + name. Errors are non-fatal.
   const deleteTopicByName = async (name: string) => {
-    if (!job.site_id || !job.user_id || !name) return;
+    // Match on site_id + name only: retry jobs can run under a different
+    // session user_id than the one that imported the topic.
+    if (!job.site_id || !name) return;
     try {
       const { error } = await supabase
         .from('topics')
         .delete()
-        .eq('user_id', job.user_id)
         .eq('site_id', job.site_id)
         .eq('name', name);
       if (error) console.warn(`Topic cleanup failed for "${name}":`, error.message);

@@ -1461,6 +1461,113 @@ export type Database = {
         }
         Relationships: []
       }
+      rewrite_items: {
+        Row: {
+          attempts: number
+          check_result: Json | null
+          cost_usd: number | null
+          error: string | null
+          id: string
+          internal_links: Json
+          job_id: string
+          orig_content: string | null
+          orig_featured_media: number | null
+          orig_link: string | null
+          orig_title: string | null
+          position: number
+          slug: string
+          status: string
+          updated_at: string
+          wp_post_id: number | null
+        }
+        Insert: {
+          attempts?: number
+          check_result?: Json | null
+          cost_usd?: number | null
+          error?: string | null
+          id?: string
+          internal_links?: Json
+          job_id: string
+          orig_content?: string | null
+          orig_featured_media?: number | null
+          orig_link?: string | null
+          orig_title?: string | null
+          position: number
+          slug: string
+          status?: string
+          updated_at?: string
+          wp_post_id?: number | null
+        }
+        Update: {
+          attempts?: number
+          check_result?: Json | null
+          cost_usd?: number | null
+          error?: string | null
+          id?: string
+          internal_links?: Json
+          job_id?: string
+          orig_content?: string | null
+          orig_featured_media?: number | null
+          orig_link?: string | null
+          orig_title?: string | null
+          position?: number
+          slug?: string
+          status?: string
+          updated_at?: string
+          wp_post_id?: number | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "rewrite_items_job_id_fkey"
+            columns: ["job_id"]
+            isOneToOne: false
+            referencedRelation: "rewrite_jobs"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      rewrite_jobs: {
+        Row: {
+          ai_model: string
+          created_at: string
+          done_count: number
+          id: string
+          last_error: string | null
+          lease_until: string | null
+          site_id: string
+          status: string
+          stop_after: number
+          template_id: string
+          updated_at: string
+        }
+        Insert: {
+          ai_model?: string
+          created_at?: string
+          done_count?: number
+          id?: string
+          last_error?: string | null
+          lease_until?: string | null
+          site_id: string
+          status?: string
+          stop_after?: number
+          template_id: string
+          updated_at?: string
+        }
+        Update: {
+          ai_model?: string
+          created_at?: string
+          done_count?: number
+          id?: string
+          last_error?: string | null
+          lease_until?: string | null
+          site_id?: string
+          status?: string
+          stop_after?: number
+          template_id?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
       topics: {
         Row: {
           created_at: string

@@ -330,6 +330,13 @@
       "when": 1794241236058,
       "tag": "0046_migration",
       "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1794252089920,
+      "tag": "0047_migration",
+      "breakpoints": true
     }
   ]
 }

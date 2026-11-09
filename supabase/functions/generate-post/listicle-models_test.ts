@@ -18,3 +18,15 @@ Deno.test('short or looping Llama output is repaired; Mistral output never is', 
   assertEquals(needsListicleRepair(LISTICLE_LLAMA, 'A sturdy blender with a quiet motor and easy cleanup for daily use.'), false);
   assertEquals(needsListicleRepair(LISTICLE_MISTRAL, ''), false);
 });
+
+import { resolveListicleModel, listicleRepairModel, isListicleLlamaOnly, LISTICLE_LLAMA as L2, LISTICLE_MISTRAL as M2 } from './listicle-models.ts';
+Deno.test('llama-only forces Llama on every step and repair', () => {
+  if (!isListicleLlamaOnly('llama-only')) throw new Error('flag');
+  if (isListicleLlamaOnly('meta-llama/Meta-Llama-3.1-8B-Instruct')) throw new Error('flag2');
+  for (const s of ['amazon-query', 'top3-extras', 'intro', 'product', 'other']) {
+    if (resolveListicleModel(s, M2, true) !== L2) throw new Error(s);
+  }
+  if (listicleRepairModel(true) !== L2) throw new Error('repair');
+  if (listicleRepairModel(false) !== M2) throw new Error('repair default');
+  if (resolveListicleModel('amazon-query', undefined, false) !== M2) throw new Error('default');
+});

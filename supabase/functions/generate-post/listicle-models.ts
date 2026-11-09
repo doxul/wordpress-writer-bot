@@ -7,6 +7,24 @@ export const LISTICLE_LLAMA = 'meta-llama/Meta-Llama-3.1-8B-Instruct';
 const MISTRAL_STEPS = new Set(['amazon-query', 'top3-extras']);
 const LLAMA_STEPS = new Set(['intro', 'product']);
 
+/** Job ai_model value that makes Llama 3.1 8B write every listicle step (quality test mode). */
+export const LISTICLE_LLAMA_ONLY = 'llama-only';
+
+export function isListicleLlamaOnly(aiModel: string | null | undefined): boolean {
+  return String(aiModel || '').trim().toLowerCase() === LISTICLE_LLAMA_ONLY;
+}
+
+/** Model for a step; llamaOnly forces Llama everywhere, including explicit overrides. */
+export function resolveListicleModel(label: string, override?: string, llamaOnly = false): string {
+  if (llamaOnly) return LISTICLE_LLAMA;
+  return override || modelForListicleStep(label);
+}
+
+/** Repair model: Mistral normally; Llama itself in Llama-only mode. */
+export function listicleRepairModel(llamaOnly = false): string {
+  return llamaOnly ? LISTICLE_LLAMA : LISTICLE_MISTRAL;
+}
+
 export function modelForListicleStep(label: string): string {
   if (LLAMA_STEPS.has(label)) return LISTICLE_LLAMA;
   if (MISTRAL_STEPS.has(label)) return LISTICLE_MISTRAL;

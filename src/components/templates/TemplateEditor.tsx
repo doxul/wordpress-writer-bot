@@ -145,6 +145,7 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
   const isInfolistType = type === 'infolist';
   const isJokeType = type === 'joke';
   const isFashionNewsType = type === 'fashion_news';
+  const isListicleTop3Type = type === 'listicle_top3';
   const isNonProductType = isArticleType || isRecipeType || isInfolistType || isJokeType || isFashionNewsType;
 
   useEffect(() => {
@@ -218,7 +219,7 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
       headingPrompt: isArticleType ? headingPrompt.trim() : undefined,
       recipePrompt: isRecipeType ? recipePrompt.trim() : undefined,
       conclusionPrompt: (isRecipeType || isInfolistType) ? conclusionPrompt.trim() : undefined,
-      themeColor: (isRecipeType || isArticleType) && useCustomThemeColor ? themeColor : undefined,
+      themeColor: (isRecipeType || isArticleType || isListicleTop3Type) && useCustomThemeColor ? themeColor : undefined,
       fontFamily: (isRecipeType || isArticleType || isJokeType) ? fontFamily : undefined,
       customTopImageUrl: isInfolistType && useCustomTopImage ? customTopImageUrl : undefined,
       jokePrompt: isJokeType ? jokePrompt.trim() : undefined,
@@ -339,6 +340,29 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
                   />
                   <Label htmlFor="includeAffiliateLinks">Include Affiliate Links</Label>
                 </div>
+              </div>
+            )}
+
+            {isListicleTop3Type && (
+              <div className="space-y-3 p-4 rounded-lg border border-border/50 bg-muted/30">
+                <h4 className="text-sm font-semibold">Amazon Button Color</h4>
+                <div className="flex items-center gap-2">
+                  <Switch id="useAmazonButtonColor" checked={useCustomThemeColor} onCheckedChange={setUseCustomThemeColor} />
+                  <Label htmlFor="useAmazonButtonColor">Custom button color</Label>
+                </div>
+                {useCustomThemeColor && (
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="color"
+                      aria-label="Amazon button color"
+                      value={/^#[0-9a-fA-F]{6}$/.test(themeColor) ? themeColor : '#FA5FAA'}
+                      onChange={(e) => setThemeColor(e.target.value)}
+                      className="h-9 w-12 cursor-pointer rounded border border-border bg-background p-0.5"
+                    />
+                    <Input value={themeColor} onChange={(e) => setThemeColor(e.target.value)} placeholder="#FA5FAA" className="w-32 font-mono text-sm" maxLength={7} />
+                  </div>
+                )}
+                <p className="text-xs text-muted-foreground">Colors every "Buy on Amazon" button in new posts. Off = your site's usual button color.</p>
               </div>
             )}
 

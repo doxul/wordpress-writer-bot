@@ -3,7 +3,7 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { recipeImageQueries } from './recipe-image-queries.ts';
 import { spreadParagraphs, stepLinesHtml, wordCount, flattenSteps } from './recipe-spacing.ts';
 import { needsListicleRepair, LISTICLE_LLAMA, isListicleLlamaOnly, resolveListicleModel, listicleRepairModel } from './listicle-models.ts';
-import { pickTop3ByReviews, pickTop3ByReviewOrder, top3AmazonQuery, pickTop3ByAmazonOrder, audienceGender, productConflictsAudience, nameFromAmazonTitle, buildTop3Section, buildTop3ProductBlock, amazonButtonStyle, buildExtrasPrompt, parseExtras, stripIntroPreamble } from './listicle-top3.ts';
+import { pickTop3ByReviews, pickTop3ByReviewOrder, top3AmazonQuery, pickTop3ByAmazonOrder, audienceGender, productConflictsAudience, nameFromAmazonTitle, buildTop3Section, buildTop3ProductBlock, amazonButtonStyle, top3FontStyle, buildExtrasPrompt, parseExtras, stripIntroPreamble } from './listicle-top3.ts';
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { scoreResearch, groundingReport } from "../_shared/grounding.ts";
 import { creatorsConfigured, creatorsSearch } from "../_shared/amazon-creators.ts";
@@ -15459,8 +15459,9 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       const top3Idx = pickTop3ByAmazonOrder(cards.length);
       top3Html = amazonButtonStyle((request as any).themeColor) + buildTop3Section(topic, top3Idx.map((i) => cards[i]));
     }
-    const content = `${mobileStyles}
-
+    const top3Font = isListicleTop3 ? top3FontStyle((request as any).fontFamily) : '';
+    const content = `${mobileStyles}${top3Font}
+${top3Font ? '<div class="top3-post">' : ''}
 <div style="margin-bottom: 30px;">
 ${cleanIntro}
 </div>
@@ -15468,7 +15469,7 @@ ${top3Html}
 
 <h2 style="font-size: 1.75rem; font-weight: 700; color: #1a202c; margin: 40px 0 30px 0; text-align: center;">Top ${keptResults.length} ${topic} in 2026</h2>
 
-${listBody}`;
+${listBody}${top3Font ? '\n</div>' : ''}`;
 
     // FINAL backstop: strip any remaining markdown asterisks anywhere in the assembled HTML.
     // This guarantees no `**` or `*` characters survive in the final payload, regardless of

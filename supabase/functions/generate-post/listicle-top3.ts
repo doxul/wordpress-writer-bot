@@ -93,6 +93,13 @@ export function amazonButtonStyle(color?: string | null): string {
   return `<style>.amzbutton{background:${c} !important;background-color:${c} !important;border-color:${c} !important;}</style>`;
 }
 
+/** Google font link + CSS applying the chosen font inside `.top3-post`; empty for missing/unsafe names. */
+export function top3FontStyle(font?: string | null): string {
+  const f = (font || '').trim();
+  if (!/^[A-Za-z][A-Za-z ]{1,39}$/.test(f)) return '';
+  return `<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=${encodeURIComponent(f)}:wght@400;600;700&display=swap"><style>.top3-post,.top3-post h2,.top3-post h3,.top3-post p,.top3-post li,.top3-post a{font-family:'${f}',sans-serif !important;}</style>`;
+}
+
 export function buildTop3Section(topic: string, cards: Top3Product[]): string {
   if (cards.length < 3) return '';
   const items = cards.map((p, k) => {

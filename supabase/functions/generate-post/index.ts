@@ -3,7 +3,7 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { recipeImageQueries } from './recipe-image-queries.ts';
 import { spreadParagraphs, stepLinesHtml, wordCount, flattenSteps } from './recipe-spacing.ts';
 import { needsListicleRepair, LISTICLE_LLAMA, isListicleLlamaOnly, resolveListicleModel, listicleRepairModel } from './listicle-models.ts';
-import { pickTop3ByPrice, buildTop3Section, buildTop3ProductBlock, buildExtrasPrompt, parseExtras, stripIntroPreamble } from './listicle-top3.ts';
+import { pickTop3ByReviews, buildTop3Section, buildTop3ProductBlock, buildExtrasPrompt, parseExtras, stripIntroPreamble } from './listicle-top3.ts';
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { scoreResearch, groundingReport } from "../_shared/grounding.ts";
 import { creatorsConfigured, creatorsSearch } from "../_shared/amazon-creators.ts";
@@ -506,6 +506,8 @@ interface AmazonProduct {
   price: string;
   features: string[];
   isPrime: boolean;
+  rating?: number;
+  reviewCount?: number;
 }
 
 interface GenerateRequest {
@@ -652,7 +654,9 @@ async function searchAmazon(
         'ItemInfo.Features',
         'ItemInfo.ProductInfo',
         'Offers.Listings.Price',
-        'Offers.Listings.DeliveryInfo.IsPrimeEligible'
+        'Offers.Listings.DeliveryInfo.IsPrimeEligible',
+        'CustomerReviews.Count',
+        'CustomerReviews.StarRating'
       ],
       SearchIndex: safeSearchIndex(searchIndex),
       ItemCount: Math.min(itemCount, 10),
@@ -713,6 +717,8 @@ async function searchAmazon(
           price: item.Offers?.Listings?.[0]?.Price?.DisplayAmount || 'Price not available',
           features: item.ItemInfo?.Features?.DisplayValues || [],
           isPrime: item.Offers?.Listings?.[0]?.DeliveryInfo?.IsPrimeEligible || false,
+          rating: Number(item.CustomerReviews?.StarRating?.Value) || undefined,
+          reviewCount: Number(item.CustomerReviews?.Count) || undefined,
         }));
       }
 
@@ -6950,7 +6956,8 @@ async function handleRequest(req: Request): Promise<Response> {
     if (isListicleTop3) currentTemplateType = 'listicle';
     // DeepInfra live writing (Mistral/Llama split) is only wired for the 3-best-products listicle.
     listicleDeepinfra = isListicleTop3 && currentProvider === 'deepinfra';
-    listicleLlamaOnly = listicleDeepinfra && isListicleLlamaOnly(request.aiModel);
+    // Llama 3.1 8B writes every step of the DeepInfra 3-best-products listicle (approved after quality test).
+    listicleLlamaOnly = listicleDeepinfra;
     // Photo repair: re-run the recipe photo search for one live WordPress post and
     // swap only its lead featured image; article text is left untouched.
     const repair = (request as any).imageRepair;
@@ -15383,6 +15390,8 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         imageUrl: r.product.imageUrl,
         url: r.product.detailPageUrl,
         price: r.product.price,
+        rating: r.product.rating,
+        reviewCount: r.product.reviewCount,
       }));
       let extras: ReturnType<typeof parseExtras> = new Array(cards.length).fill(undefined);
       // Write pros/cons in small parallel groups: one call for all 10 products
@@ -15418,7 +15427,9 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       listBody = keptResults
         .map((r, idx) => buildTop3ProductBlock(idx + 1, cards[idx], stripAsterisks(r.productDescription), extras[idx]))
         .join('\n');
-      top3Html = buildTop3Section(topic, pickTop3ByPrice(cards.map((c) => c.price)).map((i) => cards[i]));
+      const top3Idx = pickTop3ByReviews(cards);
+      console.log('Top3 picks by reviews:', JSON.stringify(cards.map((c, i) => ({ i, r: c.rating ?? null, n: c.reviewCount ?? null, pick: top3Idx.includes(i) }))));
+      top3Html = buildTop3Section(topic, top3Idx.map((i) => cards[i]));
     }
     const content = `${mobileStyles}
 

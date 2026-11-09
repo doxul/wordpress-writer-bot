@@ -6,6 +6,8 @@ export interface Top3Product {
   imageUrl: string;
   url: string;
   price?: string;
+  rating?: number;
+  reviewCount?: number;
 }
 
 export interface ProductExtras {
@@ -20,6 +22,29 @@ export function parsePrice(price?: string): number | null {
   if (!m) return null;
   const n = parseFloat(m[1]);
   return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+/** Amazon popularity score: stars weighted by log of review count; null when unrated. */
+export function reviewScore(rating?: number, reviewCount?: number): number | null {
+  if (!rating || rating <= 0) return null;
+  return rating * Math.log10(1 + Math.max(0, reviewCount || 0));
+}
+
+/** Indexes [editorsPick, bestOverall, alsoGood] = [2nd, 1st, 3rd] best rated/reviewed.
+ *  Unrated products rank after rated ones in list order; price is ignored. */
+export function pickTop3ByReviews(items: { rating?: number; reviewCount?: number }[]): number[] {
+  const ranked = items
+    .map((p, i) => ({ i, v: reviewScore(p.rating, p.reviewCount) }))
+    .sort((a, b) => {
+      if (a.v === null && b.v === null) return a.i - b.i;
+      if (a.v === null) return 1;
+      if (b.v === null) return -1;
+      return b.v - a.v || a.i - b.i;
+    })
+    .slice(0, 3)
+    .map((r) => r.i);
+  if (ranked.length < 3) return ranked;
+  return [ranked[1], ranked[0], ranked[2]];
 }
 
 /** Returns indexes [editorsPick, bestOverall, alsoGood] = [2nd, 1st, 3rd] most expensive. */

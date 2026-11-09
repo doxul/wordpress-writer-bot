@@ -23,7 +23,8 @@ describe('automatic DeepInfra recipe hybrid', () => {
   });
 });
 describe('3-best-products listicle on DeepInfra', () => {
-  test('uses the Llama + Mistral Small split like recipes', () => {
-    expect(resolveBulkModel('deepinfra', 'listicle_top3', 'x')).toBe(DEEPINFRA_RECIPE_HYBRID_MODEL);
+  test('uses Llama 3.1 8B for every step', () => {
+    expect(resolveBulkModel('deepinfra', 'listicle_top3', 'x')).toBe('llama-only');
+    expect(resolveBulkModel('deepinfra', 'recipe', 'x')).toBe(DEEPINFRA_RECIPE_HYBRID_MODEL);
   });
 });

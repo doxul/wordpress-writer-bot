@@ -145,8 +145,9 @@ export function buildTop3ProductBlock(
     t.split(/\n\s*\n/).map((x) => x.trim()).filter(Boolean).map((x) => `<p style="margin:0 0 15px 0;">${x}</p>`).join('');
   // One description paragraph under the button (the template's Product Prompt writes it).
   const oneParagraph = (t: string) => {
-    const x = t.split(/\n\s*\n|\n/).map((y) => y.trim()).filter(Boolean).join(' ');
-    return x ? `<p style="margin:0 0 15px 0;">${x}</p>` : '';
+    // Keep the writer's own paragraph breaks (the template prompt may ask for 2 small paragraphs).
+    return t.split(/\n\s*\n/).map((y) => y.replace(/\s*\n\s*/g, ' ').trim()).filter(Boolean)
+      .map((y) => `<p style="margin:0 0 15px 0;">${y}</p>`).join('');
   };
   const list = (label: string, items: string[]) =>
     items.length
@@ -160,6 +161,22 @@ export function buildTop3ProductBlock(
   ${oneParagraph(shortDesc)}
   ${extras ? list('Pros', extras.pros) + list('Cons', extras.cons) : ''}
 </div>`;
+}
+
+/** True when a product description is the writer refusing or commenting on the
+ *  task ("does not match the topic… Skipping this product") instead of prose. */
+export function isRefusalDescription(text: string): boolean {
+  const t = (text || '').toLowerCase();
+  return /\b(does not|doesn't|do not|don't) (match|fit|align with|relate to) (the|this) (topic|keyword|recipient)|\bskipping (this|the) (product|item)|\b(i can(?:'t|not)|i'm unable to|i am unable to|as an ai)\b|\bthis product (is not|isn't) (suitable|relevant|appropriate) for\b|\binstead of ["']?best gift/.test(t);
+}
+
+/** Description groups for listicle_top3: small batches so a small writer model
+ *  describes each item instead of blending or copying text across 10 products. */
+export const TOP3_DESC_CHUNK = 2;
+export function chunkIndexes(count: number, size = TOP3_DESC_CHUNK): number[][] {
+  const out: number[][] = [];
+  for (let i = 0; i < count; i += size) out.push(Array.from({ length: Math.min(size, count - i) }, (_, k) => i + k));
+  return out;
 }
 
 export function buildExtrasPrompt(topic: string, titles: string[]): string {

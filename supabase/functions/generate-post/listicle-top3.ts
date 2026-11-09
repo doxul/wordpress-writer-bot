@@ -99,15 +99,18 @@ export function buildTop3Section(topic: string, cards: Top3Product[]): string {
 </div>`;
   });
   return `<style>
-.top3-row{display:flex;gap:16px;align-items:stretch;padding:8px 4px;}
-.top3-card{transition:transform .2s ease;}
-.top3-card:hover{transform:scale(1.05);}
+.top3-row{display:flex;gap:16px;align-items:center;padding:24px 12px;}
+.top3-card{transition:transform .2s ease,box-shadow .2s ease;box-shadow:0 6px 18px rgba(0,0,0,.10);position:relative;}
+.top3-card:hover{transform:scale(1.05);box-shadow:0 10px 26px rgba(0,0,0,.14);}
+.top3-best{transform:scale(1.08);z-index:1;box-shadow:0 10px 28px rgba(0,0,0,.16);}
+.top3-best:hover{transform:scale(1.13);box-shadow:0 14px 34px rgba(0,0,0,.20);}
 .top3-img{transition:transform .2s ease;}
 .top3-img:hover{transform:scale(1.05);}
 @media (max-width:768px){
   .top3-row{overflow-x:auto;scroll-snap-type:x mandatory;-webkit-overflow-scrolling:touch;padding-bottom:8px;}
   .top3-row .top3-card{flex:0 0 85% !important;scroll-snap-align:center;}
-  .top3-row .top3-best{order:-1;}
+  .top3-row .top3-best{order:-1;transform:none;}
+  .top3-row .top3-best:hover{transform:scale(1.05);}
 }
 </style>
 <h2 style="font-size:1.6rem;font-weight:700;color:#1a202c;margin:40px 0 20px 0;text-align:center;">Our Top 3 Picks</h2>

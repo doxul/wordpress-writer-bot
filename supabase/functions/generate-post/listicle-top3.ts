@@ -284,3 +284,43 @@ export function productConflictsAge(title: string, age: 'adult' | 'kid' | null):
   if (age !== 'adult') return false;
   return words(title).some((x) => KID_WORDS.includes(x)) || KID_AGE_RE.test(title || '') || /\bbubble\s+(?:lawn\s*)?(?:mower|machine|blower|gun|wand)s?\b/i.test(title || '');
 }
+
+// Words that describe the occasion/audience but never name the item itself.
+const GENERIC_NAME_WORDS = new Set(['a','an','and','for','of','the','to','with','in','on','or','by','from','your','my','our','gift','gifts','idea','ideas','birthday','bday','happy','women','woman','men','man','her','him','his','she','he','girl','girls','boy','boys','year','years','old','yr','unique','cool','funny','best','perfect','great','cute','vintage','th','st','nd','rd','mom','dad','grandma','grandpa','wife','husband','son','daughter','friend','friends','female','male','ladies','lady','guys','teens','teen','presents','present','christmas','anniversary','retirement','day','mothers','fathers','valentines','turning','fabulous','decorations','gifting']);
+const tokName = (s: string) => (s || '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter(Boolean);
+
+/** Accept a writer-rewritten product name: 3–8 words, must contain at least one
+ *  item word (not occasion/audience filler) that also appears in Amazon's name,
+ *  no "gift(s)", not the post title, not already used in this post. Returns the
+ *  tidied name or null. */
+export function acceptProductName(candidate: string, amazonTitle: string, topic: string, taken: Set<string>): string | null {
+  let c = (candidate || '').split('\n').map((l) => l.trim()).find(Boolean) || '';
+  c = c.replace(/^(?:product\s*name|name)\s*:\s*/i, '').replace(/^["'*\s]+|["'*.\s]+$/g, '').replace(/\s+/g, ' ').trim();
+  const cw = tokName(c);
+  if (cw.length < 3 || cw.length > 8) return null;
+  if (cw.includes('gift') || cw.includes('gifts')) return null;
+  const src = new Set(tokName(amazonTitle).map((w) => w.replace(/s$/, '')));
+  const itemWords = cw.filter((w) => !GENERIC_NAME_WORDS.has(w) && !/^\d+$/.test(w) && !/^\d+(st|nd|rd|th)$/.test(w));
+  if (!itemWords.some((w) => src.has(w.replace(/s$/, '')))) return null;
+  const key = cw.join(' ');
+  if (key === tokName(topic).join(' ') || taken.has(key)) return null;
+  if (c === c.toUpperCase() || c === c.toLowerCase()) {
+    const small = new Set(['a','an','and','for','of','the','to','with','in','on','or']);
+    c = c.toLowerCase().split(' ').map((w, i) => (i > 0 && small.has(w) ? w : w.charAt(0).toUpperCase() + w.slice(1))).join(' ');
+  }
+  return c;
+}
+export const productNameKey = (s: string) => tokName(s).join(' ');
+
+/** Last-resort name check for Amazon names that never say what the item is
+ *  ("Birthday Gifts for Women Her Cool 80 Year Old"): 3–8 words with at least one
+ *  real item word (not occasion/audience filler), no "gift(s)", unique. */
+export function acceptLooseProductName(candidate: string, topic: string, taken: Set<string>): string | null {
+  const c = (candidate || '').split('\n').map((l) => l.trim()).find(Boolean)?.replace(/^(?:product\s*name|name)\s*:\s*/i, '').replace(/^["'*\s]+|["'*.\s]+$/g, '').replace(/\s+/g, ' ').trim() || '';
+  const cw = tokName(c);
+  if (cw.length < 3 || cw.length > 8 || cw.includes('gift') || cw.includes('gifts')) return null;
+  if (!cw.some((w) => !GENERIC_NAME_WORDS.has(w) && !/^\d/.test(w))) return null;
+  const key = cw.join(' ');
+  if (key === tokName(topic).join(' ') || taken.has(key) || c === c.toUpperCase()) return null;
+  return c;
+}

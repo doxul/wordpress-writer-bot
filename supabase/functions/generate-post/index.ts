@@ -3,7 +3,7 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { recipeImageQueries } from './recipe-image-queries.ts';
 import { spreadParagraphs, stepLinesHtml, wordCount, flattenSteps } from './recipe-spacing.ts';
 import { needsListicleRepair, LISTICLE_LLAMA, isListicleLlamaOnly, resolveListicleModel, listicleRepairModel } from './listicle-models.ts';
-import { pickTop3ByReviews, pickTop3ByReviewOrder, top3AmazonQuery, pickTop3ByAmazonOrder, audienceGender, productConflictsAudience, audienceAge, productConflictsAge, nameFromAmazonTitle, buildTop3Section, buildTop3ProductBlock, amazonButtonStyle, top3FontStyle, buildExtrasPrompt, parseExtras, stripIntroPreamble } from './listicle-top3.ts';
+import { pickTop3ByReviews, pickTop3ByReviewOrder, top3AmazonQuery, pickTop3ByAmazonOrder, audienceGender, productConflictsAudience, audienceAge, productConflictsAge, nameFromAmazonTitle, acceptProductName, acceptLooseProductName, productNameKey, buildTop3Section, buildTop3ProductBlock, amazonButtonStyle, top3FontStyle, buildExtrasPrompt, parseExtras, stripIntroPreamble } from './listicle-top3.ts';
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { scoreResearch, groundingReport } from "../_shared/grounding.ts";
 import { creatorsConfigured, creatorsSearch } from "../_shared/amazon-creators.ts";
@@ -15418,17 +15418,25 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
     if (isListicleTop3) {
       // Writer sometimes echoes the topic ("Best Gifts For Grandpa…") as a product name, and
       // raw Amazon names read choppy ("Gardening Men"); ask for a short, clean product name instead.
-      const tidyTitles = await Promise.all(keptResults.map(async (r) => {
-        try {
-          const raw = await generateWithAI(`From this Amazon product name, pick the most relevant, grammatically correct phrase that names the product (for example "Stainless Steel Insulated Travel Tumbler for Gardeners"). Use ONLY words that appear in the Amazon name, in a natural order — never add, invent or replace words. Leave out brand codes, sizes, "gift"/"gifts", and occasions like Christmas, Birthday or Mothers Day. Do not write in ALL CAPS. Output only the phrase.\n\nAmazon name: ${r.product.title}`, false, undefined, undefined, false, 'top3-title');
-          const picked = nameFromAmazonTitle(raw, r.product.title);
-          if (picked) return picked;
-          // One retry before falling back to the raw Amazon name.
-          const again = nameFromAmazonTitle(await generateWithAI(`Copy 3 to 8 consecutive words from this Amazon product name that best describe the product. Output only those words.\n\nAmazon name: ${r.product.title}`, false, undefined, undefined, false, 'top3-title'), r.product.title);
-          if (again) return again;
-        } catch (_) { /* fall back below */ }
-        return cleanAmazonTitle(r.product.title);
-      }));
+      // Writer rewrites each product name from Amazon's full name + the post title;
+      // acceptProductName keeps it tied to the real item and unique within the post.
+      const askName = (amz: string, avoid: string[]) => generateWithAI(`Post title: ${title || topic}\nAmazon product name: ${amz}\n\nWrite a short, natural product name (3 to 8 words) for this item in a gift guide matching the post title. It must say what the item actually is (for example tumbler, socks, blanket, bracelet, mug) using that word from the Amazon name. You may rephrase the describing words to fit the post. No made-up nicknames, no brand codes, no sizes, no "gift"/"gifts", no ALL CAPS, do not copy the post title.${avoid.length ? ` Do not use any of these names: ${avoid.join('; ')}.` : ''} Output only the name.`, false, undefined, undefined, false, 'top3-title');
+      const firstNames = await Promise.all(keptResults.map((r) => askName(r.product.title, []).catch(() => '')));
+      const taken = new Set<string>();
+      const tidyTitles: string[] = [];
+      for (let ti = 0; ti < keptResults.length; ti++) {
+        const amz = keptResults[ti].product.title;
+        let name = acceptProductName(firstNames[ti], amz, title || topic, taken);
+        let retry = '';
+        if (!name) {
+          try { retry = await askName(amz, tidyTitles); name = acceptProductName(retry, amz, title || topic, taken); } catch (_) { /* fallback */ }
+        }
+        // Amazon names with no item word: accept the writer's name if it names a real item.
+        if (!name) name = acceptLooseProductName(firstNames[ti], title || topic, taken) || acceptLooseProductName(retry, title || topic, taken);
+        if (!name) name = cleanAmazonTitle(amz);
+        taken.add(productNameKey(name));
+        tidyTitles.push(name);
+      }
       const cards = keptResults.map((r, ti) => ({
         // Writer sometimes echoes the topic ("Best Gifts For Grandpa…") as a product name; use Amazon's name then.
         title: finalizeTitle(tidyTitles[ti]),

@@ -351,6 +351,20 @@
       "when": 1794253590750,
       "tag": "0049_redo_rewrite_test5",
       "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "7",
+      "when": 1794254423999,
+      "tag": "0050_redo_rewrite_test5_names",
+      "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "7",
+      "when": 1794254858641,
+      "tag": "0051_redo_rewrite_test5_names2",
+      "breakpoints": true
     }
   ]
 }

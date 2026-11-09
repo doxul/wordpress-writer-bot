@@ -48,3 +48,9 @@ Deno.test('stripIntroPreamble removes AI lead-in lines', () => {
   assertEquals(stripIntroPreamble('Here are two intro paragraphs on gift ideas for an 80-year-old woman:\nText'), 'Text');
   assertEquals(stripIntroPreamble('Here is why grandmas love gifts.'), 'Here is why grandmas love gifts.');
 });
+
+Deno.test('Pros/Cons labels are bold paragraphs, not headings (kept out of TOC)', () => {
+  const b = buildTop3ProductBlock(1, { title: 'P', imageUrl: '', url: 'u' }, 's', { long: '', pros: ['a'], cons: ['b'] });
+  assertEquals(/<h[1-6][^>]*>\s*(Pros|Cons):/.test(b), false);
+  assertEquals(b.includes('font-weight:700;margin:18px 0 8px 0;line-height:1.5em;">Pros:</p>'), true);
+});

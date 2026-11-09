@@ -3,7 +3,7 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { recipeImageQueries } from './recipe-image-queries.ts';
 import { spreadParagraphs, stepLinesHtml, wordCount, flattenSteps } from './recipe-spacing.ts';
 import { needsListicleRepair, LISTICLE_LLAMA, isListicleLlamaOnly, resolveListicleModel, listicleRepairModel } from './listicle-models.ts';
-import { pickTop3ByReviews, buildTop3Section, buildTop3ProductBlock, buildExtrasPrompt, parseExtras, stripIntroPreamble } from './listicle-top3.ts';
+import { pickTop3ByReviews, pickTop3ByReviewOrder, buildTop3Section, buildTop3ProductBlock, buildExtrasPrompt, parseExtras, stripIntroPreamble } from './listicle-top3.ts';
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { scoreResearch, groundingReport } from "../_shared/grounding.ts";
 import { creatorsConfigured, creatorsSearch } from "../_shared/amazon-creators.ts";
@@ -574,7 +574,8 @@ async function searchAmazon(
   itemCount: number,
   customTag?: string,
   searchIndex: string = 'All',
-  itemPage: number = 1
+  itemPage: number = 1,
+  sortBy?: string
 ): Promise<AmazonProduct[]> {
   const accessKey = Deno.env.get('AMAZON_ACCESS_KEY');
   const secretKey = Deno.env.get('AMAZON_SECRET_KEY');
@@ -586,11 +587,11 @@ async function searchAmazon(
     const safeIdx = safeSearchIndex(searchIndex);
     for (let attempt = 1; attempt <= 3; attempt++) {
       try {
-        const r = await creatorsSearch({ keywords: query, partnerTag, itemCount, itemPage, searchIndex: safeIdx });
+        const r = await creatorsSearch({ keywords: query, partnerTag, itemCount, itemPage, searchIndex: safeIdx, sortBy });
         if (r.ok) return r.products;
         const blob = JSON.stringify(r.data || '');
         if (r.status === 400 && /searchIndex/i.test(blob) && safeIdx !== 'All') {
-          return await searchAmazon(query, itemCount, customTag, 'All', itemPage);
+          return await searchAmazon(query, itemCount, customTag, 'All', itemPage, sortBy);
         }
         const throttle = r.status === 429 || r.status === 503 || /Throttl|TooManyRequests/i.test(blob);
         console.error(`Creators API error (attempt ${attempt}, status ${r.status}):`, blob.slice(0, 500));
@@ -660,7 +661,8 @@ async function searchAmazon(
       ],
       SearchIndex: safeSearchIndex(searchIndex),
       ItemCount: Math.min(itemCount, 10),
-      ItemPage: Math.max(1, Math.min(itemPage, 10))
+      ItemPage: Math.max(1, Math.min(itemPage, 10)),
+      ...(sortBy ? { SortBy: sortBy } : {})
     });
 
     const payloadHash = await sha256(payload);
@@ -15390,6 +15392,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         imageUrl: r.product.imageUrl,
         url: r.product.detailPageUrl,
         price: r.product.price,
+        asin: r.product.asin,
         rating: r.product.rating,
         reviewCount: r.product.reviewCount,
       }));
@@ -15427,7 +15430,20 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       listBody = keptResults
         .map((r, idx) => buildTop3ProductBlock(idx + 1, cards[idx], stripAsterisks(r.productDescription), extras[idx]))
         .join('\n');
-      const top3Idx = pickTop3ByReviews(cards);
+      // Amazon withholds star ratings from this account, so ask Amazon for the same
+      // searches sorted by "highest customer reviews" and rank our 10 by that order.
+      let reviewOrder: string[] = [];
+      try {
+        const rq = Array.from(new Set([topic.toLowerCase(), ...queryVariants])).slice(0, 3);
+        const sorted = await Promise.all(rq.flatMap((q) => [1, 2].map((pg) =>
+          searchAmazon(q, 10, amazonAffiliateTag, searchIndex, pg, 'AvgCustomerReviews').catch(() => [] as AmazonProduct[]))));
+        // Interleave so each query's top results count equally.
+        for (let k = 0; k < 20; k++) for (const list of sorted) { const a = list[k]?.asin; if (a) reviewOrder.push(a); }
+      } catch (e) {
+        console.warn('Top3 review-sorted search failed:', e instanceof Error ? e.message : e);
+      }
+      const top3Idx = pickTop3ByReviewOrder(cards, reviewOrder);
+      console.log(`Top3 review-sorted ASINs: ${reviewOrder.length}, matched: ${cards.filter((c) => reviewOrder.includes((c.asin || '').toUpperCase())).length}`);
       console.log('Top3 picks by reviews:', JSON.stringify(cards.map((c, i) => ({ i, r: c.rating ?? null, n: c.reviewCount ?? null, pick: top3Idx.includes(i) }))));
       top3Html = buildTop3Section(topic, top3Idx.map((i) => cards[i]));
     }

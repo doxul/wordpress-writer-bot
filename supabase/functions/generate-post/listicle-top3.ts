@@ -47,6 +47,23 @@ export function pickTop3ByReviews(items: { rating?: number; reviewCount?: number
   return [ranked[1], ranked[0], ranked[2]];
 }
 
+/** Same output order as pickTop3ByReviews, but ranks by position in Amazon's
+ *  "highest customer reviews" sorted results (ASINs). Products not found there
+ *  fall back to pickTop3ByReviews ordering. */
+export function pickTop3ByReviewOrder(items: { asin?: string; rating?: number; reviewCount?: number }[], reviewOrder: string[]): number[] {
+  const pos = new Map<string, number>();
+  reviewOrder.forEach((a, k) => { const u = (a || '').toUpperCase(); if (u && !pos.has(u)) pos.set(u, k); });
+  const fallback = pickTop3ByReviews(items);
+  const fbRank = fallback.length >= 3 ? [fallback[1], fallback[0], fallback[2]] : fallback;
+  const ranked = items.map((p, i) => ({ i, k: pos.get((p.asin || '').toUpperCase()) }))
+    .filter((r) => r.k !== undefined).sort((a, b) => a.k! - b.k!).map((r) => r.i);
+  for (const i of fbRank) if (!ranked.includes(i)) ranked.push(i);
+  for (let i = 0; i < items.length && ranked.length < 3; i++) if (!ranked.includes(i)) ranked.push(i);
+  const top = ranked.slice(0, 3);
+  if (top.length < 3) return top;
+  return [top[1], top[0], top[2]];
+}
+
 /** Returns indexes [editorsPick, bestOverall, alsoGood] = [2nd, 1st, 3rd] most expensive. */
 export function pickTop3ByPrice(prices: (string | undefined)[]): number[] {
   const ranked = prices

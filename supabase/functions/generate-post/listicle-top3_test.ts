@@ -54,3 +54,18 @@ Deno.test('Pros/Cons labels are bold paragraphs, not headings (kept out of TOC)'
   assertEquals(/<h[1-6][^>]*>\s*(Pros|Cons):/.test(b), false);
   assertEquals(b.includes('font-weight:700;margin:18px 0 8px 0;line-height:1.5em;">Pros:</p>'), true);
 });
+
+import { pickTop3ByReviews } from "./listicle-top3.ts";
+Deno.test("top 3 are best rated/reviewed, not priciest; many reviews beat a tiny 5.0", () => {
+  const items = [
+    { rating: 5.0, reviewCount: 3 },      // 0 tiny sample
+    { rating: 4.7, reviewCount: 12000 },  // 1 best
+    { rating: 4.5, reviewCount: 3000 },   // 2 second
+    {},                                   // 3 unrated
+    { rating: 4.2, reviewCount: 800 },    // 4 third
+  ];
+  assertEquals(pickTop3ByReviews(items), [2, 1, 4]);
+});
+Deno.test("no ratings at all keeps Amazon order", () => {
+  assertEquals(pickTop3ByReviews([{}, {}, {}, {}]), [1, 0, 2]);
+});

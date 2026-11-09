@@ -15170,10 +15170,13 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
     console.log('Product prompt (sample):', productPrompt.substring(0, 200) + '...');
     const productResultsPromise = generateProductsBatched(finalProducts, topic, productPrompt);
 
+    // The 3-best-products listicle never uses a search-derived featured image, so
+    // skip the Google/Bing/DDG image crawl entirely for it. Every other template
+    // (legacy listicle, recipe, article, info list) keeps its photo search untouched.
     const [introContent, productResults, listicleImageUrl] = await Promise.all([
       generateWithAI(filledIntroPrompt, false, undefined, undefined, false, 'intro'),
       productResultsPromise,
-      searchFeaturedImage(topic),
+      isListicleTop3 ? Promise.resolve('') : searchFeaturedImage(topic),
     ]);
 
     const sortedResults = productResults.sort((a, b) => a.index - b.index);

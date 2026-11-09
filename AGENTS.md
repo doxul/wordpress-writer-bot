@@ -17,5 +17,5 @@
 
 - Photo checks (generate-post `visionAttempt`) try DeepInfra Gemma 3 12B, then 4B (`vision-chain.ts`, tested), with Lovable AI last; unreadable answers fall through rather than pass — keeps per-check cost low without loosening photo rules.
 - The 3-best-products listicle (`listicle_top3`) reuses the listicle generation flow and differs only in layout via `generate-post/listicle-top3.ts` (tested) — keeps the locked Listicle template untouched.
-- listicle_top3 on DeepInfra runs live (not batch) with per-step models from `generate-post/listicle-models.ts` (tested): Mistral Small 24B for product picking/pros-cons and repairs, Llama for prose — product lookups need live calls.
+- listicle_top3 on DeepInfra runs live (not batch) with per-step models from `generate-post/listicle-models.ts` (tested): Llama 3.1 8B for every step (Bulk submits `llama-only`); top 3 picks ranked by Amazon stars × log(review count) via `pickTop3ByReviews` — product lookups need live calls.
 - listicle_top3 never runs the Google/Bing/DuckDuckGo featured-image search (guarded at the generator's parallel step); every other template keeps its photo search — a listicle's photo comes from its Amazon products, so the crawl only added latency.

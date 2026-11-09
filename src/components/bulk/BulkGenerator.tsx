@@ -20,7 +20,7 @@ import { useAppStore } from '@/stores/appStore';
 import { useToast } from '@/hooks/use-toast';
 import { supabase } from '@/integrations/supabase/client';
 import type { AIProvider } from '@/types';
-import { DEEPINFRA_DEFAULT_MODEL, DEEPINFRA_RECIPE_HYBRID_MODEL, resolveBulkModel } from '@/lib/bulkModelSelection';
+import { DEEPINFRA_DEFAULT_MODEL, DEEPINFRA_RECIPE_HYBRID_MODEL, DEEPINFRA_LISTICLE_LLAMA_ONLY, resolveBulkModel } from '@/lib/bulkModelSelection';
 
 const mistralModels = [
   { value: 'mistral-large-2512', label: 'mistral-large-2512 (mistral large 3)' },
@@ -48,6 +48,10 @@ const deepinfraModels = [
 
 const deepinfraRecipeModels = [
   { value: DEEPINFRA_RECIPE_HYBRID_MODEL, label: 'Hybrid: Llama 3.1 8B + Mistral Small 24B' },
+];
+
+const deepinfraListicleModels = [
+  { value: DEEPINFRA_LISTICLE_LLAMA_ONLY, label: 'Llama 3.1 8B (all steps)' },
 ];
 
 const deepseekModels = [
@@ -516,7 +520,7 @@ export function BulkGenerator() {
     }
   };
 
-  const models = provider === 'mistral' ? mistralModels : provider === 'deepseek' ? deepseekModels : provider === 'lovable-ai' ? googleModels : provider === 'openai' ? openaiModels : provider === 'zai' ? zaiModels : provider === 'deepinfra' ? (isDeepinfraRecipe ? deepinfraRecipeModels : deepinfraModels) : claudeModels;
+  const models = provider === 'mistral' ? mistralModels : provider === 'deepseek' ? deepseekModels : provider === 'lovable-ai' ? googleModels : provider === 'openai' ? openaiModels : provider === 'zai' ? zaiModels : provider === 'deepinfra' ? (selectedTemplate?.type === 'listicle_top3' ? deepinfraListicleModels : isDeepinfraRecipe ? deepinfraRecipeModels : deepinfraModels) : claudeModels;
   const selectedCount = topicStatuses.filter(t => t.selected).length;
 
   const getSiteName = (siteId: string | null) => {

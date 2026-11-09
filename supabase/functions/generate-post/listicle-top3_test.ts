@@ -138,9 +138,9 @@ Deno.test('age filter: adult/teen topics drop toddler toys, kid topics keep them
   assertEquals(audienceAge('gifts for 5 year old girl'), 'kid');
 });
 
-Deno.test('product block: button, one paragraph, then pros and cons (no long description)', () => {
+Deno.test('product block: button, description paragraphs, then pros and cons (no long description)', () => {
   const b = buildTop3ProductBlock(1, { title: 'P', imageUrl: '', url: 'u' }, 'Line one.\n\nLine two.', { long: 'LONGTEXT', pros: ['a'], cons: ['b'] });
-  assertEquals(b.includes('<p style="margin:0 0 15px 0;">Line one. Line two.</p>'), true);
+  assertEquals(b.includes('<p style="margin:0 0 15px 0;">Line one.</p><p style="margin:0 0 15px 0;">Line two.</p>'), true);
   assertEquals(b.includes('LONGTEXT'), false);
   const btn = b.indexOf('Buy on Amazon'), desc = b.indexOf('Line one.'), pros = b.indexOf('Pros:'), cons = b.indexOf('Cons:');
   assertEquals(btn < desc && desc < pros && pros < cons, true);
@@ -161,4 +161,14 @@ import { acceptLooseProductName } from "./listicle-top3.ts";
 Deno.test('loose fallback name: needs a real item word', () => {
   assertEquals(acceptLooseProductName('Birthday Women Her Cool Year Old', 't', new Set()), null);
   assertEquals(acceptLooseProductName('80th Birthday Keepsake Box for Her', 't', new Set()), '80th Birthday Keepsake Box for Her');
+});
+
+import { isRefusalDescription as _isRefusal, chunkIndexes as _chunk } from './listicle-top3.ts';
+Deno.test('refusal text is caught as a bad description', () => {
+  if (!_isRefusal('This product does not match the topic "Best Gift Ideas For 25-Year-Old Woman Birthday". Skipping this product.')) throw new Error('missed refusal');
+  if (_isRefusal('This soft throw blanket keeps her warm on cold nights and washes easily.')) throw new Error('false positive');
+});
+Deno.test('descriptions are written 2 products per call', () => {
+  const g = _chunk(10);
+  if (g.length !== 5 || g.some((x) => x.length !== 2) || g[4][1] !== 9) throw new Error(JSON.stringify(g));
 });

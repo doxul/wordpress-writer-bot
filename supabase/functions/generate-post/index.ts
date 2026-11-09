@@ -3,7 +3,7 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { recipeImageQueries } from './recipe-image-queries.ts';
 import { spreadParagraphs, stepLinesHtml, wordCount, flattenSteps } from './recipe-spacing.ts';
 import { needsListicleRepair, LISTICLE_LLAMA, isListicleLlamaOnly, resolveListicleModel, listicleRepairModel } from './listicle-models.ts';
-import { pickTop3ByReviews, pickTop3ByReviewOrder, top3AmazonQuery, pickTop3ByAmazonOrder, buildTop3Section, buildTop3ProductBlock, buildExtrasPrompt, parseExtras, stripIntroPreamble } from './listicle-top3.ts';
+import { pickTop3ByReviews, pickTop3ByReviewOrder, top3AmazonQuery, pickTop3ByAmazonOrder, audienceGender, productConflictsAudience, buildTop3Section, buildTop3ProductBlock, buildExtrasPrompt, parseExtras, stripIntroPreamble } from './listicle-top3.ts';
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { scoreResearch, groundingReport } from "../_shared/grounding.ts";
 import { creatorsConfigured, creatorsSearch } from "../_shared/amazon-creators.ts";
@@ -15147,6 +15147,13 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       if (pool.length >= targetPool) break;
     }
 
+    // listicle_top3: drop products clearly meant for the opposite gender (grandpa ≠ women's items).
+    const top3Gender = isListicleTop3 ? audienceGender(`${topic} ${title}`) : null;
+    if (top3Gender) {
+      const before = pool.length;
+      pool = pool.filter((p) => !productConflictsAudience(p.title, top3Gender));
+      console.log(`Top3 audience filter (${top3Gender}): ${before} → ${pool.length}`);
+    }
     const uniqueCandidates = pool;
     console.log(`Final candidate pool: ${uniqueCandidates.length} unique relevant products from ${usedQueries} query/queries`);
 
@@ -15184,7 +15191,8 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
     // using a cheaper model tier (Mistral Small) by default. Falls back to per-product
     // for any product whose batched output is malformed or too short.
     console.log('Product prompt (sample):', productPrompt.substring(0, 200) + '...');
-    const productResultsPromise = generateProductsBatched(finalProducts, topic, productPrompt);
+    const audienceNote = top3Gender ? `\n\nIMPORTANT: The gift recipient is described in "${topic}". Write only about that recipient (${top3Gender === 'male' ? 'a man — use he/him' : 'a woman — use she/her'}); never mention a different recipient.` : '';
+    const productResultsPromise = generateProductsBatched(finalProducts, topic, productPrompt + audienceNote);
 
     // The 3-best-products listicle never uses a search-derived featured image, so
     // skip the Google/Bing/DDG image crawl entirely for it. Every other template
@@ -15391,7 +15399,8 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
     let top3Html = '';
     if (isListicleTop3) {
       const cards = keptResults.map((r) => ({
-        title: finalizeTitle(r.displayTitle),
+        // Writer sometimes echoes the topic ("Best Gifts For Grandpa…") as a product name; use Amazon's name then.
+        title: finalizeTitle(/\bgifts?\b/i.test(r.displayTitle || '') ? cleanAmazonTitle(r.product.title) : r.displayTitle),
         imageUrl: r.product.imageUrl,
         url: r.product.detailPageUrl,
         price: r.product.price,

@@ -90,3 +90,13 @@ Deno.test('top3AmazonQuery keeps the exact gift phrase', () => {
 Deno.test('top3 uses Amazon first 3, #1 as best overall', () => {
   if (JSON.stringify(pickTop3ByAmazonOrder(10)) !== '[1,0,2]') throw new Error('order');
 });
+
+import { audienceGender, productConflictsAudience } from './listicle-top3.ts';
+Deno.test('grandpa topics drop women products', () => {
+  const g = audienceGender('Best Gifts For Grandpa Who Loves Gardening');
+  if (g !== 'male') throw new Error('gender');
+  if (!productConflictsAudience('Personalized Garden Tools Set for Women', g)) throw new Error('women kept');
+  if (productConflictsAudience('Gardening Socks for Men', g)) throw new Error('men dropped');
+  if (!productConflictsAudience('Yoga Mat for Him', audienceGender('Best Gifts For Mom Who Loves Yoga'))) throw new Error('him kept');
+  if (audienceGender('Best Gifts For Teen Who Loves Painting') !== null) throw new Error('neutral');
+});

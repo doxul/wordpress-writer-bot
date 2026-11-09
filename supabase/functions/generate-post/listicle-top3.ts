@@ -201,3 +201,22 @@ export function pickTop3ByAmazonOrder(count: number): number[] {
   if (count >= 3) return [1, 0, 2];
   return Array.from({ length: Math.max(0, count) }, (_, i) => i);
 }
+
+const MALE_WORDS = ['grandpa','grandfather','dad','father','husband','brother','uncle','boyfriend','son','nephew','men','man','him','his','guy','guys','boy','boys','papa','grandad','granddad','fiance','groom'];
+const FEMALE_WORDS = ['grandma','grandmother','mom','mother','mum','wife','sister','aunt','girlfriend','daughter','niece','women','woman','her','she','lady','ladies','girl','girls','mama','granny','fiancee','bride','womens'];
+const words = (s: string) => (s || '').toLowerCase().replace(/[^a-z\s]/g, ' ').split(/\s+/).filter(Boolean);
+
+/** Who a gift topic is for: 'male', 'female' or null when unclear/mixed. */
+export function audienceGender(topic: string): 'male' | 'female' | null {
+  const w = words(topic);
+  const m = w.some((x) => MALE_WORDS.includes(x));
+  const f = w.some((x) => FEMALE_WORDS.includes(x));
+  return m === f ? null : (m ? 'male' : 'female');
+}
+
+/** True when a product title is clearly for the opposite gender of the audience. */
+export function productConflictsAudience(title: string, gender: 'male' | 'female' | null): boolean {
+  if (!gender) return false;
+  const opposite = gender === 'male' ? FEMALE_WORDS : MALE_WORDS;
+  return words(title).some((x) => opposite.includes(x));
+}

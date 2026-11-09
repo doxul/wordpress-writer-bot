@@ -17,7 +17,7 @@ One paragraph, 3-4 lines (~50-70 words)
 Pros: list
 Cons: list
 ```
-The short line and the longer 2-3 paragraph description are removed; the writer is asked for one single paragraph per product instead. The Top 3 Picks cards stay unchanged.
+The short line and the longer 2-3 paragraph description are removed; the writer is asked for one single paragraph per product instead. A new "Product Description Prompt" box is added in the 3-best-products template editor (next to the button colour picker), where you can type your own instructions for this paragraph. It uses `{topic}` and `{product}` placeholders. If the box is empty, the built-in prompt is used. Pros/cons rules stay built in so the layout can't break. The Top 3 Picks cards stay unchanged.
 
 ## 4. Check
 Update the existing tests (layout order, age filter: "19 year old boy" drops "Bubble Lawn Mower for Toddlers", "toddler" topics keep it), deploy, and make one private test post on Browens Gifts.

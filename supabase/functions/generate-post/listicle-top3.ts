@@ -89,7 +89,7 @@ export function buildTop3ProductBlock(
   return `
 <div style="background:#ffffff;border:1px solid #e2e8f0;border-radius:8px;padding:25px;margin:30px 0;">
   <h3 class="amztitle" style="font-size:1.3rem;font-weight:700;color:#1a202c;margin:0 0 20px 0;">${num}. ${esc(p.title)}</h3>
-  ${p.imageUrl ? `<div style="display:flex;justify-content:center;text-align:center;margin:0 auto 18px auto;"><img class="amznimage top3-img" src="${p.imageUrl}" alt="${esc(p.title)}" style="display:block;margin:0 auto;max-width:320px;width:100%;height:auto;box-shadow:none !important;transition:transform .2s ease;" onmouseover="this.style.transform='scale(1.05)'" onmouseout="this.style.transform='scale(1)'" /></div>` : ''}
+  ${p.imageUrl ? `<div style="display:flex;justify-content:center;text-align:center;margin:0 auto 18px auto;"><img class="amznimage top3-img" src="${p.imageUrl}" alt="${esc(p.title)}" style="display:block;margin:0 auto;max-width:500px;width:100%;height:auto;box-shadow:none !important;transition:transform .2s ease;" onmouseover="this.style.transform='scale(1.05)'" onmouseout="this.style.transform='scale(1)'" /></div>` : ''}
   <div style="display:flex;justify-content:center;text-align:center;margin:0 auto 20px auto;"><a href="${p.url}" target="_blank" rel="noopener noreferrer nofollow sponsored" class="amzbutton" style="display:inline-block;margin:0 auto;">Buy on Amazon</a></div>
   ${paras(shortDesc)}
   ${extras ? list('Pros', extras.pros) + list('Cons', extras.cons) + paras(extras.long) : ''}

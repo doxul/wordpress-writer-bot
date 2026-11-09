@@ -138,9 +138,9 @@ Deno.test('age filter: adult/teen topics drop toddler toys, kid topics keep them
   assertEquals(audienceAge('gifts for 5 year old girl'), 'kid');
 });
 
-Deno.test('product block: button, one paragraph, then pros and cons (no long description)', () => {
+Deno.test('product block: button, description paragraphs, then pros and cons (no long description)', () => {
   const b = buildTop3ProductBlock(1, { title: 'P', imageUrl: '', url: 'u' }, 'Line one.\n\nLine two.', { long: 'LONGTEXT', pros: ['a'], cons: ['b'] });
-  assertEquals(b.includes('<p style="margin:0 0 15px 0;">Line one. Line two.</p>'), true);
+  assertEquals(b.includes('<p style="margin:0 0 15px 0;">Line one.</p><p style="margin:0 0 15px 0;">Line two.</p>'), true);
   assertEquals(b.includes('LONGTEXT'), false);
   const btn = b.indexOf('Buy on Amazon'), desc = b.indexOf('Line one.'), pros = b.indexOf('Pros:'), cons = b.indexOf('Cons:');
   assertEquals(btn < desc && desc < pros && pros < cons, true);

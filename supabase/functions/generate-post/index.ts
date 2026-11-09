@@ -6,6 +6,7 @@ import { modelForListicleStep, needsListicleRepair, LISTICLE_LLAMA, LISTICLE_MIS
 import { pickTop3ByPrice, buildTop3Section, buildTop3ProductBlock, buildExtrasPrompt, parseExtras } from './listicle-top3.ts';
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { scoreResearch, groundingReport } from "../_shared/grounding.ts";
+import { creatorsConfigured, creatorsSearch } from "../_shared/amazon-creators.ts";
 
 const BUILD_TAG = 'v2026-09-09-grounding-gate';
 

@@ -1,0 +1,130 @@
+// Layout helpers for the "Listicle Template with 3 Best Products" (type listicle_top3).
+// The original listicle layout lives in index.ts and is untouched.
+
+export interface Top3Product {
+  title: string;
+  imageUrl: string;
+  url: string;
+  price?: string;
+}
+
+export interface ProductExtras {
+  long: string;
+  pros: string[];
+  cons: string[];
+}
+
+export function parsePrice(price?: string): number | null {
+  if (!price) return null;
+  const m = price.replace(/,/g, '').match(/(\d+(?:\.\d+)?)/);
+  if (!m) return null;
+  const n = parseFloat(m[1]);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+/** Returns indexes [editorsPick, bestOverall, alsoGood] = [2nd, 1st, 3rd] most expensive. */
+export function pickTop3ByPrice(prices: (string | undefined)[]): number[] {
+  const ranked = prices
+    .map((p, i) => ({ i, v: parsePrice(p) }))
+    .sort((a, b) => {
+      if (a.v === null && b.v === null) return a.i - b.i;
+      if (a.v === null) return 1;
+      if (b.v === null) return -1;
+      return b.v - a.v || a.i - b.i;
+    })
+    .slice(0, 3)
+    .map((r) => r.i);
+  if (ranked.length < 3) return ranked;
+  return [ranked[1], ranked[0], ranked[2]];
+}
+
+const esc = (s: string) =>
+  s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+const BADGES = ["Editor's Pick", 'Best Overall', 'Also Good'];
+const SCORES = ['9.4', '9.6', '9.2'];
+
+export function buildTop3Section(topic: string, cards: Top3Product[]): string {
+  if (cards.length < 3) return '';
+  const items = cards.map((p, k) => {
+    const center = k === 1;
+    return `<div class="top3-card${center ? ' top3-best' : ''}" style="flex:1 1 0;min-width:0;background:#ffffff;border:${center ? '2px solid #FA5FAA' : '1px solid #e2e8f0'};border-radius:10px;padding:20px 16px;text-align:center;">
+  <div style="display:inline-block;background:${center ? '#FA5FAA' : '#1a202c'};color:#ffffff;font-size:13px;font-weight:700;padding:4px 12px;border-radius:999px;margin-bottom:12px;">${BADGES[k]}</div>
+  <a href="${p.url}" target="_blank" rel="noopener noreferrer nofollow">${p.imageUrl ? `<img src="${p.imageUrl}" alt="${esc(p.title)}" style="max-width:100%;height:170px;object-fit:contain;box-shadow:none !important;" />` : ''}</a>
+  <p style="font-weight:700;font-size:1rem;margin:12px 0 6px 0;line-height:1.35;"><a href="${p.url}" target="_blank" rel="noopener noreferrer nofollow" style="color:#1a202c;text-decoration:none;">${esc(p.title)}</a></p>
+  <p style="font-size:1.1rem;font-weight:700;color:#FA5FAA;margin:0 0 12px 0;">${SCORES[k]}/10</p>
+  <a href="${p.url}" target="_blank" rel="noopener noreferrer nofollow" class="amzbutton">Buy on Amazon</a>
+</div>`;
+  });
+  return `<style>
+.top3-row{display:flex;gap:16px;align-items:stretch;}
+@media (max-width:768px){
+  .top3-row{overflow-x:auto;scroll-snap-type:x mandatory;-webkit-overflow-scrolling:touch;padding-bottom:8px;}
+  .top3-row .top3-card{flex:0 0 85% !important;scroll-snap-align:center;}
+  .top3-row .top3-best{order:-1;}
+}
+</style>
+<h2 style="font-size:1.6rem;font-weight:700;color:#1a202c;margin:40px 0 20px 0;text-align:center;">Top 3 Picks of the Best ${esc(topic)}</h2>
+<div class="top3-row">
+${items.join('\n')}
+</div>`;
+}
+
+export function buildTop3ProductBlock(
+  num: number,
+  p: Top3Product,
+  shortDesc: string,
+  extras?: ProductExtras,
+): string {
+  const paras = (t: string) =>
+    t.split(/\n\s*\n/).map((x) => x.trim()).filter(Boolean).map((x) => `<p style="margin:0 0 15px 0;">${x}</p>`).join('');
+  const list = (label: string, items: string[]) =>
+    items.length
+      ? `<h4 style="font-size:1.1rem;font-weight:700;margin:18px 0 8px 0;">${label}:</h4><ul style="margin:0 0 15px 20px;">${items.map((i) => `<li>${esc(i)}</li>`).join('')}</ul>`
+      : '';
+  return `
+<div style="background:#ffffff;border:1px solid #e2e8f0;border-radius:8px;padding:25px;margin:30px 0;">
+  <h3 class="amztitle" style="font-size:1.3rem;font-weight:700;color:#1a202c;margin:0 0 20px 0;"><a href="${p.url}" target="_blank" rel="noopener noreferrer nofollow" style="color:#1a202c;text-decoration:none;">${num}. ${esc(p.title)}</a></h3>
+  ${p.imageUrl ? `<div style="text-align:center;margin-bottom:18px;"><a href="${p.url}" target="_blank" rel="noopener noreferrer nofollow"><img class="amznimage" src="${p.imageUrl}" alt="${esc(p.title)}" style="max-width:320px;width:100%;height:auto;box-shadow:none !important;" /></a></div>` : ''}
+  <div style="text-align:center;margin-bottom:20px;"><a href="${p.url}" target="_blank" rel="noopener noreferrer nofollow" class="amzbutton">Buy on Amazon</a></div>
+  ${paras(shortDesc)}
+  ${extras ? list('Pros', extras.pros) + list('Cons', extras.cons) + paras(extras.long) : ''}
+</div>`;
+}
+
+export function buildExtrasPrompt(topic: string, titles: string[]): string {
+  return `Topic: ${topic}
+
+For each product below write: 3-4 short pros, 2 short cons, and a longer description of 2-3 paragraphs (about 120-180 words) explaining who it suits and how it fits the topic. Plain conversational American English, no em dashes, no asterisks, no quotes, no prices, no invented specifications.
+
+Return ONLY a JSON array, one object per product in the same order:
+[{"pros":["..."],"cons":["..."],"long":"paragraph one\\n\\nparagraph two"}]
+
+Products:
+${titles.map((t, i) => `${i + 1}. ${t}`).join('\n')}`;
+}
+
+export function parseExtras(raw: string, count: number): (ProductExtras | undefined)[] {
+  const out: (ProductExtras | undefined)[] = new Array(count).fill(undefined);
+  const start = raw.indexOf('[');
+  const end = raw.lastIndexOf(']');
+  if (start < 0 || end <= start) return out;
+  try {
+    const arr = JSON.parse(raw.slice(start, end + 1));
+    if (!Array.isArray(arr)) return out;
+    const strs = (v: unknown) =>
+      Array.isArray(v) ? v.filter((x) => typeof x === 'string' && x.trim()).map((x: string) => x.replace(/\*/g, '').trim()).slice(0, 4) : [];
+    for (let i = 0; i < count; i++) {
+      const o = arr[i];
+      if (!o || typeof o !== 'object') continue;
+      const long = typeof o.long === 'string' ? o.long.replace(/\*/g, '').trim() : '';
+      const pros = strs(o.pros);
+      const cons = strs(o.cons).slice(0, 2);
+      if (!long && !pros.length && !cons.length) continue;
+      out[i] = { long, pros, cons };
+    }
+  } catch {
+    // unreadable output: products render without extras
+  }
+  return out;
+}

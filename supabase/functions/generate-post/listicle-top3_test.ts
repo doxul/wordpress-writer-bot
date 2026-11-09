@@ -1,5 +1,5 @@
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { pickTop3ByPrice, parseExtras, buildTop3Section } from "./listicle-top3.ts";
+import { pickTop3ByPrice, parseExtras, buildTop3Section, buildTop3ProductBlock, stripIntroPreamble } from "./listicle-top3.ts";
 
 Deno.test("top 3 are the most expensive, Best Overall (priciest) in the middle", () => {
   const prices = ["$10.00", "$55.99", "$20", "$1,200.50", "$80", "$5"];

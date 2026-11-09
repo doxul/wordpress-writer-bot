@@ -257,6 +257,7 @@ export function TemplateEditor({ template, onSave, onCancel }: TemplateEditorPro
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="listicle">Listicle</SelectItem>
+                    <SelectItem value="listicle_top3">Listicle with 3 Best Products</SelectItem>
                     <SelectItem value="howto">How-To Guide</SelectItem>
                     <SelectItem value="review">Product Review</SelectItem>
                     <SelectItem value="comparison">Comparison</SelectItem>

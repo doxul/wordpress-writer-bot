@@ -96,7 +96,6 @@ async function processOne(jobId: string) {
     }
     const ok = check.link_same && check.has_top3 && check.links_missing.length === 0;
     await upd({ status: ok ? 'done' : 'check_failed', check_result: check, error: null });
-    await sb.rpc('noop').then(() => {}, () => {});
     await sb.from('rewrite_jobs').update({ done_count: job.done_count + 1, updated_at: new Date().toISOString() }).eq('id', jobId);
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);

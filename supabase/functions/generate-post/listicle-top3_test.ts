@@ -80,3 +80,13 @@ Deno.test('pickTop3ByReviewOrder fills from list order when few matches', () => 
   const items = ['A1','B2','C3','D4'].map((asin) => ({ asin }));
   assertEquals(pickTop3ByReviewOrder(items, ['c3']), [0, 2, 1]);
 });
+
+import { top3AmazonQuery, pickTop3ByAmazonOrder } from './listicle-top3.ts';
+Deno.test('top3AmazonQuery keeps the exact gift phrase', () => {
+  if (top3AmazonQuery('Best Gifts For Grandpa Who Loves Gardening') !== 'gifts for grandpa who loves gardening') throw new Error('gardening');
+  if (top3AmazonQuery('Best Gifts For Mom Who Loves Yoga') !== 'gifts for mom who loves yoga') throw new Error('yoga');
+  if (top3AmazonQuery('Top 10 Gifts For Dad Who Loves Woodworking 2026') !== 'gifts for dad who loves woodworking') throw new Error('woodworking');
+});
+Deno.test('top3 uses Amazon first 3, #1 as best overall', () => {
+  if (JSON.stringify(pickTop3ByAmazonOrder(10)) !== '[1,0,2]') throw new Error('order');
+});

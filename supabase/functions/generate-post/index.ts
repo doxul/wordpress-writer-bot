@@ -15263,7 +15263,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
             .replace(/\{product_title\}/g, spare.title)
             .replace(/\{topic\}/g, topic);
           const { description, displayTitle } = await generateProductContentCombined(spare.title, topic, filled);
-          if (description) {
+          if (description && !isRefusalDescription(description)) {
             sortedResults[idx] = {
               index: idx,
               skipped: false,
@@ -15306,7 +15306,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
               .replace(/\{product_title\}/g, candidate.title)
               .replace(/\{topic\}/g, topic);
             const { description, displayTitle } = await generateProductContentCombined(candidate.title, topic, filled);
-            if (description) {
+            if (description && !isRefusalDescription(description)) {
               sortedResults[idx] = {
                 index: idx,
                 skipped: false,

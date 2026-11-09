@@ -162,3 +162,13 @@ Deno.test('loose fallback name: needs a real item word', () => {
   assertEquals(acceptLooseProductName('Birthday Women Her Cool Year Old', 't', new Set()), null);
   assertEquals(acceptLooseProductName('80th Birthday Keepsake Box for Her', 't', new Set()), '80th Birthday Keepsake Box for Her');
 });
+
+import { isRefusalDescription as _isRefusal, chunkIndexes as _chunk } from './listicle-top3.ts';
+Deno.test('refusal text is caught as a bad description', () => {
+  if (!_isRefusal('This product does not match the topic "Best Gift Ideas For 25-Year-Old Woman Birthday". Skipping this product.')) throw new Error('missed refusal');
+  if (_isRefusal('This soft throw blanket keeps her warm on cold nights and washes easily.')) throw new Error('false positive');
+});
+Deno.test('descriptions are written 2 products per call', () => {
+  const g = _chunk(10);
+  if (g.length !== 5 || g.some((x) => x.length !== 2) || g[4][1] !== 9) throw new Error(JSON.stringify(g));
+});

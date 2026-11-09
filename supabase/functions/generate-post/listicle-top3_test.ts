@@ -29,3 +29,22 @@ Deno.test("unreadable extras leave products without pros/cons", () => {
   assertEquals(r[0]?.cons, ["c", "d"]);
   assertEquals(r[1], undefined);
 });
+
+Deno.test('layout: only buttons link to Amazon, new headline, no best border', () => {
+  const p = (n: number) => ({ title: `P${n}`, imageUrl: `https://img/${n}.jpg`, url: `https://amzn.to/${n}?tag=x` });
+  const sec = buildTop3Section('Gifts', [p(1), p(2), p(3)]);
+  const block = buildTop3ProductBlock(1, p(1), 'short', { long: 'l', pros: ['a'], cons: ['b'] });
+  for (const html of [sec, block]) {
+    const links = html.match(/<a [^>]*>[\s\S]*?<\/a>/g) ?? [];
+    for (const l of links) assertEquals(l.includes('Buy on Amazon'), true);
+  }
+  assertEquals(sec.includes('>Our Top 3 Picks</h2>'), true);
+  assertEquals(sec.includes('#FA5FAA;border-radius:10px'), false);
+  assertEquals(sec.includes('2px solid'), false);
+});
+
+Deno.test('stripIntroPreamble removes AI lead-in lines', () => {
+  assertEquals(stripIntroPreamble('Here are the two intro paragraphs:\n\nReal intro.'), 'Real intro.');
+  assertEquals(stripIntroPreamble('Here are two intro paragraphs on gift ideas for an 80-year-old woman:\nText'), 'Text');
+  assertEquals(stripIntroPreamble('Here is why grandmas love gifts.'), 'Here is why grandmas love gifts.');
+});

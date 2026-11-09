@@ -3,7 +3,7 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { recipeImageQueries } from './recipe-image-queries.ts';
 import { spreadParagraphs, stepLinesHtml, wordCount, flattenSteps } from './recipe-spacing.ts';
 import { needsListicleRepair, LISTICLE_LLAMA, isListicleLlamaOnly, resolveListicleModel, listicleRepairModel } from './listicle-models.ts';
-import { pickTop3ByReviews, pickTop3ByReviewOrder, top3AmazonQuery, pickTop3ByAmazonOrder, audienceGender, productConflictsAudience, nameFromAmazonTitle, buildTop3Section, buildTop3ProductBlock, amazonButtonStyle, top3FontStyle, buildExtrasPrompt, parseExtras, stripIntroPreamble } from './listicle-top3.ts';
+import { pickTop3ByReviews, pickTop3ByReviewOrder, top3AmazonQuery, pickTop3ByAmazonOrder, audienceGender, productConflictsAudience, audienceAge, productConflictsAge, nameFromAmazonTitle, buildTop3Section, buildTop3ProductBlock, amazonButtonStyle, top3FontStyle, buildExtrasPrompt, parseExtras, stripIntroPreamble } from './listicle-top3.ts';
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { scoreResearch, groundingReport } from "../_shared/grounding.ts";
 import { creatorsConfigured, creatorsSearch } from "../_shared/amazon-creators.ts";
@@ -15165,6 +15165,13 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       pool = pool.filter((p) => !productConflictsAudience(p.title, top3Gender));
       console.log(`Top3 audience filter (${top3Gender}): ${before} → ${pool.length}`);
     }
+    // listicle_top3: drop baby/toddler products when the audience is a teen or adult.
+    const top3Age = isListicleTop3 ? audienceAge(`${topic} ${title}`) : null;
+    if (top3Age === 'adult') {
+      const before = pool.length;
+      pool = pool.filter((p) => !productConflictsAge(p.title, top3Age));
+      console.log(`Top3 age filter (adult): ${before} → ${pool.length}`);
+    }
     const uniqueCandidates = pool;
     console.log(`Final candidate pool: ${uniqueCandidates.length} unique relevant products from ${usedQueries} query/queries`);
 
@@ -15435,7 +15442,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       let extras: ReturnType<typeof parseExtras> = new Array(cards.length).fill(undefined);
       // Write pros/cons in small parallel groups: one call for all 10 products
       // ran past the AI time limit and left every product without pros/cons.
-      progress('Writing pros, cons and longer descriptions');
+      progress('Writing pros and cons');
       const EXTRAS_GROUP = 3;
       const groups: number[][] = [];
       for (let g = 0; g < cards.length; g += EXTRAS_GROUP) groups.push(cards.slice(g, g + EXTRAS_GROUP).map((_, k) => g + k));

@@ -2,6 +2,7 @@ import { DI_VISION_CHAIN, DI_VISION_PRIMARY, parseVisionJson } from './vision-ch
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { recipeImageQueries } from './recipe-image-queries.ts';
 import { spreadParagraphs, stepLinesHtml, wordCount, flattenSteps } from './recipe-spacing.ts';
+import { pickTop3ByPrice, buildTop3Section, buildTop3ProductBlock, buildExtrasPrompt, parseExtras } from './listicle-top3.ts';
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { scoreResearch, groundingReport } from "../_shared/grounding.ts";
 
@@ -6882,6 +6883,9 @@ async function handleRequest(req: Request): Promise<Response> {
     resetFactsModel(request.factsModel);
     console.log(`Facts model: ${currentFactsModel}`);
     currentTemplateType = (request.templateType || '').toString().trim().toLowerCase();
+    // The 3-best-products listicle shares the listicle writing instructions; only its layout differs.
+    const isListicleTop3 = currentTemplateType === 'listicle_top3';
+    if (isListicleTop3) currentTemplateType = 'listicle';
     // Photo repair: re-run the recipe photo search for one live WordPress post and
     // swap only its lead featured image; article text is left untouched.
     const repair = (request as any).imageRepair;
@@ -15303,15 +15307,38 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
 </style>`;
 
     const cleanIntro = stripAsterisks(introContent);
+    let listBody = productBlocks.join('\n');
+    let top3Html = '';
+    if (isListicleTop3) {
+      const cards = keptResults.map((r) => ({
+        title: finalizeTitle(r.displayTitle),
+        imageUrl: r.product.imageUrl,
+        url: r.product.detailPageUrl,
+        price: r.product.price,
+      }));
+      let extras: ReturnType<typeof parseExtras> = new Array(cards.length).fill(undefined);
+      try {
+        progress('Writing pros, cons and longer descriptions');
+        const raw = await generateWithAI(buildExtrasPrompt(topic, cards.map((c) => c.title)), true, undefined, undefined, false, 'top3-extras');
+        extras = parseExtras(raw, cards.length);
+      } catch (e) {
+        console.warn('Top3 extras failed, products render without pros/cons:', e instanceof Error ? e.message : e);
+      }
+      listBody = keptResults
+        .map((r, idx) => buildTop3ProductBlock(idx + 1, cards[idx], stripAsterisks(r.productDescription), extras[idx]))
+        .join('\n');
+      top3Html = buildTop3Section(topic, pickTop3ByPrice(cards.map((c) => c.price)).map((i) => cards[i]));
+    }
     const content = `${mobileStyles}
 
 <div style="margin-bottom: 30px;">
 ${cleanIntro}
 </div>
+${top3Html}
 
 <h2 style="font-size: 1.75rem; font-weight: 700; color: #1a202c; margin: 40px 0 30px 0; text-align: center;">Top ${keptResults.length} ${topic} in 2026</h2>
 
-${productBlocks.join('\n')}`;
+${listBody}`;
 
     // FINAL backstop: strip any remaining markdown asterisks anywhere in the assembled HTML.
     // This guarantees no `**` or `*` characters survive in the final payload, regardless of

@@ -16,3 +16,4 @@
 - Bulk workers drain returned paid windows before new duplicate scans; only watchdog requests launch global recovery, because self-continuation recovery recursively creates competing requests.
 
 - Photo checks (generate-post `visionAttempt`) try DeepInfra Gemma 3 12B, then 4B (`vision-chain.ts`, tested), with Lovable AI last; unreadable answers fall through rather than pass — keeps per-check cost low without loosening photo rules.
+- The 3-best-products listicle (`listicle_top3`) reuses the listicle generation flow and differs only in layout via `generate-post/listicle-top3.ts` (tested) — keeps the locked Listicle template untouched.

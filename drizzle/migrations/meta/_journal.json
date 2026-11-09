@@ -316,6 +316,13 @@
       "when": 1793558973661,
       "tag": "0044_perf_indexes",
       "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "7",
+      "when": 1794221466323,
+      "tag": "0045_listicle_top3_template_type",
+      "breakpoints": true
     }
   ]
 }

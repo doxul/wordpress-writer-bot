@@ -11,7 +11,7 @@ Top 3 Picks of the Best {topic}
  │  photo   │ │  photo   │ │  photo   │
  │  title   │ │  title   │ │  title   │
  │  9.6/10  │ │  9.4/10  │ │  9.2/10  │
- │Best Overall│Premium Pick│ Also Good │
+ │Editor's Pick│Best Overall│ Also Good │
  │[Buy at Amazon]  ...        ...      │
  └──────────┘ └──────────┘ └──────────┘
 Top 10 {topic} in 2026
@@ -31,9 +31,9 @@ Top 10 {topic} in 2026
 - The original Listicle Template keeps its current side-by-side layout, since it is locked.
 
 - The 3 cards are the 3 most expensive of the 10 products, using Amazon prices (no extra lookups or AI cost).
-- Order: Premium Pick (2nd most expensive) on the left, Best Overall (most expensive) in the middle, Also Good (3rd most expensive) on the right. On phones, Best Overall shows first.
+- Order: Editor's Pick (2nd most expensive) on the left, Best Overall (most expensive) in the middle, Also Good (3rd most expensive) on the right. On phones, Best Overall shows first.
 - If a product has no price from Amazon, it is ranked after priced ones; if none have prices, the first 3 in the list are used.
-- Badges: Best Overall, Premium Pick, Also Good. Scores are fixed display values (9.6, 9.4, 9.2) since we don't have real ratings — tell me if you'd prefer no scores.
+- Badges: Best Overall, Editor's Pick, Also Good. Scores are fixed display values (9.6, 9.4, 9.2) since we don't have real ratings — tell me if you'd prefer no scores.
 - Desktop: 3 cards side by side. Phone: cards become a swipeable slider (one card at a time), like the example.
 - Same pink Buy button style and Amazon affiliate links as the current listicle.
 

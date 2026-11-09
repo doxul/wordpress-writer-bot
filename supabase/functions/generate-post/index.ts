@@ -15427,7 +15427,9 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       listBody = keptResults
         .map((r, idx) => buildTop3ProductBlock(idx + 1, cards[idx], stripAsterisks(r.productDescription), extras[idx]))
         .join('\n');
-      top3Html = buildTop3Section(topic, pickTop3ByReviews(cards).map((i) => cards[i]));
+      const top3Idx = pickTop3ByReviews(cards);
+      console.log('Top3 picks by reviews:', JSON.stringify(cards.map((c, i) => ({ i, r: c.rating ?? null, n: c.reviewCount ?? null, pick: top3Idx.includes(i) }))));
+      top3Html = buildTop3Section(topic, top3Idx.map((i) => cards[i]));
     }
     const content = `${mobileStyles}
 

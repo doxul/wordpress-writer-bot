@@ -55,7 +55,7 @@ Deno.test('Pros/Cons labels are bold paragraphs, not headings (kept out of TOC)'
   assertEquals(b.includes('font-weight:700;margin:18px 0 8px 0;line-height:1.5em;">Pros:</p>'), true);
 });
 
-import { pickTop3ByReviews } from "./listicle-top3.ts";
+import { pickTop3ByReviews, pickTop3ByReviewOrder } from "./listicle-top3.ts";
 Deno.test("top 3 are best rated/reviewed, not priciest; many reviews beat a tiny 5.0", () => {
   const items = [
     { rating: 5.0, reviewCount: 3 },      // 0 tiny sample
@@ -68,4 +68,15 @@ Deno.test("top 3 are best rated/reviewed, not priciest; many reviews beat a tiny
 });
 Deno.test("no ratings at all keeps Amazon order", () => {
   assertEquals(pickTop3ByReviews([{}, {}, {}, {}]), [1, 0, 2]);
+});
+
+Deno.test('pickTop3ByReviewOrder ranks by Amazon review-sorted position, not list order', () => {
+  const items = ['A1','B2','C3','D4','E5'].map((asin) => ({ asin }));
+  // Best reviewed: D4, then B2, then E5 → [editorsPick=2nd, bestOverall=1st, alsoGood=3rd]
+  assertEquals(pickTop3ByReviewOrder(items, ['ZZ', 'D4', 'B2', 'E5', 'A1']), [1, 3, 4]);
+});
+
+Deno.test('pickTop3ByReviewOrder fills from list order when few matches', () => {
+  const items = ['A1','B2','C3','D4'].map((asin) => ({ asin }));
+  assertEquals(pickTop3ByReviewOrder(items, ['c3']), [0, 2, 1]);
 });

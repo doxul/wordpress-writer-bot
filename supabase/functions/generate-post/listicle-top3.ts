@@ -183,3 +183,21 @@ export function stripIntroPreamble(text: string): string {
     .join('\n')
     .trim();
 }
+
+/** The one Amazon search phrase for listicle_top3: the title minus editorial
+ *  prefixes ("Best", "Top 10") and years, keeping "for"/"who"/"loves". */
+export function top3AmazonQuery(title: string): string {
+  let s = (title || '').toLowerCase().replace(/[^\w\s&'-]/g, ' ').replace(/\s+/g, ' ').trim();
+  const lead = /^(the |our |my |best |top \d+ |top |\d+ best |\d+ top |ultimate (guide to )?|guide to )/;
+  let prev = '';
+  while (prev !== s) { prev = s; s = s.replace(lead, ''); }
+  s = s.replace(/\b(19|20)\d{2}\b/g, ' ').replace(/\b(in|for)\s*$/, '').replace(/\s+/g, ' ').trim();
+  return s || (title || '').toLowerCase().trim();
+}
+
+/** Top 3 = Amazon's first 3 results, returned as [editorsPick, bestOverall, alsoGood]
+ *  = [2nd, 1st, 3rd] to match buildTop3Section's card order. */
+export function pickTop3ByAmazonOrder(count: number): number[] {
+  if (count >= 3) return [1, 0, 2];
+  return Array.from({ length: Math.max(0, count) }, (_, i) => i);
+}

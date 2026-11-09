@@ -3,7 +3,7 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { recipeImageQueries } from './recipe-image-queries.ts';
 import { spreadParagraphs, stepLinesHtml, wordCount, flattenSteps } from './recipe-spacing.ts';
 import { needsListicleRepair, LISTICLE_LLAMA, isListicleLlamaOnly, resolveListicleModel, listicleRepairModel } from './listicle-models.ts';
-import { pickTop3ByReviews, pickTop3ByReviewOrder, buildTop3Section, buildTop3ProductBlock, buildExtrasPrompt, parseExtras, stripIntroPreamble } from './listicle-top3.ts';
+import { pickTop3ByReviews, pickTop3ByReviewOrder, top3AmazonQuery, pickTop3ByAmazonOrder, buildTop3Section, buildTop3ProductBlock, buildExtrasPrompt, parseExtras, stripIntroPreamble } from './listicle-top3.ts';
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { scoreResearch, groundingReport } from "../_shared/grounding.ts";
 import { creatorsConfigured, creatorsSearch } from "../_shared/amazon-creators.ts";
@@ -15089,10 +15089,11 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
     const cleanedKeyword = cleanTopicToAmazonKeyword(title) || cleanTopicToAmazonKeyword(topic);
     console.log(`Amazon primary keyword (cleaned): "${title}" → "${cleanedKeyword}"`);
 
-    const refinedQuery = await refineAmazonSearchQuery(title);
+    // listicle_top3: one exact phrase, all departments, Amazon's own order.
+    const refinedQuery = isListicleTop3 ? '' : await refineAmazonSearchQuery(title);
     console.log(`Amazon search refined (secondary): "${title}" → "${refinedQuery}"`);
 
-    const searchIndex = pickSearchIndex(`${topic} ${title} ${cleanedKeyword}`);
+    const searchIndex = isListicleTop3 ? 'All' : pickSearchIndex(`${topic} ${title} ${cleanedKeyword}`);
     console.log(`Amazon SearchIndex selected: ${searchIndex}`);
 
     // Build candidate pool from multiple query variations until we have enough
@@ -15100,7 +15101,8 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
     const topicQuery = topic.toLowerCase().split(/\s+/).filter(w => w && !stopwords.has(w)).join(' ').trim() || topic;
 
     // Primary: cleaned exact keyword. Secondary: AI-refined. Tertiary: stripped topic words.
-    let queryVariants: string[] = [cleanedKeyword];
+    let queryVariants: string[] = [isListicleTop3 ? top3AmazonQuery(title || topic) : cleanedKeyword];
+    if (!isListicleTop3) {
     if (refinedQuery && refinedQuery !== cleanedKeyword) queryVariants.push(refinedQuery);
     if (topicQuery && !queryVariants.includes(topicQuery)) queryVariants.push(topicQuery);
     try {
@@ -15119,6 +15121,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
     } catch (e) {
       console.warn('Query variant generation failed, continuing with base queries:', e);
     }
+    }
     queryVariants = queryVariants.slice(0, 4);
     console.log(`Search query variants (${queryVariants.length}): ${JSON.stringify(queryVariants)}`);
 
@@ -15129,7 +15132,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
     // Each variant pulls 3 pages (30 results) — two parallel variants yield
     // ~60 raw products, plenty for the AI selection step.
     const waveSize = 2;
-    const fetchPages = 30;
+    const fetchPages = isListicleTop3 ? 50 : 30;
     for (let w = 0; w < queryVariants.length; w += waveSize) {
       const wave = queryVariants.slice(w, w + waveSize);
       const waveBatches = await Promise.all(
@@ -15147,7 +15150,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
     const uniqueCandidates = pool;
     console.log(`Final candidate pool: ${uniqueCandidates.length} unique relevant products from ${usedQueries} query/queries`);
 
-    let finalProducts = await selectUniqueProductsWithAI(topic, uniqueCandidates, itemCount);
+    let finalProducts = isListicleTop3 ? uniqueCandidates.slice(0, itemCount) : await selectUniqueProductsWithAI(topic, uniqueCandidates, itemCount);
 
     // Safety fallback: fill from remaining unique candidates if AI returned too few
     if (finalProducts.length < itemCount) {
@@ -15430,21 +15433,8 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       listBody = keptResults
         .map((r, idx) => buildTop3ProductBlock(idx + 1, cards[idx], stripAsterisks(r.productDescription), extras[idx]))
         .join('\n');
-      // Amazon withholds star ratings from this account, so ask Amazon for the same
-      // searches sorted by "highest customer reviews" and rank our 10 by that order.
-      let reviewOrder: string[] = [];
-      try {
-        const rq = Array.from(new Set([topic.toLowerCase(), ...queryVariants])).slice(0, 3);
-        const sorted = await Promise.all(rq.flatMap((q) => [1, 2].map((pg) =>
-          searchAmazon(q, 10, amazonAffiliateTag, searchIndex, pg, 'AvgCustomerReviews').catch(() => [] as AmazonProduct[]))));
-        // Interleave so each query's top results count equally.
-        for (let k = 0; k < 20; k++) for (const list of sorted) { const a = list[k]?.asin; if (a) reviewOrder.push(a); }
-      } catch (e) {
-        console.warn('Top3 review-sorted search failed:', e instanceof Error ? e.message : e);
-      }
-      const top3Idx = pickTop3ByReviewOrder(cards, reviewOrder);
-      console.log(`Top3 review-sorted ASINs: ${reviewOrder.length}, matched: ${cards.filter((c) => reviewOrder.includes((c.asin || '').toUpperCase())).length}`);
-      console.log('Top3 picks by reviews:', JSON.stringify(cards.map((c, i) => ({ i, r: c.rating ?? null, n: c.reviewCount ?? null, pick: top3Idx.includes(i) }))));
+      // Top 3 = Amazon's first 3 results for the exact phrase (no extra searches).
+      const top3Idx = pickTop3ByAmazonOrder(cards.length);
       top3Html = buildTop3Section(topic, top3Idx.map((i) => cards[i]));
     }
     const content = `${mobileStyles}

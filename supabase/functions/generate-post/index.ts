@@ -3,7 +3,7 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { recipeImageQueries } from './recipe-image-queries.ts';
 import { spreadParagraphs, stepLinesHtml, wordCount, flattenSteps } from './recipe-spacing.ts';
 import { modelForListicleStep, needsListicleRepair, LISTICLE_LLAMA, LISTICLE_MISTRAL } from './listicle-models.ts';
-import { pickTop3ByPrice, buildTop3Section, buildTop3ProductBlock, buildExtrasPrompt, parseExtras } from './listicle-top3.ts';
+import { pickTop3ByPrice, buildTop3Section, buildTop3ProductBlock, buildExtrasPrompt, parseExtras, stripIntroPreamble } from './listicle-top3.ts';
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { scoreResearch, groundingReport } from "../_shared/grounding.ts";
 import { creatorsConfigured, creatorsSearch } from "../_shared/amazon-creators.ts";
@@ -15370,7 +15370,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
 }
 </style>`;
 
-    const cleanIntro = stripAsterisks(introContent);
+    const cleanIntro = isListicleTop3 ? stripIntroPreamble(stripAsterisks(introContent)) : stripAsterisks(introContent);
     let listBody = productBlocks.join('\n');
     let top3Html = '';
     if (isListicleTop3) {

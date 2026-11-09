@@ -48,23 +48,27 @@ export function buildTop3Section(topic: string, cards: Top3Product[]): string {
   if (cards.length < 3) return '';
   const items = cards.map((p, k) => {
     const center = k === 1;
-    return `<div class="top3-card${center ? ' top3-best' : ''}" style="flex:1 1 0;min-width:0;background:#ffffff;border:${center ? '2px solid #FA5FAA' : '1px solid #e2e8f0'};border-radius:10px;padding:20px 16px;text-align:center;">
+    return `<div class="top3-card${center ? ' top3-best' : ''}" style="flex:1 1 0;min-width:0;background:#ffffff;border:1px solid #e2e8f0;border-radius:10px;padding:20px 16px;text-align:center;">
   <div style="display:inline-block;background:${center ? '#FA5FAA' : '#1a202c'};color:#ffffff;font-size:13px;font-weight:700;padding:4px 12px;border-radius:999px;margin-bottom:12px;">${BADGES[k]}</div>
-  <a href="${p.url}" target="_blank" rel="noopener noreferrer nofollow">${p.imageUrl ? `<img src="${p.imageUrl}" alt="${esc(p.title)}" style="max-width:100%;height:170px;object-fit:contain;box-shadow:none !important;" />` : ''}</a>
-  <p style="font-weight:700;font-size:1rem;margin:12px 0 6px 0;line-height:1.35;"><a href="${p.url}" target="_blank" rel="noopener noreferrer nofollow" style="color:#1a202c;text-decoration:none;">${esc(p.title)}</a></p>
+  ${p.imageUrl ? `<img src="${p.imageUrl}" alt="${esc(p.title)}" style="max-width:100%;height:170px;object-fit:contain;box-shadow:none !important;" />` : ''}
+  <p style="font-weight:700;font-size:1rem;margin:12px 0 6px 0;line-height:1.35;color:#1a202c;">${esc(p.title)}</p>
   <p style="font-size:1.1rem;font-weight:700;color:#FA5FAA;margin:0 0 12px 0;">${SCORES[k]}/10</p>
   <a href="${p.url}" target="_blank" rel="noopener noreferrer nofollow" class="amzbutton">Buy on Amazon</a>
 </div>`;
   });
   return `<style>
-.top3-row{display:flex;gap:16px;align-items:stretch;}
+.top3-row{display:flex;gap:16px;align-items:stretch;padding:8px 4px;}
+.top3-card{transition:transform .2s ease;}
+.top3-card:hover{transform:scale(1.05);}
+.top3-img{transition:transform .2s ease;}
+.top3-img:hover{transform:scale(1.05);}
 @media (max-width:768px){
   .top3-row{overflow-x:auto;scroll-snap-type:x mandatory;-webkit-overflow-scrolling:touch;padding-bottom:8px;}
   .top3-row .top3-card{flex:0 0 85% !important;scroll-snap-align:center;}
   .top3-row .top3-best{order:-1;}
 }
 </style>
-<h2 style="font-size:1.6rem;font-weight:700;color:#1a202c;margin:40px 0 20px 0;text-align:center;">Top 3 Picks of the Best ${esc(topic)}</h2>
+<h2 style="font-size:1.6rem;font-weight:700;color:#1a202c;margin:40px 0 20px 0;text-align:center;">Our Top 3 Picks</h2>
 <div class="top3-row">
 ${items.join('\n')}
 </div>`;
@@ -80,13 +84,13 @@ export function buildTop3ProductBlock(
     t.split(/\n\s*\n/).map((x) => x.trim()).filter(Boolean).map((x) => `<p style="margin:0 0 15px 0;">${x}</p>`).join('');
   const list = (label: string, items: string[]) =>
     items.length
-      ? `<h4 style="font-size:1.1rem;font-weight:700;margin:18px 0 8px 0;">${label}:</h4><ul style="margin:0 0 15px 20px;">${items.map((i) => `<li>${esc(i)}</li>`).join('')}</ul>`
+      ? `<h4 style="font-size:1.1rem;font-weight:700;margin:18px 0 8px 0;line-height:1.5em;">${label}:</h4><ul style="margin:0 0 15px 20px;line-height:1.8;">${items.map((i) => `<li style="line-height:1.8;">${esc(i)}</li>`).join('')}</ul>`
       : '';
   return `
 <div style="background:#ffffff;border:1px solid #e2e8f0;border-radius:8px;padding:25px;margin:30px 0;">
-  <h3 class="amztitle" style="font-size:1.3rem;font-weight:700;color:#1a202c;margin:0 0 20px 0;"><a href="${p.url}" target="_blank" rel="noopener noreferrer nofollow" style="color:#1a202c;text-decoration:none;">${num}. ${esc(p.title)}</a></h3>
-  ${p.imageUrl ? `<div style="text-align:center;margin-bottom:18px;"><a href="${p.url}" target="_blank" rel="noopener noreferrer nofollow"><img class="amznimage" src="${p.imageUrl}" alt="${esc(p.title)}" style="max-width:320px;width:100%;height:auto;box-shadow:none !important;" /></a></div>` : ''}
-  <div style="text-align:center;margin-bottom:20px;"><a href="${p.url}" target="_blank" rel="noopener noreferrer nofollow" class="amzbutton">Buy on Amazon</a></div>
+  <h3 class="amztitle" style="font-size:1.3rem;font-weight:700;color:#1a202c;margin:0 0 20px 0;">${num}. ${esc(p.title)}</h3>
+  ${p.imageUrl ? `<div style="display:flex;justify-content:center;text-align:center;margin:0 auto 18px auto;"><img class="amznimage top3-img" src="${p.imageUrl}" alt="${esc(p.title)}" style="display:block;margin:0 auto;max-width:320px;width:100%;height:auto;box-shadow:none !important;transition:transform .2s ease;" onmouseover="this.style.transform='scale(1.05)'" onmouseout="this.style.transform='scale(1)'" /></div>` : ''}
+  <div style="display:flex;justify-content:center;text-align:center;margin:0 auto 20px auto;"><a href="${p.url}" target="_blank" rel="noopener noreferrer nofollow sponsored" class="amzbutton" style="display:inline-block;margin:0 auto;">Buy on Amazon</a></div>
   ${paras(shortDesc)}
   ${extras ? list('Pros', extras.pros) + list('Cons', extras.cons) + paras(extras.long) : ''}
 </div>`;
@@ -127,4 +131,13 @@ export function parseExtras(raw: string, count: number): (ProductExtras | undefi
     // unreadable output: products render without extras
   }
   return out;
+}
+
+/** Drops AI lead-in lines like "Here are the two intro paragraphs:" from the intro. */
+export function stripIntroPreamble(text: string): string {
+  return text
+    .split('\n')
+    .filter((l) => !/^\s*(?:<p>)?\s*(?:sure[,!.]?\s*)?here(?:'s| is| are)\b[^\n]{0,160}:\s*(?:<\/p>)?\s*$/i.test(l))
+    .join('\n')
+    .trim();
 }

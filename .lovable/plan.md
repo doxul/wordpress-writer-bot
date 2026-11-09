@@ -30,7 +30,9 @@ Top 10 {topic} in 2026
 - Both descriptions and the pros/cons are written by the AI in the same request, so cost barely changes. If the AI's pros/cons can't be read, the product still shows without them rather than failing.
 - The original Listicle Template keeps its current side-by-side layout, since it is locked.
 
-- The 3 cards are products #1, #2, #3 from the same list (no extra Amazon lookups, no extra AI cost).
+- The 3 cards are the 3 most expensive of the 10 products, using Amazon prices (no extra lookups or AI cost).
+- Order: Premium Pick (2nd most expensive) on the left, Best Overall (most expensive) in the middle, Also Good (3rd most expensive) on the right. On phones, Best Overall shows first.
+- If a product has no price from Amazon, it is ranked after priced ones; if none have prices, the first 3 in the list are used.
 - Badges: Best Overall, Premium Pick, Also Good. Scores are fixed display values (9.6, 9.4, 9.2) since we don't have real ratings — tell me if you'd prefer no scores.
 - Desktop: 3 cards side by side. Phone: cards become a swipeable slider (one card at a time), like the example.
 - Same pink Buy button style and Amazon affiliate links as the current listicle.
@@ -42,7 +44,7 @@ Top 10 {topic} in 2026
 ## Technical details
 - New template type `listicle_top3` in `src/types/index.ts`, default template added in `src/stores/appStore.ts`, option in `TemplateEditor.tsx`, badge color in `Templates.tsx`.
 - `generate-post`: `listicle_top3` runs the existing listicle flow unchanged; only at final assembly a `buildTop3Section(keptResults)` HTML block (inline styles + CSS scroll-snap for mobile, no JS) is inserted between intro and the "Top N" H2. Helper in its own small file with a test (3 cards, correct badges, order).
-- For `listicle_top3`, the batched product-description request also asks for `short`, `long`, `pros[]`, `cons[]` JSON per product; a `buildTop3ProductBlock` helper renders the stacked layout (tested: order, pros/cons lists, missing pros/cons fallback).
+- For `listicle_top3`, the batched product-description request also asks for `short`, `long`, `pros[]`, `cons[]` JSON per product; a `buildTop3ProductBlock` helper renders the stacked layout and a `pickTop3ByPrice` helper (tested: top 3 by price, most expensive centered, missing-price fallback) (tested: order, pros/cons lists, missing pros/cons fallback).
 - Bulk/other places that check `type === 'listicle'` will also accept `listicle_top3`.
 - If the `posts`/templates table restricts template type values, a migration adds the new value.
 - Existing Listicle template code paths and prompts are not modified.

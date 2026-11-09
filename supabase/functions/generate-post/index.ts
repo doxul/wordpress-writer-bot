@@ -3687,6 +3687,7 @@ async function searchYouTube(query: string): Promise<string> {
 
 // Global provider/model set per request
 let currentProvider = "mistral";
+let listicleDeepinfra = false;
 let currentModel = "mistral-large-2512";
 let currentTemplateType: string = '';
 
@@ -4709,7 +4710,7 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
   const requestSignal = currentProvider === "deepseek" || currentProvider === "zai" ? undefined : ctrl.signal;
 
   try {
-    if (currentProvider === "deepinfra") {
+    if (listicleDeepinfra) {
       const apiKey = Deno.env.get("DEEPINFRA_API_KEY");
       if (!apiKey) throw new Error("DEEPINFRA_API_KEY is not configured");
       const callDI = async (model: string): Promise<string> => {
@@ -6921,10 +6922,8 @@ async function handleRequest(req: Request): Promise<Response> {
     // The 3-best-products listicle shares the listicle writing instructions; only its layout differs.
     const isListicleTop3 = currentTemplateType === 'listicle_top3';
     if (isListicleTop3) currentTemplateType = 'listicle';
-    // DeepInfra live writing is only wired for the 3-best-products listicle.
-    if (currentProvider === 'deepinfra' && !isListicleTop3 && !request.precomputed) {
-      throw new Error('DeepInfra live writing is only available for the 3-best-products listicle');
-    }
+    // DeepInfra live writing (Mistral/Llama split) is only wired for the 3-best-products listicle.
+    listicleDeepinfra = isListicleTop3 && currentProvider === 'deepinfra';
     // Photo repair: re-run the recipe photo search for one live WordPress post and
     // swap only its lead featured image; article text is left untouched.
     const repair = (request as any).imageRepair;

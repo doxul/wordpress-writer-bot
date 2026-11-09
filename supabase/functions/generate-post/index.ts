@@ -15401,11 +15401,11 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       // Writer sometimes echoes the topic ("Best Gifts For Grandpa…") as a product name, and
       // raw Amazon names read choppy ("Gardening Men"); ask for a short, clean product name instead.
       const tidyTitles = await Promise.all(keptResults.map(async (r) => {
-        if (!/\bgifts?\b|\b(men|women|him|her)\s*$/i.test(r.displayTitle || "")) return r.displayTitle;
         try {
-          const out = (await generateWithAI(`Write a short, natural product name (2-6 words, Title Case) for this Amazon product. Name the product itself (brand + what it is). Do not use the words "gift", "gifts", "for men" or "for women". Output only the name.\n\nAmazon title: ${r.product.title}`, false, undefined, undefined, false, 'top3-title'))
+          const out = (await generateWithAI(`Write a short, natural product name (2-6 words, Title Case) for this Amazon product. Name the product itself (brand + what it is). Do not use the words "gift", "gifts", "for men", "for women", or occasions like Christmas, Birthday or Mothers Day. Do not write in ALL CAPS. Output only the name.\n\nAmazon title: ${r.product.title}`, false, undefined, undefined, false, 'top3-title'))
             .split('\n').map((l) => l.trim()).find(Boolean)?.replace(/^["'*\s]+|["'*.\s]+$/g, '') || '';
-          if (out && out.length <= 70 && !/\bgifts?\b/i.test(out)) return out;
+          const fixCaps = (t: string) => (t === t.toUpperCase() ? t.toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase()) : t);
+          if (out && out.length <= 70 && !/\bgifts?\b/i.test(out)) return fixCaps(out);
         } catch (_) { /* fall back below */ }
         return cleanAmazonTitle(r.product.title);
       }));

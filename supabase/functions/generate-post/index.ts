@@ -15399,7 +15399,8 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
     let top3Html = '';
     if (isListicleTop3) {
       const cards = keptResults.map((r) => ({
-        title: finalizeTitle(r.displayTitle),
+        // Writer sometimes echoes the topic ("Best Gifts For Grandpa…") as a product name; use Amazon's name then.
+        title: finalizeTitle(/\bgifts?\b/i.test(r.displayTitle || '') ? cleanAmazonTitle(r.product.title) : r.displayTitle),
         imageUrl: r.product.imageUrl,
         url: r.product.detailPageUrl,
         price: r.product.price,

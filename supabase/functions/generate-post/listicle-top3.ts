@@ -84,7 +84,7 @@ export function buildTop3ProductBlock(
     t.split(/\n\s*\n/).map((x) => x.trim()).filter(Boolean).map((x) => `<p style="margin:0 0 15px 0;">${x}</p>`).join('');
   const list = (label: string, items: string[]) =>
     items.length
-      ? `<h4 style="font-size:1.1rem;font-weight:700;margin:18px 0 8px 0;line-height:1.5em;">${label}:</h4><ul style="margin:0 0 15px 20px;line-height:1.8;">${items.map((i) => `<li style="line-height:1.8;">${esc(i)}</li>`).join('')}</ul>`
+      ? `<p class="top3-proscons" style="font-size:1.1rem;font-weight:700;margin:18px 0 8px 0;line-height:1.5em;">${label}:</p><ul style="margin:0 0 15px 20px;line-height:1.8;">${items.map((i) => `<li style="line-height:1.8;">${esc(i)}</li>`).join('')}</ul>`
       : '';
   return `
 <div style="background:#ffffff;border:1px solid #e2e8f0;border-radius:8px;padding:25px;margin:30px 0;">

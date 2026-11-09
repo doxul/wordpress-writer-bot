@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { creatorsConfigured, creatorsSearch } from "../_shared/amazon-creators.ts";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -72,6 +73,20 @@ serve(async (req) => {
         JSON.stringify({ success: false, error: 'Query is required' }),
         { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
+    }
+
+    const tag = Deno.env.get('AMAZON_PARTNER_TAG');
+    if (tag && creatorsConfigured()) {
+      const r = await creatorsSearch({ keywords: query, partnerTag: tag, itemCount });
+      if (!r.ok) {
+        console.error('Creators API error:', r.data);
+        return new Response(
+          JSON.stringify({ success: false, error: r.data?.message || r.data?.errors?.[0]?.message || 'Amazon API error' }),
+          { status: r.status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        );
+      }
+      return new Response(JSON.stringify({ success: true, products: r.products }),
+        { headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
     }
 
     const accessKey = Deno.env.get('AMAZON_ACCESS_KEY');

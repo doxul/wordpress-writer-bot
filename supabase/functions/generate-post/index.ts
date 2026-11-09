@@ -579,6 +579,28 @@ async function searchAmazon(
   
   const partnerTag = customTag || defaultTag;
 
+  if (partnerTag && creatorsConfigured()) {
+    const safeIdx = safeSearchIndex(searchIndex);
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        const r = await creatorsSearch({ keywords: query, partnerTag, itemCount, itemPage, searchIndex: safeIdx });
+        if (r.ok) return r.products;
+        const blob = JSON.stringify(r.data || '');
+        if (r.status === 400 && /searchIndex/i.test(blob) && safeIdx !== 'All') {
+          return await searchAmazon(query, itemCount, customTag, 'All', itemPage);
+        }
+        const throttle = r.status === 429 || r.status === 503 || /Throttl|TooManyRequests/i.test(blob);
+        console.error(`Creators API error (attempt ${attempt}, status ${r.status}):`, blob.slice(0, 500));
+        if (!throttle) break;
+      } catch (e) {
+        console.error('Creators API failure:', e);
+        break;
+      }
+      await new Promise(res => setTimeout(res, 1200 * attempt));
+    }
+    return [];
+  }
+
   if (!accessKey || !secretKey || !partnerTag) {
     console.log('Amazon API credentials not configured, using placeholders');
     return [];

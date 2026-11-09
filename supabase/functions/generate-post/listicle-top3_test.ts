@@ -12,7 +12,8 @@ Deno.test("products without prices rank after priced ones", () => {
 });
 
 Deno.test("no prices at all falls back to first 3 in list order", () => {
-  assertEquals(pickTop3ByPrice([undefined, undefined, undefined, undefined]), [0, 1, 2]);
+  // list #1 becomes Best Overall (middle), #2 Editor's Pick, #3 Also Good
+  assertEquals(pickTop3ByPrice([undefined, undefined, undefined, undefined]), [1, 0, 2]);
 });
 
 Deno.test("badges: Editor's Pick, Best Overall, Also Good", () => {

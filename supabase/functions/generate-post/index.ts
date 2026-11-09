@@ -1138,7 +1138,7 @@ function cleanDescription(s: string): string {
 
   // Cut at the first dash-wrapped LABEL line (e.g. "—FABRIC FOCUS—", "--SECTION--", "–HEADING–").
   // The model occasionally emits these as a custom delimiter before the rewritten title.
-  const labelCutRe = /\n[ \t]*[—–\-]{1,3}\s*[A-Z][A-Z0-9 '&\-]{1,40}\s*[—–\-]{1,3}[ \t]*(?=\n|$)/;
+  const labelCutRe = /(?:^|\n)[ \t]*(?:[—–]|-{2,}|\|{2,})[^\n]{1,200}?(?:[—–]|-{2,}|\|{2,})[ \t]*(?=\n|$)/;
   const cutIdx = out.search(labelCutRe);
   if (cutIdx >= 0) out = out.slice(0, cutIdx);
 
@@ -1505,11 +1505,11 @@ TITLE RULES: rewrite AMAZON_TITLE into 3-6 words starting with the capitalized b
 OUTPUT FORMAT — repeat per product, in order, nothing else:
 ===PRODUCT N===
 <two description paragraphs separated by a blank line>
----TITLE---
+|||TITLE_BLOCK|||
 <short rewritten title>
 ===END===
 
-Do NOT add category labels, headings, taglines, or dash-wrapped section names. The description is plain prose only. Do NOT append the product name, brand, a short tagline, a category label, a CTA, or any line shorter than 10 words after the description paragraphs. Between the last description paragraph and ---TITLE--- there must be only a single blank line — nothing else.`;
+Do NOT add category labels, headings, taglines, or dash-wrapped section names. The description is plain prose only. Do NOT append the product name, brand, a short tagline, a category label, a CTA, or any line shorter than 10 words after the description paragraphs. Never repeat AMAZON_TITLE as a line. Write the literal token |||TITLE_BLOCK||| exactly as shown. Between the last description paragraph and |||TITLE_BLOCK||| there must be only a single blank line — nothing else.`;
 
   const productList = products.map((p, i) =>
     `===PRODUCT ${i + 1}===\nAMAZON_TITLE: ${compactAmazonTitle(p.title)}`
@@ -1560,7 +1560,7 @@ Produce the output for all ${products.length} products in order, using the stric
     const cleaned = block.split(/===END===/i)[0];
     // Tolerant separator: ---TITLE--- OR a line that's just Title/TITLE (optionally
     // with markdown/colon) OR Title:/TITLE: at line start. Use the FIRST match.
-    const sepRegex = /(?:^|\n)[ \t]*(?:-{2,}\s*title\s*-{2,}|(?:\*\*|#+\s*)?title(?:\*\*)?\s*[:\-]?\s*|[—–\-]{1,3}\s*[A-Z][A-Z0-9 '&\-]{1,40}\s*[—–\-]{1,3}[ \t]*)\n?/i;
+    const sepRegex = /(?:^|\n)[ \t]*(?:-{2,}\s*title\s*-{2,}|(?:\*\*|#+\s*)?title(?:\*\*)?\s*[:\-]?\s*|\|{2,}\s*title(?:_block)?\s*\|{2,}|(?:[—–]|-{2,})[^\n]{1,200}?(?:[—–]|-{2,})[ \t]*)\n?/i;
     const sepMatch = cleaned.match(sepRegex);
     let descRaw: string;
     let titleRaw: string;
@@ -1570,6 +1570,17 @@ Produce the output for all ${products.length} products in order, using the stric
     } else {
       descRaw = cleaned;
       titleRaw = '';
+    }
+    descRaw = descRaw.replace(/^\s*AMAZON_TITLE\s*:.*$/gim, '');
+    {
+      const norm = (t: string) => t.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+      const full = norm(products[i].title || '');
+      const compact = norm(compactAmazonTitle(products[i].title || ''));
+      descRaw = descRaw.split('\n').filter((ln) => {
+        const n = norm(ln);
+        if (!n || /[.!?]["')\]]?\s*$/.test(ln.trim())) return true;
+        return !(n === full || n === compact || (n.length >= 20 && (full.startsWith(n) || n.startsWith(compact))));
+      }).join('\n');
     }
     let desc = cleanDescription(descRaw);
     desc = enforceDescriptionLimits(desc, limits);

@@ -143,6 +143,11 @@ export function buildTop3ProductBlock(
 ): string {
   const paras = (t: string) =>
     t.split(/\n\s*\n/).map((x) => x.trim()).filter(Boolean).map((x) => `<p style="margin:0 0 15px 0;">${x}</p>`).join('');
+  // One description paragraph under the button (the template's Product Prompt writes it).
+  const oneParagraph = (t: string) => {
+    const x = t.split(/\n\s*\n|\n/).map((y) => y.trim()).filter(Boolean).join(' ');
+    return x ? `<p style="margin:0 0 15px 0;">${x}</p>` : '';
+  };
   const list = (label: string, items: string[]) =>
     items.length
       ? `<p class="top3-proscons" style="font-size:1.1rem;font-weight:700;margin:18px 0 8px 0;line-height:1.5em;">${label}:</p><ul style="margin:0 0 15px 20px;line-height:1.8;">${items.map((i) => `<li style="line-height:1.8;">${esc(i)}</li>`).join('')}</ul>`
@@ -152,18 +157,18 @@ export function buildTop3ProductBlock(
   <h3 class="amztitle" style="font-size:1.3rem;font-weight:700;color:#1a202c;margin:0 0 20px 0;">${num}. ${esc(p.title)}</h3>
   ${p.imageUrl ? `<div style="display:flex;justify-content:center;text-align:center;margin:0 auto 18px auto;"><img class="amznimage top3-img" src="${p.imageUrl}" alt="${esc(p.title)}" style="display:block;margin:0 auto;max-width:500px;width:100%;height:auto;box-shadow:none !important;transition:transform .2s ease;" onmouseover="this.style.transform='scale(1.05)'" onmouseout="this.style.transform='scale(1)'" /></div>` : ''}
   <div style="display:flex;justify-content:center;text-align:center;margin:0 auto 20px auto;"><a href="${p.url}" target="_blank" rel="noopener noreferrer nofollow sponsored" class="amzbutton" style="display:inline-block;margin:0 auto;text-decoration:none !important;">Buy on Amazon</a></div>
-  ${paras(shortDesc)}
-  ${extras ? list('Pros', extras.pros) + list('Cons', extras.cons) + paras(extras.long) : ''}
+  ${oneParagraph(shortDesc)}
+  ${extras ? list('Pros', extras.pros) + list('Cons', extras.cons) : ''}
 </div>`;
 }
 
 export function buildExtrasPrompt(topic: string, titles: string[]): string {
   return `Topic: ${topic}
 
-For each product below write: 3-4 short pros, 2 short cons, and a longer description of 2-3 paragraphs (about 120-180 words) explaining who it suits and how it fits the topic. Plain conversational American English, no em dashes, no asterisks, no quotes, no prices, no invented specifications.
+For each product below write: 3-4 short pros and 2 short cons. Plain conversational American English, no em dashes, no asterisks, no quotes, no prices, no invented specifications.
 
 Return ONLY a JSON array, one object per product in the same order:
-[{"pros":["..."],"cons":["..."],"long":"paragraph one\\n\\nparagraph two"}]
+[{"pros":["..."],"cons":["..."]}]
 
 Products:
 ${titles.map((t, i) => `${i + 1}. ${t}`).join('\n')}`;
@@ -257,4 +262,25 @@ export function nameFromAmazonTitle(candidate: string, amazonTitle: string): str
     out = out.toLowerCase().split(' ').map((w, i) => (i > 0 && small.has(w) ? w : w.charAt(0).toUpperCase() + w.slice(1))).join(' ');
   }
   return out;
+}
+
+const KID_WORDS = ['toddler','toddlers','baby','babies','infant','infants','newborn','kids','kid','preschool','preschooler','nursery','teether','teething'];
+const KID_AGE_RE = /\bages?\s*[1-9]\s*(?:\+|-|to)|\b[1-9]\s*-\s*(?:[1-9]|1[0-2])\s*(?:year|yr)s?\b|\b(?:1|2|3|4|5|6|7|8|9|10|11|12)\s*(?:year|yr)s?\s*old\s*(?:boys?|girls?|kids?)/i;
+
+/** 'adult' when a gift topic is for a teen/adult (19 year old, dad, grandpa, men, college);
+ *  'kid' when it is for children; null when unclear. */
+export function audienceAge(topic: string): 'adult' | 'kid' | null {
+  const t = (topic || '').toLowerCase();
+  const w = words(t);
+  if (w.some((x) => ['toddler','toddlers','baby','babies','infant','newborn','kid','kids','child','children','preschooler'].includes(x))) return 'kid';
+  const age = t.match(/\b(\d{1,3})\s*(?:-|\s)?\s*(?:year|yr)s?\s*-?\s*old\b/);
+  if (age) return Number(age[1]) >= 13 ? 'adult' : 'kid';
+  const adult = ['dad','father','mom','mother','grandpa','grandma','grandfather','grandmother','men','women','man','woman','husband','wife','boyfriend','girlfriend','coworker','coworkers','boss','teacher','coach','college','retirement','retired','adult','adults','teen','teens','teenager','teenagers','him','her','nurse','doctor'];
+  return w.some((x) => adult.includes(x)) ? 'adult' : null;
+}
+
+/** True when a product title is clearly for babies/young kids but the audience is a teen/adult. */
+export function productConflictsAge(title: string, age: 'adult' | 'kid' | null): boolean {
+  if (age !== 'adult') return false;
+  return words(title).some((x) => KID_WORDS.includes(x)) || KID_AGE_RE.test(title || '') || /\bbubble\s+(?:lawn\s*)?(?:mower|machine|blower|gun|wand)s?\b/i.test(title || '');
 }

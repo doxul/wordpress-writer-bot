@@ -126,3 +126,22 @@ Deno.test('top3FontStyle loads chosen font, rejects unsafe names', async () => {
   if (!top3FontStyle('Open Sans').includes("font-family:'Open Sans'")) throw new Error('missing font');
   if (top3FontStyle('') !== '' || top3FontStyle("x';}body{") !== '') throw new Error('unsafe accepted');
 });
+
+import { audienceAge, productConflictsAge } from "./listicle-top3.ts";
+Deno.test('age filter: adult/teen topics drop toddler toys, kid topics keep them', () => {
+  assertEquals(audienceAge('Gift Ideas For 19 Year Old Boy'), 'adult');
+  assertEquals(productConflictsAge('Bubble Lawn Mower for Toddlers', audienceAge('gift ideas for 19 year old boy')), true);
+  assertEquals(productConflictsAge('Bubble Lawn Mower Toy', 'adult'), true);
+  assertEquals(productConflictsAge('Fidget Pen for Teens', 'adult'), false);
+  assertEquals(audienceAge('gifts for toddler boy'), 'kid');
+  assertEquals(productConflictsAge('Bubble Lawn Mower for Toddlers', audienceAge('gifts for toddler boy')), false);
+  assertEquals(audienceAge('gifts for 5 year old girl'), 'kid');
+});
+
+Deno.test('product block: button, one paragraph, then pros and cons (no long description)', () => {
+  const b = buildTop3ProductBlock(1, { title: 'P', imageUrl: '', url: 'u' }, 'Line one.\n\nLine two.', { long: 'LONGTEXT', pros: ['a'], cons: ['b'] });
+  assertEquals(b.includes('<p style="margin:0 0 15px 0;">Line one. Line two.</p>'), true);
+  assertEquals(b.includes('LONGTEXT'), false);
+  const btn = b.indexOf('Buy on Amazon'), desc = b.indexOf('Line one.'), pros = b.indexOf('Pros:'), cons = b.indexOf('Cons:');
+  assertEquals(btn < desc && desc < pros && pros < cons, true);
+});

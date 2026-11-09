@@ -1,0 +1,1 @@
+UPDATE public.content_templates SET theme_color = '#284D8E' WHERE id = '6c00f654-847f-453f-a9fa-0d7a19fce853';

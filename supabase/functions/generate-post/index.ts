@@ -15398,6 +15398,19 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
           }
         }
       }));
+      // Second pass: rewrite only products still missing pros/cons, one at a time in parallel.
+      const missing = cards.map((_, i) => i).filter((i) => !extras[i] || !extras[i]!.pros.length || !extras[i]!.cons.length);
+      if (missing.length) {
+        progress(`Rewriting pros/cons for ${missing.length} product(s)`);
+        await Promise.all(missing.map(async (i) => {
+          try {
+            const [one] = parseExtras(await generateWithAI(buildExtrasPrompt(topic, [cards[i].title]), true, undefined, undefined, false, 'top3-extras'), 1);
+            if (one && one.pros.length && one.cons.length) extras[i] = one;
+          } catch (e) {
+            console.warn(`Top3 extras repair for product ${i + 1} failed:`, e instanceof Error ? e.message : e);
+          }
+        }));
+      }
       listBody = keptResults
         .map((r, idx) => buildTop3ProductBlock(idx + 1, cards[idx], stripAsterisks(r.productDescription), extras[idx]))
         .join('\n');

@@ -3,5 +3,5 @@ export const DEEPINFRA_DEFAULT_MODEL = 'mistralai/Mistral-Small-24B-Instruct-250
 
 export function resolveBulkModel(provider: string, templateType: string | undefined, model: string): string {
   if (provider !== 'deepinfra') return model;
-  return templateType === 'recipe' ? DEEPINFRA_RECIPE_HYBRID_MODEL : DEEPINFRA_DEFAULT_MODEL;
+  return templateType === 'recipe' || templateType === 'listicle_top3' ? DEEPINFRA_RECIPE_HYBRID_MODEL : DEEPINFRA_DEFAULT_MODEL;
 }

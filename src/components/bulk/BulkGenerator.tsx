@@ -158,7 +158,7 @@ export function BulkGenerator() {
   const sites = wordpressConfig?.sites || [];
   const selectedSite = sites.find(s => s.id === selectedSiteId);
   const selectedTemplate = templates?.find(t => t.id === selectedTemplateId);
-  const isDeepinfraRecipe = provider === 'deepinfra' && selectedTemplate?.type === 'recipe';
+  const isDeepinfraRecipe = provider === 'deepinfra' && (selectedTemplate?.type === 'recipe' || selectedTemplate?.type === 'listicle_top3');
   const selectedModel = resolveBulkModel(provider, selectedTemplate?.type, model);
 
   // The global store is a recent-topic preview and may contain none for this site.

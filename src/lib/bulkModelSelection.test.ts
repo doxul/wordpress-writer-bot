@@ -22,3 +22,8 @@ describe('automatic DeepInfra recipe hybrid', () => {
     expect(resolveBulkModel('deepseek', 'recipe', 'deepseek-chat')).toBe('deepseek-chat');
   });
 });
+describe('3-best-products listicle on DeepInfra', () => {
+  it('uses the Llama + Mistral Small split like recipes', () => {
+    expect(resolveBulkModel('deepinfra', 'listicle_top3', 'x')).toBe(DEEPINFRA_RECIPE_HYBRID_MODEL);
+  });
+});

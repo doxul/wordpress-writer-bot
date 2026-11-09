@@ -100,3 +100,17 @@ Deno.test('grandpa topics drop women products', () => {
   if (!productConflictsAudience('Yoga Mat for Him', audienceGender('Best Gifts For Mom Who Loves Yoga'))) throw new Error('him kept');
   if (audienceGender('Best Gifts For Teen Who Loves Painting') !== null) throw new Error('neutral');
 });
+
+import { nameFromAmazonTitle } from './listicle-top3.ts';
+Deno.test('product names must come from the Amazon name', () => {
+  const t = 'Onebttl Gardening Gifts for Men, Stainless Steel Insulated Travel Tumbler for Gardeners, 20oz';
+  if (nameFromAmazonTitle('Stainless Steel Insulated Travel Tumbler for Gardeners', t) !== 'Stainless Steel Insulated Travel Tumbler for Gardeners') throw new Error('accept');
+  if (nameFromAmazonTitle('My Green Thumb Companion', t) !== null) throw new Error('reject');
+  if (nameFromAmazonTitle('TRAVEL TUMBLER', t) !== 'Travel Tumbler') throw new Error('caps');
+});
+
+Deno.test('product names get Title Case and drop for men', () => {
+  const t = 'Onebttl Gardening Gifts for Men, 20oz Stainless Steel Insulated Travel Tumbler for Gardeners';
+  if (nameFromAmazonTitle('20oz stainless steel insulated travel tumbler for gardeners', t) !== 'Stainless Steel Insulated Travel Tumbler for Gardeners') throw new Error(nameFromAmazonTitle('20oz stainless steel insulated travel tumbler for gardeners', t) || 'null');
+  if (nameFromAmazonTitle('Gardening Tumbler for Men', t) !== 'Gardening Tumbler') throw new Error('men');
+});

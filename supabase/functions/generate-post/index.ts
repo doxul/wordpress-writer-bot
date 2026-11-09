@@ -3,7 +3,7 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { recipeImageQueries } from './recipe-image-queries.ts';
 import { spreadParagraphs, stepLinesHtml, wordCount, flattenSteps } from './recipe-spacing.ts';
 import { needsListicleRepair, LISTICLE_LLAMA, isListicleLlamaOnly, resolveListicleModel, listicleRepairModel } from './listicle-models.ts';
-import { pickTop3ByReviews, pickTop3ByReviewOrder, top3AmazonQuery, pickTop3ByAmazonOrder, audienceGender, productConflictsAudience, buildTop3Section, buildTop3ProductBlock, buildExtrasPrompt, parseExtras, stripIntroPreamble } from './listicle-top3.ts';
+import { pickTop3ByReviews, pickTop3ByReviewOrder, top3AmazonQuery, pickTop3ByAmazonOrder, audienceGender, productConflictsAudience, nameFromAmazonTitle, buildTop3Section, buildTop3ProductBlock, buildExtrasPrompt, parseExtras, stripIntroPreamble } from './listicle-top3.ts';
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { scoreResearch, groundingReport } from "../_shared/grounding.ts";
 import { creatorsConfigured, creatorsSearch } from "../_shared/amazon-creators.ts";
@@ -15402,10 +15402,12 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       // raw Amazon names read choppy ("Gardening Men"); ask for a short, clean product name instead.
       const tidyTitles = await Promise.all(keptResults.map(async (r) => {
         try {
-          const out = (await generateWithAI(`Write a short, natural product name (2-6 words, Title Case) for this Amazon product. Name the product itself (brand + what it is). Do not use the words "gift", "gifts", "for men", "for women", or occasions like Christmas, Birthday or Mothers Day. Do not write in ALL CAPS. Output only the name.\n\nAmazon title: ${r.product.title}`, false, undefined, undefined, false, 'top3-title'))
-            .split('\n').map((l) => l.trim()).find(Boolean)?.replace(/^["'*\s]+|["'*.\s]+$/g, '') || '';
-          const fixCaps = (t: string) => (t === t.toUpperCase() ? t.toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase()) : t);
-          if (out && out.length <= 70 && !/\bgifts?\b/i.test(out)) return fixCaps(out);
+          const raw = await generateWithAI(`From this Amazon product name, pick the most relevant, grammatically correct phrase that names the product (for example "Stainless Steel Insulated Travel Tumbler for Gardeners"). Use ONLY words that appear in the Amazon name, in a natural order — never add, invent or replace words. Leave out brand codes, sizes, "gift"/"gifts", and occasions like Christmas, Birthday or Mothers Day. Do not write in ALL CAPS. Output only the phrase.\n\nAmazon name: ${r.product.title}`, false, undefined, undefined, false, 'top3-title');
+          const picked = nameFromAmazonTitle(raw, r.product.title);
+          if (picked) return picked;
+          // One retry before falling back to the raw Amazon name.
+          const again = nameFromAmazonTitle(await generateWithAI(`Copy 3 to 8 consecutive words from this Amazon product name that best describe the product. Output only those words.\n\nAmazon name: ${r.product.title}`, false, undefined, undefined, false, 'top3-title'), r.product.title);
+          if (again) return again;
         } catch (_) { /* fall back below */ }
         return cleanAmazonTitle(r.product.title);
       }));

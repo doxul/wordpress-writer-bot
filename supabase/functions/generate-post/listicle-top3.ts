@@ -220,3 +220,22 @@ export function productConflictsAudience(title: string, gender: 'male' | 'female
   const opposite = gender === 'male' ? FEMALE_WORDS : MALE_WORDS;
   return words(title).some((x) => opposite.includes(x));
 }
+
+/** Accept a writer-picked product name only if every word comes from Amazon's own
+ *  product name (no invented words) and it has 2–12 words; ALL CAPS → Title Case. */
+export function nameFromAmazonTitle(candidate: string, amazonTitle: string): string | null {
+  const tok = (s: string) => (s || '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter(Boolean);
+  const c = (candidate || '').split('\n').map((l) => l.trim()).find(Boolean)?.replace(/^["'*\s]+|["'*.\s]+$/g, '') || '';
+  const cw = tok(c);
+  if (cw.length < 2 || cw.length > 12) return null;
+  const src = new Set(tok(amazonTitle));
+  if (!cw.every((w) => src.has(w))) return null;
+  if (cw.some((w) => w === 'gift' || w === 'gifts')) return null;
+  let out = c.replace(/\s+for\s+(men|women|him|her)\b/gi, '').replace(/^\d+(\.\d+)?\s*(oz|ft|in|inch|x\s*\d+)?\s+/i, '').replace(/\s+/g, ' ').trim();
+  if (tok(out).length < 2) return null;
+  const small = new Set(['a','an','and','for','of','the','to','with','in','on','or']);
+  if (out === out.toUpperCase() || out === out.toLowerCase()) {
+    out = out.toLowerCase().split(' ').map((w, i) => (i > 0 && small.has(w) ? w : w.charAt(0).toUpperCase() + w.slice(1))).join(' ');
+  }
+  return out;
+}

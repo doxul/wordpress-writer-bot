@@ -60,6 +60,8 @@ export function buildTop3Section(topic: string, cards: Top3Product[]): string {
 .top3-row{display:flex;gap:16px;align-items:stretch;padding:8px 4px;}
 .top3-card{transition:transform .2s ease;}
 .top3-card:hover{transform:scale(1.05);}
+.top3-img{transition:transform .2s ease;}
+.top3-img:hover{transform:scale(1.05);}
 @media (max-width:768px){
   .top3-row{overflow-x:auto;scroll-snap-type:x mandatory;-webkit-overflow-scrolling:touch;padding-bottom:8px;}
   .top3-row .top3-card{flex:0 0 85% !important;scroll-snap-align:center;}

@@ -264,7 +264,7 @@ export function nameFromAmazonTitle(candidate: string, amazonTitle: string): str
   return out;
 }
 
-const KID_WORDS = ['toddler','toddlers','baby','babies','infant','infants','newborn','kids','kid','preschool','preschooler','nursery','teether','teething','bubble','bubbles'];
+const KID_WORDS = ['toddler','toddlers','baby','babies','infant','infants','newborn','kids','kid','preschool','preschooler','nursery','teether','teething'];
 const KID_AGE_RE = /\bages?\s*[1-9]\s*(?:\+|-|to)|\b[1-9]\s*-\s*(?:[1-9]|1[0-2])\s*(?:year|yr)s?\b|\b(?:1|2|3|4|5|6|7|8|9|10|11|12)\s*(?:year|yr)s?\s*old\s*(?:boys?|girls?|kids?)/i;
 
 /** 'adult' when a gift topic is for a teen/adult (19 year old, dad, grandpa, men, college);
@@ -282,5 +282,5 @@ export function audienceAge(topic: string): 'adult' | 'kid' | null {
 /** True when a product title is clearly for babies/young kids but the audience is a teen/adult. */
 export function productConflictsAge(title: string, age: 'adult' | 'kid' | null): boolean {
   if (age !== 'adult') return false;
-  return words(title).some((x) => KID_WORDS.includes(x)) || KID_AGE_RE.test(title || '');
+  return words(title).some((x) => KID_WORDS.includes(x)) || KID_AGE_RE.test(title || '') || /\bbubble\s+(?:lawn\s*)?(?:mower|machine|blower|gun|wand)s?\b/i.test(title || '');
 }

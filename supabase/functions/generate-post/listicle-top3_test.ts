@@ -120,3 +120,9 @@ Deno.test('amazonButtonStyle uses chosen hex colour, ignores invalid', async () 
   if (!amazonButtonStyle('#FF9900').includes('background:#FF9900 !important')) throw new Error('missing colour');
   if (amazonButtonStyle('') !== '' || amazonButtonStyle('red;}') !== '') throw new Error('invalid accepted');
 });
+
+Deno.test('top3FontStyle loads chosen font, rejects unsafe names', async () => {
+  const { top3FontStyle } = await import('./listicle-top3.ts');
+  if (!top3FontStyle('Open Sans').includes("font-family:'Open Sans'")) throw new Error('missing font');
+  if (top3FontStyle('') !== '' || top3FontStyle("x';}body{") !== '') throw new Error('unsafe accepted');
+});

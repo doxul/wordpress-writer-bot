@@ -1,0 +1,1 @@
+ALTER TABLE public.bulk_generation_jobs ADD COLUMN IF NOT EXISTS style_color text, ADD COLUMN IF NOT EXISTS style_font text;

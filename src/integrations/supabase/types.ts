@@ -194,6 +194,8 @@ export type Database = {
           site_id: string | null
           skip_duplicate_check: boolean
           status: string
+          style_color: string | null
+          style_font: string | null
           template_id: string
           topics: Json
           total_count: number
@@ -233,6 +235,8 @@ export type Database = {
           site_id?: string | null
           skip_duplicate_check?: boolean
           status?: string
+          style_color?: string | null
+          style_font?: string | null
           template_id: string
           topics?: Json
           total_count?: number
@@ -272,6 +276,8 @@ export type Database = {
           site_id?: string | null
           skip_duplicate_check?: boolean
           status?: string
+          style_color?: string | null
+          style_font?: string | null
           template_id?: string
           topics?: Json
           total_count?: number
@@ -1648,6 +1654,8 @@ export type Database = {
           site_id: string | null
           skip_duplicate_check: boolean
           status: string
+          style_color: string | null
+          style_font: string | null
           template_id: string
           topics: Json
           total_count: number

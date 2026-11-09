@@ -138,6 +138,8 @@ export function BulkGenerator() {
   const [skipDuplicateCheck, setSkipDuplicateCheck] = useState(false);
   const [useResearch, setUseResearch] = useState(false);
   const [useBatch, setUseBatch] = useState(false);
+  const [styleColor, setStyleColor] = useState('');
+  const [styleFont, setStyleFont] = useState('');
   const [scheduleEnabled, setScheduleEnabled] = useState(false);
   const [scheduleIntervalHours, setScheduleIntervalHours] = useState(4);
   const [scheduleIntervalUnit, setScheduleIntervalUnit] = useState<'minutes' | 'hours'>('hours');
@@ -394,6 +396,8 @@ export function BulkGenerator() {
           skip_duplicate_check: skipDuplicateCheck,
           use_research: useResearch,
           use_batch: useBatch,
+          style_color: selectedTemplate?.type === 'listicle_top3' && /^#[0-9a-fA-F]{6}$/.test(styleColor) ? styleColor : null,
+          style_font: selectedTemplate?.type === 'listicle_top3' && styleFont ? styleFont : null,
         })
         .select()
         .single();
@@ -953,6 +957,31 @@ export function BulkGenerator() {
                   onCheckedChange={setUseResearch}
                 />
               </div>
+
+              {selectedTemplate?.type === 'listicle_top3' && (
+                <div className="space-y-3 rounded-lg border border-border/50 bg-muted/30 p-4">
+                  <Label>Look for this run</Label>
+                  <p className="text-xs text-muted-foreground">Only this bulk run uses these. Leave blank to use the template's settings.</p>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <div className="flex items-center gap-2">
+                      <input type="color" aria-label="Amazon button color" value={/^#[0-9a-fA-F]{6}$/.test(styleColor) ? styleColor : (selectedTemplate?.themeColor || '#FA5FAA')} onChange={(e) => setStyleColor(e.target.value)} className="h-9 w-12 cursor-pointer rounded border border-border bg-background p-0.5" />
+                      <Input value={styleColor} onChange={(e) => setStyleColor(e.target.value)} placeholder={selectedTemplate?.themeColor || 'Button color'} className="w-32 font-mono text-sm" maxLength={7} />
+                    </div>
+                    <Select value={styleFont || 'default'} onValueChange={(v) => setStyleFont(v === 'default' ? '' : v)}>
+                      <SelectTrigger className="w-48"><SelectValue placeholder="Font" /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="default">Site's usual font</SelectItem>
+                        {['Cabin','Delius','Lato','Lora','Merriweather','Montserrat','Nunito','Open Sans','Outfit','Playfair Display','Poppins','Roboto','Source Sans 3'].map((f) => (
+                          <SelectItem key={f} value={f}>{f}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    {(styleColor || styleFont) && (
+                      <Button variant="ghost" size="sm" onClick={() => { setStyleColor(''); setStyleFont(''); }}>Reset</Button>
+                    )}
+                  </div>
+                </div>
+              )}
 
               <div className="flex items-center justify-between">
                 <div>

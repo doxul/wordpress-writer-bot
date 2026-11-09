@@ -2,7 +2,7 @@ import { DI_VISION_CHAIN, DI_VISION_PRIMARY, parseVisionJson } from './vision-ch
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { recipeImageQueries } from './recipe-image-queries.ts';
 import { spreadParagraphs, stepLinesHtml, wordCount, flattenSteps } from './recipe-spacing.ts';
-import { modelForListicleStep, needsListicleRepair, LISTICLE_LLAMA, LISTICLE_MISTRAL } from './listicle-models.ts';
+import { needsListicleRepair, LISTICLE_LLAMA, isListicleLlamaOnly, resolveListicleModel, listicleRepairModel } from './listicle-models.ts';
 import { pickTop3ByPrice, buildTop3Section, buildTop3ProductBlock, buildExtrasPrompt, parseExtras, stripIntroPreamble } from './listicle-top3.ts';
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { scoreResearch, groundingReport } from "../_shared/grounding.ts";
@@ -3711,6 +3711,7 @@ async function searchYouTube(query: string): Promise<string> {
 // Global provider/model set per request
 let currentProvider = "mistral";
 let listicleDeepinfra = false;
+let listicleLlamaOnly = false;
 let currentModel = "mistral-large-2512";
 let currentTemplateType: string = '';
 
@@ -4743,7 +4744,7 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
           headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
           body: JSON.stringify({
             model, messages, temperature,
-            max_tokens: isLlama ? 2500 : 6000,
+            max_tokens: isLlama ? (listicleLlamaOnly && jsonMode ? 4000 : 2500) : 6000,
             ...(isLlama ? { presence_penalty: 0.3, frequency_penalty: 0.3 } : {}),
             ...(jsonMode ? { response_format: { type: 'json_object' } } : {}),
           }),
@@ -4754,15 +4755,17 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
         recordUsage(data, 'openai-like', label, model);
         return data.choices?.[0]?.message?.content || '';
       };
-      const model = modelOverride || modelForListicleStep(label);
+      const model = resolveListicleModel(label, modelOverride, listicleLlamaOnly);
+      const repairModel = listicleRepairModel(listicleLlamaOnly);
+      // Llama needs extra room for multi-product JSON when it writes everything.
       let out = '';
       try { out = await callDI(model); } catch (e) {
         if (model !== LISTICLE_LLAMA) throw e;
-        console.warn(`Listicle [${label}] Llama failed, repairing with Mistral Small:`, e instanceof Error ? e.message : e);
+        console.warn(`Listicle [${label}] Llama failed, retrying with ${repairModel}:`, e instanceof Error ? e.message : e);
       }
       if (model === LISTICLE_LLAMA && (out === '' || needsListicleRepair(model, out))) {
-        progress(`Repairing ${label} with Mistral Small 24B`);
-        out = await callDI(LISTICLE_MISTRAL);
+        progress(`Repairing ${label} with ${repairModel}`);
+        try { out = await callDI(repairModel); } catch (e) { if (!listicleLlamaOnly) throw e; out = ''; }
       }
       return out;
     }
@@ -6947,6 +6950,7 @@ async function handleRequest(req: Request): Promise<Response> {
     if (isListicleTop3) currentTemplateType = 'listicle';
     // DeepInfra live writing (Mistral/Llama split) is only wired for the 3-best-products listicle.
     listicleDeepinfra = isListicleTop3 && currentProvider === 'deepinfra';
+    listicleLlamaOnly = listicleDeepinfra && isListicleLlamaOnly(request.aiModel);
     // Photo repair: re-run the recipe photo search for one live WordPress post and
     // swap only its lead featured image; article text is left untouched.
     const repair = (request as any).imageRepair;

@@ -86,6 +86,13 @@ const esc = (s: string) =>
 const BADGES = ["Editor's Pick", 'Best Overall', 'Also Good'];
 const SCORES = ['9.4', '9.6', '9.2'];
 
+/** CSS that recolours every "Buy on Amazon" button; empty when no valid #hex colour is chosen. */
+export function amazonButtonStyle(color?: string | null): string {
+  const c = (color || '').trim();
+  if (!/^#[0-9a-fA-F]{6}$/.test(c)) return '';
+  return `<style>.amzbutton{background:${c} !important;background-color:${c} !important;border-color:${c} !important;}</style>`;
+}
+
 export function buildTop3Section(topic: string, cards: Top3Product[]): string {
   if (cards.length < 3) return '';
   const items = cards.map((p, k) => {

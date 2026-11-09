@@ -3,7 +3,7 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { recipeImageQueries } from './recipe-image-queries.ts';
 import { spreadParagraphs, stepLinesHtml, wordCount, flattenSteps } from './recipe-spacing.ts';
 import { needsListicleRepair, LISTICLE_LLAMA, isListicleLlamaOnly, resolveListicleModel, listicleRepairModel } from './listicle-models.ts';
-import { pickTop3ByReviews, pickTop3ByReviewOrder, top3AmazonQuery, pickTop3ByAmazonOrder, audienceGender, productConflictsAudience, nameFromAmazonTitle, buildTop3Section, buildTop3ProductBlock, buildExtrasPrompt, parseExtras, stripIntroPreamble } from './listicle-top3.ts';
+import { pickTop3ByReviews, pickTop3ByReviewOrder, top3AmazonQuery, pickTop3ByAmazonOrder, audienceGender, productConflictsAudience, nameFromAmazonTitle, buildTop3Section, buildTop3ProductBlock, amazonButtonStyle, buildExtrasPrompt, parseExtras, stripIntroPreamble } from './listicle-top3.ts';
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { scoreResearch, groundingReport } from "../_shared/grounding.ts";
 import { creatorsConfigured, creatorsSearch } from "../_shared/amazon-creators.ts";
@@ -15457,7 +15457,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         .join('\n');
       // Top 3 = Amazon's first 3 results for the exact phrase (no extra searches).
       const top3Idx = pickTop3ByAmazonOrder(cards.length);
-      top3Html = buildTop3Section(topic, top3Idx.map((i) => cards[i]));
+      top3Html = amazonButtonStyle((request as any).themeColor) + buildTop3Section(topic, top3Idx.map((i) => cards[i]));
     }
     const content = `${mobileStyles}
 

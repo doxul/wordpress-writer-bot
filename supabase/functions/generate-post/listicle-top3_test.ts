@@ -114,3 +114,9 @@ Deno.test('product names get Title Case and drop for men', () => {
   if (nameFromAmazonTitle('20oz stainless steel insulated travel tumbler for gardeners', t) !== 'Stainless Steel Insulated Travel Tumbler for Gardeners') throw new Error(nameFromAmazonTitle('20oz stainless steel insulated travel tumbler for gardeners', t) || 'null');
   if (nameFromAmazonTitle('Gardening Tumbler for Men', t) !== 'Gardening Tumbler') throw new Error('men');
 });
+
+Deno.test('amazonButtonStyle uses chosen hex colour, ignores invalid', async () => {
+  const { amazonButtonStyle } = await import('./listicle-top3.ts');
+  if (!amazonButtonStyle('#FF9900').includes('background:#FF9900 !important')) throw new Error('missing colour');
+  if (amazonButtonStyle('') !== '' || amazonButtonStyle('red;}') !== '') throw new Error('invalid accepted');
+});

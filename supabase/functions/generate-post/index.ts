@@ -2,6 +2,7 @@ import { DI_VISION_CHAIN, DI_VISION_PRIMARY, parseVisionJson } from './vision-ch
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { recipeImageQueries } from './recipe-image-queries.ts';
 import { spreadParagraphs, stepLinesHtml, wordCount, flattenSteps } from './recipe-spacing.ts';
+import { modelForListicleStep, needsListicleRepair, LISTICLE_LLAMA, LISTICLE_MISTRAL } from './listicle-models.ts';
 import { pickTop3ByPrice, buildTop3Section, buildTop3ProductBlock, buildExtrasPrompt, parseExtras } from './listicle-top3.ts';
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { scoreResearch, groundingReport } from "../_shared/grounding.ts";
@@ -1333,7 +1334,7 @@ Output format (strictly follow):
 |||SEPARATOR|||
 [Short rewritten title only]`;
 
-    const result = await generateWithAI(combinedPrompt, true);
+    const result = await generateWithAI(combinedPrompt, true, undefined, undefined, false, 'product');
     const parts = result.split('|||SEPARATOR|||');
 
     if (parts.length >= 2) {
@@ -4708,6 +4709,40 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
   const requestSignal = currentProvider === "deepseek" || currentProvider === "zai" ? undefined : ctrl.signal;
 
   try {
+    if (currentProvider === "deepinfra") {
+      const apiKey = Deno.env.get("DEEPINFRA_API_KEY");
+      if (!apiKey) throw new Error("DEEPINFRA_API_KEY is not configured");
+      const callDI = async (model: string): Promise<string> => {
+        const isLlama = model === LISTICLE_LLAMA;
+        const r = await fetch('https://api.deepinfra.com/v1/openai/chat/completions', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            model, messages, temperature,
+            max_tokens: isLlama ? 2500 : 6000,
+            ...(isLlama ? { presence_penalty: 0.3, frequency_penalty: 0.3 } : {}),
+            ...(jsonMode ? { response_format: { type: 'json_object' } } : {}),
+          }),
+          signal: requestSignal,
+        });
+        if (!r.ok) throw new Error(`DeepInfra ${model} failed ${r.status}: ${(await r.text()).slice(0, 200)}`);
+        const data = await r.json();
+        recordUsage(data, 'openai-like', label, model);
+        return data.choices?.[0]?.message?.content || '';
+      };
+      const model = modelOverride || modelForListicleStep(label);
+      let out = '';
+      try { out = await callDI(model); } catch (e) {
+        if (model !== LISTICLE_LLAMA) throw e;
+        console.warn(`Listicle [${label}] Llama failed, repairing with Mistral Small:`, e instanceof Error ? e.message : e);
+      }
+      if (model === LISTICLE_LLAMA && (out === '' || needsListicleRepair(model, out))) {
+        progress(`Repairing ${label} with Mistral Small 24B`);
+        out = await callDI(LISTICLE_MISTRAL);
+      }
+      return out;
+    }
+
     if (currentProvider === "lovable-ai") {
       const apiKey = Deno.env.get("LOVABLE_API_KEY");
       if (!apiKey) throw new Error("LOVABLE_API_KEY is not configured");
@@ -6886,6 +6921,10 @@ async function handleRequest(req: Request): Promise<Response> {
     // The 3-best-products listicle shares the listicle writing instructions; only its layout differs.
     const isListicleTop3 = currentTemplateType === 'listicle_top3';
     if (isListicleTop3) currentTemplateType = 'listicle';
+    // DeepInfra live writing is only wired for the 3-best-products listicle.
+    if (currentProvider === 'deepinfra' && !isListicleTop3 && !request.precomputed) {
+      throw new Error('DeepInfra live writing is only available for the 3-best-products listicle');
+    }
     // Photo repair: re-run the recipe photo search for one live WordPress post and
     // swap only its lead featured image; article text is left untouched.
     const repair = (request as any).imageRepair;

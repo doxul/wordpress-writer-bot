@@ -220,3 +220,16 @@ export function productConflictsAudience(title: string, gender: 'male' | 'female
   const opposite = gender === 'male' ? FEMALE_WORDS : MALE_WORDS;
   return words(title).some((x) => opposite.includes(x));
 }
+
+/** Accept a writer-picked product name only if every word comes from Amazon's own
+ *  product name (no invented words) and it has 2–12 words; ALL CAPS → Title Case. */
+export function nameFromAmazonTitle(candidate: string, amazonTitle: string): string | null {
+  const tok = (s: string) => (s || '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter(Boolean);
+  const c = (candidate || '').split('\n').map((l) => l.trim()).find(Boolean)?.replace(/^["'*\s]+|["'*.\s]+$/g, '') || '';
+  const cw = tok(c);
+  if (cw.length < 2 || cw.length > 12) return null;
+  const src = new Set(tok(amazonTitle));
+  if (!cw.every((w) => src.has(w))) return null;
+  if (cw.some((w) => w === 'gift' || w === 'gifts')) return null;
+  return c === c.toUpperCase() ? c.toLowerCase().replace(/\b\w/g, (x) => x.toUpperCase()) : c;
+}

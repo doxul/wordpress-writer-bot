@@ -3,7 +3,7 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { recipeImageQueries } from './recipe-image-queries.ts';
 import { spreadParagraphs, stepLinesHtml, wordCount, flattenSteps } from './recipe-spacing.ts';
 import { needsListicleRepair, LISTICLE_LLAMA, isListicleLlamaOnly, resolveListicleModel, listicleRepairModel } from './listicle-models.ts';
-import { pickTop3ByReviews, pickTop3ByReviewOrder, top3AmazonQuery, pickTop3ByAmazonOrder, audienceGender, productConflictsAudience, audienceAge, productConflictsAge, nameFromAmazonTitle, acceptProductName, acceptLooseProductName, productNameKey, buildTop3Section, buildTop3ProductBlock, amazonButtonStyle, top3FontStyle, buildExtrasPrompt, parseExtras, stripIntroPreamble } from './listicle-top3.ts';
+import { pickTop3ByReviews, pickTop3ByReviewOrder, top3AmazonQuery, pickTop3ByAmazonOrder, audienceGender, productConflictsAudience, audienceAge, productConflictsAge, nameFromAmazonTitle, acceptProductName, acceptLooseProductName, productNameKey, buildTop3Section, buildTop3ProductBlock, amazonButtonStyle, top3FontStyle, buildExtrasPrompt, parseExtras, stripIntroPreamble, isRefusalDescription, chunkIndexes, TOP3_DESC_CHUNK } from './listicle-top3.ts';
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { scoreResearch, groundingReport } from "../_shared/grounding.ts";
 import { creatorsConfigured, creatorsSearch } from "../_shared/amazon-creators.ts";
@@ -1443,8 +1443,28 @@ interface BatchedProductResult {
 async function generateProductsBatched(
   products: AmazonProduct[],
   topic: string,
-  productPromptTemplate: string
+  productPromptTemplate: string,
+  chunkSize?: number
 ): Promise<BatchedProductResult[]> {
+  if (chunkSize && products.length > chunkSize) {
+    const groups = chunkIndexes(products.length, chunkSize);
+    const parts = await mapWithConcurrency(groups, 3, (idxs) =>
+      generateProductsBatched(idxs.map((i) => products[i]), topic, productPromptTemplate));
+    const merged: BatchedProductResult[] = [];
+    groups.forEach((idxs, g) => parts[g].forEach((r, k) => { merged[idxs[k]] = { ...r, index: idxs[k] }; }));
+    // Cross-chunk copy guard: a description repeated from an earlier product is redone alone.
+    const seen = new Set<string>();
+    for (let i = 0; i < merged.length; i++) {
+      const r = merged[i];
+      if (!r || r.skipped || !r.productDescription) continue;
+      const key = r.productDescription.toLowerCase().replace(/[^a-z]+/g, ' ').trim().slice(0, 80);
+      if (seen.has(key)) {
+        const [redo] = await generateProductsBatched([products[i]], topic, productPromptTemplate);
+        merged[i] = { ...redo, index: i };
+      } else seen.add(key);
+    }
+    return merged;
+  }
   const MIN_DESC_LEN = 40;
   const batchEnabled = (Deno.env.get("LISTICLE_BATCH_MODE") ?? "1") !== "0";
   const limits = extractProductLimits(productPromptTemplate);
@@ -1460,8 +1480,11 @@ async function generateProductsBatched(
       .replace(/\{product_title\}/g, product.title)
       .replace(/\{topic\}/g, topic);
     try {
-      const { description, displayTitle } = await generateProductContentCombined(product.title, topic, filled);
-      if (description) return { index: i, skipped: false, product, productDescription: enforceDescriptionLimits(description, limits), displayTitle };
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const { description, displayTitle } = await generateProductContentCombined(product.title, topic, filled);
+        if (description && !isRefusalDescription(description)) return { index: i, skipped: false, product, productDescription: enforceDescriptionLimits(description, limits), displayTitle };
+      }
+      return { index: i, skipped: true };
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       if (/rate.?limit|429/i.test(msg)) {
@@ -1586,7 +1609,7 @@ Produce the output for all ${products.length} products in order, using the stric
     desc = enforceDescriptionLimits(desc, limits);
     let title = sanitizeBatchedTitle(titleRaw);
 
-    if (!desc || desc.length < MIN_DESC_LEN) {
+    if (!desc || desc.length < MIN_DESC_LEN || isRefusalDescription(desc)) {
       needsFallback.push(i);
       continue;
     }
@@ -15210,7 +15233,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
     // for any product whose batched output is malformed or too short.
     console.log('Product prompt (sample):', productPrompt.substring(0, 200) + '...');
     const audienceNote = top3Gender ? `\n\nIMPORTANT: The gift recipient is described in "${topic}". Write only about that recipient (${top3Gender === 'male' ? 'a man — use he/him' : 'a woman — use she/her'}); never mention a different recipient.` : '';
-    const productResultsPromise = generateProductsBatched(finalProducts, topic, productPrompt + audienceNote);
+    const productResultsPromise = generateProductsBatched(finalProducts, topic, productPrompt + audienceNote, isListicleTop3 ? TOP3_DESC_CHUNK : undefined);
 
     // The 3-best-products listicle never uses a search-derived featured image, so
     // skip the Google/Bing/DDG image crawl entirely for it. Every other template

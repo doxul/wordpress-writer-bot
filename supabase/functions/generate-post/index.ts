@@ -15381,13 +15381,23 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         price: r.product.price,
       }));
       let extras: ReturnType<typeof parseExtras> = new Array(cards.length).fill(undefined);
-      try {
-        progress('Writing pros, cons and longer descriptions');
-        const raw = await generateWithAI(buildExtrasPrompt(topic, cards.map((c) => c.title)), true, undefined, undefined, false, 'top3-extras');
-        extras = parseExtras(raw, cards.length);
-      } catch (e) {
-        console.warn('Top3 extras failed, products render without pros/cons:', e instanceof Error ? e.message : e);
-      }
+      // Write pros/cons in small parallel groups: one call for all 10 products
+      // ran past the AI time limit and left every product without pros/cons.
+      progress('Writing pros, cons and longer descriptions');
+      const EXTRAS_GROUP = 3;
+      const groups: number[][] = [];
+      for (let g = 0; g < cards.length; g += EXTRAS_GROUP) groups.push(cards.slice(g, g + EXTRAS_GROUP).map((_, k) => g + k));
+      await Promise.all(groups.map(async (idxs) => {
+        const prompt = buildExtrasPrompt(topic, idxs.map((i) => cards[i].title));
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try {
+            const parsed = parseExtras(await generateWithAI(prompt, true, undefined, undefined, false, 'top3-extras'), idxs.length);
+            if (parsed.some(Boolean)) { idxs.forEach((i, k) => { extras[i] = parsed[k]; }); return; }
+          } catch (e) {
+            console.warn(`Top3 extras group ${idxs[0] + 1}-${idxs[idxs.length - 1] + 1} attempt ${attempt + 1} failed:`, e instanceof Error ? e.message : e);
+          }
+        }
+      }));
       listBody = keptResults
         .map((r, idx) => buildTop3ProductBlock(idx + 1, cards[idx], stripAsterisks(r.productDescription), extras[idx]))
         .join('\n');

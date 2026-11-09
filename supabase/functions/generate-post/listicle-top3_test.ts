@@ -156,3 +156,9 @@ Deno.test('product names: rewritten names must name the real item and be unique'
   assertEquals(acceptProductName('My Green Thumb Companion', 'Stainless Steel Insulated Travel Tumbler for Gardeners', 't', new Set()), null);
   assertEquals(acceptProductName('Vintage 1988 Fleece Socks', 'Plush Coral Fleece Vintage 1988 Sole Text Socks', 't', new Set()), 'Vintage 1988 Fleece Socks');
 });
+
+import { acceptLooseProductName } from "./listicle-top3.ts";
+Deno.test('loose fallback name: needs a real item word', () => {
+  assertEquals(acceptLooseProductName('Birthday Women Her Cool Year Old', 't', new Set()), null);
+  assertEquals(acceptLooseProductName('80th Birthday Keepsake Box for Her', 't', new Set()), '80th Birthday Keepsake Box for Her');
+});

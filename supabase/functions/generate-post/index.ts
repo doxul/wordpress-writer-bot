@@ -3,7 +3,7 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { recipeImageQueries } from './recipe-image-queries.ts';
 import { spreadParagraphs, stepLinesHtml, wordCount, flattenSteps } from './recipe-spacing.ts';
 import { needsListicleRepair, LISTICLE_LLAMA, isListicleLlamaOnly, resolveListicleModel, listicleRepairModel } from './listicle-models.ts';
-import { pickTop3ByReviews, pickTop3ByReviewOrder, top3AmazonQuery, pickTop3ByAmazonOrder, audienceGender, productConflictsAudience, audienceAge, productConflictsAge, nameFromAmazonTitle, acceptProductName, productNameKey, buildTop3Section, buildTop3ProductBlock, amazonButtonStyle, top3FontStyle, buildExtrasPrompt, parseExtras, stripIntroPreamble } from './listicle-top3.ts';
+import { pickTop3ByReviews, pickTop3ByReviewOrder, top3AmazonQuery, pickTop3ByAmazonOrder, audienceGender, productConflictsAudience, audienceAge, productConflictsAge, nameFromAmazonTitle, acceptProductName, acceptLooseProductName, productNameKey, buildTop3Section, buildTop3ProductBlock, amazonButtonStyle, top3FontStyle, buildExtrasPrompt, parseExtras, stripIntroPreamble } from './listicle-top3.ts';
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { scoreResearch, groundingReport } from "../_shared/grounding.ts";
 import { creatorsConfigured, creatorsSearch } from "../_shared/amazon-creators.ts";
@@ -15427,9 +15427,12 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       for (let ti = 0; ti < keptResults.length; ti++) {
         const amz = keptResults[ti].product.title;
         let name = acceptProductName(firstNames[ti], amz, title || topic, taken);
+        let retry = '';
         if (!name) {
-          try { name = acceptProductName(await askName(amz, tidyTitles), amz, title || topic, taken); } catch (_) { /* fallback */ }
+          try { retry = await askName(amz, tidyTitles); name = acceptProductName(retry, amz, title || topic, taken); } catch (_) { /* fallback */ }
         }
+        // Amazon names with no item word: accept the writer's name if it names a real item.
+        if (!name) name = acceptLooseProductName(firstNames[ti], title || topic, taken) || acceptLooseProductName(retry, title || topic, taken);
         if (!name) name = cleanAmazonTitle(amz);
         taken.add(productNameKey(name));
         tidyTitles.push(name);

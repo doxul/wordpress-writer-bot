@@ -311,3 +311,16 @@ export function acceptProductName(candidate: string, amazonTitle: string, topic:
   return c;
 }
 export const productNameKey = (s: string) => tokName(s).join(' ');
+
+/** Last-resort name check for Amazon names that never say what the item is
+ *  ("Birthday Gifts for Women Her Cool 80 Year Old"): 3–8 words with at least one
+ *  real item word (not occasion/audience filler), no "gift(s)", unique. */
+export function acceptLooseProductName(candidate: string, topic: string, taken: Set<string>): string | null {
+  const c = (candidate || '').split('\n').map((l) => l.trim()).find(Boolean)?.replace(/^(?:product\s*name|name)\s*:\s*/i, '').replace(/^["'*\s]+|["'*.\s]+$/g, '').replace(/\s+/g, ' ').trim() || '';
+  const cw = tokName(c);
+  if (cw.length < 3 || cw.length > 8 || cw.includes('gift') || cw.includes('gifts')) return null;
+  if (!cw.some((w) => !GENERIC_NAME_WORDS.has(w) && !/^\d/.test(w))) return null;
+  const key = cw.join(' ');
+  if (key === tokName(topic).join(' ') || taken.has(key) || c === c.toUpperCase()) return null;
+  return c;
+}

@@ -108,3 +108,9 @@ Deno.test('product names must come from the Amazon name', () => {
   if (nameFromAmazonTitle('My Green Thumb Companion', t) !== null) throw new Error('reject');
   if (nameFromAmazonTitle('TRAVEL TUMBLER', t) !== 'Travel Tumbler') throw new Error('caps');
 });
+
+Deno.test('product names get Title Case and drop for men', () => {
+  const t = 'Onebttl Gardening Gifts for Men, 20oz Stainless Steel Insulated Travel Tumbler for Gardeners';
+  if (nameFromAmazonTitle('20oz stainless steel insulated travel tumbler for gardeners', t) !== 'Stainless Steel Insulated Travel Tumbler for Gardeners') throw new Error(nameFromAmazonTitle('20oz stainless steel insulated travel tumbler for gardeners', t) || 'null');
+  if (nameFromAmazonTitle('Gardening Tumbler for Men', t) !== 'Gardening Tumbler') throw new Error('men');
+});

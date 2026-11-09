@@ -15405,6 +15405,9 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
           const raw = await generateWithAI(`From this Amazon product name, pick the most relevant, grammatically correct phrase that names the product (for example "Stainless Steel Insulated Travel Tumbler for Gardeners"). Use ONLY words that appear in the Amazon name, in a natural order — never add, invent or replace words. Leave out brand codes, sizes, "gift"/"gifts", and occasions like Christmas, Birthday or Mothers Day. Do not write in ALL CAPS. Output only the phrase.\n\nAmazon name: ${r.product.title}`, false, undefined, undefined, false, 'top3-title');
           const picked = nameFromAmazonTitle(raw, r.product.title);
           if (picked) return picked;
+          // One retry before falling back to the raw Amazon name.
+          const again = nameFromAmazonTitle(await generateWithAI(`Copy 3 to 8 consecutive words from this Amazon product name that best describe the product. Output only those words.\n\nAmazon name: ${r.product.title}`, false, undefined, undefined, false, 'top3-title'), r.product.title);
+          if (again) return again;
         } catch (_) { /* fall back below */ }
         return cleanAmazonTitle(r.product.title);
       }));

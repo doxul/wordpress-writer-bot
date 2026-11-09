@@ -231,5 +231,11 @@ export function nameFromAmazonTitle(candidate: string, amazonTitle: string): str
   const src = new Set(tok(amazonTitle));
   if (!cw.every((w) => src.has(w))) return null;
   if (cw.some((w) => w === 'gift' || w === 'gifts')) return null;
-  return c === c.toUpperCase() ? c.toLowerCase().replace(/\b\w/g, (x) => x.toUpperCase()) : c;
+  let out = c.replace(/\s+for\s+(men|women|him|her)\b/gi, '').replace(/^\d+(\.\d+)?\s*(oz|ft|in|inch|x\s*\d+)?\s+/i, '').replace(/\s+/g, ' ').trim();
+  if (tok(out).length < 2) return null;
+  const small = new Set(['a','an','and','for','of','the','to','with','in','on','or']);
+  if (out === out.toUpperCase() || out === out.toLowerCase()) {
+    out = out.toLowerCase().split(' ').map((w, i) => (i > 0 && small.has(w) ? w : w.charAt(0).toUpperCase() + w.slice(1))).join(' ');
+  }
+  return out;
 }

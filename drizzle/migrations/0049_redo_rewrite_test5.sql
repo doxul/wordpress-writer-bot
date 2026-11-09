@@ -1,0 +1,2 @@
+UPDATE public.rewrite_items SET status='pending', attempts=0, error=NULL WHERE job_id='8ffe26c7-18f9-4af3-a579-b01e000042b9' AND status='done';
+UPDATE public.rewrite_jobs SET done_count=0, stop_after=5, status='paused', lease_until=NULL WHERE id='8ffe26c7-18f9-4af3-a579-b01e000042b9';

@@ -1,6 +1,6 @@
 /// <reference types="bun" />
 import { describe, expect, test } from 'bun:test';
-import { resolveBulkModel } from './bulkModelSelection';
+import { resolveBulkModel, DEEPINFRA_RECIPE_HYBRID_MODEL } from './bulkModelSelection';
 
 describe('automatic DeepInfra recipe hybrid', () => {
   test('keeps Llama prose for Recipe templates with Mistral as the new default', () => {
@@ -23,7 +23,7 @@ describe('automatic DeepInfra recipe hybrid', () => {
   });
 });
 describe('3-best-products listicle on DeepInfra', () => {
-  it('uses the Llama + Mistral Small split like recipes', () => {
+  test('uses the Llama + Mistral Small split like recipes', () => {
     expect(resolveBulkModel('deepinfra', 'listicle_top3', 'x')).toBe(DEEPINFRA_RECIPE_HYBRID_MODEL);
   });
 });

@@ -4841,7 +4841,8 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
         if (model !== LISTICLE_LLAMA) throw e;
         console.warn(`Listicle [${label}] Llama failed, retrying with ${repairModel}:`, e instanceof Error ? e.message : e);
       }
-      if (model === LISTICLE_LLAMA && (out === '' || needsListicleRepair(model, out))) {
+      // Product names are meant to be short; only an empty name needs a repair.
+      if (model === LISTICLE_LLAMA && (out === '' || needsListicleRepair(model, out, label === 'top3-title' ? 3 : 40))) {
         progress(`Repairing ${label} with ${repairModel}`);
         try { out = await callDI(repairModel); } catch (e) { if (!listicleLlamaOnly && !listicleLlamaQwen) throw e; out = ''; }
       }

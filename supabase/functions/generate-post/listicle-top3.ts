@@ -341,3 +341,66 @@ export function acceptLooseProductName(candidate: string, topic: string, taken: 
   if (key === tokName(topic).join(' ') || taken.has(key) || c === c.toUpperCase()) return null;
   return c;
 }
+
+// ---- Product fact sheet (Amazon details for the writer) ----
+export interface FactSource {
+  title: string;
+  features?: string[];
+  brand?: string;
+  productGroup?: string;
+  color?: string;
+  size?: string;
+  unitCount?: number;
+}
+
+const FACT_FILLER = /\b(perfect|best|great|unique|ideal|cool|funny)?\s*(birthday|christmas|mother'?s day|father'?s day|valentine'?s day|anniversary|retirement|graduation)?\s*gifts?\s+(ideas?\s+)?(for|to)\s+[^,.;]*/gi;
+
+function cleanBullet(b: string): string {
+  return b.replace(/【[^】]*】|\[[^\]]*\]/g, (m) => m.replace(/[【】\[\]]/g, '') + ':')
+    .replace(FACT_FILLER, '')
+    .replace(/[\u2600-\u27BF\u{1F300}-\u{1FAFF}]/gu, '')
+    .replace(/\s+/g, ' ').replace(/^[\s:,\-–—]+/, '').trim();
+}
+
+/** Short, filler-free fact sheet so the writer knows what the item really is. */
+export function productFactSheet(p: FactSource, maxChars = 450): string {
+  const lines: string[] = [];
+  if (p.brand) lines.push(`Brand: ${p.brand}`);
+  if (p.productGroup) lines.push(`Category: ${p.productGroup}`);
+  const specs = [p.color && `color ${p.color}`, p.size && `size ${p.size}`, p.unitCount && p.unitCount > 1 && `${p.unitCount} pieces`].filter(Boolean);
+  if (specs.length) lines.push(`Specs: ${specs.join(', ')}`);
+  const seen = new Set<string>();
+  let used = lines.join('\n').length;
+  for (const raw of (p.features || []).slice(0, 8)) {
+    const b = cleanBullet(raw);
+    const key = b.toLowerCase().slice(0, 40);
+    if (b.length < 15 || seen.has(key)) continue;
+    seen.add(key);
+    const cut = b.length > 160 ? b.slice(0, 157).replace(/\s+\S*$/, '') + '…' : b;
+    if (used + cut.length > maxChars || seen.size > 5) break;
+    lines.push(`- ${cut}`); used += cut.length + 3;
+  }
+  return lines.join('\n');
+}
+
+const ITEM_WORDS = ['mug','tumbler','cup','glass','glasses','blanket','throw','pillow','socks','shirt','t-shirt','sweatshirt','hoodie','hat','cap','bracelet','necklace','earrings','ring','watch','wallet','bag','tote','backpack','candle','frame','album','journal','notebook','book','puzzle','game','cards','lamp','light','speaker','headphones','earbuds','charger','knife','tool','kit','set','box','basket','plaque','sign','ornament','keychain','bottle','flask','robe','slippers','scarf','gloves','apron','planter','pot','plant','towel','jar','bowl','plate','coaster','coasters','decor','statue','figurine','print','poster','canvas','tray','organizer','stand','holder','opener','shaker','grill','camera','drone','umbrella','mat','chair','jewelry','perfume','lotion','spa','makeup','brush','mirror','pen','clock'];
+
+/** The plain item word (mug, blanket…) found in the Amazon name, else in bullets. */
+export function itemTypeWord(p: FactSource): string | null {
+  const scan = (t: string) => {
+    const words = t.toLowerCase().replace(/[^a-z\- ]+/g, ' ').split(/\s+/);
+    // last item word in the name is usually the head noun
+    let hit: string | null = null;
+    for (const w of words) if (ITEM_WORDS.includes(w) && w !== 'set' && w !== 'kit') hit = w;
+    return hit;
+  };
+  return scan(p.title) || scan((p.features || []).slice(0, 2).join(' '));
+}
+
+/** True when the description never mentions the item (drifted to other gift talk). */
+export function descriptionDrifts(desc: string, p: FactSource): boolean {
+  const w = itemTypeWord(p);
+  if (!w) return false;
+  const stem = w.replace(/(es|s)$/, '');
+  return !new RegExp(`\\b${stem.replace('-', '\\-')}`, 'i').test(desc);
+}

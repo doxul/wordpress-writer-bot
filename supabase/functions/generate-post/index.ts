@@ -4819,8 +4819,10 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
           method: 'POST',
           headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            model, messages, temperature,
-            max_tokens: isLlama ? ((listicleLlamaOnly || listicleLlamaQwen) && jsonMode ? 4000 : 2500) : model === LISTICLE_QWEN ? (label === 'top3-title' ? 40 : 1500) : 6000,
+            model, temperature,
+            // Qwen explains its naming unless told not to; force a bare one-line answer.
+            messages: model === LISTICLE_QWEN && label === 'top3-title' ? [{ role: 'system', content: 'Reply with the product name only, on one line. No explanation, no quotes, no lists, no extra words.' }, ...messages.filter((m: any) => m.role !== 'system')] : messages,
+            max_tokens: isLlama ? ((listicleLlamaOnly || listicleLlamaQwen) && jsonMode ? 4000 : 2500) : model === LISTICLE_QWEN ? (label === 'top3-title' ? 60 : 1500) : 6000,
             ...(isLlama ? { presence_penalty: 0.3, frequency_penalty: 0.3 } : {}),
             ...(jsonMode ? { response_format: { type: 'json_object' } } : {}),
           }),

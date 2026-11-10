@@ -1618,7 +1618,7 @@ Produce the output for all ${products.length} products in order, using the stric
       descRaw = cleaned;
       titleRaw = '';
     }
-    descRaw = descRaw.replace(/^\s*AMAZON_TITLE\s*:.*$/gim, '').replace(/^\s*(FACTS|Brand|Category|Specs)\s*:.*$/gim, '').replace(/^\s*-\s.*$/gm, '');
+    descRaw = descRaw.replace(/^\s*AMAZON_TITLE\s*:.*$/gim, '').replace(/^\s*(FACTS|Brand|Category|Specs)\s*:.*$/gim, '').replace(facts ? /^\s*-\s.*$/gm : /(?!)/, '');
     {
       const norm = (t: string) => t.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
       const full = norm(products[i].title || '');

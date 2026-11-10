@@ -38,10 +38,10 @@ Deno.test('mistral-only writes every step with Mistral Small 24B', () => {
 });
 
 import { LISTICLE_QWEN, isListicleLlamaQwen } from './listicle-models.ts';
-Deno.test('llama-qwen: Llama prose, Qwen for Amazon parsing, pros/cons, names, repairs', () => {
+Deno.test('llama-qwen: Llama prose, Qwen for Amazon parsing, pros/cons, repairs; Llama names', () => {
   if (!isListicleLlamaQwen('llama-qwen') || isListicleLlamaQwen('llama-only')) throw new Error('flag');
   const L = 'meta-llama/Meta-Llama-3.1-8B-Instruct';
-  const want: Record<string, string> = { intro: L, product: L, other: L, 'amazon-query': LISTICLE_QWEN, 'top3-extras': LISTICLE_QWEN, 'top3-title': LISTICLE_QWEN };
+  const want: Record<string, string> = { intro: L, product: L, other: L, 'amazon-query': LISTICLE_QWEN, 'top3-extras': LISTICLE_QWEN, 'top3-title': L };
   for (const [k, v] of Object.entries(want)) if (resolveListicleModel(k, undefined, false, false, true) !== v) throw new Error(k);
   if (listicleRepairModel(false, true) !== LISTICLE_QWEN) throw new Error('repair');
 });

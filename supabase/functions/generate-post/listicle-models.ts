@@ -11,7 +11,8 @@ export const LISTICLE_LLAMA_QWEN = 'llama-qwen';
 export function isListicleLlamaQwen(aiModel: string | null | undefined): boolean {
   return String(aiModel || '').trim().toLowerCase() === LISTICLE_LLAMA_QWEN;
 }
-const QWEN_STEPS = new Set(['amazon-query', 'top3-extras', 'top3-title']);
+// Product names stay on Llama: Qwen ignores "name only" and rambles past any sane length cap.
+const QWEN_STEPS = new Set(['amazon-query', 'top3-extras']);
 /** Llama+Qwen hybrid: structured steps go to Qwen, every prose step to Llama. */
 export function modelForLlamaQwenStep(label: string): string {
   return QWEN_STEPS.has(label) ? LISTICLE_QWEN : LISTICLE_LLAMA;

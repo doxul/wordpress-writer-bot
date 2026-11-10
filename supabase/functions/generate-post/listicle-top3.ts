@@ -353,11 +353,13 @@ export interface FactSource {
   unitCount?: number;
 }
 
-const FACT_FILLER = /\b(perfect|best|great|unique|ideal|cool|funny)?\s*(birthday|christmas|mother'?s day|father'?s day|valentine'?s day|anniversary|retirement|graduation)?\s*gifts?\s+(ideas?\s+)?(for|to)\s+[^,.;]*/gi;
+const FACT_FILLER = /\b((perfect|best|great|unique|ideal|cool|funny)\s+)?([\w']+\s+)?(birthday\s+)?gifts?\s+(ideas?\s+)?(for|to)\s+(her|him|[\w']+)(\s*,\s*[\w']+)*(\s+(on|for)\s+(her|his|their)\s+[\w']+)?/gi;
 
 function cleanBullet(b: string): string {
-  return b.replace(/【[^】]*】|\[[^\]]*\]/g, (m) => m.replace(/[【】\[\]]/g, '') + ':')
-    .replace(FACT_FILLER, '')
+  const stripped = b.replace(/【[^】]*】|\[[^\]]*\]/g, '');
+  const out = stripped.replace(FACT_FILLER, '');
+  if (out.length < stripped.length && out.replace(/\W+/g, ' ').trim().length < 35) return '';
+  return out
     .replace(/[\u2600-\u27BF\u{1F300}-\u{1FAFF}]/gu, '')
     .replace(/\s+/g, ' ').replace(/^[\s:,\-–—]+/, '').trim();
 }

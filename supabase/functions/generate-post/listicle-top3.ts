@@ -406,3 +406,48 @@ export function descriptionDrifts(desc: string, p: FactSource): boolean {
   const stem = w.replace(/(es|s)$/, '');
   return !new RegExp(`\\b${stem.replace('-', '\\-')}`, 'i').test(desc);
 }
+
+// ---- Name/description consistency and copy guard ----
+const stemW = (w: string) => w.replace(/(es|s)$/, '');
+
+/** True when the name has no real item word (e.g. "Birthday Women"). */
+export function isFillerOnlyName(name: string): boolean {
+  return !tokName(name).some((w) => !GENERIC_NAME_WORDS.has(w) && !/^\d/.test(w));
+}
+
+/** The name's known item words (mug, tote…) must appear in the description. */
+export function nameMatchesDescription(name: string, desc: string): boolean {
+  if (!desc) return true;
+  const items = tokName(name).filter((w) => ITEM_WORDS.includes(w) && w !== 'set' && w !== 'kit');
+  if (!items.length) return true;
+  const d = new Set(tokName(desc).map(stemW));
+  return items.some((w) => d.has(stemW(w)));
+}
+
+/** Name from the item type plus one describing word from Amazon's name/facts. */
+export function factFallbackName(p: FactSource, taken: Set<string>): string | null {
+  const item = itemTypeWord(p);
+  if (!item) return null;
+  const words = tokName(`${p.title} ${(p.features || []).slice(0, 1).join(' ')}`);
+  const idx = words.indexOf(item);
+  const descr = words.slice(0, idx >= 0 ? idx : words.length).reverse()
+    .find((w) => !GENERIC_NAME_WORDS.has(w) && !/\d/.test(w) && w.length > 2 && !ITEM_WORDS.includes(w));
+  const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+  const brand = p.brand && !/\d/.test(p.brand) && p.brand.length < 20 ? cap(p.brand.toLowerCase()) : '';
+  const opts = [descr && `${cap(descr)} ${cap(item)}`, brand && descr && `${brand} ${cap(descr)} ${cap(item)}`, brand && `${brand} ${cap(item)}`, cap(item)].filter(Boolean) as string[];
+  for (const o of opts) if (!taken.has(productNameKey(o))) return o;
+  return null;
+}
+
+const RECIPIENT_LIST_RE = /\b(?:son|daughter|grandson|granddaughter|nephew|niece|brother|sister|husband|wife|dad|mom|father|mother|friend|boyfriend|girlfriend|uncle|aunt|grandpa|grandma)s?\s*,\s*(?:\w+\s*,\s*){1,}(?:or\s+|and\s+)?\w+/i;
+
+/** True when the description copies a 6+ word run from Amazon's name/bullets or lists recipients. */
+export function copiesAmazonWording(desc: string, p: FactSource, n = 6): boolean {
+  if (!desc) return false;
+  if (RECIPIENT_LIST_RE.test(desc)) return true;
+  const shingles = (t: string) => { const w = tokName(t); const s = new Set<string>(); for (let i = 0; i + n <= w.length; i++) s.add(w.slice(i, i + n).join(' ')); return s; };
+  const src = new Set<string>();
+  for (const t of [p.title, ...(p.features || [])]) for (const s of shingles(t || '')) src.add(s);
+  for (const s of shingles(desc)) if (src.has(s)) return true;
+  return false;
+}

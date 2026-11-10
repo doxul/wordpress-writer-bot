@@ -185,3 +185,23 @@ Deno.test('drift check catches photo album text written for a mug', () => {
   assertEquals(descriptionDrifts('This photo album lets her keep memories of family trips.', mug), true);
   assertEquals(descriptionDrifts('This ceramic mug holds her morning coffee.', mug), false);
 });
+
+import { isFillerOnlyName, nameMatchesDescription, factFallbackName, copiesAmazonWording } from './listicle-top3.ts';
+Deno.test('filler-only names rejected', () => {
+  if (!isFillerOnlyName('Birthday Women')) throw new Error('should be filler');
+  if (isFillerOnlyName('Lavender Scented Candle')) throw new Error('real item');
+});
+Deno.test('name must match description item', () => {
+  if (nameMatchesDescription('Insulated Travel Tumbler', 'This canvas tote bag holds everything she needs.')) throw new Error('mismatch');
+  if (!nameMatchesDescription('Canvas Tote Bag', 'This canvas tote bag holds everything.')) throw new Error('match');
+});
+Deno.test('fact fallback builds item name', () => {
+  const n = factFallbackName({ title: 'Birthday Gifts for Women 80 Year Old Ceramic Mug' }, new Set());
+  if (n !== 'Ceramic Mug') throw new Error(String(n));
+});
+Deno.test('copied amazon wording flagged', () => {
+  const p = { title: 'Socks', features: ['Soft cotton crew socks suitable as a birthday gift for son grandson nephew'] };
+  if (!copiesAmazonWording('These are great, suitable as a birthday gift for son grandson nephew.', p)) throw new Error('copy');
+  if (!copiesAmazonWording('A fun pick for a son, grandson, nephew or friend.', { title: 'x' })) throw new Error('list');
+  if (copiesAmazonWording('Soft cotton socks he will wear every day.', p)) throw new Error('fine');
+});

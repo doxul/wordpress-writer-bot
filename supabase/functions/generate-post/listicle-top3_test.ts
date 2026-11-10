@@ -172,3 +172,16 @@ Deno.test('descriptions are written 2 products per call', () => {
   const g = _chunk(10);
   if (g.length !== 5 || g.some((x) => x.length !== 2) || g[4][1] !== 9) throw new Error(JSON.stringify(g));
 });
+
+import { productFactSheet, itemTypeWord, descriptionDrifts } from "./listicle-top3.ts";
+const mug = { title: "80th Birthday Gifts for Women Decorative Mug 1946", brand: "Onebttl", productGroup: "Kitchen", features: ["【Perfect 80th Birthday Gifts for Women】 This 11 oz ceramic mug is dishwasher safe", "Great gifts for mom, grandma on her birthday", "Printed on both sides with lasting ink"] };
+Deno.test('fact sheet keeps real details and drops gift filler', () => {
+  const s = productFactSheet(mug);
+  if (!/Brand: Onebttl/.test(s) || !/Category: Kitchen/.test(s) || !/ceramic mug/.test(s) || !/Printed on both sides/.test(s)) throw new Error(s);
+  if (/gifts? for/i.test(s)) throw new Error(s);
+});
+Deno.test('drift check catches photo album text written for a mug', () => {
+  assertEquals(itemTypeWord(mug), 'mug');
+  assertEquals(descriptionDrifts('This photo album lets her keep memories of family trips.', mug), true);
+  assertEquals(descriptionDrifts('This ceramic mug holds her morning coffee.', mug), false);
+});

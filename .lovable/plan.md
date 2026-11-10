@@ -17,7 +17,7 @@ Note: DeepInfra's Qwen 2.5 is the 7B model (there is no "2.5B"); that is what wi
 All existing safeguards stay: exact-title Amazon search, Amazon order for top 3, gender filter, name checks, fact sheets, stray-title cleanup. Layout, colours and fonts unchanged.
 
 ## Test
-After deploying, rewrite the same 5 Browens Gifts posts from the last rewrite run again in place, keeping their links, titles and featured photos, and report per-model token use and exact cost, plus estimates for 1k and 10k posts (expected around $0.70 per 1,000).
+After deploying, rewrite these 5 Browens Gifts posts again in place: gift-ideas-for-38-year-old-woman, gift-ideas-for-65-year-old-woman, gift-ideas-for-25-year-old-woman-birthday, gift-ideas-for-80-year-old-woman, gift-ideas-for-19-year-old-boy, keeping their links, titles and featured photos, and report per-model token use and exact cost, plus estimates for 1k and 10k posts (expected around $0.70 per 1,000).
 
 ## Technical details
 - `listicle-models.ts`: add `LISTICLE_QWEN = 'Qwen/Qwen2.5-7B-Instruct'`, mode `llama-qwen`, `isListicleLlamaQwen`; extend `resolveListicleModel` / `listicleRepairModel` so in this mode labels `intro`, `product` -> Llama and `amazon-query`, `top3-extras`, pros/cons, `tidy-titles` and repairs -> Qwen. `needsListicleRepair` unchanged (still targets Llama output).

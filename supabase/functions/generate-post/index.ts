@@ -3,7 +3,7 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { recipeImageQueries } from './recipe-image-queries.ts';
 import { spreadParagraphs, stepLinesHtml, wordCount, flattenSteps } from './recipe-spacing.ts';
 import { needsListicleRepair, LISTICLE_LLAMA, isListicleLlamaOnly, isListicleMistralOnly, resolveListicleModel, listicleRepairModel } from './listicle-models.ts';
-import { pickTop3ByReviews, pickTop3ByReviewOrder, top3AmazonQuery, pickTop3ByAmazonOrder, audienceGender, productConflictsAudience, audienceAge, productConflictsAge, nameFromAmazonTitle, acceptProductName, acceptLooseProductName, productNameKey, buildTop3Section, buildTop3ProductBlock, amazonButtonStyle, top3FontStyle, buildExtrasPrompt, parseExtras, stripIntroPreamble, isRefusalDescription, chunkIndexes, TOP3_DESC_CHUNK } from './listicle-top3.ts';
+import { pickTop3ByReviews, pickTop3ByReviewOrder, top3AmazonQuery, pickTop3ByAmazonOrder, audienceGender, productConflictsAudience, audienceAge, productConflictsAge, nameFromAmazonTitle, acceptProductName, acceptLooseProductName, productNameKey, buildTop3Section, buildTop3ProductBlock, amazonButtonStyle, top3FontStyle, buildExtrasPrompt, parseExtras, stripIntroPreamble, isRefusalDescription, chunkIndexes, TOP3_DESC_CHUNK, productFactSheet, itemTypeWord, descriptionDrifts } from './listicle-top3.ts';
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { scoreResearch, groundingReport } from "../_shared/grounding.ts";
 import { creatorsConfigured, creatorsSearch } from "../_shared/amazon-creators.ts";
@@ -508,6 +508,11 @@ interface AmazonProduct {
   isPrime: boolean;
   rating?: number;
   reviewCount?: number;
+  brand?: string;
+  productGroup?: string;
+  color?: string;
+  size?: string;
+  unitCount?: number;
 }
 
 interface GenerateRequest {
@@ -654,6 +659,8 @@ async function searchAmazon(
         'ItemInfo.Title',
         'ItemInfo.Features',
         'ItemInfo.ProductInfo',
+        'ItemInfo.ByLineInfo',
+        'ItemInfo.Classifications',
         'Offers.Listings.Price',
         'Offers.Listings.DeliveryInfo.IsPrimeEligible',
         'CustomerReviews.Count',
@@ -721,6 +728,11 @@ async function searchAmazon(
           isPrime: item.Offers?.Listings?.[0]?.DeliveryInfo?.IsPrimeEligible || false,
           rating: Number(item.CustomerReviews?.StarRating?.Value) || undefined,
           reviewCount: Number(item.CustomerReviews?.Count) || undefined,
+          brand: item.ItemInfo?.ByLineInfo?.Brand?.DisplayValue || undefined,
+          productGroup: item.ItemInfo?.Classifications?.ProductGroup?.DisplayValue || undefined,
+          color: item.ItemInfo?.ProductInfo?.Color?.DisplayValue || undefined,
+          size: item.ItemInfo?.ProductInfo?.Size?.DisplayValue || undefined,
+          unitCount: Number(item.ItemInfo?.ProductInfo?.UnitCount?.DisplayValue) || undefined,
         }));
       }
 
@@ -1444,12 +1456,13 @@ async function generateProductsBatched(
   products: AmazonProduct[],
   topic: string,
   productPromptTemplate: string,
-  chunkSize?: number
+  chunkSize?: number,
+  facts = false
 ): Promise<BatchedProductResult[]> {
   if (chunkSize && products.length > chunkSize) {
     const groups = chunkIndexes(products.length, chunkSize);
     const parts = await mapWithConcurrency(groups, 3, (idxs) =>
-      generateProductsBatched(idxs.map((i) => products[i]), topic, productPromptTemplate));
+      generateProductsBatched(idxs.map((i) => products[i]), topic, productPromptTemplate, undefined, facts));
     const merged: BatchedProductResult[] = [];
     groups.forEach((idxs, g) => parts[g].forEach((r, k) => { merged[idxs[k]] = { ...r, index: idxs[k] }; }));
     // Cross-chunk copy guard: a description repeated from an earlier product is redone alone.
@@ -1459,9 +1472,19 @@ async function generateProductsBatched(
       if (!r || r.skipped || !r.productDescription) continue;
       const key = r.productDescription.toLowerCase().replace(/[^a-z]+/g, ' ').trim().slice(0, 80);
       if (seen.has(key)) {
-        const [redo] = await generateProductsBatched([products[i]], topic, productPromptTemplate);
+        const [redo] = await generateProductsBatched([products[i]], topic, productPromptTemplate, undefined, facts);
         merged[i] = { ...redo, index: i };
       } else seen.add(key);
+    }
+    // Drift guard: a description that never names its item (e.g. a mug written up as a photo album) is redone alone once.
+    if (facts) {
+      for (let i = 0; i < merged.length; i++) {
+        const r = merged[i];
+        if (!r || r.skipped || !r.productDescription || !descriptionDrifts(r.productDescription, products[i])) continue;
+        console.log(`Drift guard: product ${i + 1} description skips its item (${itemTypeWord(products[i])}); rewriting alone.`);
+        const [redo] = await generateProductsBatched([products[i]], topic, productPromptTemplate, undefined, facts);
+        if (redo && !redo.skipped && redo.productDescription && !descriptionDrifts(redo.productDescription, products[i])) merged[i] = { ...redo, index: i };
+      }
     }
     return merged;
   }
@@ -1474,11 +1497,12 @@ async function generateProductsBatched(
 
   // Per-product fallback used when batching fails or yields a weak result.
   const fallbackOne = async (product: AmazonProduct, i: number): Promise<BatchedProductResult> => {
+    const sheet = facts ? productFactSheet(product) : '';
     const filled = productPromptTemplate
       .replace(/\{\{PRODUCT_TITLE\}\}/g, product.title)
       .replace(/\{\{TOPIC\}\}/g, topic)
       .replace(/\{product_title\}/g, product.title)
-      .replace(/\{topic\}/g, topic);
+      .replace(/\{topic\}/g, topic) + (sheet ? `\n\nPRODUCT FACTS (from Amazon):\n${sheet}\n\nDescribe only what these facts say. Name what the item is in the first sentence and explain why it suits "${topic}". Never invent features or talk about other gifts.` : '');
     try {
       for (let attempt = 0; attempt < 2; attempt++) {
         const { description, displayTitle } = await generateProductContentCombined(product.title, topic, filled);
@@ -1522,7 +1546,7 @@ async function generateProductsBatched(
 
 DESCRIPTION RULES (substitute the product's AMAZON_TITLE wherever you see __PRODUCT_TITLE__):
 ${sharedDescriptionRules}
-
+${facts ? `\nFACTS RULE: each product comes with FACTS from Amazon. Describe only what its FACTS and AMAZON_TITLE say. Name what the item actually is (mug, blanket, tumbler...) in the first sentence and explain why it suits the topic. Never invent features, never describe a different item, never talk about other gifts. Never copy FACTS lines or start with the brand code.\n` : ''}
 TITLE RULES: rewrite AMAZON_TITLE into 3-6 words starting with the capitalized brand, then product type + 1-2 descriptors. No numbers, years, sizes, models, quotes, topic, or occasion.
 
 OUTPUT FORMAT — repeat per product, in order, nothing else:
@@ -1535,7 +1559,7 @@ OUTPUT FORMAT — repeat per product, in order, nothing else:
 Do NOT add category labels, headings, taglines, or dash-wrapped section names. The description is plain prose only. Do NOT append the product name, brand, a short tagline, a category label, a CTA, or any line shorter than 10 words after the description paragraphs. Never repeat AMAZON_TITLE as a line. Write the literal token |||TITLE_BLOCK||| exactly as shown. Between the last description paragraph and |||TITLE_BLOCK||| there must be only a single blank line — nothing else.`;
 
   const productList = products.map((p, i) =>
-    `===PRODUCT ${i + 1}===\nAMAZON_TITLE: ${compactAmazonTitle(p.title)}`
+    `===PRODUCT ${i + 1}===\nAMAZON_TITLE: ${compactAmazonTitle(p.title)}${facts ? (() => { const sh = productFactSheet(p); return sh ? `\nFACTS:\n${sh}` : ''; })() : ''}`
   ).join('\n\n');
 
   // Re-state any strict per-product limits the user wrote into productPromptTemplate
@@ -1594,7 +1618,7 @@ Produce the output for all ${products.length} products in order, using the stric
       descRaw = cleaned;
       titleRaw = '';
     }
-    descRaw = descRaw.replace(/^\s*AMAZON_TITLE\s*:.*$/gim, '');
+    descRaw = descRaw.replace(/^\s*AMAZON_TITLE\s*:.*$/gim, '').replace(/^\s*(FACTS|Brand|Category|Specs)\s*:.*$/gim, '').replace(/^\s*-\s.*$/gm, '');
     {
       const norm = (t: string) => t.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
       const full = norm(products[i].title || '');
@@ -15236,7 +15260,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
     // for any product whose batched output is malformed or too short.
     console.log('Product prompt (sample):', productPrompt.substring(0, 200) + '...');
     const audienceNote = top3Gender ? `\n\nIMPORTANT: The gift recipient is described in "${topic}". Write only about that recipient (${top3Gender === 'male' ? 'a man — use he/him' : 'a woman — use she/her'}); never mention a different recipient.` : '';
-    const productResultsPromise = generateProductsBatched(finalProducts, topic, productPrompt + audienceNote, isListicleTop3 ? TOP3_DESC_CHUNK : undefined);
+    const productResultsPromise = generateProductsBatched(finalProducts, topic, productPrompt + audienceNote, isListicleTop3 ? TOP3_DESC_CHUNK : undefined, isListicleTop3);
 
     // The 3-best-products listicle never uses a search-derived featured image, so
     // skip the Google/Bing/DDG image crawl entirely for it. Every other template
@@ -15446,7 +15470,8 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       // raw Amazon names read choppy ("Gardening Men"); ask for a short, clean product name instead.
       // Writer rewrites each product name from Amazon's full name + the post title;
       // acceptProductName keeps it tied to the real item and unique within the post.
-      const askName = (amz: string, avoid: string[]) => generateWithAI(`Post title: ${title || topic}\nAmazon product name: ${amz}\n\nWrite a short, natural product name (3 to 8 words) for this item in a gift guide matching the post title. It must say what the item actually is (for example tumbler, socks, blanket, bracelet, mug) using that word from the Amazon name. You may rephrase the describing words to fit the post. No made-up nicknames, no brand codes, no sizes, no "gift"/"gifts", no ALL CAPS, do not copy the post title.${avoid.length ? ` Do not use any of these names: ${avoid.join('; ')}.` : ''} Output only the name.`, false, undefined, undefined, false, 'top3-title');
+      const factsFor = new Map(keptResults.map((r) => [r.product.title, productFactSheet(r.product, 300)]));
+      const askName = (amz: string, avoid: string[]) => generateWithAI(`Post title: ${title || topic}\nAmazon product name: ${amz}\n${factsFor.get(amz) ? `Product facts:\n${factsFor.get(amz)}\n` : ''}\nWrite a short, natural product name (3 to 8 words) for this item in a gift guide matching the post title. It must say what the item actually is (for example tumbler, socks, blanket, bracelet, mug) using that word from the Amazon name. You may rephrase the describing words to fit the post. No made-up nicknames, no brand codes, no sizes, no "gift"/"gifts", no ALL CAPS, do not copy the post title.${avoid.length ? ` Do not use any of these names: ${avoid.join('; ')}.` : ''} Output only the name.`, false, undefined, undefined, false, 'top3-title');
       const firstNames = await Promise.all(keptResults.map((r) => askName(r.product.title, []).catch(() => '')));
       const taken = new Set<string>();
       const tidyTitles: string[] = [];

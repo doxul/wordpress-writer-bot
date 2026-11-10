@@ -3,7 +3,7 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { recipeImageQueries } from './recipe-image-queries.ts';
 import { spreadParagraphs, stepLinesHtml, wordCount, flattenSteps } from './recipe-spacing.ts';
 import { needsListicleRepair, LISTICLE_LLAMA, isListicleLlamaOnly, isListicleMistralOnly, resolveListicleModel, listicleRepairModel } from './listicle-models.ts';
-import { pickTop3ByReviews, pickTop3ByReviewOrder, top3AmazonQuery, pickTop3ByAmazonOrder, audienceGender, productConflictsAudience, audienceAge, productConflictsAge, nameFromAmazonTitle, acceptProductName, acceptLooseProductName, productNameKey, buildTop3Section, buildTop3ProductBlock, amazonButtonStyle, top3FontStyle, buildExtrasPrompt, parseExtras, stripIntroPreamble, isRefusalDescription, chunkIndexes, TOP3_DESC_CHUNK, productFactSheet, itemTypeWord, descriptionDrifts } from './listicle-top3.ts';
+import { pickTop3ByReviews, pickTop3ByReviewOrder, top3AmazonQuery, pickTop3ByAmazonOrder, audienceGender, productConflictsAudience, audienceAge, productConflictsAge, nameFromAmazonTitle, acceptProductName, acceptLooseProductName, productNameKey, buildTop3Section, buildTop3ProductBlock, amazonButtonStyle, top3FontStyle, buildExtrasPrompt, parseExtras, stripIntroPreamble, isRefusalDescription, chunkIndexes, TOP3_DESC_CHUNK, productFactSheet, itemTypeWord, descriptionDrifts, isFillerOnlyName, nameMatchesDescription, factFallbackName, copiesAmazonWording } from './listicle-top3.ts';
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { scoreResearch, groundingReport } from "../_shared/grounding.ts";
 import { creatorsConfigured, creatorsSearch } from "../_shared/amazon-creators.ts";
@@ -1485,6 +1485,14 @@ async function generateProductsBatched(
         const [redo] = await generateProductsBatched([products[i]], topic, productPromptTemplate, undefined, facts);
         if (redo && !redo.skipped && redo.productDescription && !descriptionDrifts(redo.productDescription, products[i])) merged[i] = { ...redo, index: i };
       }
+      // Copy guard: a description that copies Amazon's wording or lists recipients is redone alone once.
+      for (let i = 0; i < merged.length; i++) {
+        const r = merged[i];
+        if (!r || r.skipped || !r.productDescription || !copiesAmazonWording(r.productDescription, products[i])) continue;
+        console.log(`Copy guard: product ${i + 1} description copies Amazon wording; rewriting alone.`);
+        const [redo] = await generateProductsBatched([products[i]], topic, productPromptTemplate, undefined, facts);
+        if (redo && !redo.skipped && redo.productDescription && !copiesAmazonWording(redo.productDescription, products[i]) && !descriptionDrifts(redo.productDescription, products[i])) merged[i] = { ...redo, index: i };
+      }
     }
     return merged;
   }
@@ -1502,7 +1510,7 @@ async function generateProductsBatched(
       .replace(/\{\{PRODUCT_TITLE\}\}/g, product.title)
       .replace(/\{\{TOPIC\}\}/g, topic)
       .replace(/\{product_title\}/g, product.title)
-      .replace(/\{topic\}/g, topic) + (sheet ? `\n\nPRODUCT FACTS (from Amazon):\n${sheet}\n\nDescribe only what these facts say. Name what the item is in the first sentence and explain why it suits "${topic}". Never invent features or talk about other gifts.` : '');
+      .replace(/\{topic\}/g, topic) + (sheet ? `\n\nPRODUCT FACTS (from Amazon):\n${sheet}\n\nDescribe only what these facts say. Name what the item is in the first sentence and explain why it suits "${topic}". Never invent features or talk about other gifts. Use your own words; never copy the facts word for word and never list recipients.` : '');
     try {
       for (let attempt = 0; attempt < 2; attempt++) {
         const { description, displayTitle } = await generateProductContentCombined(product.title, topic, filled);
@@ -15471,20 +15479,25 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       // Writer rewrites each product name from Amazon's full name + the post title;
       // acceptProductName keeps it tied to the real item and unique within the post.
       const factsFor = new Map(keptResults.map((r) => [r.product.title, productFactSheet(r.product, 300)]));
-      const askName = (amz: string, avoid: string[]) => generateWithAI(`Post title: ${title || topic}\nAmazon product name: ${amz}\n${factsFor.get(amz) ? `Product facts:\n${factsFor.get(amz)}\n` : ''}\nWrite a short, natural product name (3 to 8 words) for this item in a gift guide matching the post title. It must say what the item actually is (for example tumbler, socks, blanket, bracelet, mug) using that word from the Amazon name. You may rephrase the describing words to fit the post. No made-up nicknames, no brand codes, no sizes, no "gift"/"gifts", no ALL CAPS, do not copy the post title.${avoid.length ? ` Do not use any of these names: ${avoid.join('; ')}.` : ''} Output only the name.`, false, undefined, undefined, false, 'top3-title');
+      const descFor = new Map(keptResults.map((r) => [r.product.title, String(r.productDescription || '').replace(/<[^>]+>/g, ' ').slice(0, 600)]));
+      const askName = (amz: string, avoid: string[]) => generateWithAI(`Post title: ${title || topic}\nAmazon product name: ${amz}\n${factsFor.get(amz) ? `Product facts:\n${factsFor.get(amz)}\n` : ''}${descFor.get(amz) ? `Description already written for this item:\n${descFor.get(amz)}\n` : ''}\nName the same item the description talks about; for a gift set name the set (e.g. Tumbler and Tote Bag Set). Write a short, natural product name (3 to 8 words) for this item in a gift guide matching the post title. It must say what the item actually is (for example tumbler, socks, blanket, bracelet, mug) using that word from the Amazon name. You may rephrase the describing words to fit the post. No made-up nicknames, no brand codes, no sizes, no "gift"/"gifts", no ALL CAPS, do not copy the post title.${avoid.length ? ` Do not use any of these names: ${avoid.join('; ')}.` : ''} Output only the name.`, false, undefined, undefined, false, 'top3-title');
       const firstNames = await Promise.all(keptResults.map((r) => askName(r.product.title, []).catch(() => '')));
       const taken = new Set<string>();
       const tidyTitles: string[] = [];
       for (let ti = 0; ti < keptResults.length; ti++) {
         const amz = keptResults[ti].product.title;
-        let name = acceptProductName(firstNames[ti], amz, title || topic, taken);
+        const desc = descFor.get(amz) || '';
+        const src = `${amz} ${factsFor.get(amz) || ''} ${desc}`;
+        const ok = (n: string | null) => (n && !isFillerOnlyName(n) && nameMatchesDescription(n, desc) ? n : null);
+        let name = ok(acceptProductName(firstNames[ti], src, title || topic, taken));
         let retry = '';
         if (!name) {
-          try { retry = await askName(amz, tidyTitles); name = acceptProductName(retry, amz, title || topic, taken); } catch (_) { /* fallback */ }
+          try { retry = await askName(amz, tidyTitles); name = ok(acceptProductName(retry, src, title || topic, taken)); } catch (_) { /* fallback */ }
         }
         // Amazon names with no item word: accept the writer's name if it names a real item.
-        if (!name) name = acceptLooseProductName(firstNames[ti], title || topic, taken) || acceptLooseProductName(retry, title || topic, taken);
-        if (!name) name = cleanAmazonTitle(amz);
+        if (!name) name = ok(acceptLooseProductName(firstNames[ti], title || topic, taken)) || ok(acceptLooseProductName(retry, title || topic, taken));
+        if (!name) name = factFallbackName(keptResults[ti].product, taken);
+        if (!name) { const c = cleanAmazonTitle(amz); name = isFillerOnlyName(c) ? (itemTypeWord(keptResults[ti].product) || 'Gift Pick') : c; }
         taken.add(productNameKey(name));
         tidyTitles.push(name);
       }

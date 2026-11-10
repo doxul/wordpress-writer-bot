@@ -14,8 +14,15 @@ export function isListicleLlamaOnly(aiModel: string | null | undefined): boolean
   return String(aiModel || '').trim().toLowerCase() === LISTICLE_LLAMA_ONLY;
 }
 
-/** Model for a step; llamaOnly forces Llama everywhere, including explicit overrides. */
-export function resolveListicleModel(label: string, override?: string, llamaOnly = false): string {
+/** Job ai_model value that makes Mistral Small 24B write every listicle step. */
+export const LISTICLE_MISTRAL_ONLY = 'mistral-only';
+export function isListicleMistralOnly(aiModel: string | null | undefined): boolean {
+  return String(aiModel || '').trim().toLowerCase() === LISTICLE_MISTRAL_ONLY;
+}
+
+/** Model for a step; llamaOnly / mistralOnly force one model everywhere, including explicit overrides. */
+export function resolveListicleModel(label: string, override?: string, llamaOnly = false, mistralOnly = false): string {
+  if (mistralOnly) return LISTICLE_MISTRAL;
   if (llamaOnly) return LISTICLE_LLAMA;
   return override || modelForListicleStep(label);
 }

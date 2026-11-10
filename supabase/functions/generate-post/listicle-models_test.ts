@@ -30,3 +30,9 @@ Deno.test('llama-only forces Llama on every step and repair', () => {
   if (listicleRepairModel(false) !== M2) throw new Error('repair default');
   if (resolveListicleModel('amazon-query', undefined, false) !== M2) throw new Error('default');
 });
+
+import { isListicleMistralOnly as _mo, resolveListicleModel as _rm, LISTICLE_MISTRAL as _M } from './listicle-models.ts';
+Deno.test('mistral-only writes every step with Mistral Small 24B', () => {
+  if (!_mo('mistral-only') || _mo('llama-only')) throw new Error('flag');
+  for (const step of ['intro', 'product', 'top3-extras', 'amazon-query']) if (_rm(step, undefined, false, true) !== _M) throw new Error(step);
+});

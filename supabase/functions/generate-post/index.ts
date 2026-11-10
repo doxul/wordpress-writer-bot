@@ -15503,6 +15503,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         if (!name) name = ok(acceptLooseProductName(firstNames[ti], title || topic, taken)) || ok(acceptLooseProductName(retry, title || topic, taken));
         if (!name) name = factFallbackName(keptResults[ti].product, taken);
         if (!name) { const c = cleanAmazonTitle(amz); name = isFillerOnlyName(c) ? (itemTypeWord(keptResults[ti].product) || 'Gift Pick') : c; }
+        console.log(`Top3 name [${ti}] amazon=${amz.slice(0, 90)} | first=${String(firstNames[ti]).slice(0, 120)} | retry=${retry.slice(0, 120)} | final=${name}`);
         taken.add(productNameKey(name));
         tidyTitles.push(name);
       }

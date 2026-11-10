@@ -4,6 +4,19 @@
 export const LISTICLE_MISTRAL = 'mistralai/Mistral-Small-24B-Instruct-2501';
 export const LISTICLE_LLAMA = 'meta-llama/Meta-Llama-3.1-8B-Instruct';
 
+export const LISTICLE_QWEN = 'Qwen/Qwen2.5-7B-Instruct';
+
+/** Job ai_model value: Llama writes intro/descriptions; Qwen does Amazon parsing, pros/cons, product names and repairs. */
+export const LISTICLE_LLAMA_QWEN = 'llama-qwen';
+export function isListicleLlamaQwen(aiModel: string | null | undefined): boolean {
+  return String(aiModel || '').trim().toLowerCase() === LISTICLE_LLAMA_QWEN;
+}
+const QWEN_STEPS = new Set(['amazon-query', 'top3-extras', 'top3-title']);
+/** Llama+Qwen hybrid: structured steps go to Qwen, every prose step to Llama. */
+export function modelForLlamaQwenStep(label: string): string {
+  return QWEN_STEPS.has(label) ? LISTICLE_QWEN : LISTICLE_LLAMA;
+}
+
 const MISTRAL_STEPS = new Set(['amazon-query', 'top3-extras']);
 const LLAMA_STEPS = new Set(['intro', 'product']);
 
@@ -21,14 +34,16 @@ export function isListicleMistralOnly(aiModel: string | null | undefined): boole
 }
 
 /** Model for a step; llamaOnly / mistralOnly force one model everywhere, including explicit overrides. */
-export function resolveListicleModel(label: string, override?: string, llamaOnly = false, mistralOnly = false): string {
+export function resolveListicleModel(label: string, override?: string, llamaOnly = false, mistralOnly = false, llamaQwen = false): string {
+  if (llamaQwen) return modelForLlamaQwenStep(label);
   if (mistralOnly) return LISTICLE_MISTRAL;
   if (llamaOnly) return LISTICLE_LLAMA;
   return override || modelForListicleStep(label);
 }
 
 /** Repair model: Mistral normally; Llama itself in Llama-only mode. */
-export function listicleRepairModel(llamaOnly = false): string {
+export function listicleRepairModel(llamaOnly = false, llamaQwen = false): string {
+  if (llamaQwen) return LISTICLE_QWEN;
   return llamaOnly ? LISTICLE_LLAMA : LISTICLE_MISTRAL;
 }
 

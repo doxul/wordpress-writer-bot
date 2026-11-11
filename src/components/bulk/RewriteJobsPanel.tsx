@@ -27,7 +27,7 @@ async function load(): Promise<Row[]> {
 export function RewriteJobsPanel() {
   const { data, isFetching } = useQuery({ queryKey: ['rewrite-jobs'], queryFn: load, refetchInterval: 15000 });
   if (!data?.length) return null;
-  const sum = data.filter((r) => r.total > 5).reduce((a, r) => ({ done: a.done + r.counts.done, total: a.total + r.total }), { done: 0, total: 0 });
+  const sum = data.filter((r) => r.total > 5 && r.status === 'running').reduce((a, r) => ({ done: a.done + r.counts.done, total: a.total + r.total }), { done: 0, total: 0 });
   return (
     <Card>
       <CardHeader>

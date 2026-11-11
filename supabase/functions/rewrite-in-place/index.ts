@@ -4,6 +4,7 @@
 // pauses after `stop_after` completed posts, chained hops with a cooldown.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { fixMoreHeading } from "./more-heading.ts";
+import { reorderTopLast } from "./reorder-top-last.ts";
 import { extractInternalLinks, reinsertLinks, missingLinks, linkKey, type InternalLink } from "./internal-links.ts";
 
 declare const EdgeRuntime: { waitUntil(p: Promise<unknown>): void };
@@ -126,7 +127,7 @@ async function hop(jobId: string) {
 
 // Heading-only fix on already rewritten posts: swaps "Top 10 Best X" -> "10 More X". No AI.
 async function fixHeadings(jobIds: string[]) {
-  const { data: items } = await sb.from('rewrite_items').select('id, job_id, wp_post_id, check_result').in('job_id', jobIds).eq('status', 'done').is('check_result->heading_fix', null).limit(20);
+  const { data: items } = await sb.from('rewrite_items').select('id, job_id, wp_post_id, check_result').in('job_id', jobIds).eq('status', 'done').is('check_result->reorder_fix', null).limit(20);
   if (!items?.length) return;
   const ctx: Record<string, Awaited<ReturnType<typeof wpCtx>>> = {};
   for (const it of items) {
@@ -135,17 +136,22 @@ async function fixHeadings(jobIds: string[]) {
       const { data: j } = await sb.from('rewrite_jobs').select('site_id').eq('id', it.job_id).single();
       const wp = ctx[j!.site_id] ||= await wpCtx(j!.site_id);
       const p = await (await fetch(`${wp.base}/wp-json/wp/v2/posts/${it.wp_post_id}?context=edit&_fields=title,featured_media,content`, { headers: wp.auth })).json();
-      const f = fixMoreHeading(p.content?.raw || '');
-      if (!f) { cr.heading_fix = 'not_found'; }
-      else if (f.old.trim() === f.neu) { cr.heading_fix = 'already'; }
-      else {
-        const u = await fetch(`${wp.base}/wp-json/wp/v2/posts/${it.wp_post_id}`, { method: 'POST', headers: { ...wp.auth, 'Content-Type': 'application/json' }, body: JSON.stringify({ content: f.html }) });
+      let html = p.content?.raw || '';
+      const f = fixMoreHeading(html);
+      if (!f) cr.heading_fix = 'not_found';
+      else if (f.old.trim() === f.neu) cr.heading_fix = 'already';
+      else { html = f.html; cr.heading_fix = 'fixed'; cr.heading_old = f.old; cr.heading_new = f.neu; }
+      const r = reorderTopLast(html);
+      if ('skip' in r) cr.reorder_fix = r.skip; else { html = r.html; cr.reorder_fix = 'fixed'; }
+      if (html !== (p.content?.raw || '')) {
+        cr.pre_reorder_backup = p.content?.raw;
+        await sb.from('rewrite_items').update({ check_result: cr }).eq('id', it.id);
+        const u = await fetch(`${wp.base}/wp-json/wp/v2/posts/${it.wp_post_id}`, { method: 'POST', headers: { ...wp.auth, 'Content-Type': 'application/json' }, body: JSON.stringify({ content: html }) });
         if (!u.ok) throw new Error(`wp update ${u.status}`);
         const v = await u.json();
-        cr.heading_fix = 'fixed'; cr.heading_old = f.old; cr.heading_new = f.neu;
         cr.heading_fix_meta_same = v.title?.raw === p.title?.raw && (v.featured_media || 0) === (p.featured_media || 0);
       }
-    } catch (e) { cr.heading_fix = 'error'; cr.heading_fix_error = String(e).slice(0, 200); }
+    } catch (e) { cr.reorder_fix = 'error'; cr.heading_fix_error = String(e).slice(0, 200); }
     await sb.from('rewrite_items').update({ check_result: cr }).eq('id', it.id);
   }
   await fetch(`${URL_}/functions/v1/rewrite-in-place`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${KEY}` }, body: JSON.stringify({ action: 'fix_headings', jobIds }) }).catch(() => {});

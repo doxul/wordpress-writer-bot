@@ -485,3 +485,27 @@ export function copiesAmazonWording(desc: string, p: FactSource, n = 6): boolean
   for (const s of shingles(desc)) if (src.has(s)) return true;
   return false;
 }
+
+/** Looser Amazon searches for listicle_top3, tried only when the exact title
+ *  phrase returns too few products. Exact-phrase results stay first. */
+export function top3BroaderQueries(query: string): string[] {
+  const q = (query || '').toLowerCase().replace(/\s+/g, ' ').trim();
+  const out: string[] = [];
+  const add = (s: string) => { s = s.replace(/\s+/g, ' ').trim(); if (s && s !== q && !out.includes(s)) out.push(s); };
+  let base = q.replace(/^gift ideas\b/, 'gifts').replace(/^unique gifts\b/, 'gifts');
+  add(base);
+  const age = base.match(/\b(\d{1,3})[\s-]*(?:year|yr)s?[\s-]*old\b/);
+  if (age) {
+    const n = Number(age[1]);
+    const bucket = n >= 60 ? 'elderly' : n >= 40 ? 'middle aged' : n >= 20 ? 'young' : n >= 13 ? 'teen' : 'kids';
+    add(base.replace(age[0], bucket));
+    add(base.replace(age[0], ''));
+  }
+  const yr = base.match(/^(\d{1,3})(?:st|nd|rd|th)?[\s-]*(?:year|yr)[\s-]+/);
+  if (yr) {
+    const rest = base.slice(yr[0].length);
+    add(rest);
+    add(rest.replace(/\bfor him\b/, 'for husband').replace(/\bfor her\b/, 'for wife'));
+  }
+  return out.slice(0, 3);
+}

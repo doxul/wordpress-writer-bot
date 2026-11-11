@@ -15513,9 +15513,9 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
             name = ok(acceptProductName(third, src, title || topic, taken)) || ok(acceptLooseProductName(third, title || topic, taken));
           } catch (_) { /* fallback */ }
         }
-        if (!name) name = factFallbackName(keptResults[ti].product, taken);
-        // Before the bare Amazon name or a lone item word ("Bag"), take any clear writer name.
+        // Before fact-built names, the bare Amazon name or a lone item word ("Bag"), take any clear writer name.
         if (!name) name = [firstNames[ti], retry, third].map((n) => acceptLooseProductName(n, title || topic, taken)).find((n) => n && !isFillerOnlyName(n) && !isVagueProductName(n)) || null;
+        if (!name) name = factFallbackName(keptResults[ti].product, taken);
         if (!name) { const c = cleanAmazonTitle(amz); name = isFillerOnlyName(c) ? (itemTypeWord(keptResults[ti].product) || 'Gift Pick') : c; }
         name = properCaseName(name);
         console.log(`Top3 name [${ti}] amazon=${amz.slice(0, 90)} | first=${String(firstNames[ti]).slice(0, 120)} | retry=${retry.slice(0, 120)} | final=${name}`);

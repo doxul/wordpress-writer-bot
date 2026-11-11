@@ -3,7 +3,7 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { recipeImageQueries } from './recipe-image-queries.ts';
 import { spreadParagraphs, stepLinesHtml, wordCount, flattenSteps } from './recipe-spacing.ts';
 import { needsListicleRepair, LISTICLE_LLAMA, isListicleLlamaOnly, isListicleMistralOnly, isListicleLlamaQwen, LISTICLE_QWEN, isListicleDeepSeekOnly, resolveListicleModel, listicleRepairModel } from './listicle-models.ts';
-import { pickTop3ByReviews, pickTop3ByReviewOrder, top3AmazonQuery, top3BroaderQueries, pickTop3ByAmazonOrder, audienceGender, productConflictsAudience, audienceAge, productConflictsAge, nameFromAmazonTitle, acceptProductName, acceptLooseProductName, productNameKey, buildTop3Section, buildTop3ProductBlock, amazonButtonStyle, top3FontStyle, buildExtrasPrompt, parseExtras, stripIntroPreamble, isRefusalDescription, chunkIndexes, TOP3_DESC_CHUNK, productFactSheet, itemTypeWord, descriptionDrifts, isFillerOnlyName, isVagueProductName, properCaseName, nameMatchesDescription, factFallbackName, copiesAmazonWording, moreHeading } from './listicle-top3.ts';
+import { pickTop3ByReviews, pickTop3ByReviewOrder, top3AmazonQuery, top3BroaderQueries, pickTop3ByAmazonOrder, audienceGender, productConflictsAudience, audienceAge, productConflictsAge, nameFromAmazonTitle, acceptProductName, acceptLooseProductName, productNameKey, buildTop3Section, buildTop3ProductBlock, amazonButtonStyle, top3FontStyle, buildExtrasPrompt, parseExtras, stripIntroPreamble, isRefusalDescription, chunkIndexes, TOP3_DESC_CHUNK, productFactSheet, itemTypeWord, descriptionDrifts, isFillerOnlyName, isVagueProductName, properCaseName, nameMatchesDescription, factFallbackName, copiesAmazonWording, moreHeading, listOrderTopLast } from './listicle-top3.ts';
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { scoreResearch, groundingReport } from "../_shared/grounding.ts";
 import { creatorsConfigured, creatorsSearch } from "../_shared/amazon-creators.ts";
@@ -15576,11 +15576,12 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
           }
         }));
       }
-      listBody = keptResults
-        .map((r, idx) => buildTop3ProductBlock(idx + 1, cards[idx], stripAsterisks(r.productDescription), extras[idx]))
-        .join('\n');
       // Top 3 = Amazon's first 3 results for the exact phrase (no extra searches).
       const top3Idx = pickTop3ByAmazonOrder(cards.length);
+      // Lower list: top picks move to the end so the list doesn't open with repeats.
+      listBody = listOrderTopLast(keptResults.length, top3Idx)
+        .map((i, pos) => buildTop3ProductBlock(pos + 1, cards[i], stripAsterisks(keptResults[i].productDescription), extras[i]))
+        .join('\n');
       top3Html = amazonButtonStyle((request as any).themeColor) + buildTop3Section(topic, top3Idx.map((i) => cards[i]));
     }
     const top3Font = isListicleTop3 ? top3FontStyle((request as any).fontFamily) : '';

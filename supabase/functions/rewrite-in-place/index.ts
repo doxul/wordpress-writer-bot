@@ -144,7 +144,8 @@ async function fixHeadings(jobIds: string[]) {
       const r = reorderTopLast(html);
       if ('skip' in r) cr.reorder_fix = r.skip; else { html = r.html; cr.reorder_fix = 'fixed'; }
       if (html !== (p.content?.raw || '')) {
-        await sb.from('rewrite_items').update({ check_result: { ...cr, pre_reorder_backup: p.content?.raw } }).eq('id', it.id);
+        cr.pre_reorder_backup = p.content?.raw;
+        await sb.from('rewrite_items').update({ check_result: cr }).eq('id', it.id);
         const u = await fetch(`${wp.base}/wp-json/wp/v2/posts/${it.wp_post_id}`, { method: 'POST', headers: { ...wp.auth, 'Content-Type': 'application/json' }, body: JSON.stringify({ content: html }) });
         if (!u.ok) throw new Error(`wp update ${u.status}`);
         const v = await u.json();

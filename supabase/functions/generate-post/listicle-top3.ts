@@ -238,6 +238,12 @@ export function top3AmazonQuery(title: string): string {
 
 /** Top 3 = Amazon's first 3 results, returned as [editorsPick, bestOverall, alsoGood]
  *  = [2nd, 1st, 3rd] to match buildTop3Section's card order. */
+/** Lower-list order: non-top products first (Amazon order), top picks last. */
+export function listOrderTopLast(count: number, top3Idx: number[]): number[] {
+  const top = [...new Set(top3Idx)].filter((i) => i >= 0 && i < count).sort((a, b) => a - b);
+  return [...Array.from({ length: count }, (_, i) => i).filter((i) => !top.includes(i)), ...top];
+}
+
 export function pickTop3ByAmazonOrder(count: number): number[] {
   if (count >= 3) return [1, 0, 2];
   return Array.from({ length: Math.max(0, count) }, (_, i) => i);

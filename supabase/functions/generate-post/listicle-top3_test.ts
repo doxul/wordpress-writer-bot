@@ -231,3 +231,9 @@ Deno.test('top3BroaderQueries loosens age and anniversary phrases', () => {
   if (!b.includes('anniversary gifts for him') || !b.includes('anniversary gifts for husband')) throw new Error(JSON.stringify(b));
   if (top3BroaderQueries('gifts for mom who loves yoga').length !== 0) throw new Error('no-op expected');
 });
+
+import { listOrderTopLast as _lotl } from './listicle-top3.ts';
+Deno.test('top picks become last 3 of the 10 list', () => {
+  const o = _lotl(10, [1, 0, 2]).join(',');
+  if (o !== '3,4,5,6,7,8,9,0,1,2') throw new Error(o);
+});

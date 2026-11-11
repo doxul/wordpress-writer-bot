@@ -3,7 +3,7 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { recipeImageQueries } from './recipe-image-queries.ts';
 import { spreadParagraphs, stepLinesHtml, wordCount, flattenSteps } from './recipe-spacing.ts';
 import { needsListicleRepair, LISTICLE_LLAMA, isListicleLlamaOnly, isListicleMistralOnly, isListicleLlamaQwen, LISTICLE_QWEN, isListicleDeepSeekOnly, resolveListicleModel, listicleRepairModel } from './listicle-models.ts';
-import { pickTop3ByReviews, pickTop3ByReviewOrder, top3AmazonQuery, pickTop3ByAmazonOrder, audienceGender, productConflictsAudience, audienceAge, productConflictsAge, nameFromAmazonTitle, acceptProductName, acceptLooseProductName, productNameKey, buildTop3Section, buildTop3ProductBlock, amazonButtonStyle, top3FontStyle, buildExtrasPrompt, parseExtras, stripIntroPreamble, isRefusalDescription, chunkIndexes, TOP3_DESC_CHUNK, productFactSheet, itemTypeWord, descriptionDrifts, isFillerOnlyName, nameMatchesDescription, factFallbackName, copiesAmazonWording } from './listicle-top3.ts';
+import { pickTop3ByReviews, pickTop3ByReviewOrder, top3AmazonQuery, pickTop3ByAmazonOrder, audienceGender, productConflictsAudience, audienceAge, productConflictsAge, nameFromAmazonTitle, acceptProductName, acceptLooseProductName, productNameKey, buildTop3Section, buildTop3ProductBlock, amazonButtonStyle, top3FontStyle, buildExtrasPrompt, parseExtras, stripIntroPreamble, isRefusalDescription, chunkIndexes, TOP3_DESC_CHUNK, productFactSheet, itemTypeWord, descriptionDrifts, isFillerOnlyName, isVagueProductName, properCaseName, nameMatchesDescription, factFallbackName, copiesAmazonWording } from './listicle-top3.ts';
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { scoreResearch, groundingReport } from "../_shared/grounding.ts";
 import { creatorsConfigured, creatorsSearch } from "../_shared/amazon-creators.ts";
@@ -15497,7 +15497,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         const amz = keptResults[ti].product.title;
         const desc = descFor.get(amz) || '';
         const src = `${amz} ${factsFor.get(amz) || ''} ${desc}`;
-        const ok = (n: string | null) => (n && !isFillerOnlyName(n) && nameMatchesDescription(n, desc) ? n : null);
+        const ok = (n: string | null) => (n && !isFillerOnlyName(n) && !isVagueProductName(n) && nameMatchesDescription(n, desc) ? n : null);
         let name = ok(acceptProductName(firstNames[ti], src, title || topic, taken));
         let retry = '';
         if (!name) {
@@ -15505,8 +15505,16 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         }
         // Amazon names with no item word: accept the writer's name if it names a real item.
         if (!name) name = ok(acceptLooseProductName(firstNames[ti], title || topic, taken)) || ok(acceptLooseProductName(retry, title || topic, taken));
+        // Still vague ("Young Bag")? One more ask that says what was wrong, before the fallbacks.
+        if (!name) {
+          try {
+            const third = await askName(`${amz}\n(Your earlier names did not say clearly what the item is. Name the actual item type and one real feature, e.g. "Insulated Coffee Tumbler" or "Sherpa Throw Blanket".)`, [...tidyTitles, firstNames[ti], retry].filter(Boolean));
+            name = ok(acceptProductName(third, src, title || topic, taken)) || ok(acceptLooseProductName(third, title || topic, taken));
+          } catch (_) { /* fallback */ }
+        }
         if (!name) name = factFallbackName(keptResults[ti].product, taken);
         if (!name) { const c = cleanAmazonTitle(amz); name = isFillerOnlyName(c) ? (itemTypeWord(keptResults[ti].product) || 'Gift Pick') : c; }
+        name = properCaseName(name);
         console.log(`Top3 name [${ti}] amazon=${amz.slice(0, 90)} | first=${String(firstNames[ti]).slice(0, 120)} | retry=${retry.slice(0, 120)} | final=${name}`);
         taken.add(productNameKey(name));
         tidyTitles.push(name);

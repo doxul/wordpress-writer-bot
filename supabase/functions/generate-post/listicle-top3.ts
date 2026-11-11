@@ -461,7 +461,7 @@ const SMALL_NAME_WORDS = new Set(['a','an','and','for','of','the','to','with','i
 export function properCaseName(name: string): string {
   const capPart = (p: string) => {
     if (!p) return p;
-    if (/\d/.test(p)) return p.toLowerCase();
+    if (/\d/.test(p)) return /^\d+(st|nd|rd|th|s)$/i.test(p) ? p.toLowerCase() : p.toUpperCase();
     if (/[a-z][A-Z]/.test(p)) return p;
     if (p.length <= 3 && p === p.toUpperCase() && /[A-Z]{2,}/.test(p)) return p;
     return p.charAt(0).toUpperCase() + p.slice(1).toLowerCase();

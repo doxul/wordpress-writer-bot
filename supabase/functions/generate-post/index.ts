@@ -15506,12 +15506,15 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         // Amazon names with no item word: accept the writer's name if it names a real item.
         if (!name) name = ok(acceptLooseProductName(firstNames[ti], title || topic, taken)) || ok(acceptLooseProductName(retry, title || topic, taken));
         // Still vague ("Young Bag")? One more ask that says what was wrong, before the fallbacks.
+        let third = '';
         if (!name) {
           try {
-            const third = await askName(amz, [...tidyTitles, firstNames[ti], retry].filter(Boolean), 'Your earlier names did not say clearly what the item is. Name the actual item type and one real feature, e.g. "Insulated Coffee Tumbler" or "Sherpa Throw Blanket".\n');
+            third = await askName(amz, [...tidyTitles, firstNames[ti], retry].filter(Boolean), 'Your earlier names did not say clearly what the item is. Name the actual item type and one real feature, e.g. "Insulated Coffee Tumbler" or "Sherpa Throw Blanket".\n');
             name = ok(acceptProductName(third, src, title || topic, taken)) || ok(acceptLooseProductName(third, title || topic, taken));
           } catch (_) { /* fallback */ }
         }
+        // Before fact-built names, the bare Amazon name or a lone item word ("Bag"), take any clear writer name.
+        if (!name) name = [firstNames[ti], retry, third].map((n) => acceptLooseProductName(n, title || topic, taken)).find((n) => n && !isFillerOnlyName(n) && !isVagueProductName(n)) || null;
         if (!name) name = factFallbackName(keptResults[ti].product, taken);
         if (!name) { const c = cleanAmazonTitle(amz); name = isFillerOnlyName(c) ? (itemTypeWord(keptResults[ti].product) || 'Gift Pick') : c; }
         name = properCaseName(name);

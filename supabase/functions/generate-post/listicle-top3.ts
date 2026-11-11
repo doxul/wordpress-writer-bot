@@ -435,8 +435,42 @@ export function factFallbackName(p: FactSource, taken: Set<string>): string | nu
   const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
   const brand = p.brand && !/\d/.test(p.brand) && p.brand.length < 20 ? cap(p.brand.toLowerCase()) : '';
   const opts = [descr && `${cap(descr)} ${cap(item)}`, brand && descr && `${brand} ${cap(descr)} ${cap(item)}`, brand && `${brand} ${cap(item)}`, cap(item)].filter(Boolean) as string[];
-  for (const o of opts) if (!taken.has(productNameKey(o))) return o;
+  for (const o of opts) if (!taken.has(productNameKey(o)) && !isVagueProductName(o)) return o;
   return null;
+}
+
+// Describing words that never say what the item is or does ("Young Bag", "Package Blanket").
+const VAGUE_NAME_WORDS = new Set(['young','package','packaged','gathering','take','walk','down','loved','lovely','design','designed','item','items','product','products','thing','things','stuff','special','amazing','awesome','nice','good','new','style','type','unit','piece','pcs','pc','quality','premium','great','perfect','best','cool','cute','unique']);
+const DANGLING_END = new Set(['and','or','for','with','to','of','the','a','an','in','on','down','take','walk','up']);
+
+/** True when a product name doesn't clearly say what the item is: a vague describing
+ *  word, a dangling last word, no known item word in a short name, or one word only. */
+export function isVagueProductName(name: string): boolean {
+  const w = tokName(name);
+  if (w.length < 2) return true;
+  if (DANGLING_END.has(w[w.length - 1])) return true;
+  if (w.some((x) => VAGUE_NAME_WORDS.has(x))) return true;
+  const meaningful = w.filter((x) => !GENERIC_NAME_WORDS.has(x) && !/^\d/.test(x));
+  if (!meaningful.length) return true;
+  return !w.some((x) => ITEM_WORDS.includes(x)) && meaningful.length < 2;
+}
+
+const SMALL_NAME_WORDS = new Set(['a','an','and','for','of','the','to','with','in','on','or','by','from','at','as']);
+/** Title-case a product name: every word capitalised except small joining words (unless first);
+ *  keeps numbers, ordinals (18th), mixed-case words (iPhone) and short acronyms (USB). */
+export function properCaseName(name: string): string {
+  const capPart = (p: string) => {
+    if (!p) return p;
+    if (/\d/.test(p)) return p.toLowerCase();
+    if (/[a-z][A-Z]/.test(p)) return p;
+    if (p.length <= 3 && p === p.toUpperCase() && /[A-Z]{2,}/.test(p)) return p;
+    return p.charAt(0).toUpperCase() + p.slice(1).toLowerCase();
+  };
+  return (name || '').replace(/\s+/g, ' ').trim().split(' ').map((word, i) => {
+    const bare = word.toLowerCase().replace(/[^a-z]/g, '');
+    if (i > 0 && SMALL_NAME_WORDS.has(bare) && bare === word.toLowerCase()) return word.toLowerCase();
+    return word.split('-').map(capPart).join('-');
+  }).join(' ');
 }
 
 const RECIPIENT_LIST_RE = /\b(?:son|daughter|grandson|granddaughter|nephew|niece|brother|sister|husband|wife|dad|mom|father|mother|friend|boyfriend|girlfriend|uncle|aunt|grandpa|grandma)s?\s*,\s*(?:\w+\s*,\s*){1,}(?:or\s+|and\s+)?\w+/i;

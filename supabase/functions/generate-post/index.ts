@@ -3,7 +3,7 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { recipeImageQueries } from './recipe-image-queries.ts';
 import { spreadParagraphs, stepLinesHtml, wordCount, flattenSteps } from './recipe-spacing.ts';
 import { needsListicleRepair, LISTICLE_LLAMA, isListicleLlamaOnly, isListicleMistralOnly, isListicleLlamaQwen, LISTICLE_QWEN, isListicleDeepSeekOnly, resolveListicleModel, listicleRepairModel } from './listicle-models.ts';
-import { pickTop3ByReviews, pickTop3ByReviewOrder, top3AmazonQuery, pickTop3ByAmazonOrder, audienceGender, productConflictsAudience, audienceAge, productConflictsAge, nameFromAmazonTitle, acceptProductName, acceptLooseProductName, productNameKey, buildTop3Section, buildTop3ProductBlock, amazonButtonStyle, top3FontStyle, buildExtrasPrompt, parseExtras, stripIntroPreamble, isRefusalDescription, chunkIndexes, TOP3_DESC_CHUNK, productFactSheet, itemTypeWord, descriptionDrifts, isFillerOnlyName, nameMatchesDescription, factFallbackName, copiesAmazonWording } from './listicle-top3.ts';
+import { pickTop3ByReviews, pickTop3ByReviewOrder, top3AmazonQuery, pickTop3ByAmazonOrder, audienceGender, productConflictsAudience, audienceAge, productConflictsAge, nameFromAmazonTitle, acceptProductName, acceptLooseProductName, productNameKey, buildTop3Section, buildTop3ProductBlock, amazonButtonStyle, top3FontStyle, buildExtrasPrompt, parseExtras, stripIntroPreamble, isRefusalDescription, chunkIndexes, TOP3_DESC_CHUNK, productFactSheet, itemTypeWord, descriptionDrifts, isFillerOnlyName, isVagueProductName, properCaseName, nameMatchesDescription, factFallbackName, copiesAmazonWording } from './listicle-top3.ts';
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { scoreResearch, groundingReport } from "../_shared/grounding.ts";
 import { creatorsConfigured, creatorsSearch } from "../_shared/amazon-creators.ts";
@@ -15489,7 +15489,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       // acceptProductName keeps it tied to the real item and unique within the post.
       const factsFor = new Map(keptResults.map((r) => [r.product.title, productFactSheet(r.product, 300)]));
       const descFor = new Map(keptResults.map((r) => [r.product.title, String(r.productDescription || '').replace(/<[^>]+>/g, ' ').slice(0, 600)]));
-      const askName = (amz: string, avoid: string[]) => generateWithAI(`Post title: ${title || topic}\nAmazon product name: ${amz}\n${factsFor.get(amz) ? `Product facts:\n${factsFor.get(amz)}\n` : ''}${descFor.get(amz) ? `Description already written for this item:\n${descFor.get(amz)}\n` : ''}\nName the same item the description talks about; for a gift set name the set (e.g. Tumbler and Tote Bag Set). Write a short, natural product name (3 to 8 words) for this item in a gift guide matching the post title. It must say what the item actually is (for example tumbler, socks, blanket, bracelet, mug) using that word from the Amazon name. You may rephrase the describing words to fit the post. No made-up nicknames, no brand codes, no sizes, no "gift"/"gifts", no ALL CAPS, do not copy the post title.${avoid.length ? ` Do not use any of these names: ${avoid.join('; ')}.` : ''} Output only the name.`, false, undefined, undefined, false, 'top3-title');
+      const askName = (amz: string, avoid: string[], hint = '') => generateWithAI(`${hint}Post title: ${title || topic}\nAmazon product name: ${amz}\n${factsFor.get(amz) ? `Product facts:\n${factsFor.get(amz)}\n` : ''}${descFor.get(amz) ? `Description already written for this item:\n${descFor.get(amz)}\n` : ''}\nName the same item the description talks about; for a gift set name the set (e.g. Tumbler and Tote Bag Set). Write a short, natural product name (3 to 8 words) for this item in a gift guide matching the post title. It must say what the item actually is (for example tumbler, socks, blanket, bracelet, mug) using that word from the Amazon name. You may rephrase the describing words to fit the post. No made-up nicknames, no brand codes, no sizes, no "gift"/"gifts", no ALL CAPS, do not copy the post title.${avoid.length ? ` Do not use any of these names: ${avoid.join('; ')}.` : ''} Output only the name.`, false, undefined, undefined, false, 'top3-title');
       const firstNames = await Promise.all(keptResults.map((r) => askName(r.product.title, []).catch(() => '')));
       const taken = new Set<string>();
       const tidyTitles: string[] = [];
@@ -15497,7 +15497,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         const amz = keptResults[ti].product.title;
         const desc = descFor.get(amz) || '';
         const src = `${amz} ${factsFor.get(amz) || ''} ${desc}`;
-        const ok = (n: string | null) => (n && !isFillerOnlyName(n) && nameMatchesDescription(n, desc) ? n : null);
+        const ok = (n: string | null) => (n && !isFillerOnlyName(n) && !isVagueProductName(n) && nameMatchesDescription(n, desc) ? n : null);
         let name = ok(acceptProductName(firstNames[ti], src, title || topic, taken));
         let retry = '';
         if (!name) {
@@ -15505,8 +15505,16 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         }
         // Amazon names with no item word: accept the writer's name if it names a real item.
         if (!name) name = ok(acceptLooseProductName(firstNames[ti], title || topic, taken)) || ok(acceptLooseProductName(retry, title || topic, taken));
+        // Still vague ("Young Bag")? One more ask that says what was wrong, before the fallbacks.
+        if (!name) {
+          try {
+            const third = await askName(amz, [...tidyTitles, firstNames[ti], retry].filter(Boolean), 'Your earlier names did not say clearly what the item is. Name the actual item type and one real feature, e.g. "Insulated Coffee Tumbler" or "Sherpa Throw Blanket".\n');
+            name = ok(acceptProductName(third, src, title || topic, taken)) || ok(acceptLooseProductName(third, title || topic, taken));
+          } catch (_) { /* fallback */ }
+        }
         if (!name) name = factFallbackName(keptResults[ti].product, taken);
         if (!name) { const c = cleanAmazonTitle(amz); name = isFillerOnlyName(c) ? (itemTypeWord(keptResults[ti].product) || 'Gift Pick') : c; }
+        name = properCaseName(name);
         console.log(`Top3 name [${ti}] amazon=${amz.slice(0, 90)} | first=${String(firstNames[ti]).slice(0, 120)} | retry=${retry.slice(0, 120)} | final=${name}`);
         taken.add(productNameKey(name));
         tidyTitles.push(name);

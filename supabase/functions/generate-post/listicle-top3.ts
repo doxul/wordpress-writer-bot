@@ -509,3 +509,13 @@ export function top3BroaderQueries(query: string): string[] {
   }
   return out.slice(0, 3);
 }
+
+/** Heading above the lower list: "N More <title without Top N/Best/The/Our> in 2026". */
+export function moreHeading(topic: string, count: number, year = '2026'): string {
+  let s = (topic || '').replace(/\s+/g, ' ').trim();
+  const lead = /^(the|our|my|best|top\s*\d+|top|\d+\s+best|\d+\s+top|\d+\s+more|\d+)\s+/i;
+  let prev = '';
+  while (prev !== s) { prev = s; s = s.replace(lead, '').trim(); }
+  s = s.replace(/\s*(\bin\s+)?\b(19|20)\d{2}\s*$/i, '').trim();
+  return `${count} More ${s} in ${year}`;
+}

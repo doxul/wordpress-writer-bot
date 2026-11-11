@@ -208,7 +208,7 @@ Deno.test('copied amazon wording flagged', () => {
 
 Deno.test('isVagueProductName flags names that do not say what the item is', async () => {
   const { isVagueProductName } = await import('./listicle-top3.ts');
-  for (const n of ['Young Bag', 'Package Blanket', 'Gathering Cap', 'Birthday Trivia Challenge Take Walk Down', 'Basket', 'Loved Box']) if (!isVagueProductName(n)) throw new Error(`should be vague: ${n}`);
+  for (const n of ['Young Bag', 'Package Blanket', 'Gathering Cap', 'Birthday Trivia Challenge Take Walk Down', 'Basket', 'Loved Box', 'Excitement Stand', 'Joyful Moments Set']) if (!isVagueProductName(n)) throw new Error(`should be vague: ${n}`);
   for (const n of ['Insulated Coffee Tumbler', 'Eight Decades Birthday Necklace', 'Fidget Pen with Stylus Tip', 'Sherpa Lined Slipper Socks with Non-Slip Grips', '1946 Birthday Memory Book']) if (isVagueProductName(n)) throw new Error(`should be clear: ${n}`);
 });
 

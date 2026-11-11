@@ -440,7 +440,7 @@ export function factFallbackName(p: FactSource, taken: Set<string>): string | nu
 }
 
 // Describing words that never say what the item is or does ("Young Bag", "Package Blanket").
-const VAGUE_NAME_WORDS = new Set(['young','package','packaged','gathering','take','walk','down','loved','lovely','design','designed','item','items','product','products','thing','things','stuff','special','amazing','awesome','nice','good','new','style','type','unit','piece','pcs','pc','quality','premium','great','perfect','best','cool','cute','unique']);
+const VAGUE_NAME_WORDS = new Set(['young','package','packaged','gathering','take','walk','down','loved','lovely','design','designed','item','items','product','products','thing','things','stuff','special','amazing','awesome','nice','good','new','style','type','unit','piece','pcs','pc','quality','premium','great','perfect','best','cool','cute','unique','excitement','exciting','joy','joyful','happiness','delight','delightful','bliss','cheer','cheerful','vibes','vibe','wonder','wonderful','fun']);
 const DANGLING_END = new Set(['and','or','for','with','to','of','the','a','an','in','on','down','take','walk','up']);
 
 /** True when a product name doesn't clearly say what the item is: a vague describing

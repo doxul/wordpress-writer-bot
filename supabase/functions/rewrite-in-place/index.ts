@@ -41,7 +41,7 @@ async function processOne(jobId: string) {
     // 1) Backup (once).
     let it = item;
     if (!it.wp_post_id) {
-      const r = await fetch(`${wp.base}/wp-json/wp/v2/posts?slug=${encodeURIComponent(it.slug)}&status=publish&context=edit&_fields=id,title,link,featured_media,content`, { headers: wp.auth });
+      const r = await fetch(`${wp.base}/wp-json/wp/v2/posts?slug=${encodeURIComponent(it.slug)}&status=publish&context=edit&_fields=id,title,link,featured_media,author,content`, { headers: wp.auth });
       if (!r.ok) throw new Error(`wp lookup ${r.status}: ${(await r.text()).slice(0, 200)}`);
       const arr = await r.json();
       if (!Array.isArray(arr) || !arr[0]) { await upd({ status: 'missing', error: 'no published post with this slug' }); return; }
@@ -51,7 +51,7 @@ async function processOne(jobId: string) {
       const checked = await Promise.all(found.map(async (l) => ({ l, s: await linkAlive(l.href) })));
       const links = checked.filter((c) => c.s.ok).map((c) => ({ ...c.l, title: c.s.title || c.l.anchor }));
       const dead = checked.filter((c) => !c.s.ok).map((c) => c.l.href);
-      const patch = { wp_post_id: p.id, orig_title: p.title?.raw || '', orig_link: p.link, orig_featured_media: p.featured_media || 0, orig_content: raw, internal_links: links, check_result: { dead_links: dead } };
+      const patch = { wp_post_id: p.id, orig_title: p.title?.raw || '', orig_link: p.link, orig_featured_media: p.featured_media || 0, check_result: { dead_links: dead, orig_author: p.author }, orig_content: raw, internal_links: links };
       await upd(patch);
       it = { ...it, ...patch };
     }
@@ -78,13 +78,13 @@ async function processOne(jobId: string) {
     const u = await fetch(`${wp.base}/wp-json/wp/v2/posts/${it.wp_post_id}`, { method: 'POST', headers: { ...wp.auth, 'Content-Type': 'application/json' }, body: JSON.stringify({ content: rl.html }) });
     if (!u.ok) throw new Error(`wp update ${u.status}: ${(await u.text()).slice(0, 200)}`);
     // 5) Verify against backup.
-    const v = await (await fetch(`${wp.base}/wp-json/wp/v2/posts/${it.wp_post_id}?context=edit&_fields=title,link,featured_media,content,status`, { headers: wp.auth })).json();
+    const v = await (await fetch(`${wp.base}/wp-json/wp/v2/posts/${it.wp_post_id}?context=edit&_fields=title,link,featured_media,author,content,status`, { headers: wp.auth })).json();
     const body: string = v.content?.raw || '';
     const productCount = (body.match(/amazon\.com\/dp\//gi) || []).length;
     const check = {
       ...(it.check_result || {}),
       title_same: v.title?.raw === it.orig_title, link_same: linkKey(v.link) === linkKey(it.orig_link),
-      featured_same: (v.featured_media || 0) === (it.orig_featured_media || 0), status: v.status,
+      featured_same: (v.featured_media || 0) === (it.orig_featured_media || 0), status: v.status, author_same: (it.check_result as any)?.orig_author == null || v.author === (it.check_result as any).orig_author,
       has_top3: /Our Top 3 Picks/i.test(body), amazon_links: productCount,
       links_saved: links.length, links_inline: rl.inline, links_listed: rl.listed, links_missing: missingLinks(body, links).map((l) => l.href),
       stray_dash_lines: (body.match(/[—–-]{1,3}[^<\n]{10,200}[—–-]{1,3}\s*<\/p>/g) || []).length, usage: gr.usage || null,
@@ -94,7 +94,7 @@ async function processOne(jobId: string) {
       await fetch(`${wp.base}/wp-json/wp/v2/posts/${it.wp_post_id}`, { method: 'POST', headers: { ...wp.auth, 'Content-Type': 'application/json' }, body: JSON.stringify({ title: it.orig_title, featured_media: it.orig_featured_media }) });
       (check as any).restored = true;
     }
-    const ok = check.link_same && check.has_top3 && check.links_missing.length === 0;
+    const ok = check.link_same && (check as any).author_same && check.has_top3 && check.links_missing.length === 0;
     await upd({ status: ok ? 'done' : 'check_failed', check_result: check, error: null });
     await sb.from('rewrite_jobs').update({ done_count: job.done_count + 1, updated_at: new Date().toISOString() }).eq('id', jobId);
   } catch (e) {

@@ -20,7 +20,7 @@ import { useAppStore } from '@/stores/appStore';
 import { useToast } from '@/hooks/use-toast';
 import { supabase } from '@/integrations/supabase/client';
 import type { AIProvider } from '@/types';
-import { DEEPINFRA_DEFAULT_MODEL, DEEPINFRA_RECIPE_HYBRID_MODEL, DEEPINFRA_LISTICLE_LLAMA_ONLY, DEEPINFRA_LISTICLE_LLAMA_QWEN, resolveBulkModel } from '@/lib/bulkModelSelection';
+import { DEEPINFRA_DEFAULT_MODEL, DEEPINFRA_RECIPE_HYBRID_MODEL, DEEPINFRA_LISTICLE_LLAMA_ONLY, DEEPINFRA_LISTICLE_LLAMA_QWEN, DEEPINFRA_LISTICLE_DEEPSEEK_ONLY, resolveBulkModel } from '@/lib/bulkModelSelection';
 
 const mistralModels = [
   { value: 'mistral-large-2512', label: 'mistral-large-2512 (mistral large 3)' },
@@ -53,6 +53,7 @@ const deepinfraRecipeModels = [
 const deepinfraListicleModels = [
   { value: DEEPINFRA_LISTICLE_LLAMA_ONLY, label: 'Llama 3.1 8B (all steps)' },
   { value: DEEPINFRA_LISTICLE_LLAMA_QWEN, label: 'Hybrid: Llama 3.1 8B + Qwen 2.5 7B' },
+  { value: DEEPINFRA_LISTICLE_DEEPSEEK_ONLY, label: 'DeepSeek V4 Flash (all steps)' },
 ];
 
 const deepseekModels = [

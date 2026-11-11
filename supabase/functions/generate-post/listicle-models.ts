@@ -34,8 +34,16 @@ export function isListicleMistralOnly(aiModel: string | null | undefined): boole
   return String(aiModel || '').trim().toLowerCase() === LISTICLE_MISTRAL_ONLY;
 }
 
+/** Job ai_model value that makes DeepSeek V4 Flash 0731 write every listicle step. */
+export const LISTICLE_DEEPSEEK = 'deepseek-ai/DeepSeek-V4-Flash-0731';
+export const LISTICLE_DEEPSEEK_ONLY = 'deepseek-only';
+export function isListicleDeepSeekOnly(aiModel: string | null | undefined): boolean {
+  return String(aiModel || '').trim().toLowerCase() === LISTICLE_DEEPSEEK_ONLY;
+}
+
 /** Model for a step; llamaOnly / mistralOnly force one model everywhere, including explicit overrides. */
-export function resolveListicleModel(label: string, override?: string, llamaOnly = false, mistralOnly = false, llamaQwen = false): string {
+export function resolveListicleModel(label: string, override?: string, llamaOnly = false, mistralOnly = false, llamaQwen = false, deepseekOnly = false): string {
+  if (deepseekOnly) return LISTICLE_DEEPSEEK;
   if (llamaQwen) return modelForLlamaQwenStep(label);
   if (mistralOnly) return LISTICLE_MISTRAL;
   if (llamaOnly) return LISTICLE_LLAMA;
@@ -43,7 +51,8 @@ export function resolveListicleModel(label: string, override?: string, llamaOnly
 }
 
 /** Repair model: Mistral normally; Llama itself in Llama-only mode. */
-export function listicleRepairModel(llamaOnly = false, llamaQwen = false): string {
+export function listicleRepairModel(llamaOnly = false, llamaQwen = false, deepseekOnly = false): string {
+  if (deepseekOnly) return LISTICLE_DEEPSEEK;
   if (llamaQwen) return LISTICLE_QWEN;
   return llamaOnly ? LISTICLE_LLAMA : LISTICLE_MISTRAL;
 }

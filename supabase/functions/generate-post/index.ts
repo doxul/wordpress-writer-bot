@@ -2,7 +2,7 @@ import { DI_VISION_CHAIN, DI_VISION_PRIMARY, parseVisionJson } from './vision-ch
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { recipeImageQueries } from './recipe-image-queries.ts';
 import { spreadParagraphs, stepLinesHtml, wordCount, flattenSteps } from './recipe-spacing.ts';
-import { needsListicleRepair, LISTICLE_LLAMA, isListicleLlamaOnly, isListicleMistralOnly, isListicleLlamaQwen, LISTICLE_QWEN, resolveListicleModel, listicleRepairModel } from './listicle-models.ts';
+import { needsListicleRepair, LISTICLE_LLAMA, isListicleLlamaOnly, isListicleMistralOnly, isListicleLlamaQwen, LISTICLE_QWEN, isListicleDeepSeekOnly, resolveListicleModel, listicleRepairModel } from './listicle-models.ts';
 import { pickTop3ByReviews, pickTop3ByReviewOrder, top3AmazonQuery, pickTop3ByAmazonOrder, audienceGender, productConflictsAudience, audienceAge, productConflictsAge, nameFromAmazonTitle, acceptProductName, acceptLooseProductName, productNameKey, buildTop3Section, buildTop3ProductBlock, amazonButtonStyle, top3FontStyle, buildExtrasPrompt, parseExtras, stripIntroPreamble, isRefusalDescription, chunkIndexes, TOP3_DESC_CHUNK, productFactSheet, itemTypeWord, descriptionDrifts, isFillerOnlyName, nameMatchesDescription, factFallbackName, copiesAmazonWording } from './listicle-top3.ts';
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { scoreResearch, groundingReport } from "../_shared/grounding.ts";
@@ -3788,6 +3788,7 @@ let listicleDeepinfra = false;
 let listicleLlamaOnly = false;
 let listicleMistralOnly = false;
 let listicleLlamaQwen = false;
+let listicleDeepSeekOnly = false;
 let currentModel = "mistral-large-2512";
 let currentTemplateType: string = '';
 
@@ -4833,8 +4834,8 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
         recordUsage(data, 'openai-like', label, model);
         return data.choices?.[0]?.message?.content || '';
       };
-      const model = resolveListicleModel(label, modelOverride, listicleLlamaOnly, listicleMistralOnly, listicleLlamaQwen);
-      const repairModel = listicleRepairModel(listicleLlamaOnly, listicleLlamaQwen);
+      const model = resolveListicleModel(label, modelOverride, listicleLlamaOnly, listicleMistralOnly, listicleLlamaQwen, listicleDeepSeekOnly);
+      const repairModel = listicleRepairModel(listicleLlamaOnly, listicleLlamaQwen, listicleDeepSeekOnly);
       // Llama needs extra room for multi-product JSON when it writes everything.
       let out = '';
       try { out = await callDI(model); } catch (e) {
@@ -7034,7 +7035,9 @@ async function handleRequest(req: Request): Promise<Response> {
     listicleMistralOnly = listicleDeepinfra && isListicleMistralOnly(request.aiModel);
     // ai_model 'llama-qwen': Llama prose + Qwen 2.5 7B for Amazon parsing, pros/cons, names, repairs.
     listicleLlamaQwen = listicleDeepinfra && !listicleMistralOnly && isListicleLlamaQwen(request.aiModel);
-    listicleLlamaOnly = listicleDeepinfra && !listicleMistralOnly && !listicleLlamaQwen;
+    // ai_model 'deepseek-only': DeepSeek V4 Flash 0731 writes every step (quality/cost comparison).
+    listicleDeepSeekOnly = listicleDeepinfra && !listicleMistralOnly && !listicleLlamaQwen && isListicleDeepSeekOnly(request.aiModel);
+    listicleLlamaOnly = listicleDeepinfra && !listicleMistralOnly && !listicleLlamaQwen && !listicleDeepSeekOnly;
     // Photo repair: re-run the recipe photo search for one live WordPress post and
     // swap only its lead featured image; article text is left untouched.
     const repair = (request as any).imageRepair;

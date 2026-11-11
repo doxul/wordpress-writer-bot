@@ -22,6 +22,7 @@ import { supabase } from '@/integrations/supabase/client';
 import type { AIProvider } from '@/types';
 import { DEEPINFRA_DEFAULT_MODEL, DEEPINFRA_RECIPE_HYBRID_MODEL, DEEPINFRA_LISTICLE_LLAMA_ONLY, DEEPINFRA_LISTICLE_LLAMA_QWEN, DEEPINFRA_LISTICLE_DEEPSEEK_ONLY, resolveBulkModel } from '@/lib/bulkModelSelection';
 
+import { RewriteJobsPanel } from './RewriteJobsPanel';
 const mistralModels = [
   { value: 'mistral-large-2512', label: 'mistral-large-2512 (mistral large 3)' },
   { value: 'ministral-3b-latest', label: 'Ministral 3 3B v25.12' },
@@ -540,6 +541,7 @@ export function BulkGenerator() {
 
   return (
     <div className="space-y-6">
+      <RewriteJobsPanel />
       {/* Active Jobs Section */}
       {activeJobs.length > 0 && (
         <Card variant="glow" className="animate-fade-in border-primary/30">

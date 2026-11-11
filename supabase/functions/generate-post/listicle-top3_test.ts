@@ -220,4 +220,5 @@ Deno.test('properCaseName capitalises product names properly', async () => {
   eq(properCaseName('Tote, makeup bag, cup, and candle set'), 'Tote, Makeup Bag, Cup, and Candle Set');
   eq(properCaseName('Fidget Pen with Stylus Tip'), 'Fidget Pen with Stylus Tip');
   eq(properCaseName('non-slip USB lamp'), 'Non-Slip USB Lamp');
+  eq(properCaseName('socks with 3d pop-up card'), 'Socks with 3D Pop-Up Card');
 });

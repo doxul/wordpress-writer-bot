@@ -15224,18 +15224,6 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       }
       if (pool.length >= targetPool) break;
     }
-    // listicle_top3: exact phrase found too few products → try looser searches,
-    // appended after the exact-phrase results so Amazon order is preserved.
-    if (isListicleTop3 && pool.length < itemCount) {
-      for (const q of top3BroaderQueries(queryVariants[0])) {
-        const extra = await searchAmazonTopResults(q, fetchPages, amazonAffiliateTag, searchIndex);
-        usedQueries++;
-        pool = deduplicateProducts([...pool, ...filterRelevantProducts(extra, `${topic} ${title} ${q}`, searchIndex)]);
-        console.log(`Top3 broader query "${q}": pool ${pool.length}`);
-        if (pool.length >= itemCount) break;
-      }
-    }
-
     // listicle_top3: drop products clearly meant for the opposite gender (grandpa ≠ women's items).
     const top3Gender = isListicleTop3 ? audienceGender(`${topic} ${title}`) : null;
     if (top3Gender) {
@@ -15250,6 +15238,20 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       pool = pool.filter((p) => !productConflictsAge(p.title, top3Age));
       console.log(`Top3 age filter (adult): ${before} → ${pool.length}`);
     }
+    // listicle_top3: exact phrase found too few products → try looser searches,
+    // appended after the exact-phrase results so Amazon order is preserved.
+    if (isListicleTop3 && pool.length < itemCount) {
+      for (const q of top3BroaderQueries(queryVariants[0])) {
+        const extra = await searchAmazonTopResults(q, fetchPages, amazonAffiliateTag, searchIndex);
+        usedQueries++;
+        pool = deduplicateProducts([...pool, ...filterRelevantProducts(extra, `${topic} ${title} ${q}`, searchIndex)
+          .filter((p) => !productConflictsAudience(p.title, top3Gender))
+          .filter((p) => top3Age !== 'adult' || !productConflictsAge(p.title, top3Age))]);
+        console.log(`Top3 broader query "${q}": pool ${pool.length}`);
+        if (pool.length >= itemCount) break;
+      }
+    }
+
     const uniqueCandidates = pool;
     console.log(`Final candidate pool: ${uniqueCandidates.length} unique relevant products from ${usedQueries} query/queries`);
 

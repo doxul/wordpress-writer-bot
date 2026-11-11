@@ -45,3 +45,12 @@ Deno.test('llama-qwen: Llama prose, Qwen for Amazon parsing, pros/cons, repairs;
   for (const [k, v] of Object.entries(want)) if (resolveListicleModel(k, undefined, false, false, true) !== v) throw new Error(k);
   if (listicleRepairModel(false, true) !== LISTICLE_QWEN) throw new Error('repair');
 });
+
+Deno.test('deepseek-only routes every step and repairs to DeepSeek V4 Flash 0731', async () => {
+  const m = await import('./listicle-models.ts');
+  for (const l of ['amazon-query', 'intro', 'product', 'top3-extras', 'top3-title']) {
+    if (m.resolveListicleModel(l, undefined, false, false, false, true) !== 'deepseek-ai/DeepSeek-V4-Flash-0731') throw new Error(l);
+  }
+  if (m.listicleRepairModel(false, false, true) !== 'deepseek-ai/DeepSeek-V4-Flash-0731') throw new Error('repair');
+  if (!m.isListicleDeepSeekOnly('deepseek-only') || m.isListicleDeepSeekOnly('llama-only')) throw new Error('flag');
+});

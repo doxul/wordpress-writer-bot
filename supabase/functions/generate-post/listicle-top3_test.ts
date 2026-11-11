@@ -222,3 +222,12 @@ Deno.test('properCaseName capitalises product names properly', async () => {
   eq(properCaseName('non-slip USB lamp'), 'Non-Slip USB Lamp');
   eq(properCaseName('socks with 3d pop-up card'), 'Socks with 3D Pop-Up Card');
 });
+
+import { top3BroaderQueries } from './listicle-top3.ts';
+Deno.test('top3BroaderQueries loosens age and anniversary phrases', () => {
+  const a = top3BroaderQueries('gift ideas for 77 year old woman');
+  if (!a.includes('gifts for elderly woman')) throw new Error(JSON.stringify(a));
+  const b = top3BroaderQueries('10 year anniversary gifts for him');
+  if (!b.includes('anniversary gifts for him') || !b.includes('anniversary gifts for husband')) throw new Error(JSON.stringify(b));
+  if (top3BroaderQueries('gifts for mom who loves yoga').length !== 0) throw new Error('no-op expected');
+});

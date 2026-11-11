@@ -3,7 +3,7 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { recipeImageQueries } from './recipe-image-queries.ts';
 import { spreadParagraphs, stepLinesHtml, wordCount, flattenSteps } from './recipe-spacing.ts';
 import { needsListicleRepair, LISTICLE_LLAMA, isListicleLlamaOnly, isListicleMistralOnly, isListicleLlamaQwen, LISTICLE_QWEN, isListicleDeepSeekOnly, resolveListicleModel, listicleRepairModel } from './listicle-models.ts';
-import { pickTop3ByReviews, pickTop3ByReviewOrder, top3AmazonQuery, pickTop3ByAmazonOrder, audienceGender, productConflictsAudience, audienceAge, productConflictsAge, nameFromAmazonTitle, acceptProductName, acceptLooseProductName, productNameKey, buildTop3Section, buildTop3ProductBlock, amazonButtonStyle, top3FontStyle, buildExtrasPrompt, parseExtras, stripIntroPreamble, isRefusalDescription, chunkIndexes, TOP3_DESC_CHUNK, productFactSheet, itemTypeWord, descriptionDrifts, isFillerOnlyName, isVagueProductName, properCaseName, nameMatchesDescription, factFallbackName, copiesAmazonWording } from './listicle-top3.ts';
+import { pickTop3ByReviews, pickTop3ByReviewOrder, top3AmazonQuery, top3BroaderQueries, pickTop3ByAmazonOrder, audienceGender, productConflictsAudience, audienceAge, productConflictsAge, nameFromAmazonTitle, acceptProductName, acceptLooseProductName, productNameKey, buildTop3Section, buildTop3ProductBlock, amazonButtonStyle, top3FontStyle, buildExtrasPrompt, parseExtras, stripIntroPreamble, isRefusalDescription, chunkIndexes, TOP3_DESC_CHUNK, productFactSheet, itemTypeWord, descriptionDrifts, isFillerOnlyName, isVagueProductName, properCaseName, nameMatchesDescription, factFallbackName, copiesAmazonWording } from './listicle-top3.ts';
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { scoreResearch, groundingReport } from "../_shared/grounding.ts";
 import { creatorsConfigured, creatorsSearch } from "../_shared/amazon-creators.ts";
@@ -15223,6 +15223,17 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         console.log(`Pool after query "${q}": ${pool.length} unique relevant candidates`);
       }
       if (pool.length >= targetPool) break;
+    }
+    // listicle_top3: exact phrase found too few products → try looser searches,
+    // appended after the exact-phrase results so Amazon order is preserved.
+    if (isListicleTop3 && pool.length < itemCount) {
+      for (const q of top3BroaderQueries(queryVariants[0])) {
+        const extra = await searchAmazonTopResults(q, fetchPages, amazonAffiliateTag, searchIndex);
+        usedQueries++;
+        pool = deduplicateProducts([...pool, ...filterRelevantProducts(extra, `${topic} ${title} ${q}`, searchIndex)]);
+        console.log(`Top3 broader query "${q}": pool ${pool.length}`);
+        if (pool.length >= itemCount) break;
+      }
     }
 
     // listicle_top3: drop products clearly meant for the opposite gender (grandpa ≠ women's items).

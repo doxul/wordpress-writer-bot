@@ -205,3 +205,19 @@ Deno.test('copied amazon wording flagged', () => {
   if (!copiesAmazonWording('A fun pick for a son, grandson, nephew or friend.', { title: 'x' })) throw new Error('list');
   if (copiesAmazonWording('Soft cotton socks he will wear every day.', p)) throw new Error('fine');
 });
+
+Deno.test('isVagueProductName flags names that do not say what the item is', async () => {
+  const { isVagueProductName } = await import('./listicle-top3.ts');
+  for (const n of ['Young Bag', 'Package Blanket', 'Gathering Cap', 'Birthday Trivia Challenge Take Walk Down', 'Basket', 'Loved Box']) if (!isVagueProductName(n)) throw new Error(`should be vague: ${n}`);
+  for (const n of ['Insulated Coffee Tumbler', 'Eight Decades Birthday Necklace', 'Fidget Pen with Stylus Tip', 'Sherpa Lined Slipper Socks with Non-Slip Grips', '1946 Birthday Memory Book']) if (isVagueProductName(n)) throw new Error(`should be clear: ${n}`);
+});
+
+Deno.test('properCaseName capitalises product names properly', async () => {
+  const { properCaseName } = await import('./listicle-top3.ts');
+  const eq = (a: string, b: string) => { if (a !== b) throw new Error(`${a} !== ${b}`); };
+  eq(properCaseName('Game console throw blanket'), 'Game Console Throw Blanket');
+  eq(properCaseName('Funny 18th birthday socks for guys'), 'Funny 18th Birthday Socks for Guys');
+  eq(properCaseName('Tote, makeup bag, cup, and candle set'), 'Tote, Makeup Bag, Cup, and Candle Set');
+  eq(properCaseName('Fidget Pen with Stylus Tip'), 'Fidget Pen with Stylus Tip');
+  eq(properCaseName('non-slip USB lamp'), 'Non-Slip USB Lamp');
+});

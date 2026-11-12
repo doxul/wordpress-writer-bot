@@ -1,0 +1,1 @@
+ALTER TABLE public.rewrite_jobs ADD COLUMN IF NOT EXISTS reuse_products boolean NOT NULL DEFAULT false;

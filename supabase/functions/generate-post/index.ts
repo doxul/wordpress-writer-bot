@@ -516,6 +516,7 @@ interface AmazonProduct {
 }
 
 interface GenerateRequest {
+  existingProducts?: { asin: string; title: string; imageUrl: string; features?: string[] }[];
   topic: string;
   keywords: string[];
   itemCount: number;
@@ -15201,11 +15202,31 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
     }
     }
     queryVariants = queryVariants.slice(0, 4);
+    // Rewrite of an existing post: reuse the products already on the page, no new search.
+    const existingIn = isListicleTop3 && Array.isArray(request.existingProducts) ? request.existingProducts.filter((p) => p && /^[A-Z0-9]{10}$/.test(String(p.asin)) && p.title && p.imageUrl) : [];
+    const useExisting = existingIn.length >= 4;
+    if (useExisting) queryVariants = [];
     console.log(`Search query variants (${queryVariants.length}): ${JSON.stringify(queryVariants)}`);
 
     const targetPool = itemCount * 4;
     let pool: AmazonProduct[] = [];
     let usedQueries = 0;
+    if (useExisting) {
+      const tag = amazonAffiliateTag || '';
+      pool = await Promise.all(existingIn.map(async (e) => {
+        const asin = String(e.asin).toUpperCase();
+        let hit: AmazonProduct | undefined;
+        try { hit = (await searchAmazonTopResults(asin, 10, amazonAffiliateTag, 'All')).find((p) => p.asin.toUpperCase() === asin); } catch { /* use page data */ }
+        return {
+          asin, title: hit?.title || e.title, imageUrl: hit?.imageUrl || e.imageUrl,
+          detailPageUrl: hit?.detailPageUrl || `https://www.amazon.com/dp/${asin}${tag ? `?tag=${tag}` : ''}`,
+          price: hit?.price || '', features: hit?.features?.length ? hit.features : (e.features || []), isPrime: hit?.isPrime || false,
+          rating: hit?.rating, reviewCount: hit?.reviewCount, brand: hit?.brand, productGroup: hit?.productGroup,
+        } as AmazonProduct;
+      }));
+      pool = deduplicateProducts(pool);
+      console.log(`Top3 existing products reused: ${pool.length} (no search)`);
+    }
     // Run query variants in parallel waves of 2 to cut Amazon fetch latency.
     // Each variant pulls 3 pages (30 results) — two parallel variants yield
     // ~60 raw products, plenty for the AI selection step.
@@ -15226,21 +15247,21 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
     }
     // listicle_top3: drop products clearly meant for the opposite gender (grandpa ≠ women's items).
     const top3Gender = isListicleTop3 ? audienceGender(`${topic} ${title}`) : null;
-    if (top3Gender) {
+    if (top3Gender && !useExisting) {
       const before = pool.length;
       pool = pool.filter((p) => !productConflictsAudience(p.title, top3Gender));
       console.log(`Top3 audience filter (${top3Gender}): ${before} → ${pool.length}`);
     }
     // listicle_top3: drop baby/toddler products when the audience is a teen or adult.
     const top3Age = isListicleTop3 ? audienceAge(`${topic} ${title}`) : null;
-    if (top3Age === 'adult') {
+    if (top3Age === 'adult' && !useExisting) {
       const before = pool.length;
       pool = pool.filter((p) => !productConflictsAge(p.title, top3Age));
       console.log(`Top3 age filter (adult): ${before} → ${pool.length}`);
     }
     // listicle_top3: exact phrase found too few products → try looser searches,
     // appended after the exact-phrase results so Amazon order is preserved.
-    if (isListicleTop3 && pool.length < itemCount) {
+    if (isListicleTop3 && !useExisting && pool.length < itemCount) {
       for (const q of top3BroaderQueries(queryVariants[0])) {
         const extra = await searchAmazonTopResults(q, fetchPages, amazonAffiliateTag, searchIndex);
         usedQueries++;

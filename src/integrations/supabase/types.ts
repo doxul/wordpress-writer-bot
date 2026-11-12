@@ -1534,6 +1534,7 @@ export type Database = {
           id: string
           last_error: string | null
           lease_until: string | null
+          reuse_products: boolean
           site_id: string
           status: string
           stop_after: number
@@ -1547,6 +1548,7 @@ export type Database = {
           id?: string
           last_error?: string | null
           lease_until?: string | null
+          reuse_products?: boolean
           site_id: string
           status?: string
           stop_after?: number
@@ -1560,6 +1562,7 @@ export type Database = {
           id?: string
           last_error?: string | null
           lease_until?: string | null
+          reuse_products?: boolean
           site_id?: string
           status?: string
           stop_after?: number

@@ -31,6 +31,8 @@ async function linkAlive(href: string): Promise<{ ok: boolean; title?: string }>
   } catch { return { ok: true }; } // network hiccup: keep the link
 }
 
+import { extractExistingProducts } from './existing-products.ts';
+
 async function processOne(jobId: string) {
   const { data: job } = await sb.from('rewrite_jobs').select('*').eq('id', jobId).single();
   if (!job || job.status !== 'running') return;
@@ -68,6 +70,7 @@ async function processOne(jobId: string) {
         topic, keywords: [], itemCount: t.item_count || 10, introPrompt: t.intro_prompt || '', productPrompt: t.product_prompt || '',
         contentPrompt: t.content_prompt || '', themeColor: job.style_color || t.theme_color || '', fontFamily: job.style_font || t.font_family || '',
         templateType: 'listicle_top3', tone: t.tone || 'friendly', includeImages: t.include_images ?? true, includeAffiliateLinks: t.include_affiliate_links ?? true,
+        existingProducts: job.reuse_products ? extractExistingProducts(String(it.orig_content || '')) : undefined,
         amazonAffiliateTag: wp.tag, aiProvider: 'deepinfra', aiModel: job.ai_model || 'llama-only',
       }),
     });

@@ -5,6 +5,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useAppStore } from '@/stores/appStore';
 import { useToast } from '@/hooks/use-toast';
 import type { WordPressSite } from '@/types';
@@ -27,6 +28,10 @@ export function WordPressSettings() {
   const [isTesting, setIsTesting] = useState(false);
   const [editingTagId, setEditingTagId] = useState<string | null>(null);
   const [editingTagValue, setEditingTagValue] = useState('');
+  const [viewSiteId, setViewSiteId] = useState<string>(() => wordpressConfig.defaultSiteId || wordpressConfig.sites[0]?.id || 'all');
+  const visibleSites = viewSiteId === 'all' || !wordpressConfig.sites.some((s) => s.id === viewSiteId)
+    ? wordpressConfig.sites
+    : wordpressConfig.sites.filter((s) => s.id === viewSiteId);
 
   const handleAddSite = async () => {
     if (!siteName || !siteUrl || !username || !appPassword) {
@@ -105,7 +110,20 @@ export function WordPressSettings() {
             <CardDescription>Manage your WordPress sites</CardDescription>
           </CardHeader>
           <CardContent className="space-y-3">
-            {wordpressConfig.sites.map((site) => (
+            <Select value={visibleSites.length === wordpressConfig.sites.length && viewSiteId !== 'all' && wordpressConfig.sites.length > 1 ? 'all' : viewSiteId} onValueChange={setViewSiteId}>
+              <SelectTrigger className="bg-input">
+                <SelectValue placeholder="Select a site..." />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All sites ({wordpressConfig.sites.length})</SelectItem>
+                {wordpressConfig.sites.map((s) => (
+                  <SelectItem key={s.id} value={s.id}>
+                    {s.name}{wordpressConfig.defaultSiteId === s.id ? ' (Default)' : ''}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            {visibleSites.map((site) => (
               <div
                 key={site.id}
                 className={`flex items-center justify-between p-4 rounded-lg border ${

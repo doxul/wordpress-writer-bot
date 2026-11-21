@@ -44,10 +44,16 @@ const zaiModels = [
 
 const deepinfraModels = [
   { value: DEEPINFRA_DEFAULT_MODEL, label: 'Mistral Small 24B (batch rate, results within 24h)' },
+  { value: DEEPINFRA_RECIPE_HYBRID_MODEL, label: 'Llama 3.1 8B' },
+  { value: 'meta-llama/Meta-Llama-3.1-70B-Instruct', label: 'Llama 3.1 70B' },
+  { value: 'deepseek-ai/DeepSeek-V4-Flash-0731', label: 'DeepSeek V4 Flash' },
 ];
 
 const deepinfraRecipeModels = [
   { value: DEEPINFRA_RECIPE_HYBRID_MODEL, label: 'Hybrid: Llama 3.1 8B + Mistral Small 24B' },
+  { value: DEEPINFRA_DEFAULT_MODEL, label: 'Mistral Small 24B (all sections)' },
+  { value: 'meta-llama/Meta-Llama-3.1-70B-Instruct', label: 'Llama 3.1 70B (all sections)' },
+  { value: 'deepseek-ai/DeepSeek-V4-Flash-0731', label: 'DeepSeek V4 Flash (all sections)' },
 ];
 
 const deepinfraListicleModels = [
@@ -166,7 +172,7 @@ export function BulkGenerator() {
   const sites = wordpressConfig?.sites || [];
   const selectedSite = sites.find(s => s.id === selectedSiteId);
   const selectedTemplate = templates?.find(t => t.id === selectedTemplateId);
-  const isDeepinfraRecipe = provider === 'deepinfra' && (selectedTemplate?.type === 'recipe' || selectedTemplate?.type === 'listicle_top3');
+  const isDeepinfraRecipe = provider === 'deepinfra' && selectedTemplate?.type === 'recipe';
   const selectedModel = resolveBulkModel(provider, selectedTemplate?.type, model);
 
   // The global store is a recent-topic preview and may contain none for this site.
@@ -911,7 +917,7 @@ export function BulkGenerator() {
 
             <div className="space-y-2">
               <Label>Model</Label>
-              <Select value={selectedModel} onValueChange={setModel} disabled={isDeepinfraRecipe}>
+              <Select value={selectedModel} onValueChange={setModel}>
                 <SelectTrigger className="bg-input">
                   <SelectValue />
                 </SelectTrigger>

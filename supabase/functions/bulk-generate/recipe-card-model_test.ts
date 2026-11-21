@@ -20,8 +20,19 @@ Deno.test('default recipe cards use Mistral Small 24B without a job override', (
   assertEquals(resolveRecipeCardModel(null), 'mistralai/Mistral-Small-24B-Instruct-2501');
 });
 
-Deno.test('future submissions upgrade saved DeepSeek selections to Mistral', () => {
-  for (const model of [null, '', 'deepseek-ai/DeepSeek-V4-Flash', 'deepseek-ai/DeepSeek-V4-Flash-0731']) {
+Deno.test('chosen allowlisted writers are kept', () => {
+  for (const m of ['meta-llama/Meta-Llama-3.1-70B-Instruct', 'deepseek-ai/DeepSeek-V4-Flash-0731']) {
+    assertEquals(resolveDeepinfraWriterModel(m), m);
+    assertEquals(usesHybridRecipe(m), false);
+  }
+});
+
+Deno.test('Llama 8B on non-recipe templates writes combined output', () => {
+  assertEquals(usesHybridRecipe('meta-llama/Meta-Llama-3.1-8B-Instruct', 'article'), false);
+});
+
+Deno.test('unknown and legacy DeepSeek selections fall back to Mistral', () => {
+  for (const model of [null, '', 'deepseek-ai/DeepSeek-V4-Flash', 'evil/model']) {
     assertEquals(resolveDeepinfraWriterModel(model), 'mistralai/Mistral-Small-24B-Instruct-2501');
   }
 });

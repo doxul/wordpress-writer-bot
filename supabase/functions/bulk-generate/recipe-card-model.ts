@@ -4,14 +4,22 @@ export const DEEPINFRA_DEFAULT_MODEL = 'mistralai/Mistral-Small-24B-Instruct-250
 export const DEEPINFRA_PROSE_MODEL = 'meta-llama/Meta-Llama-3.1-8B-Instruct';
 
 // Upgrade saved DeepSeek selections for future submissions, not existing paid files.
+// Only these DeepInfra writers are accepted; anything else (incl. legacy DeepSeek IDs) uses the default.
+export const DEEPINFRA_WRITER_ALLOWLIST = new Set<string>([
+  DEEPINFRA_DEFAULT_MODEL,
+  DEEPINFRA_PROSE_MODEL,
+  'meta-llama/Meta-Llama-3.1-70B-Instruct',
+  'deepseek-ai/DeepSeek-V4-Flash-0731',
+]);
+
 export function resolveDeepinfraWriterModel(model: unknown): string {
   const value = typeof model === 'string' ? model.trim() : '';
-  if (!/^[\w.-]+\/[\w.-]+$/.test(value) || /deepseek/i.test(value)) return DEEPINFRA_DEFAULT_MODEL;
-  return value;
+  return DEEPINFRA_WRITER_ALLOWLIST.has(value) ? value : DEEPINFRA_DEFAULT_MODEL;
 }
 
-export function usesHybridRecipe(model: string): boolean {
-  return model !== DEEPINFRA_DEFAULT_MODEL && !/deepseek/i.test(model);
+// Only Recipe + Llama 3.1 8B splits prose and card; every other choice writes everything itself.
+export function usesHybridRecipe(model: string, templateType = 'recipe'): boolean {
+  return templateType === 'recipe' && model === DEEPINFRA_PROSE_MODEL;
 }
 
 export function resolveDeepinfraRepairModel(): string {

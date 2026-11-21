@@ -1791,7 +1791,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
   const useBatch = isDI || ((job as any).use_batch === true && (job.ai_provider || 'mistral') === 'mistral');
   const diModel = resolveDeepinfraWriterModel(job.ai_model);
   // Llama keeps its prose split; the default Mistral model writes combined output.
-  const diHybrid = isDI && usesHybridRecipe(diModel);
+  const diHybrid = isDI && usesHybridRecipe(diModel, String((template as any)?.type || ''));
   const batchModel = isDI ? diModel : (job.ai_model || 'mistral-large-2512');
 
   type BatchWindowResult =

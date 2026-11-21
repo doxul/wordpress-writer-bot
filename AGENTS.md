@@ -26,3 +26,5 @@
 - listicle_top3 'deepseek-only' mode routes every step and repair to DeepSeek-V4-Flash-0731 via `listicle-models.ts` (tested) — used for quality/cost comparison against Llama modes.
 - listicle_top3 product names are title-cased by tested `properCaseName` and rejected by tested `isVagueProductName` (vague describer, dangling end, no item word), getting one hinted re-ask before fallbacks — names like 'Young Bag' never said what the item was.
 - In-place rewrites with `rewrite_jobs.reuse_products` pass the post's existing Amazon products (tested `existing-products.ts`) to generate-post, which skips the Amazon search — used when a title's search returns too few products.
+
+- DeepInfra writer choices are allowlisted per template (`bulkModelSelection.ts`, `recipe-card-model.ts`, tested); only Recipe + Llama 3.1 8B uses the prose/card split, other picks write combined output — unknown or legacy IDs fall back to the template default.

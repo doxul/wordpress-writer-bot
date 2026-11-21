@@ -4,12 +4,20 @@ import { resolveBulkModel, DEEPINFRA_RECIPE_HYBRID_MODEL } from './bulkModelSele
 
 describe('automatic DeepInfra recipe hybrid', () => {
   test('keeps Llama prose for Recipe templates with Mistral as the new default', () => {
-    expect(resolveBulkModel('deepinfra', 'recipe', 'deepseek-ai/DeepSeek-V4-Flash-0731'))
+    expect(resolveBulkModel('deepinfra', 'recipe', 'deepseek-ai/DeepSeek-V4-Flash'))
       .toBe('meta-llama/Meta-Llama-3.1-8B-Instruct');
   });
 
-  test('selects Mistral Small 24B when switching away from a Recipe template', () => {
-    expect(resolveBulkModel('deepinfra', 'article', 'meta-llama/Meta-Llama-3.1-8B-Instruct'))
+  test('keeps chosen DeepSeek V4 Flash and Llama 70B on recipe and standard templates', () => {
+    for (const t of ['recipe', 'article']) {
+      expect(resolveBulkModel('deepinfra', t, 'deepseek-ai/DeepSeek-V4-Flash-0731')).toBe('deepseek-ai/DeepSeek-V4-Flash-0731');
+      expect(resolveBulkModel('deepinfra', t, 'meta-llama/Meta-Llama-3.1-70B-Instruct')).toBe('meta-llama/Meta-Llama-3.1-70B-Instruct');
+    }
+    expect(resolveBulkModel('deepinfra', 'article', 'meta-llama/Meta-Llama-3.1-8B-Instruct')).toBe('meta-llama/Meta-Llama-3.1-8B-Instruct');
+  });
+
+  test('selects Mistral Small 24B for an unknown model on standard templates', () => {
+    expect(resolveBulkModel('deepinfra', 'article', 'llama-only'))
       .toBe('mistralai/Mistral-Small-24B-Instruct-2501');
   });
 

@@ -1,3 +1,4 @@
+import { isWpAccessBlocked, wpBlockedMessage } from './wp-access.ts';
 import { transientAction, MAX_TRANSIENT_RETRIES } from './transient-errors.ts';
 import { returnedWindowFirst, shouldRunRecovery } from './worker-priority.ts';
 import { DEEPINFRA_DEFAULT_MODEL, resolveRecipeCardModel, resolveDeepinfraWriterModel, resolveDeepinfraRepairModel, usesHybridRecipe } from './recipe-card-model.ts';
@@ -1337,10 +1338,13 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
                   },
                 };
               }
+            } else if (isWpAccessBlocked(guardResp.status)) {
+              throw Object.assign(new Error(wpBlockedMessage(guardResp.status)), { wpBlocked: true });
             } else {
               console.warn(`Pre-publish slug guard lookup failed (${guardResp.status}) — proceeding with POST`);
             }
           } catch (guardErr) {
+            if ((guardErr as any)?.wpBlocked) throw guardErr;
             console.warn('Pre-publish slug guard error — proceeding with POST:', guardErr);
           }
           } else {
@@ -2669,6 +2673,8 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
                 }, { onConflict: 'site_id,slug' }).then(() => {}, () => {});
                 return { topic, isDuplicate: true, status };
               }
+            } else if (isWpAccessBlocked(wpResponse.status)) {
+              return { topic, isDuplicate: false, blockedStatus: wpResponse.status };
             } else {
               console.warn(`WordPress slug lookup failed for "${topic.name}" (slug=${topicSlug}): ${wpResponse.status}`);
             }
@@ -2678,6 +2684,14 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           return { topic, isDuplicate: false };
         })
       );
+
+      const blocked = dupCheckResults.find((r: any) => r.blockedStatus);
+      if (blocked) {
+        const msg = wpBlockedMessage((blocked as any).blockedStatus);
+        console.error(msg);
+        await fencedJobUpdate({ status: 'paused', error: msg, current_activity: msg, worker_token: null, lease_expires_at: null });
+        return;
+      }
 
       // Merge local-cache hits as duplicates
       for (const t of scanBatch) {
@@ -2954,6 +2968,11 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         const verb = saveResult.failedPost ? 'Failed' : (saveResult.completedPost?.skipped ? 'Skipped' : 'Finished');
         await setActivity(`${verb}: ${justFinished} • ${doneCp} done · ${doneSk} skipped · ${doneFa} failed`);
 
+        const blockErr = String(saveResult.failedPost?.error || saveResult.completedPost?.error || '');
+        if (blockErr.startsWith('Paused: WordPress refused')) {
+          await fencedJobUpdate({ status: 'paused', error: blockErr, current_activity: blockErr, current_index: saveResult.topicIndex, worker_token: null, lease_expires_at: null });
+          return;
+        }
 
         if (consecutiveFailures >= 5) {
           // If all recent failures are rate-limit and we haven't used the cooldown reset yet,

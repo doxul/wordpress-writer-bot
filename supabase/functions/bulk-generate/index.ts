@@ -1372,6 +1372,9 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
                   const checkResp = await fetch(checkUrl, {
                     headers: { 'Authorization': `Basic ${credentials}` }
                   });
+                  if (isWpAccessBlocked(checkResp.status)) {
+                    throw Object.assign(new Error(wpBlockedMessage(checkResp.status)), { wpBlocked: true });
+                  }
                   if (checkResp.ok) {
                     const found = await checkResp.json();
                     if (Array.isArray(found) && found.length > 0) {
@@ -1381,6 +1384,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
                     }
                   }
                 } catch (checkErr) {
+                  if ((checkErr as any)?.wpBlocked) throw checkErr;
                   console.warn('WP retry idempotency check failed, will retry POST:', checkErr);
                 }
               }
@@ -1399,6 +1403,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
               wpLastError = null;
               break;
             } catch (wpFetchError) {
+              if ((wpFetchError as any)?.wpBlocked) throw wpFetchError;
               wpLastError = wpFetchError instanceof Error ? wpFetchError : new Error('WP fetch failed');
               console.error(`WordPress publish attempt ${wpAttempt + 1} failed:`, wpLastError.message);
             }

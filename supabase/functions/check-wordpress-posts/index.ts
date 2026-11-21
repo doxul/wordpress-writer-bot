@@ -1,3 +1,4 @@
+import { isWpAccessBlocked, wpBlockedMessage } from './wp-access.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
 const corsHeaders = {
@@ -88,6 +89,12 @@ Deno.serve(async (req) => {
           }
         });
 
+        if (isWpAccessBlocked(response.status)) {
+          return new Response(
+            JSON.stringify({ blocked: true, error: wpBlockedMessage(response.status), existingPosts, checkedCount: checkedTopics.length, totalTopics: topicNames.length }),
+            { status: 409, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+          );
+        }
         if (!response.ok) {
           console.error(`WordPress API error for "${topicName}": ${response.status}`);
           continue;

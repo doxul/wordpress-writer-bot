@@ -12,7 +12,7 @@
 - Paid-output recovery searches all open windows for overlap, imports only submitted/prepared rows via `batch-recovery.ts`, and includes unhandled earlier-index results — replay must preserve assembly, repairs and carry decisions.
 - DeepInfra cursor advancement and completion reconcile durable topic outcomes through `batch-progress.ts`; settle already-handled paid rows as assembled — unrelated drained windows must never skip remaining topics or regenerate duplicates.
 - Temporary infrastructure errors (DB statement timeouts, network including truncated-stream EOF, 5xx/429) in batch windows are classified by `bulk-generate/transient-errors.ts` (tested): page reads retry, and the window hands off with a bounded `transient_retries` counter instead of failing topics — paid topics must never be marked failed by a brief outage.
-- DeepInfra writer, recipe-card and repair defaults resolve through `bulk-generate/recipe-card-model.ts` (tested); upgrade saved legacy DeepSeek writer selections only on future submissions and preserve paid files/results so model changes never rebill work. Per-job card overrides remain allowlisted; the default writer uses combined output rather than two same-model requests.
+- DeepInfra writer, recipe-card and repair models resolve through `bulk-generate/recipe-card-model.ts` and `src/lib/bulkModelSelection.ts` (tested): writers are allowlisted per template, only Recipe + Llama 3.1 8B splits prose/card, unknown or legacy IDs use the template default, repairs stay on the default model, and paid files/results are never rebilled.
 - Bulk workers drain returned paid windows before new duplicate scans; only watchdog requests launch global recovery, because self-continuation recovery recursively creates competing requests.
 
 - Photo checks (generate-post `visionAttempt`) try DeepInfra Gemma 3 12B, then 4B (`vision-chain.ts`, tested), with Lovable AI last; unreadable answers fall through rather than pass — keeps per-check cost low without loosening photo rules.
@@ -26,5 +26,3 @@
 - listicle_top3 'deepseek-only' mode routes every step and repair to DeepSeek-V4-Flash-0731 via `listicle-models.ts` (tested) — used for quality/cost comparison against Llama modes.
 - listicle_top3 product names are title-cased by tested `properCaseName` and rejected by tested `isVagueProductName` (vague describer, dangling end, no item word), getting one hinted re-ask before fallbacks — names like 'Young Bag' never said what the item was.
 - In-place rewrites with `rewrite_jobs.reuse_products` pass the post's existing Amazon products (tested `existing-products.ts`) to generate-post, which skips the Amazon search — used when a title's search returns too few products.
-
-- DeepInfra writer choices are allowlisted per template (`bulkModelSelection.ts`, `recipe-card-model.ts`, tested); only Recipe + Llama 3.1 8B uses the prose/card split, other picks write combined output — unknown or legacy IDs fall back to the template default.

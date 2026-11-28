@@ -124,7 +124,7 @@ export function build2027Card(num: number, p: Card2027, desc: string, extras: Pr
   <div class="l27-body">
   <h3 class="l27-title"><span class="l27-num">#${num}</span> ${esc(p.title)}</h3>
   ${p.imageUrl ? `<a href="${p.url}" target="_blank" rel="noopener noreferrer nofollow sponsored" class="l27-imgbox"><img src="${p.imageUrl}" alt="${esc(p.title)}" loading="lazy" /></a>` : ''}
-  <div style="text-align:center;margin:0 0 14px 0;"><a href="${p.url}" target="_blank" rel="noopener noreferrer nofollow sponsored" class="l27-buy">Buy on Amazon</a></div>
+  <div style="text-align:left;margin:0 0 14px 0;"><a href="${p.url}" target="_blank" rel="noopener noreferrer nofollow sponsored" class="l27-buy">Buy on Amazon</a></div>
   <div class="l27-divider"></div>
   <div class="l27-pills">${buildStars(rating, pal.accent)}${dollars}<span class="l27-pill">${tagIcon}${esc(tag)}</span><a class="l27-pill l27-rev" href="${reviewsUrl(p.asin, p.url)}" target="_blank" rel="noopener noreferrer nofollow sponsored">Read Reviews</a></div>
   ${paras}
@@ -134,15 +134,14 @@ export function build2027Card(num: number, p: Card2027, desc: string, extras: Pr
 }
 
 export function build2027FilterBar(tags: string[], tiers: number[]): string {
-  const btn = (group: string, val: string, label: string, on = false) => `<button type="button" class="l27-f${on ? ' on' : ''}" data-g="${group}" data-v="${esc(val)}">${esc(label)}</button>`;
-  const priceBtns = [btn('price', '0', 'All', true), ...PRICE_LABELS.map((l, i) => tiers.includes(i + 1) ? btn('price', String(i + 1), l) : '').filter(Boolean)];
-  const tagBtns = [btn('tag', '', 'All', true), ...[...new Set(tags)].sort().map((t) => btn('tag', t, t))];
+  const opt = (val: string, label: string) => `<option value="${esc(val)}">${esc(label)}</option>`;
+  const sel = (group: string, label: string, opts: string[]) => `<label class="l27-fg"><span class="l27-lab">${label}</span><select class="l27-sel" data-g="${group}" aria-label="${label}">${opts.join('')}</select></label>`;
+  const priceOpts = [opt('0', 'All'), ...PRICE_LABELS.map((l, i) => tiers.includes(i + 1) ? opt(String(i + 1), l) : '').filter(Boolean)];
+  const tagOpts = [opt('', 'All'), ...[...new Set(tags)].sort().map((t) => opt(t, t))];
   return `<div class="l27-filters">
-  <div class="l27-row"><span class="l27-lab">Price</span>${priceBtns.join('')}</div>
-  <div class="l27-row"><span class="l27-lab">Tags</span>${tagBtns.join('')}</div>
-  <div class="l27-row"><span class="l27-lab">Sort by</span>${btn('sort', 'pos', 'Our order', true)}${btn('sort', 'az', 'A - Z')}${btn('sort', 'za', 'Z - A')}<input type="search" class="l27-search" placeholder="Search" aria-label="Search products" /></div>
-  <p class="l27-empty" style="display:none;">No results found. <button type="button" class="l27-clear">Clear the filters?</button></p>
-</div>`;
+  ${sel('price', 'Price', priceOpts)}${sel('tag', 'Tags', tagOpts)}${sel('sort', 'Sort by', [opt('pos', 'Our order'), opt('az', 'A - Z'), opt('za', 'Z - A')])}<input type="search" class="l27-search" placeholder="Search" aria-label="Search products" />
+</div>
+<p class="l27-empty" style="display:none;">No results found. <button type="button" class="l27-clear">Clear the filters?</button></p>`;
 }
 
 export function build2027Styles(pal: Palette, font?: string | null): string {
@@ -151,29 +150,29 @@ export function build2027Styles(pal: Palette, font?: string | null): string {
   return `${fontOk ? `<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=${encodeURIComponent(f)}:wght@400;600;700&display=swap">` : ''}<style>
 .l27-post{${fontOk ? `font-family:'${f}',sans-serif;` : ''}}
 .l27-post *{${fontOk ? `font-family:'${f}',sans-serif !important;` : ''}box-sizing:border-box;}
-.l27-filters{background:${pal.tint};border:1px solid ${pal.border};border-radius:14px;padding:16px 18px;margin:10px 0 26px 0;}
-.l27-row{display:flex;align-items:center;gap:8px;margin:6px 0;overflow-x:auto;-webkit-overflow-scrolling:touch;white-space:nowrap;}
-.l27-lab{font-size:.8rem;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:${pal.dark};min-width:78px;}
-.l27-f{border:1px solid ${pal.border};background:#fff;color:${pal.dark};border-radius:999px;padding:6px 14px;font-size:.88rem;line-height:1.3;cursor:pointer;transition:all .15s ease;}
-.l27-f:hover{border-color:${pal.solid};}
-.l27-f.on{background:${pal.solid};border-color:${pal.solid};color:${pal.onSolid};}
-.l27-search{border:1px solid #8A94A3;border-radius:3px;background:#fff;padding:6px 8px;font-size:.88rem;min-width:170px;margin-left:auto;}
+.l27-filters{display:flex;align-items:center;gap:18px;background:#fff;border:1px solid #DDE2E8;border-radius:8px;padding:8px 14px;margin:10px 0 26px 0;overflow-x:auto;-webkit-overflow-scrolling:touch;white-space:nowrap;}
+.l27-fg{display:inline-flex;align-items:center;gap:8px;margin:0;}
+.l27-lab{font-size:.75rem;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:${pal.dark};}
+.l27-sel{border:1px solid ${pal.border};background:#fff;color:${pal.dark};border-radius:999px;padding:5px 12px;font-size:.88rem;cursor:pointer;}
+.l27-sel:focus{outline:none;border-color:${pal.solid};}
+.l27-search{border:1px solid #C5CCD5;border-radius:4px;background:#fff;padding:5px 8px;font-size:.88rem;min-width:150px;margin-left:auto;}
 .l27-clear{background:none;border:0;color:${pal.dark};text-decoration:underline;cursor:pointer;}
-.l27-list{display:flex;flex-direction:column;gap:28px;max-width:720px;margin:0 auto;}
-.l27-card{position:relative;background:#fff;border:1px solid #E6E9EE;border-radius:16px;overflow:hidden;box-shadow:0 4px 16px rgba(16,24,40,.06);width:100%;}
+.l27-list{display:flex;flex-direction:column;gap:36px;padding-top:12px;max-width:720px;margin:0 auto;}
+.l27-card{position:relative;overflow:visible !important;background:#fff;border:1px solid #E6E9EE;border-radius:16px;overflow:hidden;box-shadow:0 4px 16px rgba(16,24,40,.06);width:100%;}
 .l27-top{border-color:${pal.border};box-shadow:0 8px 24px rgba(16,24,40,.10);}
-.l27-banner{padding:16px 0 0 16px;}
-.l27-banner span{display:inline-block;background:${pal.solid};color:${pal.onSolid};font-weight:700;font-size:.85rem;letter-spacing:.03em;padding:7px 16px;border-radius:6px;box-shadow:0 2px 8px rgba(16,24,40,.12);}
+.l27-banner{position:absolute;top:-12px;left:-6px;z-index:2;padding:0;}
+.l27-banner span{display:inline-block;background:#111;color:#fff;font-weight:700;font-size:.85rem;letter-spacing:.02em;padding:7px 16px;border-radius:0;box-shadow:0 2px 8px rgba(16,24,40,.12);}
 .l27-body{padding:22px 24px;}
-.l27-title{font-size:1.3rem;font-weight:700;color:#1A202C;margin:0 0 16px 0;text-align:center;line-height:1.3;}
+.l27-top .l27-body{padding-top:30px;}
+.l27-title{font-size:1.3rem;font-weight:700;color:#1A202C;margin:0 0 16px 0;text-align:left;line-height:1.3;}
 .l27-num{color:${pal.accent};font-size:.95rem;margin-right:4px;}
-.l27-imgbox{display:flex;align-items:center;justify-content:center;height:300px;margin:0 0 16px 0;background:#fff;}
+.l27-imgbox{display:flex;align-items:center;justify-content:flex-start;height:300px;margin:0 0 16px 0;background:#fff;}
 .l27-imgbox img{max-height:300px;max-width:100%;width:auto;height:auto;object-fit:contain;box-shadow:none !important;transition:transform .2s ease;}
 .l27-imgbox img:hover{transform:scale(1.04);}
 .l27-buy{display:inline-block;background:${pal.solid};color:${pal.onSolid} !important;font-weight:700;text-decoration:none !important;padding:12px 34px;border-radius:999px;transition:transform .15s ease,box-shadow .15s ease;box-shadow:0 4px 12px rgba(16,24,40,.12);}
 .l27-buy:hover{transform:translateY(-1px);box-shadow:0 6px 16px rgba(16,24,40,.18);}
 .l27-divider{border-top:2px dotted #CBD2DB;margin:4px 0 16px 0;}
-.l27-pills{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:10px;margin:0 0 20px 0;}
+.l27-pills{display:flex;flex-wrap:wrap;justify-content:flex-start;align-items:center;gap:10px;margin:0 0 20px 0;}
 .l27-pill,.l27-stars{display:inline-flex;align-items:center;gap:2px;background:#fff;border:1px solid #D5DAE1;color:#2D3748;border-radius:999px;padding:7px 16px;font-size:.95rem;font-weight:600;line-height:1.4;}
 .l27-stars span{font-size:1.05rem;}
 .l27-stars b{margin-left:5px;font-weight:700;}
@@ -185,5 +184,5 @@ export function build2027Styles(pal: Palette, font?: string | null): string {
 
 /** Inline filter/sort/search; posts render fine without it if WordPress strips scripts. */
 export function build2027Script(): string {
-  return `<script>(function(){var r=document.currentScript&&document.currentScript.closest('.l27-post');if(!r)return;var L=r.querySelector('.l27-list');if(!L)return;var s={price:'0',tag:'',sort:'pos',q:''};var cards=[].slice.call(L.querySelectorAll('.l27-card'));function apply(){var n=0;cards.slice().sort(function(a,b){if(s.sort==='az')return a.dataset.name.localeCompare(b.dataset.name);if(s.sort==='za')return b.dataset.name.localeCompare(a.dataset.name);return a.dataset.pos-b.dataset.pos;}).forEach(function(c){L.appendChild(c);var ok=(s.price==='0'||c.dataset.price===s.price)&&(!s.tag||c.dataset.tag===s.tag)&&(!s.q||c.dataset.name.indexOf(s.q)>-1);c.style.display=ok?'':'none';if(ok)n++;});r.querySelector('.l27-empty').style.display=n?'none':'';}r.addEventListener('click',function(e){var b=e.target.closest('.l27-f');if(b){s[b.dataset.g]=b.dataset.v;[].forEach.call(r.querySelectorAll('.l27-f[data-g="'+b.dataset.g+'"]'),function(x){x.classList.toggle('on',x===b);});apply();}if(e.target.closest('.l27-clear')){s={price:'0',tag:'',sort:'pos',q:''};r.querySelector('.l27-search').value='';[].forEach.call(r.querySelectorAll('.l27-f'),function(x){x.classList.toggle('on',(x.dataset.g==='sort'?x.dataset.v==='pos':x.dataset.v===''||x.dataset.v==='0'));});apply();}});var q=r.querySelector('.l27-search');if(q)q.addEventListener('input',function(){s.q=q.value.trim().toLowerCase();apply();});})();</script>`;
+  return `<script>(function(){var r=document.currentScript&&document.currentScript.closest('.l27-post');if(!r)return;var L=r.querySelector('.l27-list');if(!L)return;var s={price:'0',tag:'',sort:'pos',q:''};var cards=[].slice.call(L.querySelectorAll('.l27-card'));var sels=[].slice.call(r.querySelectorAll('.l27-sel'));var q=r.querySelector('.l27-search');function apply(){var n=0;cards.slice().sort(function(a,b){if(s.sort==='az')return a.dataset.name.localeCompare(b.dataset.name);if(s.sort==='za')return b.dataset.name.localeCompare(a.dataset.name);return a.dataset.pos-b.dataset.pos;}).forEach(function(c){L.appendChild(c);var ok=(s.price==='0'||c.dataset.price===s.price)&&(!s.tag||c.dataset.tag===s.tag)&&(!s.q||c.dataset.name.indexOf(s.q)>-1);c.style.display=ok?'':'none';if(ok)n++;});var e=r.querySelector('.l27-empty');if(e)e.style.display=n?'none':'';}sels.forEach(function(x){x.addEventListener('change',function(){s[x.dataset.g]=x.value;apply();});});if(q)q.addEventListener('input',function(){s.q=q.value.trim().toLowerCase();apply();});r.addEventListener('click',function(e){if(e.target.closest('.l27-clear')){s={price:'0',tag:'',sort:'pos',q:''};if(q)q.value='';sels.forEach(function(x){x.selectedIndex=0;});apply();}});})();</script>`;
 }

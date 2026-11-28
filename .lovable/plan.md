@@ -14,10 +14,9 @@ A new copy of "Listicle Template with 3 Best Products". The current template sta
  Product title
  Product image (same size on every card)
  [ Buy on Amazon ]
- ($$$$$)  (Tag)                   <- small pills, $ count filled in by price
+ ★★★★☆ 4.6  ($$$$$)  (Tag)  (Read Reviews)   <- one row of small pills
  Description
  Pros / Cons (bold paragraphs, as today)
- [ Read Reviews ]                 <- links to the product's Amazon reviews
 
 [Banner: BEST BANG FOR YOUR BUCK] <- product 2
 [Banner: FUN FOR ANYONE]          <- product 3
@@ -34,6 +33,11 @@ Taken from Amazon's live price at writing time, shown only as $ signs, never as 
 - Five signs always show, the filled-in ones are dark, the rest faded (like Gift Rabbit).
 - No price from Amazon: the price pill is hidden.
 
+## Rating stars and reviews pill
+- Stars show Amazon's star rating (filled, half and empty stars plus the number), like Gift Lab.
+- "Read Reviews" is a pill in the same row, linking to the product's Amazon reviews page.
+- No rating from Amazon: stars are hidden, the reviews pill still shows.
+
 ## Tags
 From Amazon's product category (e.g. Toys → Fun, Apparel/Shoes → Fashion, Grocery → Food & Drink, Electronics → Tech, Kitchen/Home → Useful, Books/Arts → Creative, otherwise Gifts). The filter bar shows only the tags present in that post.
 
@@ -48,6 +52,7 @@ Price, tag, A-Z sort and search work on the live page with a small built-in scri
 - New template type `listicle_2027`; seed a template row copied from the `listicle_top3` one.
 - `generate-post`: route `listicle_2027` through the existing listicle_top3 pipeline (same models, Amazon query, product naming, featured-image skip); branch only at HTML assembly into new tested module `generate-post/listicle-2027.ts` with `priceTier(amount)`, `tagFor(productGroup)`, `buildCard(...)`, `buildFilterBar(...)`.
 - Read numeric price from `Offers.Listings[0].Price.Amount` (already requested) alongside productGroup.
+- Rating comes from the existing product `rating` field (already passed through); `buildStars(rating)` tested.
 - Reviews link: `https://www.amazon.com/product-reviews/{ASIN}?tag=...`.
 - Frontend: add type to `src/types`, `Templates.tsx`, `TemplateEditor.tsx`, and treat it like `listicle_top3` in `BulkGenerator.tsx` and `bulkModelSelection.ts` (tests updated).
 - `listicle_top3` code paths and output unchanged; tests confirm.

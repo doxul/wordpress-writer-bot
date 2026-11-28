@@ -28,3 +28,4 @@
 - In-place rewrites with `rewrite_jobs.reuse_products` pass the post's existing Amazon products (tested `existing-products.ts`) to generate-post, which skips the Amazon search — used when a title's search returns too few products.
 - WordPress 401/403/Cloudflare-block responses during duplicate checks or the pre-publish slug guard pause the bulk job immediately (`bulk-generate/wp-access.ts`, tested) — a refused check must never be read as "no duplicate".
 - Listicle 2027 (`listicle_2027`) runs the listicle_top3 pipeline unchanged and only swaps final HTML assembly to tested `generate-post/listicle-2027.ts` (banners, $ tiers, category tags, stars, brand palette, inline filters) — keeps listicle_top3 output untouched.
+- Listicle 2027 stars use Amazon's rating when present, else tested `estimateRating` (stable 4.3–4.8 per ASIN/title) — PA-API rarely returns ratings and the user chose always-visible stars.

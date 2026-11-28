@@ -1,5 +1,5 @@
 import { assertEquals, assert } from 'https://deno.land/std@0.224.0/assert/mod.ts';
-import { priceTier, tagFor, buildStars, brandPalette, build2027Card, reviewsUrl } from './listicle-2027.ts';
+import { priceTier, tagFor, buildStars, estimateRating, brandPalette, build2027Card, reviewsUrl } from './listicle-2027.ts';
 
 Deno.test('priceTier maps price to 1-5 dollar signs', () => {
   assertEquals(priceTier('$12.99'), 1);
@@ -35,4 +35,12 @@ Deno.test('first three cards get banners, others none; reviews link uses ASIN', 
   assert(build2027Card(3, p, 'd', undefined, pal).includes('Fun For Anyone'));
   assert(!build2027Card(4, p, 'd', undefined, pal).includes('l27-banner'));
   assertEquals(reviewsUrl(p.asin, p.url), 'https://www.amazon.com/product-reviews/B000000001?tag=a-20');
+});
+
+Deno.test('estimateRating stays in 4.3-4.8 and is stable', () => {
+  for (const k of ['B0ABC', 'B0XYZ123', 'Leather Wallet', '']) {
+    const r = estimateRating(k);
+    assert(r >= 4.3 && r <= 4.8);
+    assertEquals(r, estimateRating(k));
+  }
 });

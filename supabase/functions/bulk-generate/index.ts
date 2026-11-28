@@ -1796,7 +1796,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
   //          and publish through the normal save/publish path.
   // The 3-best-products listicle needs live Amazon lookups, so DeepInfra runs it live
   // with the Mistral/Llama split inside generate-post instead of the batch path.
-  const isDI = job.ai_provider === 'deepinfra' && (template as any)?.type !== 'listicle_top3';
+  const isDI = job.ai_provider === 'deepinfra' && !['listicle_top3', 'listicle_2027'].includes((template as any)?.type);
   const useBatch = isDI || ((job as any).use_batch === true && (job.ai_provider || 'mistral') === 'mistral');
   const diModel = resolveDeepinfraWriterModel(job.ai_model);
   // Llama keeps its prose split; the default Mistral model writes combined output.

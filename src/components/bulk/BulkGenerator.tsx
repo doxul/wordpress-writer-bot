@@ -172,6 +172,7 @@ export function BulkGenerator() {
   const sites = wordpressConfig?.sites || [];
   const selectedSite = sites.find(s => s.id === selectedSiteId);
   const selectedTemplate = templates?.find(t => t.id === selectedTemplateId);
+  const isTop3Like = selectedTemplate?.type === 'listicle_top3' || selectedTemplate?.type === 'listicle_2027';
   const isDeepinfraRecipe = provider === 'deepinfra' && selectedTemplate?.type === 'recipe';
   const selectedModel = resolveBulkModel(provider, selectedTemplate?.type, model);
 
@@ -404,8 +405,8 @@ export function BulkGenerator() {
           skip_duplicate_check: skipDuplicateCheck,
           use_research: useResearch,
           use_batch: useBatch,
-          style_color: selectedTemplate?.type === 'listicle_top3' && /^#[0-9a-fA-F]{6}$/.test(styleColor) ? styleColor : null,
-          style_font: selectedTemplate?.type === 'listicle_top3' && styleFont ? styleFont : null,
+          style_color: isTop3Like && /^#[0-9a-fA-F]{6}$/.test(styleColor) ? styleColor : null,
+          style_font: isTop3Like && styleFont ? styleFont : null,
         })
         .select()
         .single();
@@ -532,7 +533,7 @@ export function BulkGenerator() {
     }
   };
 
-  const models = provider === 'mistral' ? mistralModels : provider === 'deepseek' ? deepseekModels : provider === 'lovable-ai' ? googleModels : provider === 'openai' ? openaiModels : provider === 'zai' ? zaiModels : provider === 'deepinfra' ? (selectedTemplate?.type === 'listicle_top3' ? deepinfraListicleModels : isDeepinfraRecipe ? deepinfraRecipeModels : deepinfraModels) : claudeModels;
+  const models = provider === 'mistral' ? mistralModels : provider === 'deepseek' ? deepseekModels : provider === 'lovable-ai' ? googleModels : provider === 'openai' ? openaiModels : provider === 'zai' ? zaiModels : provider === 'deepinfra' ? (isTop3Like ? deepinfraListicleModels : isDeepinfraRecipe ? deepinfraRecipeModels : deepinfraModels) : claudeModels;
   const selectedCount = topicStatuses.filter(t => t.selected).length;
 
   const getSiteName = (siteId: string | null) => {
@@ -966,7 +967,7 @@ export function BulkGenerator() {
                 />
               </div>
 
-              {selectedTemplate?.type === 'listicle_top3' && (
+              {isTop3Like && (
                 <div className="space-y-3 rounded-lg border border-border/50 bg-muted/30 p-4">
                   <Label>Look for this run</Label>
                   <p className="text-xs text-muted-foreground">Only this bulk run uses these. Leave blank to use the template's settings.</p>

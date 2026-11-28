@@ -14,7 +14,7 @@ export const DEEPINFRA_LISTICLE_ALLOWED = [DEEPINFRA_LISTICLE_LLAMA_ONLY, DEEPIN
 
 export function resolveBulkModel(provider: string, templateType: string | undefined, model: string): string {
   if (provider !== 'deepinfra') return model;
-  const allowed = templateType === 'listicle_top3' ? DEEPINFRA_LISTICLE_ALLOWED
+  const allowed = templateType === 'listicle_top3' || templateType === 'listicle_2027' ? DEEPINFRA_LISTICLE_ALLOWED
     : templateType === 'recipe' ? DEEPINFRA_RECIPE_ALLOWED : DEEPINFRA_STANDARD_ALLOWED;
   return allowed.includes(model) ? model : allowed[0];
 }

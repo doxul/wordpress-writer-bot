@@ -4,6 +4,7 @@ import { recipeImageQueries } from './recipe-image-queries.ts';
 import { spreadParagraphs, stepLinesHtml, wordCount, flattenSteps } from './recipe-spacing.ts';
 import { needsListicleRepair, LISTICLE_LLAMA, isListicleLlamaOnly, isListicleMistralOnly, isListicleLlamaQwen, LISTICLE_QWEN, isListicleDeepSeekOnly, resolveListicleModel, listicleRepairModel } from './listicle-models.ts';
 import { pickTop3ByReviews, pickTop3ByReviewOrder, top3AmazonQuery, top3BroaderQueries, pickTop3ByAmazonOrder, audienceGender, productConflictsAudience, audienceAge, productConflictsAge, nameFromAmazonTitle, acceptProductName, acceptLooseProductName, productNameKey, buildTop3Section, buildTop3ProductBlock, amazonButtonStyle, top3FontStyle, buildExtrasPrompt, parseExtras, stripIntroPreamble, isRefusalDescription, chunkIndexes, TOP3_DESC_CHUNK, productFactSheet, itemTypeWord, descriptionDrifts, isFillerOnlyName, isVagueProductName, properCaseName, nameMatchesDescription, factFallbackName, copiesAmazonWording, moreHeading, listOrderTopLast } from './listicle-top3.ts';
+import { brandPalette, build2027Card, build2027FilterBar, build2027Styles, build2027Script, priceTier, tagFor } from './listicle-2027.ts';
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { scoreResearch, groundingReport } from "../_shared/grounding.ts";
 import { creatorsConfigured, creatorsSearch } from "../_shared/amazon-creators.ts";
@@ -7027,7 +7028,9 @@ async function handleRequest(req: Request): Promise<Response> {
     console.log(`Facts model: ${currentFactsModel}`);
     currentTemplateType = (request.templateType || '').toString().trim().toLowerCase();
     // The 3-best-products listicle shares the listicle writing instructions; only its layout differs.
-    const isListicleTop3 = currentTemplateType === 'listicle_top3';
+    // listicle_2027 reuses the whole listicle_top3 pipeline; only the final layout differs.
+    const isListicle2027 = currentTemplateType === 'listicle_2027';
+    const isListicleTop3 = currentTemplateType === 'listicle_top3' || isListicle2027;
     if (isListicleTop3) currentTemplateType = 'listicle';
     // DeepInfra live writing (Mistral/Llama split) is only wired for the 3-best-products listicle.
     listicleDeepinfra = isListicleTop3 && currentProvider === 'deepinfra';
@@ -15516,6 +15519,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
     const cleanIntro = isListicleTop3 ? stripIntroPreamble(stripAsterisks(introContent)) : stripAsterisks(introContent);
     let listBody = productBlocks.join('\n');
     let top3Html = '';
+    let l27Head = '';
     if (isListicleTop3) {
       // Writer sometimes echoes the topic ("Best Gifts For Grandpa…") as a product name, and
       // raw Amazon names read choppy ("Gardening Men"); ask for a short, clean product name instead.
@@ -15565,6 +15569,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         asin: r.product.asin,
         rating: r.product.rating,
         reviewCount: r.product.reviewCount,
+        productGroup: r.product.productGroup,
       }));
       let extras: ReturnType<typeof parseExtras> = new Array(cards.length).fill(undefined);
       // Write pros/cons in small parallel groups: one call for all 10 products
@@ -15598,15 +15603,30 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         }));
       }
       // Top 3 = Amazon's first 3 results for the exact phrase (no extra searches).
+      if (isListicle2027) {
+        // One list of all products in Amazon order; first 3 get banners (no top-3 row, no "More" heading).
+        const pal = brandPalette((request as any).themeColor);
+        listBody = `<div class="l27-list">${cards.map((c, i) => build2027Card(i + 1, c, stripAsterisks(keptResults[i].productDescription), extras[i], pal)).join('\n')}</div>`;
+        top3Html = build2027FilterBar(cards.map((c) => tagFor(c.productGroup)), cards.map((c) => priceTier(c.price)).filter((t): t is number => t !== null));
+        l27Head = build2027Styles(pal, (request as any).fontFamily);
+      }
       const top3Idx = pickTop3ByAmazonOrder(cards.length);
       // Lower list: top picks move to the end so the list doesn't open with repeats.
-      listBody = listOrderTopLast(keptResults.length, top3Idx)
+      if (!isListicle2027) listBody = listOrderTopLast(keptResults.length, top3Idx)
         .map((i, pos) => buildTop3ProductBlock(pos + 1, cards[i], stripAsterisks(keptResults[i].productDescription), extras[i]))
         .join('\n');
-      top3Html = amazonButtonStyle((request as any).themeColor) + buildTop3Section(topic, top3Idx.map((i) => cards[i]));
+      if (!isListicle2027) top3Html = amazonButtonStyle((request as any).themeColor) + buildTop3Section(topic, top3Idx.map((i) => cards[i]));
     }
-    const top3Font = isListicleTop3 ? top3FontStyle((request as any).fontFamily) : '';
-    const content = `${mobileStyles}${top3Font}
+    const top3Font = isListicleTop3 && !isListicle2027 ? top3FontStyle((request as any).fontFamily) : '';
+    const content = isListicle2027 ? `${mobileStyles}${l27Head}
+<div class="l27-post">
+<div style="margin-bottom: 30px;">
+${cleanIntro}
+</div>
+${top3Html}
+${listBody}
+${build2027Script()}
+</div>` : `${mobileStyles}${top3Font}
 ${top3Font ? '<div class="top3-post">' : ''}
 <div style="margin-bottom: 30px;">
 ${cleanIntro}

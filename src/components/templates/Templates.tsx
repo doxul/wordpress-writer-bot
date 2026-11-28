@@ -12,6 +12,7 @@ import type { ContentTemplate } from '@/types';
 const typeColors: Record<string, string> = {
   listicle: 'bg-primary/20 text-primary',
   listicle_top3: 'bg-primary/20 text-primary',
+  listicle_2027: 'bg-primary/20 text-primary',
   howto: 'bg-success/20 text-success',
   review: 'bg-warning/20 text-warning',
   comparison: 'bg-accent/20 text-accent',

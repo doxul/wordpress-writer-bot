@@ -90,7 +90,7 @@ export interface AISettings {
 export interface ContentTemplate {
   id: string;
   name: string;
-  type: 'listicle' | 'listicle_top3' | 'howto' | 'review' | 'comparison' | 'article' | 'recipe' | 'infolist' | 'joke' | 'fashion_news';
+  type: 'listicle' | 'listicle_top3' | 'listicle_2027' | 'howto' | 'review' | 'comparison' | 'article' | 'recipe' | 'infolist' | 'joke' | 'fashion_news';
   itemCount: number;
   includeImages: boolean;
   includeAffiliateLinks: boolean;

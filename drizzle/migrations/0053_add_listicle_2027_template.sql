@@ -1,0 +1,5 @@
+ALTER TABLE public.content_templates DROP CONSTRAINT content_templates_type_check;
+ALTER TABLE public.content_templates ADD CONSTRAINT content_templates_type_check CHECK (type = ANY (ARRAY['listicle','listicle_top3','listicle_2027','howto','review','comparison','article','recipe','infolist','joke','fashion_news']));
+INSERT INTO public.content_templates (user_id,name,type,item_count,include_images,include_affiliate_links,tone,is_default,intro_prompt,product_prompt,description,content_prompt,section_1_prompt,section_2_prompt,heading_prompt,recipe_prompt,conclusion_prompt,theme_color,font_family,custom_top_image_url,joke_prompt,rss_feeds,rewrite_prompt)
+SELECT user_id,'Listicle Template 2027','listicle_2027',item_count,include_images,include_affiliate_links,tone,false,intro_prompt,product_prompt,description,content_prompt,section_1_prompt,section_2_prompt,heading_prompt,recipe_prompt,conclusion_prompt,theme_color,font_family,custom_top_image_url,joke_prompt,rss_feeds,rewrite_prompt
+FROM public.content_templates WHERE id='6c00f654-847f-453f-a9fa-0d7a19fce853';

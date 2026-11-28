@@ -372,6 +372,13 @@
       "when": 1794468087778,
       "tag": "0052_rewrite_jobs_reuse_products",
       "breakpoints": true
+    },
+    {
+      "idx": 53,
+      "version": "7",
+      "when": 1795886988671,
+      "tag": "0053_add_listicle_2027_template",
+      "breakpoints": true
     }
   ]
 }

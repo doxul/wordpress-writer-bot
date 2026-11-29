@@ -301,3 +301,122 @@ ${fontOk ? `.l27-filters,.l27-filters *,.l27-banner,.l27-banner *,.l27-pill,.l27
 export function build2027Script(): string {
   return `<script>(function(){var r=document.currentScript&&document.currentScript.closest('.l27-post');if(!r)return;var L=r.querySelector('.l27-list');if(!L)return;var s={price:'0',tag:'',sort:'pos',q:''};var cards=[].slice.call(L.querySelectorAll('.l27-card'));var sels=[].slice.call(r.querySelectorAll('.l27-sel'));var q=r.querySelector('.l27-search');function apply(){var n=0;cards.slice().sort(function(a,b){if(s.sort==='az')return a.dataset.name.localeCompare(b.dataset.name);if(s.sort==='za')return b.dataset.name.localeCompare(a.dataset.name);return a.dataset.pos-b.dataset.pos;}).forEach(function(c){L.appendChild(c);var ok=(s.price==='0'||c.dataset.price===s.price)&&(!s.tag||c.dataset.tag===s.tag)&&(!s.q||c.dataset.name.indexOf(s.q)>-1);c.style.display=ok?'':'none';if(ok)n++;});var e=r.querySelector('.l27-empty');if(e)e.style.display=n?'none':'';}sels.forEach(function(x){x.addEventListener('change',function(){s[x.dataset.g]=x.value;apply();});});if(q)q.addEventListener('input',function(){s.q=q.value.trim().toLowerCase();apply();});r.addEventListener('click',function(e){if(e.target.closest('.l27-clear')){s={price:'0',tag:'',sort:'pos',q:''};if(q)q.value='';sels.forEach(function(x){x.selectedIndex=0;});apply();}});})();</script>`;
 }
+
+// ---- Deals box (GiftRabbit "Cyber Monday deals on …") and selection-criteria callout ----
+
+export interface DealInfo { badge?: string; endTime?: string; savingsPct?: number }
+export interface DealItem { asin?: string; title: string; imageUrl: string; url: string; deal?: DealInfo }
+
+export const DEALS_MIN = 2;
+export const DEALS_MAX = 4;
+
+/** Products with a live Amazon deal (badge, not yet ended), unique by ASIN, max 4; [] when fewer than 2. */
+export function pickDealItems<T extends DealItem>(products: T[], now = Date.now()): T[] {
+  const seen = new Set<string>();
+  const out: T[] = [];
+  for (const p of products) {
+    const d = p.deal;
+    if (!d || !(d.badge || '').trim() || !p.imageUrl || !p.url) continue;
+    const end = d.endTime ? Date.parse(d.endTime) : NaN;
+    if (Number.isFinite(end) && end <= now) continue;
+    const key = (p.asin || p.url).toUpperCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(p);
+    if (out.length >= DEALS_MAX) break;
+  }
+  return out.length >= DEALS_MIN ? out : [];
+}
+
+function eventOf(badges: string[]): string | null {
+  const all = badges.join(' ').toLowerCase();
+  if (/cyber\s*monday/.test(all)) return 'Cyber Monday';
+  if (/black\s*friday/.test(all)) return 'Black Friday';
+  if (/prime\s*(big\s*deal\s*)?day/.test(all)) return 'Prime Day';
+  return null;
+}
+
+/** "Cyber Monday deals on gifts for 70-year-old women", or "Deals on …" for other sales. */
+export function dealHeading(badges: string[], topic: string): string {
+  const t = String(topic || 'gifts').replace(/^(the\s+)?(\d+\s+)?(best|top|great|cool|unique)\s+/i, '').trim().toLowerCase() || 'gifts';
+  const subject = /gift/.test(t) ? t : `${t} gifts`;
+  const ev = eventOf(badges);
+  return ev ? `${ev} deals on ${subject}` : `Deals on ${subject}`;
+}
+
+/** Tile badge text: "Cyber Monday deal", else Amazon's badge, else "-NN%". */
+export function dealBadge(d: DealInfo | undefined): string {
+  const ev = eventOf([d?.badge || '']);
+  if (ev) return `${ev} deal`;
+  const b = String(d?.badge || '').trim();
+  if (b) return b.length > 24 ? 'Limited time deal' : b;
+  return d?.savingsPct ? `-${Math.round(d.savingsPct)}%` : 'Deal';
+}
+
+export function renderDealsBox(items: DealItem[], topic: string, pal: Palette): string {
+  if (items.length < DEALS_MIN) return '';
+  const ends = items.map((i) => (i.deal?.endTime ? Date.parse(i.deal.endTime) : NaN)).filter(Number.isFinite) as number[];
+  const end = ends.length ? Math.max(...ends) : 0;
+  const tiles = items.map((i) => {
+    const until = i.deal?.endTime && Number.isFinite(Date.parse(i.deal.endTime)) ? Math.floor(Date.parse(i.deal.endTime) / 1000) : 0;
+    return `<li${until ? ` data-until="${until}"` : ''}><a class="l27d-tile" href="${esc(i.url)}" rel="nofollow noopener sponsored" target="_blank"><span class="l27d-img"><img class="no-lazy skip-lazy" src="${esc(i.imageUrl)}" alt="" width="104" height="104" decoding="async"></span><span class="l27d-badge">${esc(dealBadge(i.deal))}</span><span class="l27d-name">${esc(i.title)}</span></a></li>`;
+  }).join('');
+  const heading = dealHeading(items.map((i) => i.deal?.badge || ''), topic);
+  const ev = eventOf(items.map((i) => i.deal?.badge || ''));
+  const timer = end ? `<div class="l27d-timer" role="timer" aria-live="off"><span>Ends in</span><span class="l27d-u"><b>0</b><b>0</b><i>h</i></span><span class="l27d-u"><b>0</b><b>0</b><i>m</i></span><span class="l27d-u"><b>0</b><b>0</b><i>s</i></span></div>` : '';
+  const css = `<style>
+.l27d{margin:2.5rem 0;clear:both;color:#241C22;}
+.l27d-box{padding:1rem 1.125rem 1.125rem;background:${pal.tint};border:1px solid #EADFD8;border-radius:.875rem;}
+.l27d-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.375rem 1rem;}
+.l27d-title{font-weight:700;font-size:1.25rem;line-height:1.75rem;color:#241C22;margin:0;}
+.l27d-timer{display:flex;align-items:center;gap:.3em;height:1.75rem;white-space:nowrap;color:#241C22;}
+.l27d-timer>span:first-child{margin-right:.1em;font-weight:600;font-size:.9375rem;}
+.l27d-u{display:flex;align-items:center;gap:1px;}
+.l27d-u b{display:inline-block;width:.95rem;height:1.75rem;line-height:1.75rem;text-align:center;background:${pal.dark};color:#fff;border-radius:.1875rem;font-weight:700;font-size:1.05rem;font-variant-numeric:tabular-nums;}
+.l27d-u i{margin-left:1px;font-style:normal;font-weight:600;font-size:.8125rem;}
+.l27d-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(7rem,1fr));gap:.75rem;margin:.875rem 0 0;padding:0;list-style:none;}
+.l27d-grid li{margin:0;padding:0;display:flex;}
+.l27d-grid li::before,.l27d-grid li::marker{content:none;}
+.l27d a.l27d-tile{display:flex;flex-direction:column;flex:1 1 0%;min-width:0;padding:.75rem;background:#fff;border:1px solid #EADFD8;border-radius:.5rem;color:#241C22;text-decoration:none !important;box-shadow:none;}
+.l27d-img{display:flex;align-items:center;justify-content:center;height:6.5rem;background:#fff;border-radius:.5rem;}
+.l27d-img img{display:block;width:6.5rem;height:6.5rem;max-width:100%;object-fit:contain;margin:0;border-radius:0;box-shadow:none;}
+.l27d-badge{align-self:flex-start;margin-top:.5rem;padding:.125rem .5rem;border-radius:999px;background:${pal.tint};color:${pal.dark};font-weight:700;font-size:.6875rem;line-height:1.5;white-space:nowrap;}
+.l27d-name{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;overflow-wrap:anywhere;min-height:2.6em;margin-top:.375rem;font-weight:600;font-size:.875rem;line-height:1.3;}
+.l27d-tile:hover .l27d-name{text-decoration:underline;text-underline-offset:.15em;}
+@media (max-width:600px){.l27d-box{padding:.875rem;}.l27d-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:.5rem;margin:.625rem 0 0;}.l27d a.l27d-tile{padding:.5rem .625rem;}.l27d-img{height:5rem;}.l27d-img img{width:5rem;height:5rem;}.l27d-timer{display:none;}}
+</style>`;
+  const script = `<script>(function(){var s=document.currentScript,b=s&&s.previousElementSibling;if(!b||!b.classList.contains('l27d'))return;var end=+b.getAttribute('data-end')||0;function t(){var n=Date.now()/1e3;[].forEach.call(b.querySelectorAll('li[data-until]'),function(li){if(+li.getAttribute('data-until')<=n)li.style.display='none';});var live=[].filter.call(b.querySelectorAll('.l27d-grid li'),function(li){return li.style.display!=='none';}).length;if((end&&end<=n)||live<${DEALS_MIN}){b.style.display='none';return false;}if(!end)return true;var d=Math.max(0,Math.floor(end-n)),h=Math.min(99,Math.floor(d/3600)),m=Math.floor(d%3600/60),x=d%60,v=[h,m,x],u=b.querySelectorAll('.l27d-u');for(var i=0;i<u.length;i++){var q=u[i].querySelectorAll('b'),p=('0'+v[i]).slice(-2);q[0].textContent=p[0];q[1].textContent=p[1];}return true;}if(t())var k=setInterval(function(){if(!t())clearInterval(k);},1000);})();</script>`;
+  return `${css}<section class="l27d"${end ? ` data-end="${Math.floor(end / 1000)}"` : ''}${ev ? ` data-event="${esc(ev)}"` : ''}><div class="l27d-box"><div class="l27d-head"><p class="l27d-title">${esc(heading)}</p>${timer}</div><ul class="l27d-grid">${tiles}</ul></div></section>${script}`;
+}
+
+export function buildCriteriaPrompt(title: string, names: string[]): string {
+  return `Write the "Our Gift Selection Criteria" paragraph for a gift guide titled "${title}".
+Picks include: ${names.slice(0, 8).join('; ')}.
+Write ONE paragraph of 60 to 90 words: who these gifts are for, the balance you aimed for (usefulness, fun, range of budgets and interests), and that you read current reviews, confirm items are in stock and worth buying now, and swap out discontinued ones. Warm, plain, first person plural ("we"). No heading, no lists, no markdown, no quotes. Output only the paragraph.`;
+}
+
+export function fallbackCriteria(title: string): string {
+  const t = String(title || 'this list').replace(/^\s*\d+\s+/, '').trim();
+  return `Every pick in ${t} is chosen for one simple test: will it actually get used and loved, or end up forgotten in a drawer? We balanced practical favorites with fun surprises across a range of budgets and interests. We read through current reviews, confirm each item is in stock and worth buying right now, and swap out anything that goes out of production, so the list stays fresh and useful.`;
+}
+
+/** Cleans the writer's criteria answer; null when unusable (caller uses fallbackCriteria). */
+export function cleanCriteria(raw: string | null | undefined): string | null {
+  let s = String(raw || '').replace(/<[^>]+>/g, ' ').replace(/[*#_`"]/g, '').replace(/^\s*our gift selection criteria\s*:?\s*/i, '').replace(/\s+/g, ' ').trim();
+  const words = s.split(' ').filter(Boolean).length;
+  if (words < 30 || words > 160) return null;
+  if (!/[.!?]$/.test(s)) s = s.replace(/[,;:\s]+$/, '') + '.';
+  return s;
+}
+
+export function renderCriteriaBox(text: string, pal: Palette): string {
+  const tag = encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 34 18'><path d='M6 9 L11 3.4' fill='none' stroke='${pal.dark}' stroke-width='1.3' stroke-linecap='round'/><path d='M11 2H30a2 2 0 0 1 2 2V14a2 2 0 0 1-2 2H11L3 9Z' fill='${pal.solid}'/><circle cx='7.4' cy='9' r='1.7' fill='#FFFFFF'/></svg>`);
+  return `<style>
+.l27c{position:relative;background:#fff;border:1.5px solid #D8C4BA;border-radius:.875rem;padding:1.25rem 1.5rem;margin:1.75rem 0;box-shadow:0 1px 2px rgba(36,28,34,.06),0 2px 8px rgba(36,28,34,.05);overflow:hidden;}
+.l27c::before{content:"";position:absolute;left:0;top:0;bottom:0;width:.5rem;background:repeating-linear-gradient(45deg,${pal.solid} 0 8px,${pal.dark} 8px 16px);}
+.l27c-heading{display:flex;align-items:center;gap:.6rem;font-weight:600;font-size:1.25rem;margin:0 0 .3rem;color:#241C22;}
+.l27c-heading::before{content:"";flex:none;width:2rem;height:2rem;border-radius:8px;background:${pal.tint} url("data:image/svg+xml,${tag}") center/1.3rem no-repeat;clip-path:polygon(30% 0,100% 0,100% 100%,30% 100%,0 50%);}
+.l27c-description{margin:0;color:#5A4E56;}
+.l27c-description p{margin:0;}
+</style><div class="l27c"><p class="l27c-heading">Our Gift Selection Criteria</p><div class="l27c-description"><p>${esc(text)}</p></div></div>`;
+}

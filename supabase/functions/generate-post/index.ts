@@ -4,7 +4,7 @@ import { recipeImageQueries } from './recipe-image-queries.ts';
 import { spreadParagraphs, stepLinesHtml, wordCount, flattenSteps } from './recipe-spacing.ts';
 import { needsListicleRepair, LISTICLE_LLAMA, isListicleLlamaOnly, isListicleMistralOnly, isListicleLlamaQwen, LISTICLE_QWEN, isListicleDeepSeekOnly, resolveListicleModel, listicleRepairModel } from './listicle-models.ts';
 import { pickTop3ByReviews, pickTop3ByReviewOrder, top3AmazonQuery, top3BroaderQueries, pickTop3ByAmazonOrder, audienceGender, productConflictsAudience, audienceAge, productConflictsAge, nameFromAmazonTitle, acceptProductName, acceptLooseProductName, productNameKey, buildTop3Section, buildTop3ProductBlock, amazonButtonStyle, top3FontStyle, buildExtrasPrompt, parseExtras, stripIntroPreamble, isRefusalDescription, chunkIndexes, TOP3_DESC_CHUNK, productFactSheet, itemTypeWord, descriptionDrifts, isFillerOnlyName, isVagueProductName, properCaseName, nameMatchesDescription, factFallbackName, copiesAmazonWording, moreHeading, listOrderTopLast } from './listicle-top3.ts';
-import { brandPalette, build2027Card, build2027FilterBar, build2027Styles, build2027Script, buildCategoryPrompt, parseCategories, normalizeCategory, l27ItemCount, PRICE_BANDS, priceBandOf, pickByPriceBands } from './listicle-2027.ts';
+import { brandPalette, build2027Card, pickDealItems, renderDealsBox, renderCriteriaBox, buildCriteriaPrompt, cleanCriteria, fallbackCriteria, build2027FilterBar, build2027Styles, build2027Script, buildCategoryPrompt, parseCategories, normalizeCategory, l27ItemCount, PRICE_BANDS, priceBandOf, pickByPriceBands } from './listicle-2027.ts';
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { scoreResearch, groundingReport } from "../_shared/grounding.ts";
 import { creatorsConfigured, creatorsSearch } from "../_shared/amazon-creators.ts";
@@ -514,6 +514,7 @@ interface AmazonProduct {
   color?: string;
   size?: string;
   unitCount?: number;
+  deal?: { badge?: string; endTime?: string; savingsPct?: number };
 }
 
 interface GenerateRequest {
@@ -740,6 +741,7 @@ async function searchAmazon(
           color: item.ItemInfo?.ProductInfo?.Color?.DisplayValue || undefined,
           size: item.ItemInfo?.ProductInfo?.Size?.DisplayValue || undefined,
           unitCount: Number(item.ItemInfo?.ProductInfo?.UnitCount?.DisplayValue) || undefined,
+          deal: (() => { const pct = Number(item.Offers?.Listings?.[0]?.Price?.Savings?.Percentage); return pct > 0 ? { savingsPct: pct } : undefined; })(),
         }));
       }
 
@@ -15547,6 +15549,8 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
     let listBody = productBlocks.join('\n');
     let top3Html = '';
     let l27Head = '';
+    let l27Deals = '';
+    let l27Criteria = '';
     if (isListicleTop3) {
       // Writer sometimes echoes the topic ("Best Gifts For Grandpa…") as a product name, and
       // raw Amazon names read choppy ("Gardening Men"); ask for a short, clean product name instead.
@@ -15636,12 +15640,21 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         // One AI call picks a shopper category per product from a fixed list (keyword fallback per item).
         const names = cards.map((c) => c.title);
         let cats = names.map((n) => normalizeCategory('', n));
-        try {
-          progress(`Choosing categories for ${names.length} products`);
-          cats = parseCategories(await generateWithAI(buildCategoryPrompt(names), true, undefined, undefined, false, 'top3-title'), names);
-        } catch (e) {
-          console.warn('L27 category step failed, using keyword fallback:', e instanceof Error ? e.message : e);
-        }
+        progress(`Choosing categories for ${names.length} products`);
+        const [catRaw, critRaw] = await Promise.all([
+          generateWithAI(buildCategoryPrompt(names), true, undefined, undefined, false, 'top3-title').catch((e) => { console.warn('L27 category step failed, using keyword fallback:', e instanceof Error ? e.message : e); return null; }),
+          generateWithAI(buildCriteriaPrompt(title || topic, names), false, undefined, undefined, false, 'top3-title').catch((e) => { console.warn('L27 criteria step failed, using fallback:', e instanceof Error ? e.message : e); return null; }),
+        ]);
+        if (catRaw) { try { cats = parseCategories(catRaw, names); } catch (_) { /* keyword fallback */ } }
+        l27Criteria = renderCriteriaBox(cleanCriteria(critRaw) || fallbackCriteria(title || topic), pal);
+        // Deals box: listed products first, then other related candidates that carry a live Amazon deal.
+        const dealPool = [
+          ...cards.map((c, i) => ({ asin: c.asin, title: c.title, imageUrl: c.imageUrl, url: c.url, deal: keptResults[i].product.deal })),
+          ...uniqueCandidates.filter((p: AmazonProduct) => p.deal && !cards.some((c) => c.asin === p.asin)).map((p: AmazonProduct) => ({ asin: p.asin, title: cleanAmazonTitle(p.title).split(/\s+/).slice(0, 7).join(' '), imageUrl: p.imageUrl, url: p.detailPageUrl, deal: p.deal })),
+        ];
+        const dealItems = pickDealItems(dealPool);
+        console.log(`L27 deals: ${dealPool.filter((d) => d.deal?.badge).length} badged, showing ${dealItems.length}`);
+        l27Deals = renderDealsBox(dealItems, topic, pal);
         cards.forEach((c: any, i: number) => { c.category = cats[i]; });
         listBody = `<div class="l27-list">${cards.map((c, i) => build2027Card(i + 1, c, stripAsterisks(keptResults[i].productDescription), extras[i], pal)).join('\n')}</div>`;
         top3Html = build2027FilterBar(cats);
@@ -15660,8 +15673,10 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
 <div style="margin-bottom: 30px;">
 ${cleanIntro}
 </div>
+${l27Deals}
 ${top3Html}
 ${listBody}
+${l27Criteria}
 ${build2027Script()}
 </div>` : `${mobileStyles}${top3Font}
 ${top3Font ? '<div class="top3-post">' : ''}

@@ -110,3 +110,39 @@ Deno.test("2027 product titles are WordPress-styled H2s with brand underline", (
   if (!css.includes(".l27-title::after") || !css.includes("margin-bottom:10px")) throw new Error("missing underline");
   if (/\.l27-post \*\{[^}]*font-family/.test(css)) throw new Error("font forced on all text");
 });
+
+import { pickDealItems, dealHeading, dealBadge, renderDealsBox, renderCriteriaBox, fallbackCriteria, cleanCriteria } from './listicle-2027.ts';
+
+const NOW = Date.parse('2026-11-29T12:00:00Z');
+const di = (asin: string, badge?: string, endTime?: string) => ({ asin, title: `Item ${asin}`, imageUrl: 'https://m.media-amazon.com/i.jpg', url: `https://amazon.com/dp/${asin}`, deal: badge ? { badge, endTime } : undefined });
+
+Deno.test('pickDealItems keeps only live deals, unique, max 4', () => {
+  const r = pickDealItems([di('A', 'Cyber Monday Deal', '2026-12-01T00:00:00Z'), di('A', 'Cyber Monday Deal'), di('B', 'Limited time deal', '2026-11-28T00:00:00Z'), di('C'), di('D', 'Deal'), di('E', 'Deal'), di('F', 'Deal'), di('G', 'Deal')], NOW);
+  if (r.map((x) => x.asin).join() !== 'A,D,E,F') throw new Error(r.map((x) => x.asin).join());
+});
+
+Deno.test('pickDealItems returns nothing when fewer than 2 live deals', () => {
+  const r = pickDealItems([di('A', 'Deal'), di('B', 'Deal', '2026-11-01T00:00:00Z'), di('C')], NOW);
+  if (r.length !== 0) throw new Error('expected empty');
+});
+
+Deno.test('dealHeading names the sale event', () => {
+  if (dealHeading(['Cyber Monday Deal'], 'Best Gifts for 70 Year Old Women') !== 'Cyber Monday deals on gifts for 70 year old women') throw new Error('cm');
+  if (dealHeading(['Black Friday Deal'], 'teen') !== 'Black Friday deals on teen gifts') throw new Error('bf');
+  if (dealHeading(['Limited time deal'], 'gifts for dad') !== 'Deals on gifts for dad') throw new Error('generic');
+  if (dealBadge({ badge: 'Cyber Monday Deal' }) !== 'Cyber Monday deal') throw new Error('badge');
+});
+
+Deno.test('renderDealsBox is empty under 2 items and has end time otherwise', () => {
+  const pal = brandPalette('#E9631C');
+  if (renderDealsBox([di('A', 'Deal')], 'x', pal) !== '') throw new Error('should be empty');
+  const html = renderDealsBox([di('A', 'Cyber Monday Deal', '2026-12-01T00:00:00Z'), di('B', 'Cyber Monday Deal', '2026-12-01T08:00:00Z')], 'gifts for dad', pal);
+  if (!html.includes(`data-end="${Date.parse('2026-12-01T08:00:00Z') / 1000}"`) || !html.includes('Cyber Monday deals on gifts for dad')) throw new Error(html.slice(0, 300));
+});
+
+Deno.test('criteria box uses brand colour side border and fallback text', () => {
+  const pal = brandPalette('#E9631C');
+  const html = renderCriteriaBox(fallbackCriteria('25 Gifts for Dad'), pal);
+  if (!html.includes(`repeating-linear-gradient(45deg,${pal.solid} 0 8px,${pal.dark} 8px 16px)`) || !html.includes('Our Gift Selection Criteria')) throw new Error('box');
+  if (cleanCriteria('too short') !== null) throw new Error('short accepted');
+});

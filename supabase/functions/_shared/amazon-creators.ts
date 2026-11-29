@@ -1,3 +1,26 @@
+  const base = ['images.primary.large', 'itemInfo.title', 'itemInfo.features', 'offersV2.listings.price'];
+  const send = (resources: string[]) => fetch('https://creatorsapi.amazon/catalog/v1/searchItems', {
+    method: 'POST',
+    headers: { 'Authorization': auth, 'Content-Type': 'application/json', 'x-marketplace': 'www.amazon.com' },
+    body: JSON.stringify({
+      keywords: opts.keywords,
+      partnerTag: opts.partnerTag,
+      marketplace: 'www.amazon.com',
+      searchIndex: opts.searchIndex || 'All',
+      itemCount: Math.min(opts.itemCount ?? 10, 10),
+      itemPage: Math.max(1, Math.min(opts.itemPage ?? 1, 10)),
+      ...(opts.sortBy ? { sortBy: opts.sortBy } : {}),
+      ...(opts.minPrice ? { minPrice: opts.minPrice } : {}),
+      ...(opts.maxPrice ? { maxPrice: opts.maxPrice } : {}),
+      resources,
+    }),
+  });
+  let res = await send(dealsUnsupported ? base : [...base, 'offersV2.listings.dealDetails']);
+  if (res.status === 400 && !dealsUnsupported) {
+    const peek = await res.clone().text().catch(() => '');
+    // Deal data is optional: if Amazon rejects that resource, search again without it.
+    if (/resource/i.test(peek)) { dealsUnsupported = true; console.warn('Creators API rejected dealDetails; continuing without deals'); res = await send(base); }
+  }
 // Amazon Creators API (replacement for the retired PA-API 5.0).
 // OAuth client-credentials token (cached ~1h) + catalog/v1/searchItems.
 
@@ -9,7 +32,12 @@ export interface CreatorsProduct {
   price: string;
   features: string[];
   isPrime: boolean;
+  /** Live Amazon deal on this listing (badge such as "Cyber Monday Deal", end time, % off). */
+  deal?: { badge?: string; endTime?: string; savingsPct?: number };
 }
+
+/** Set once Amazon rejects the deal resource, so later searches skip it. */
+let dealsUnsupported = false;
 
 const LWA_TOKEN: Record<string, string> = {
   '3.1': 'https://api.amazon.com/auth/o2/token',
@@ -74,8 +102,20 @@ export function mapCreatorsItems(data: any): CreatorsProduct[] {
       price: listing?.price?.money?.displayAmount || listing?.price?.displayAmount || 'Price not available',
       features: item.itemInfo?.features?.displayValues || [],
       isPrime: !!(listing?.deliveryInfo?.isPrimeEligible),
+      deal: mapDeal(listing),
     };
   });
+}
+
+export function mapDeal(listing: any): CreatorsProduct['deal'] {
+  const d = listing?.dealDetails;
+  const pct = Number(listing?.price?.savings?.percentage);
+  if (!d && !(pct > 0)) return undefined;
+  return {
+    badge: d?.badge || undefined,
+    endTime: d?.endTime || undefined,
+    savingsPct: pct > 0 ? pct : undefined,
+  };
 }
 
 export async function creatorsSearch(opts: {

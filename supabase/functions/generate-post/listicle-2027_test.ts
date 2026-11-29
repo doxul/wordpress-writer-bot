@@ -1,5 +1,5 @@
 import { assertEquals, assert } from 'https://deno.land/std@0.224.0/assert/mod.ts';
-import { priceTier, tagFor, buildStars, estimateRating, brandPalette, build2027Card, reviewsUrl } from './listicle-2027.ts';
+import { priceTier, tagFor, normalizeCategory, parseCategories, l27ItemCount, build2027FilterBar, buildStars, estimateRating, brandPalette, build2027Card, reviewsUrl } from './listicle-2027.ts';
 
 Deno.test('priceTier maps price to 1-5 dollar signs', () => {
   assertEquals(priceTier('$12.99'), 1);
@@ -43,4 +43,26 @@ Deno.test('estimateRating stays in 4.3-4.8 and is stable', () => {
     assert(r >= 4.3 && r <= 4.8);
     assertEquals(r, estimateRating(k));
   }
+});
+
+Deno.test('normalizeCategory keeps allowlisted AI labels and falls back by name', () => {
+  assertEquals(normalizeCategory('food and drink', 'x'), 'Food & Drink');
+  assertEquals(normalizeCategory('GADGETS', 'x'), 'Gadgets');
+  assertEquals(normalizeCategory('Snacks', 'Gourmet Chocolate Box'), 'Food & Drink');
+  assertEquals(normalizeCategory('', 'Cordless Drill Set'), 'Tools & Hardware');
+  assertEquals(normalizeCategory('', 'Outdoor Cornhole Set'), 'Sports & Outdoors');
+  assertEquals(normalizeCategory(undefined, 'Mystery Thing'), 'Gifts');
+});
+Deno.test('parseCategories maps answers in order with per-item fallback', () => {
+  assertEquals(parseCategories('```json\n{"categories":["Gadgets","nonsense"]}```', ['Speaker', 'Wool Socks']), ['Gadgets', 'Fashion']);
+  assertEquals(parseCategories('garbage', ['Coffee Sampler']), ['Food & Drink']);
+});
+Deno.test('2027 aims for at least 20 products', () => {
+  assertEquals(l27ItemCount(10), 20);
+  assertEquals(l27ItemCount(undefined), 20);
+  assertEquals(l27ItemCount(25), 25);
+});
+Deno.test('price filter always lists every label', () => {
+  const html = build2027FilterBar(['Gifts'], [1]);
+  for (const l of ['All', 'Cheap', 'Inexpensive', 'Moderate', 'Expensive', 'Luxury']) if (!html.includes(`>${l}<`)) throw new Error(l);
 });

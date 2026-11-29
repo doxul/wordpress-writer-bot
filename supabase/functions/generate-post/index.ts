@@ -4,7 +4,7 @@ import { recipeImageQueries } from './recipe-image-queries.ts';
 import { spreadParagraphs, stepLinesHtml, wordCount, flattenSteps } from './recipe-spacing.ts';
 import { needsListicleRepair, LISTICLE_LLAMA, isListicleLlamaOnly, isListicleMistralOnly, isListicleLlamaQwen, LISTICLE_QWEN, isListicleDeepSeekOnly, resolveListicleModel, listicleRepairModel } from './listicle-models.ts';
 import { pickTop3ByReviews, pickTop3ByReviewOrder, top3AmazonQuery, top3BroaderQueries, pickTop3ByAmazonOrder, audienceGender, productConflictsAudience, audienceAge, productConflictsAge, nameFromAmazonTitle, acceptProductName, acceptLooseProductName, productNameKey, buildTop3Section, buildTop3ProductBlock, amazonButtonStyle, top3FontStyle, buildExtrasPrompt, parseExtras, stripIntroPreamble, isRefusalDescription, chunkIndexes, TOP3_DESC_CHUNK, productFactSheet, itemTypeWord, descriptionDrifts, isFillerOnlyName, isVagueProductName, properCaseName, nameMatchesDescription, factFallbackName, copiesAmazonWording, moreHeading, listOrderTopLast } from './listicle-top3.ts';
-import { brandPalette, build2027Card, build2027FilterBar, build2027Styles, build2027Script, priceTier, tagFor } from './listicle-2027.ts';
+import { brandPalette, build2027Card, build2027FilterBar, build2027Styles, build2027Script, buildCategoryPrompt, parseCategories, normalizeCategory, l27ItemCount } from './listicle-2027.ts';
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { scoreResearch, groundingReport } from "../_shared/grounding.ts";
 import { creatorsConfigured, creatorsSearch } from "../_shared/amazon-creators.ts";
@@ -1459,11 +1459,12 @@ async function generateProductsBatched(
   topic: string,
   productPromptTemplate: string,
   chunkSize?: number,
-  facts = false
+  facts = false,
+  concurrency = 3
 ): Promise<BatchedProductResult[]> {
   if (chunkSize && products.length > chunkSize) {
     const groups = chunkIndexes(products.length, chunkSize);
-    const parts = await mapWithConcurrency(groups, 3, (idxs) =>
+    const parts = await mapWithConcurrency(groups, concurrency, (idxs) =>
       generateProductsBatched(idxs.map((i) => products[i]), topic, productPromptTemplate, undefined, facts));
     const merged: BatchedProductResult[] = [];
     groups.forEach((idxs, g) => parts[g].forEach((r, k) => { merged[idxs[k]] = { ...r, index: idxs[k] }; }));
@@ -7017,7 +7018,7 @@ async function handleRequest(req: Request): Promise<Response> {
     resetBatchState(request.batchMode, request.batchPrepared, request.batchTexts);
     if (batchMode !== 'off') console.log(`Batch mode: ${batchMode}`);
     let { topic } = request;
-    const { keywords, itemCount, tone, includeImages, includeAffiliateLinks, templateType, contentPrompt, amazonAffiliateTag } = request;
+    const { keywords, itemCount: requestedItemCount, tone, includeImages, includeAffiliateLinks, templateType, contentPrompt, amazonAffiliateTag } = request;
     resetProgress(request.jobId || null, topic || null);
     progress(`Starting generation (template: ${templateType || 'listicle'}, provider: ${request.aiProvider || 'mistral'})`);
     
@@ -7032,6 +7033,8 @@ async function handleRequest(req: Request): Promise<Response> {
     const isListicle2027 = currentTemplateType === 'listicle_2027';
     const isListicleTop3 = currentTemplateType === 'listicle_top3' || isListicle2027;
     if (isListicleTop3) currentTemplateType = 'listicle';
+    // listicle_2027 aims for 20+ products per post.
+    const itemCount = isListicle2027 ? l27ItemCount(requestedItemCount) : requestedItemCount;
     // DeepInfra live writing (Mistral/Llama split) is only wired for the 3-best-products listicle.
     listicleDeepinfra = isListicleTop3 && currentProvider === 'deepinfra';
     // Llama 3.1 8B writes every step of the DeepInfra 3-best-products listicle (approved after quality test).
@@ -15264,7 +15267,9 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
     }
     // listicle_top3: exact phrase found too few products → try looser searches,
     // appended after the exact-phrase results so Amazon order is preserved.
-    if (isListicleTop3 && !useExisting && pool.length < itemCount) {
+    // listicle_2027 keeps searching related phrases until it has a comfortable surplus.
+    const broaderGoal = isListicle2027 ? itemCount * 2 : itemCount;
+    if (isListicleTop3 && !useExisting && pool.length < broaderGoal) {
       for (const q of top3BroaderQueries(queryVariants[0])) {
         const extra = await searchAmazonTopResults(q, fetchPages, amazonAffiliateTag, searchIndex);
         usedQueries++;
@@ -15272,7 +15277,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
           .filter((p) => !productConflictsAudience(p.title, top3Gender))
           .filter((p) => top3Age !== 'adult' || !productConflictsAge(p.title, top3Age))]);
         console.log(`Top3 broader query "${q}": pool ${pool.length}`);
-        if (pool.length >= itemCount) break;
+        if (pool.length >= broaderGoal) break;
       }
     }
 
@@ -15314,7 +15319,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
     // for any product whose batched output is malformed or too short.
     console.log('Product prompt (sample):', productPrompt.substring(0, 200) + '...');
     const audienceNote = top3Gender ? `\n\nIMPORTANT: The gift recipient is described in "${topic}". Write only about that recipient (${top3Gender === 'male' ? 'a man — use he/him' : 'a woman — use she/her'}); never mention a different recipient.` : '';
-    const productResultsPromise = generateProductsBatched(finalProducts, topic, productPrompt + audienceNote, isListicleTop3 ? TOP3_DESC_CHUNK : undefined, isListicleTop3);
+    const productResultsPromise = generateProductsBatched(finalProducts, topic, productPrompt + audienceNote, isListicleTop3 ? TOP3_DESC_CHUNK : undefined, isListicleTop3, isListicle2027 ? 6 : 3);
 
     // The 3-best-products listicle never uses a search-derived featured image, so
     // skip the Google/Bing/DDG image crawl entirely for it. Every other template
@@ -15606,8 +15611,18 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       if (isListicle2027) {
         // One list of all products in Amazon order; first 3 get banners (no top-3 row, no "More" heading).
         const pal = brandPalette((request as any).themeColor);
+        // One AI call picks a shopper category per product from a fixed list (keyword fallback per item).
+        const names = cards.map((c) => c.title);
+        let cats = names.map((n) => normalizeCategory('', n));
+        try {
+          progress(`Choosing categories for ${names.length} products`);
+          cats = parseCategories(await generateWithAI(buildCategoryPrompt(names), true, undefined, undefined, false, 'top3-title'), names);
+        } catch (e) {
+          console.warn('L27 category step failed, using keyword fallback:', e instanceof Error ? e.message : e);
+        }
+        cards.forEach((c: any, i: number) => { c.category = cats[i]; });
         listBody = `<div class="l27-list">${cards.map((c, i) => build2027Card(i + 1, c, stripAsterisks(keptResults[i].productDescription), extras[i], pal)).join('\n')}</div>`;
-        top3Html = build2027FilterBar(cards.map((c) => tagFor(c.productGroup)), cards.map((c) => priceTier(c.price)).filter((t): t is number => t !== null));
+        top3Html = build2027FilterBar(cats);
         l27Head = build2027Styles(pal, (request as any).fontFamily);
       }
       const top3Idx = pickTop3ByAmazonOrder(cards.length);

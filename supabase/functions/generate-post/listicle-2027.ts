@@ -10,6 +10,8 @@ export interface Card2027 {
   price?: string;
   rating?: number;
   productGroup?: string;
+  /** AI-written shopper category (see normalizeCategory). */
+  category?: string;
 }
 
 export interface Palette { solid: string; dark: string; tint: string; border: string; onSolid: string; accent: string }
@@ -75,8 +77,68 @@ export function tagFor(productGroup?: string | null): string {
   return 'Gifts';
 }
 
+/** Fixed shopper categories the AI chooses from; "Gifts" is the last resort. */
+export const CATEGORIES = ['Food & Drink', 'Gadgets', 'Tools & Hardware', 'Sports & Outdoors', 'Fashion', 'Jewelry', 'Beauty', 'Home & Kitchen', 'Garden', 'Books', 'Arts & Crafts', 'Games & Toys', 'Health & Wellness', 'Travel', 'Pets', 'Office', 'Decor', 'Experiences', 'Gifts'];
+
+const CATEGORY_KEYWORDS: [RegExp, string][] = [
+  [/\b(chocolate|candy|snack|coffee|tea|wine|cookie|gourmet|food|treat|sauce|spice|honey|jerky|cheese|popcorn|nuts?)\b/i, 'Food & Drink'],
+  [/\b(necklace|bracelet|earrings?|ring|pendant|jewelry|charm|locket)\b/i, 'Jewelry'],
+  [/\b(drill|wrench|screwdriver|toolkit|tool|tools|hammer|plier|socket|multitool|saw|tape measure)\b/i, 'Tools & Hardware'],
+  [/\b(headphones?|earbuds?|speaker|charger|smart|bluetooth|wireless|camera|tablet|gadget|electronic|led|usb|power bank|projector)\b/i, 'Gadgets'],
+  [/\b(ball|bike|golf|fishing|camping|hiking|tent|yoga|fitness|dumbbell|sports?|outdoor|kayak|frisbee|cornhole)\b/i, 'Sports & Outdoors'],
+  [/\b(lotion|skincare|makeup|perfume|serum|spa|bath bomb|nail|hair|beauty|lip)\b/i, 'Beauty'],
+  [/\b(massager|heating pad|wellness|vitamin|health|posture|pill|blood pressure|essential oil)\b/i, 'Health & Wellness'],
+  [/\b(puzzle|board game|card game|lego|toy|game|plush|dice)\b/i, 'Games & Toys'],
+  [/\b(book|novel|journal|cookbook)\b/i, 'Books'],
+  [/\b(paint|craft|knitting|sewing|crochet|sketch|coloring|art)\b/i, 'Arts & Crafts'],
+  [/\b(plant|garden|seeds?|planter|bird feeder|gardening)\b/i, 'Garden'],
+  [/\b(dog|cat|pet)\b/i, 'Pets'],
+  [/\b(luggage|travel|passport|suitcase)\b/i, 'Travel'],
+  [/\b(desk|pen|notebook|planner|office)\b/i, 'Office'],
+  [/\b(mug|blanket|kitchen|cookware|tumbler|pillow|throw|knife|pan|bottle)\b/i, 'Home & Kitchen'],
+  [/\b(candle|frame|vase|lamp|wall art|decor|sign|ornament)\b/i, 'Decor'],
+  [/\b(shirt|hoodie|socks?|scarf|hat|wallet|bag|purse|tote|slippers?|shoes?|watch|sweater|robe|jacket|apparel)\b/i, 'Fashion'],
+];
+
+/** AI category if it is on the allowlist (case/spacing-insensitive), else a keyword guess from the name, else "Gifts". */
+export function normalizeCategory(aiLabel: string | null | undefined, productName = ''): string {
+  const key = (v: string) => v.toLowerCase().replace(/&/g, 'and').replace(/[^a-z]+/g, '');
+  const k = key(String(aiLabel || ''));
+  if (k) {
+    const hit = CATEGORIES.find((c) => key(c) === k);
+    if (hit) return hit;
+  }
+  for (const [re, cat] of CATEGORY_KEYWORDS) if (re.test(productName)) return cat;
+  return 'Gifts';
+}
+
+export function buildCategoryPrompt(names: string[]): string {
+  return `Put each product into exactly one shopping category. Allowed categories (copy one exactly): ${CATEGORIES.join(', ')}.
+Food or anything to eat or drink = Food & Drink. Electronics or gadgets = Gadgets. Hardware or tools = Tools & Hardware. Outdoor toys, sports or fitness = Sports & Outdoors.
+Products:
+${names.map((n, i) => `${i + 1}. ${n}`).join('\n')}
+Output strict JSON only: {"categories":["Category for 1","Category for 2", ...]} with exactly ${names.length} entries in the same order.`;
+}
+
+/** Parses the AI answer into one normalized category per product (fallbacks per item). */
+export function parseCategories(raw: string, names: string[]): string[] {
+  let list: unknown[] = [];
+  try {
+    const m = String(raw || '').replace(/```json|```/gi, '').match(/\{[\s\S]*\}/);
+    const j = m ? JSON.parse(m[0]) : null;
+    if (j && Array.isArray(j.categories)) list = j.categories;
+  } catch { /* fall back per item */ }
+  return names.map((n, i) => normalizeCategory(typeof list[i] === 'string' ? list[i] as string : '', n));
+}
+
+/** Products the 2027 template aims for per post. */
+export const L27_TARGET_ITEMS = 20;
+export function l27ItemCount(requested?: number | null): number {
+  return Math.max(L27_TARGET_ITEMS, Number(requested) || 0);
+}
+
 /** Five star glyphs (full/half/empty, half at .25-.74) plus the number; '' when unrated. */
-export function buildStars(rating?: number | null, color = DEFAULT_COLOR): string {
+export function buildStars(rating?: number | null, color = DEFAULT_COLOR, label = ''): string {
   const r = Number(rating);
   if (!Number.isFinite(r) || r <= 0) return '';
   const v = Math.min(5, r);
@@ -89,7 +151,7 @@ export function buildStars(rating?: number | null, color = DEFAULT_COLOR): strin
     if (i === full && half) return `<span style="background:linear-gradient(90deg,${color} 50%,#D9DEE5 50%);-webkit-background-clip:text;background-clip:text;color:transparent;">★</span>`;
     return '<span style="color:#D9DEE5;">★</span>';
   }).join('');
-  return `<span class="l27-stars" aria-label="Rated ${v.toFixed(1)} out of 5">${stars}<b>${v.toFixed(1)}</b></span>`;
+  return `<span class="l27-stars" aria-label="Rated ${v.toFixed(1)} out of 5">${label ? `<span class="l27-pl">${esc(label)}</span>` : ''}${stars}<b>${v.toFixed(1)}</b></span>`;
 }
 
 /** Stable 4.3–4.8 estimate (0.1 steps) for products Amazon sends no rating for. */
@@ -109,34 +171,34 @@ export function reviewsUrl(asin: string | undefined, productUrl: string): string
 
 export function build2027Card(num: number, p: Card2027, desc: string, extras: ProductExtras | undefined, pal: Palette): string {
   const tier = priceTier(p.price);
-  const tag = tagFor(p.productGroup);
+  const tag = p.category || normalizeCategory('', p.title);
   const banner = num <= 3 ? `<div class="l27-banner"><span>${BANNERS[num - 1]}</span></div>` : '';
   const rating = Number(p.rating) > 0 ? Number(p.rating) : estimateRating(p.asin || p.title);
-  const tagIcon = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="margin-right:5px;"><path d="M20.59 13.41 13.42 20.58a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><circle cx="7" cy="7" r="1.5"/></svg>';
+  const tagIcon = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="${pal.accent}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="margin-right:5px;"><path d="M20.59 13.41 13.42 20.58a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><circle cx="7" cy="7" r="1.5"/></svg>`;
   const paras = String(desc || '').split(/\n\s*\n/).map((y) => y.replace(/\s*\n\s*/g, ' ').trim()).filter(Boolean)
     .map((y) => `<p style="margin:0 0 14px 0;">${y}</p>`).join('');
   const list = (label: string, items: string[]) => items.length
     ? `<p class="l27-pc" style="font-weight:700;margin:16px 0 6px 0;">${label}:</p><ul style="margin:0 0 12px 20px;line-height:1.7;">${items.map((i) => `<li>${esc(i)}</li>`).join('')}</ul>` : '';
-  const dollars = tier ? `<span class="l27-pill" title="${PRICE_LABELS[tier - 1]}">${[1, 2, 3, 4, 5].map((k) => `<span style="color:${k <= tier ? pal.accent : '#CBD2DB'};">$</span>`).join('')}</span>` : '';
+  const dollars = tier ? `<span class="l27-pill" title="${PRICE_LABELS[tier - 1]}"><span class="l27-pl">Price</span>${[1, 2, 3, 4, 5].map((k) => `<span style="color:${k <= tier ? pal.accent : '#CBD2DB'};">$</span>`).join('')}</span>` : '';
   return `
 <div class="l27-card${num <= 3 ? ' l27-top' : ''}" data-name="${esc(p.title.toLowerCase())}" data-price="${tier ?? 0}" data-tag="${esc(tag)}" data-pos="${num}">
   ${banner}
   <div class="l27-body">
   <h3 class="l27-title"><span class="l27-num">#${num}</span> ${esc(p.title)}</h3>
   ${p.imageUrl ? `<a href="${p.url}" target="_blank" rel="noopener noreferrer nofollow sponsored" class="l27-imgbox"><img src="${p.imageUrl}" alt="${esc(p.title)}" loading="lazy" /></a>` : ''}
-  <div style="text-align:left;margin:0 0 14px 0;"><a href="${p.url}" target="_blank" rel="noopener noreferrer nofollow sponsored" class="l27-buy">Buy on Amazon</a></div>
+  <div style="text-align:left;margin:20px 0;"><a href="${p.url}" target="_blank" rel="noopener noreferrer nofollow sponsored" class="l27-buy">Buy on Amazon</a></div>
   <div class="l27-divider"></div>
-  <div class="l27-pills">${buildStars(rating, pal.accent)}${dollars}<span class="l27-pill">${tagIcon}${esc(tag)}</span><a class="l27-pill l27-rev" href="${reviewsUrl(p.asin, p.url)}" target="_blank" rel="noopener noreferrer nofollow sponsored">Read Reviews</a></div>
+  <div class="l27-pills">${buildStars(rating, pal.accent, 'Our Rating')}${dollars}<span class="l27-pill">${tagIcon}${esc(tag)}</span><a class="l27-pill l27-rev" href="${reviewsUrl(p.asin, p.url)}" target="_blank" rel="noopener noreferrer nofollow sponsored">Read Reviews</a></div>
   ${paras}
   ${extras ? list('Pros', extras.pros) + list('Cons', extras.cons) : ''}
   </div>
 </div>`;
 }
 
-export function build2027FilterBar(tags: string[], tiers: number[]): string {
+export function build2027FilterBar(tags: string[], _tiers: number[] = []): string {
   const opt = (val: string, label: string) => `<option value="${esc(val)}">${esc(label)}</option>`;
   const sel = (group: string, label: string, opts: string[]) => `<label class="l27-fg"><span class="l27-lab">${label}</span><select class="l27-sel" data-g="${group}" aria-label="${label}">${opts.join('')}</select></label>`;
-  const priceOpts = [opt('0', 'All'), ...PRICE_LABELS.map((l, i) => tiers.includes(i + 1) ? opt(String(i + 1), l) : '').filter(Boolean)];
+  const priceOpts = [opt('0', 'All'), ...PRICE_LABELS.map((l, i) => opt(String(i + 1), l))];
   const tagOpts = [opt('', 'All'), ...[...new Set(tags)].sort().map((t) => opt(t, t))];
   return `<div class="l27-filters">
   ${sel('price', 'Price', priceOpts)}${sel('tag', 'Tags', tagOpts)}${sel('sort', 'Sort by', [opt('pos', 'Our order'), opt('az', 'A - Z'), opt('za', 'Z - A')])}<input type="search" class="l27-search" placeholder="Search" aria-label="Search products" />
@@ -160,10 +222,11 @@ export function build2027Styles(pal: Palette, font?: string | null): string {
 .l27-list{display:flex;flex-direction:column;gap:36px;padding-top:12px;max-width:720px;margin:0 auto;}
 .l27-card{position:relative;overflow:visible !important;background:#fff;border:1px solid #E6E9EE;border-radius:16px;overflow:hidden;box-shadow:0 4px 16px rgba(16,24,40,.06);width:100%;}
 .l27-top{border-color:${pal.border};box-shadow:0 8px 24px rgba(16,24,40,.10);}
-.l27-banner{position:absolute;top:-12px;left:-6px;z-index:2;padding:0;}
-.l27-banner span{display:inline-block;background:#111;color:#fff;font-weight:700;font-size:.85rem;letter-spacing:.02em;padding:7px 16px;border-radius:0;box-shadow:0 2px 8px rgba(16,24,40,.12);}
+.l27-banner{position:absolute;top:16px;left:-10px;z-index:2;padding:0;}
+.l27-banner span{display:inline-block;position:relative;background:#111;color:#fff;font-weight:700;font-size:20px;line-height:1.2;letter-spacing:.01em;padding:10px 22px 10px 20px;border-radius:0 4px 4px 0;box-shadow:0 3px 10px rgba(16,24,40,.18);}
+.l27-banner span::after{content:'';position:absolute;left:0;bottom:-10px;border-top:10px solid #000;border-left:10px solid transparent;}
 .l27-body{padding:22px 24px;}
-.l27-top .l27-body{padding-top:30px;}
+.l27-top .l27-body{padding-top:76px;}
 .l27-title{font-size:1.3rem;font-weight:700;color:#1A202C;margin:0 0 16px 0;text-align:left;line-height:1.3;}
 .l27-num{color:${pal.accent};font-size:.95rem;margin-right:4px;}
 .l27-imgbox{display:flex;align-items:center;justify-content:flex-start;height:300px;margin:0 0 16px 0;background:#fff;}
@@ -173,8 +236,9 @@ export function build2027Styles(pal: Palette, font?: string | null): string {
 .l27-buy:hover{transform:translateY(-1px);box-shadow:0 6px 16px rgba(16,24,40,.18);}
 .l27-divider{border-top:2px dotted #CBD2DB;margin:4px 0 16px 0;}
 .l27-pills{display:flex;flex-wrap:wrap;justify-content:flex-start;align-items:center;gap:10px;margin:0 0 20px 0;}
-.l27-pill,.l27-stars{display:inline-flex;align-items:center;gap:2px;background:#fff;border:1px solid #D5DAE1;color:#2D3748;border-radius:999px;padding:7px 16px;font-size:.95rem;font-weight:600;line-height:1.4;}
+.l27-pill,.l27-stars{display:inline-flex;align-items:center;gap:2px;background:#F6EDE9;border:0;color:#2D3748;border-radius:999px;padding:7px 16px;font-size:.95rem;font-weight:600;line-height:1.4;}
 .l27-stars span{font-size:1.05rem;}
+.l27-pl{font-weight:700;margin-right:6px;color:#2D3748;}
 .l27-stars b{margin-left:5px;font-weight:700;}
 .l27-rev{text-decoration:none !important;transition:all .15s ease;}
 .l27-rev:hover{background:${pal.solid};border-color:${pal.solid};color:${pal.onSolid} !important;}

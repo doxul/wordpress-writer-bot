@@ -4,7 +4,7 @@ import { recipeImageQueries } from './recipe-image-queries.ts';
 import { spreadParagraphs, stepLinesHtml, wordCount, flattenSteps } from './recipe-spacing.ts';
 import { needsListicleRepair, LISTICLE_LLAMA, isListicleLlamaOnly, isListicleMistralOnly, isListicleLlamaQwen, LISTICLE_QWEN, isListicleDeepSeekOnly, resolveListicleModel, listicleRepairModel } from './listicle-models.ts';
 import { pickTop3ByReviews, pickTop3ByReviewOrder, top3AmazonQuery, top3BroaderQueries, pickTop3ByAmazonOrder, audienceGender, productConflictsAudience, audienceAge, productConflictsAge, nameFromAmazonTitle, acceptProductName, acceptLooseProductName, productNameKey, buildTop3Section, buildTop3ProductBlock, amazonButtonStyle, top3FontStyle, buildExtrasPrompt, parseExtras, stripIntroPreamble, isRefusalDescription, chunkIndexes, TOP3_DESC_CHUNK, productFactSheet, itemTypeWord, descriptionDrifts, isFillerOnlyName, isVagueProductName, properCaseName, nameMatchesDescription, factFallbackName, copiesAmazonWording, moreHeading, listOrderTopLast } from './listicle-top3.ts';
-import { brandPalette, build2027Card, build2027FilterBar, build2027Styles, build2027Script, buildCategoryPrompt, parseCategories, normalizeCategory, l27ItemCount } from './listicle-2027.ts';
+import { brandPalette, build2027Card, build2027FilterBar, build2027Styles, build2027Script, buildCategoryPrompt, parseCategories, normalizeCategory, l27ItemCount, PRICE_BANDS, priceBandOf, pickByPriceBands } from './listicle-2027.ts';
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { scoreResearch, groundingReport } from "../_shared/grounding.ts";
 import { creatorsConfigured, creatorsSearch } from "../_shared/amazon-creators.ts";
@@ -582,7 +582,8 @@ async function searchAmazon(
   customTag?: string,
   searchIndex: string = 'All',
   itemPage: number = 1,
-  sortBy?: string
+  sortBy?: string,
+  priceRange?: { minPrice?: number; maxPrice?: number }
 ): Promise<AmazonProduct[]> {
   const accessKey = Deno.env.get('AMAZON_ACCESS_KEY');
   const secretKey = Deno.env.get('AMAZON_SECRET_KEY');
@@ -594,12 +595,14 @@ async function searchAmazon(
     const safeIdx = safeSearchIndex(searchIndex);
     for (let attempt = 1; attempt <= 3; attempt++) {
       try {
-        const r = await creatorsSearch({ keywords: query, partnerTag, itemCount, itemPage, searchIndex: safeIdx, sortBy });
+        const r = await creatorsSearch({ keywords: query, partnerTag, itemCount, itemPage, searchIndex: safeIdx, sortBy, ...(priceRange || {}) });
         if (r.ok) return r.products;
         const blob = JSON.stringify(r.data || '');
         if (r.status === 400 && /searchIndex/i.test(blob) && safeIdx !== 'All') {
-          return await searchAmazon(query, itemCount, customTag, 'All', itemPage, sortBy);
+          return await searchAmazon(query, itemCount, customTag, 'All', itemPage, sortBy, priceRange);
         }
+        // Price limits rejected → search without them; callers re-check price locally.
+        if (r.status === 400 && priceRange) return await searchAmazon(query, itemCount, customTag, safeIdx, itemPage, sortBy);
         const throttle = r.status === 429 || r.status === 503 || /Throttl|TooManyRequests/i.test(blob);
         console.error(`Creators API error (attempt ${attempt}, status ${r.status}):`, blob.slice(0, 500));
         if (!throttle) break;
@@ -671,7 +674,9 @@ async function searchAmazon(
       SearchIndex: safeSearchIndex(searchIndex),
       ItemCount: Math.min(itemCount, 10),
       ItemPage: Math.max(1, Math.min(itemPage, 10)),
-      ...(sortBy ? { SortBy: sortBy } : {})
+      ...(sortBy ? { SortBy: sortBy } : {}),
+      ...(priceRange?.minPrice ? { MinPrice: priceRange.minPrice } : {}),
+      ...(priceRange?.maxPrice ? { MaxPrice: priceRange.maxPrice } : {})
     });
 
     const payloadHash = await sha256(payload);
@@ -916,7 +921,7 @@ function filterRelevantProducts(products: AmazonProduct[], topic: string, search
 }
 
 // Fetch top Amazon results for the exact topic/title (up to 50 via 5 pages)
-async function searchAmazonTopResults(topic: string, targetCount: number, customTag?: string, searchIndex: string = 'All'): Promise<AmazonProduct[]> {
+async function searchAmazonTopResults(topic: string, targetCount: number, customTag?: string, searchIndex: string = 'All', priceRange?: { minPrice?: number; maxPrice?: number }): Promise<AmazonProduct[]> {
   const cappedTarget = Math.max(10, Math.min(targetCount, 50));
   const pageSize = 10;
   const pagesNeeded = Math.min(5, Math.ceil(cappedTarget / pageSize));
@@ -928,7 +933,7 @@ async function searchAmazonTopResults(topic: string, targetCount: number, custom
       await new Promise(resolve => setTimeout(resolve, 600));
     }
 
-    const pageResults = await searchAmazon(topic, pageSize, customTag, searchIndex, page);
+    const pageResults = await searchAmazon(topic, pageSize, customTag, searchIndex, page, undefined, priceRange);
     allProducts.push(...pageResults);
     console.log(`Top-results page ${page} (index=${searchIndex}) returned ${pageResults.length} products`);
 
@@ -15281,10 +15286,27 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       }
     }
 
+    // listicle_2027: add Amazon price-limited searches so Moderate/Expensive/Luxury picks exist.
+    if (isListicle2027 && !useExisting) {
+      const bandQueries = [queryVariants[0], ...top3BroaderQueries(queryVariants[0]).slice(0, 1)].filter(Boolean);
+      const jobs = PRICE_BANDS.filter((b) => b.minPrice).flatMap((b) => bandQueries.map((q) => ({ b, q })));
+      const batches = await Promise.all(jobs.map(({ b, q }) =>
+        searchAmazonTopResults(q, 20, amazonAffiliateTag, searchIndex, { minPrice: b.minPrice, maxPrice: b.maxPrice }).catch(() => [] as AmazonProduct[])));
+      batches.forEach((batch, i) => {
+        usedQueries++;
+        const { b, q } = jobs[i];
+        pool = deduplicateProducts([...pool, ...filterRelevantProducts(batch, `${topic} ${title} ${q}`, searchIndex)
+          .filter((p) => priceBandOf(p.price) === b.index)
+          .filter((p) => !productConflictsAudience(p.title, top3Gender))
+          .filter((p) => top3Age !== 'adult' || !productConflictsAge(p.title, top3Age))]);
+        console.log(`L27 ${b.label} band query "${q}": pool ${pool.length}`);
+      });
+    }
+
     const uniqueCandidates = pool;
     console.log(`Final candidate pool: ${uniqueCandidates.length} unique relevant products from ${usedQueries} query/queries`);
 
-    let finalProducts = isListicleTop3 ? uniqueCandidates.slice(0, itemCount) : await selectUniqueProductsWithAI(topic, uniqueCandidates, itemCount);
+    let finalProducts = isListicle2027 ? pickByPriceBands(uniqueCandidates, itemCount) : isListicleTop3 ? uniqueCandidates.slice(0, itemCount) : await selectUniqueProductsWithAI(topic, uniqueCandidates, itemCount);
 
     // Safety fallback: fill from remaining unique candidates if AI returned too few
     if (finalProducts.length < itemCount) {

@@ -79,7 +79,7 @@ export function mapCreatorsItems(data: any): CreatorsProduct[] {
 }
 
 export async function creatorsSearch(opts: {
-  keywords: string; partnerTag: string; itemCount?: number; itemPage?: number; searchIndex?: string; sortBy?: string;
+  keywords: string; partnerTag: string; itemCount?: number; itemPage?: number; searchIndex?: string; sortBy?: string; minPrice?: number; maxPrice?: number;
 }): Promise<{ ok: boolean; status: number; data: any; products: CreatorsProduct[] }> {
   const token = await getToken();
   const v = version();
@@ -95,6 +95,8 @@ export async function creatorsSearch(opts: {
       itemCount: Math.min(opts.itemCount ?? 10, 10),
       itemPage: Math.max(1, Math.min(opts.itemPage ?? 1, 10)),
       ...(opts.sortBy ? { sortBy: opts.sortBy } : {}),
+      ...(opts.minPrice ? { minPrice: opts.minPrice } : {}),
+      ...(opts.maxPrice ? { maxPrice: opts.maxPrice } : {}),
       resources: [
         'images.primary.large',
         'itemInfo.title',

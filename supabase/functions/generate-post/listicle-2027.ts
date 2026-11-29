@@ -131,8 +131,48 @@ export function parseCategories(raw: string, names: string[]): string[] {
   return names.map((n, i) => normalizeCategory(typeof list[i] === 'string' ? list[i] as string : '', n));
 }
 
+/** Amazon price bands (cents) searched separately so every price level gets products. */
+export const PRICE_BANDS: { index: number; label: string; minPrice?: number; maxPrice?: number }[] = [
+  { index: 0, label: 'budget', maxPrice: 4999 },
+  { index: 1, label: 'mid', minPrice: 5000, maxPrice: 9999 },
+  { index: 2, label: 'premium', minPrice: 10000 },
+];
+
+/** 0 = under $50 (Cheap/Inexpensive), 1 = $50-99 (Moderate), 2 = $100+ (Expensive/Luxury); null when unknown. */
+export function priceBandOf(price?: string | number | null): number | null {
+  const t = priceTier(price);
+  if (t === null) return null;
+  return t <= 2 ? 0 : t === 3 ? 1 : 2;
+}
+
+/** Keeps the first 3 (top picks), fills an equal share per price band in Amazon order,
+ *  tops up any shortfall from leftovers, then mixes bands so every price level shows through the list. */
+export function pickByPriceBands<T extends { price?: string | number | null }>(pool: T[], total: number): T[] {
+  const top = pool.slice(0, Math.min(3, total));
+  const rest = pool.slice(top.length);
+  const quota = Math.ceil(total / 3);
+  const used = new Set<T>(top);
+  const counts = [0, 0, 0];
+  top.forEach((p) => { const b = priceBandOf(p.price); if (b !== null) counts[b]++; });
+  const buckets: T[][] = [[], [], []];
+  for (const p of rest) {
+    if (top.length + buckets.flat().length >= total) break;
+    const b = priceBandOf(p.price);
+    if (b !== null && counts[b] < quota) { buckets[b].push(p); counts[b]++; used.add(p); }
+  }
+  const extra: T[] = [];
+  for (const p of rest) {
+    if (top.length + buckets.flat().length + extra.length >= total) break;
+    if (!used.has(p)) { extra.push(p); used.add(p); }
+  }
+  const mixed: T[] = [];
+  const order = [1, 2, 0];
+  while (buckets.some((b) => b.length)) for (const b of order) { const x = buckets[b].shift(); if (x) mixed.push(x); }
+  return [...top, ...mixed, ...extra];
+}
+
 /** Products the 2027 template aims for per post. */
-export const L27_TARGET_ITEMS = 20;
+export const L27_TARGET_ITEMS = 30;
 export function l27ItemCount(requested?: number | null): number {
   return Math.max(L27_TARGET_ITEMS, Number(requested) || 0);
 }
@@ -184,7 +224,7 @@ export function build2027Card(num: number, p: Card2027, desc: string, extras: Pr
 <div class="l27-card${num <= 3 ? ' l27-top' : ''}" data-name="${esc(p.title.toLowerCase())}" data-price="${tier ?? 0}" data-tag="${esc(tag)}" data-pos="${num}">
   ${banner}
   <div class="l27-body">
-  <h3 class="l27-title"><span class="l27-num">#${num}</span> ${esc(p.title)}</h3>
+  <h3 class="l27-title">${esc(p.title)}</h3>
   ${p.imageUrl ? `<a href="${p.url}" target="_blank" rel="noopener noreferrer nofollow sponsored" class="l27-imgbox"><img src="${p.imageUrl}" alt="${esc(p.title)}" loading="lazy" /></a>` : ''}
   <div style="text-align:left;margin:20px 0;"><a href="${p.url}" target="_blank" rel="noopener noreferrer nofollow sponsored" class="l27-buy">Buy on Amazon</a></div>
   <div class="l27-divider"></div>
@@ -197,13 +237,14 @@ export function build2027Card(num: number, p: Card2027, desc: string, extras: Pr
 
 export function build2027FilterBar(tags: string[], _tiers: number[] = []): string {
   const opt = (val: string, label: string) => `<option value="${esc(val)}">${esc(label)}</option>`;
-  const sel = (group: string, label: string, opts: string[]) => `<label class="l27-fg"><span class="l27-lab">${label}</span><select class="l27-sel" data-g="${group}" aria-label="${label}">${opts.join('')}</select></label>`;
+  const arrow = '<svg class="l27-arrow" viewBox="0 0 10 6" width="10" height="6" aria-hidden="true"><polyline points="1 1 5 5 9 1"></polyline></svg>';
+  const sel = (group: string, label: string, opts: string[]) => `<div class="l27-fg"><span class="l27-lab">${label}</span><label class="l27-selwrap"><select class="l27-sel" data-g="${group}" aria-label="${label}">${opts.join('')}</select>${arrow}</label></div>`;
   const priceOpts = [opt('0', 'All'), ...PRICE_LABELS.map((l, i) => opt(String(i + 1), l))];
   const tagOpts = [opt('', 'All'), ...[...new Set(tags)].sort().map((t) => opt(t, t))];
   return `<div class="l27-filters">
-  ${sel('price', 'Price', priceOpts)}${sel('tag', 'Tags', tagOpts)}${sel('sort', 'Sort by', [opt('pos', 'Our order'), opt('az', 'A - Z'), opt('za', 'Z - A')])}<input type="search" class="l27-search" placeholder="Search" aria-label="Search products" />
+  ${sel('price', 'Price', priceOpts)}${sel('sort', 'Sort by', [opt('pos', 'Our order'), opt('az', 'A - Z'), opt('za', 'Z - A')])}${sel('tag', 'Tags', tagOpts)}<div class="l27-fg l27-fsearch"><label class="l27-selwrap"><input type="text" class="l27-search" placeholder="" aria-label="Search gifts" /></label></div>
 </div>
-<p class="l27-empty" style="display:none;">No results found. <button type="button" class="l27-clear">Clear the filters?</button></p>`;
+<p class="l27-empty" style="display:none;">No results found. <button type="button" class="l27-clear">Clear the Filters?</button></p>`;
 }
 
 export function build2027Styles(pal: Palette, font?: string | null): string {
@@ -212,13 +253,23 @@ export function build2027Styles(pal: Palette, font?: string | null): string {
   return `${fontOk ? `<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=${encodeURIComponent(f)}:wght@400;600;700&display=swap">` : ''}<style>
 .l27-post{${fontOk ? `font-family:'${f}',sans-serif;` : ''}}
 .l27-post *{${fontOk ? `font-family:'${f}',sans-serif !important;` : ''}box-sizing:border-box;}
-.l27-filters{display:flex;align-items:center;gap:18px;background:#fff;border:1px solid #DDE2E8;border-radius:8px;padding:8px 14px;margin:10px 0 26px 0;overflow-x:auto;-webkit-overflow-scrolling:touch;white-space:nowrap;}
-.l27-fg{display:inline-flex;align-items:center;gap:8px;margin:0;}
-.l27-lab{font-size:.75rem;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:${pal.dark};}
-.l27-sel{border:1px solid ${pal.border};background:#fff;color:${pal.dark};border-radius:999px;padding:5px 12px;font-size:.88rem;cursor:pointer;}
-.l27-sel:focus{outline:none;border-color:${pal.solid};}
-.l27-search{border:1px solid #C5CCD5;border-radius:4px;background:#fff;padding:5px 8px;font-size:.88rem;min-width:150px;margin-left:auto;}
-.l27-clear{background:none;border:0;color:${pal.dark};text-decoration:underline;cursor:pointer;}
+.l27-filters{display:flex;flex-wrap:wrap;gap:.45rem .6rem;align-items:center;margin:1.5rem 0;padding:.7rem 1rem;position:relative;background:#fff;border:1px solid #EBDCE1;border-radius:.875rem;box-shadow:0 1px 2px rgba(43,26,36,.06);}
+.l27-filters::before{content:"FILTER GIFTS";flex-basis:100%;margin:0 0 .15rem;display:block;font-size:.7rem;font-weight:800;line-height:1;letter-spacing:.14em;color:#2B1A24;}
+.l27-fg{display:flex;flex-direction:row;align-items:center;gap:.35rem;margin:0;}
+.l27-lab{font-size:.75rem;font-weight:700;color:#2B1A24;white-space:nowrap;}
+.l27-selwrap{position:relative;display:block;margin:0;}
+.l27-filters .l27-sel,.l27-filters .l27-search{font-size:.9rem;border:1px solid #DFCED4;min-width:0;background:#fff;border-radius:100px;padding:.42rem 1.45rem .42rem .8rem;-webkit-appearance:none;appearance:none;cursor:pointer;transition:border-color 150ms ease;color:#2B1A24;line-height:1.4;margin:0;box-shadow:none;height:auto;}
+.l27-filters .l27-sel:focus,.l27-filters .l27-search:focus{outline:none;border-color:${pal.accent};}
+.l27-filters .l27-sel:hover{border-color:${pal.accent};}
+.l27-sel option{color:#2B1A24;}
+.l27-arrow{position:absolute;right:.7rem;top:calc(50% - 3px);width:10px;height:6px;stroke-width:2px;stroke:${pal.accent};fill:none;stroke-linecap:round;stroke-linejoin:round;pointer-events:none;}
+.l27-fsearch{flex:0 0 auto;order:9;}
+.l27-fsearch .l27-selwrap::before{content:"";position:absolute;left:.62rem;top:50%;transform:translateY(-50%);width:.85rem;height:.85rem;pointer-events:none;background:#2B1A24;-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M10 2a8 8 0 1 0 4.9 14.3l5.4 5.4 1.4-1.4-5.4-5.4A8 8 0 0 0 10 2zm0 2a6 6 0 1 1 0 12 6 6 0 0 1 0-12z'/%3E%3C/svg%3E") center/contain no-repeat;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M10 2a8 8 0 1 0 4.9 14.3l5.4 5.4 1.4-1.4-5.4-5.4A8 8 0 0 0 10 2zm0 2a6 6 0 1 1 0 12 6 6 0 0 1 0-12z'/%3E%3C/svg%3E") center/contain no-repeat;}
+.l27-filters .l27-search{width:2.15rem;padding-left:1.75rem;padding-right:.3rem;cursor:pointer;transition:width .18s ease;}
+.l27-fsearch .l27-selwrap:focus-within .l27-search,.l27-filters .l27-search:not(:placeholder-shown){width:9.5rem;padding-right:.75rem;cursor:text;}
+.l27-empty{margin:1.25rem auto 2.5rem;text-align:center;color:#2B1A24;}
+.l27-clear{background:none;border:0;color:#2B1A24;font-weight:700;cursor:pointer;padding:0;}
+@media (max-width:47.9375em){.l27-filters{gap:.5rem .75rem;}}
 .l27-list{display:flex;flex-direction:column;gap:36px;padding-top:12px;max-width:720px;margin:0 auto;}
 .l27-card{position:relative;overflow:visible !important;background:#fff;border:1px solid #E6E9EE;border-radius:16px;overflow:hidden;box-shadow:0 4px 16px rgba(16,24,40,.06);width:100%;}
 .l27-top{border-color:${pal.border};box-shadow:0 8px 24px rgba(16,24,40,.10);}
@@ -228,7 +279,6 @@ export function build2027Styles(pal: Palette, font?: string | null): string {
 .l27-body{padding:22px 24px;}
 .l27-top .l27-body{padding-top:76px;}
 .l27-title{font-size:1.3rem;font-weight:700;color:#1A202C;margin:0 0 16px 0;text-align:left;line-height:1.3;}
-.l27-num{color:${pal.accent};font-size:.95rem;margin-right:4px;}
 .l27-imgbox{display:flex;align-items:center;justify-content:flex-start;height:300px;margin:0 0 16px 0;background:#fff;}
 .l27-imgbox img{max-height:300px;max-width:100%;width:auto;height:auto;object-fit:contain;box-shadow:none !important;transition:transform .2s ease;}
 .l27-imgbox img:hover{transform:scale(1.04);}
@@ -242,7 +292,7 @@ export function build2027Styles(pal: Palette, font?: string | null): string {
 .l27-stars b{margin-left:5px;font-weight:700;}
 .l27-rev{text-decoration:none !important;transition:all .15s ease;}
 .l27-rev:hover{background:${pal.solid};border-color:${pal.solid};color:${pal.onSolid} !important;}
-@media (max-width:600px){.l27-body{padding:18px 16px;}.l27-imgbox{height:220px;}.l27-imgbox img{max-height:220px;}.l27-search{margin-left:0;}}
+@media (max-width:600px){.l27-body{padding:18px 16px;}.l27-imgbox{height:220px;}.l27-imgbox img{max-height:220px;}}
 </style>`;
 }
 

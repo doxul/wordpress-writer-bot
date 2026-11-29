@@ -1,26 +1,3 @@
-  const base = ['images.primary.large', 'itemInfo.title', 'itemInfo.features', 'offersV2.listings.price'];
-  const send = (resources: string[]) => fetch('https://creatorsapi.amazon/catalog/v1/searchItems', {
-    method: 'POST',
-    headers: { 'Authorization': auth, 'Content-Type': 'application/json', 'x-marketplace': 'www.amazon.com' },
-    body: JSON.stringify({
-      keywords: opts.keywords,
-      partnerTag: opts.partnerTag,
-      marketplace: 'www.amazon.com',
-      searchIndex: opts.searchIndex || 'All',
-      itemCount: Math.min(opts.itemCount ?? 10, 10),
-      itemPage: Math.max(1, Math.min(opts.itemPage ?? 1, 10)),
-      ...(opts.sortBy ? { sortBy: opts.sortBy } : {}),
-      ...(opts.minPrice ? { minPrice: opts.minPrice } : {}),
-      ...(opts.maxPrice ? { maxPrice: opts.maxPrice } : {}),
-      resources,
-    }),
-  });
-  let res = await send(dealsUnsupported ? base : [...base, 'offersV2.listings.dealDetails']);
-  if (res.status === 400 && !dealsUnsupported) {
-    const peek = await res.clone().text().catch(() => '');
-    // Deal data is optional: if Amazon rejects that resource, search again without it.
-    if (/resource/i.test(peek)) { dealsUnsupported = true; console.warn('Creators API rejected dealDetails; continuing without deals'); res = await send(base); }
-  }
 // Amazon Creators API (replacement for the retired PA-API 5.0).
 // OAuth client-credentials token (cached ~1h) + catalog/v1/searchItems.
 
@@ -124,7 +101,8 @@ export async function creatorsSearch(opts: {
   const token = await getToken();
   const v = version();
   const auth = v.startsWith('2.') ? `Bearer ${token}, Version ${v}` : `Bearer ${token}`;
-  const res = await fetch('https://creatorsapi.amazon/catalog/v1/searchItems', {
+  const base = ['images.primary.large', 'itemInfo.title', 'itemInfo.features', 'offersV2.listings.price'];
+  const send = (resources: string[]) => fetch('https://creatorsapi.amazon/catalog/v1/searchItems', {
     method: 'POST',
     headers: { 'Authorization': auth, 'Content-Type': 'application/json', 'x-marketplace': 'www.amazon.com' },
     body: JSON.stringify({
@@ -137,14 +115,15 @@ export async function creatorsSearch(opts: {
       ...(opts.sortBy ? { sortBy: opts.sortBy } : {}),
       ...(opts.minPrice ? { minPrice: opts.minPrice } : {}),
       ...(opts.maxPrice ? { maxPrice: opts.maxPrice } : {}),
-      resources: [
-        'images.primary.large',
-        'itemInfo.title',
-        'itemInfo.features',
-        'offersV2.listings.price',
-      ],
+      resources,
     }),
   });
+  let res = await send(dealsUnsupported ? base : [...base, 'offersV2.listings.dealDetails']);
+  if (res.status === 400 && !dealsUnsupported) {
+    const peek = await res.clone().text().catch(() => '');
+    // Deal data is optional: if Amazon rejects that resource, search again without it.
+    if (/resource/i.test(peek)) { dealsUnsupported = true; console.warn('Creators API rejected dealDetails; continuing without deals'); res = await send(base); }
+  }
   const data = await res.json().catch(() => ({}));
   return { ok: res.ok, status: res.status, data, products: res.ok ? mapCreatorsItems(data) : [] };
 }

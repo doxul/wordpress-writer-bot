@@ -1,5 +1,5 @@
 import { assertEquals, assert } from 'https://deno.land/std@0.224.0/assert/mod.ts';
-import { priceTier, tagFor, normalizeCategory, parseCategories, l27ItemCount, build2027FilterBar, buildStars, estimateRating, brandPalette, build2027Card, reviewsUrl } from './listicle-2027.ts';
+import { priceTier, tagFor, normalizeCategory, parseCategories, l27ItemCount, build2027FilterBar, priceBandOf, pickByPriceBands, buildStars, estimateRating, brandPalette, build2027Card, reviewsUrl } from './listicle-2027.ts';
 
 Deno.test('priceTier maps price to 1-5 dollar signs', () => {
   assertEquals(priceTier('$12.99'), 1);
@@ -57,12 +57,49 @@ Deno.test('parseCategories maps answers in order with per-item fallback', () => 
   assertEquals(parseCategories('```json\n{"categories":["Gadgets","nonsense"]}```', ['Speaker', 'Wool Socks']), ['Gadgets', 'Fashion']);
   assertEquals(parseCategories('garbage', ['Coffee Sampler']), ['Food & Drink']);
 });
-Deno.test('2027 aims for at least 20 products', () => {
-  assertEquals(l27ItemCount(10), 20);
-  assertEquals(l27ItemCount(undefined), 20);
-  assertEquals(l27ItemCount(25), 25);
+Deno.test('2027 aims for at least 30 products', () => {
+  assertEquals(l27ItemCount(10), 30);
+  assertEquals(l27ItemCount(undefined), 30);
+  assertEquals(l27ItemCount(40), 40);
 });
 Deno.test('price filter always lists every label', () => {
   const html = build2027FilterBar(['Gifts'], [1]);
   for (const l of ['All', 'Cheap', 'Inexpensive', 'Moderate', 'Expensive', 'Luxury']) if (!html.includes(`>${l}<`)) throw new Error(l);
+});
+
+Deno.test('price bands: under $50, $50-99, $100+', () => {
+  assertEquals(priceBandOf('$12'), 0);
+  assertEquals(priceBandOf('$49.99'), 0);
+  assertEquals(priceBandOf('$75'), 1);
+  assertEquals(priceBandOf('$180'), 2);
+  assertEquals(priceBandOf('$400'), 2);
+  assertEquals(priceBandOf(''), null);
+});
+
+Deno.test('pickByPriceBands keeps top 3 and spreads the rest across price levels', () => {
+  const mk = (n: number, price: string) => ({ id: n, price });
+  const pool = [mk(1, '$10'), mk(2, '$12'), mk(3, '$15'),
+    ...Array.from({ length: 20 }, (_, i) => mk(10 + i, '$20')),
+    ...Array.from({ length: 10 }, (_, i) => mk(40 + i, '$70')),
+    ...Array.from({ length: 10 }, (_, i) => mk(60 + i, '$150'))];
+  const out = pickByPriceBands(pool, 30);
+  assertEquals(out.length, 30);
+  assertEquals(out.slice(0, 3).map((p) => p.id), [1, 2, 3]);
+  const bands = out.map((p) => priceBandOf(p.price));
+  assertEquals(bands.filter((b) => b === 0).length, 10);
+  assertEquals(bands.filter((b) => b === 1).length, 10);
+  assertEquals(bands.filter((b) => b === 2).length, 10);
+  assertEquals(new Set(out.map((p) => p.id)).size, 30);
+});
+
+Deno.test('pickByPriceBands fills a short band with other related products', () => {
+  const pool = Array.from({ length: 40 }, (_, i) => ({ id: i, price: i < 35 ? '$20' : '$80' }));
+  const out = pickByPriceBands(pool, 30);
+  assertEquals(out.length, 30);
+  assertEquals(out.filter((p) => priceBandOf(p.price) === 1).length, 5);
+});
+
+Deno.test('product titles carry no #1 numbering', () => {
+  const html = build2027Card(1, { title: 'Mug', imageUrl: 'x', url: 'https://amazon.com/dp/B000000001', asin: 'B000000001', price: '$10' } as any, 'd', undefined, brandPalette('#DB2763'));
+  assertEquals(html.includes('#1'), false);
 });

@@ -1,5 +1,5 @@
 import { assertEquals, assert } from 'https://deno.land/std@0.224.0/assert/mod.ts';
-import { priceTier, tagFor, normalizeCategory, parseCategories, l27ItemCount, build2027FilterBar, priceBandOf, pickByPriceBands, buildStars, estimateRating, brandPalette, build2027Card, reviewsUrl } from './listicle-2027.ts';
+import { priceTier, tagFor, normalizeCategory, parseCategories, l27ItemCount, build2027FilterBar, priceBandOf, pickByPriceBands, buildStars, estimateRating, brandPalette, build2027Card, reviewsUrl, build2027Styles } from './listicle-2027.ts';
 
 Deno.test('priceTier maps price to 1-5 dollar signs', () => {
   assertEquals(priceTier('$12.99'), 1);
@@ -102,4 +102,11 @@ Deno.test('pickByPriceBands fills a short band with other related products', () 
 Deno.test('product titles carry no #1 numbering', () => {
   const html = build2027Card(1, { title: 'Mug', imageUrl: 'x', url: 'https://amazon.com/dp/B000000001', asin: 'B000000001', price: '$10' } as any, 'd', undefined, brandPalette('#DB2763'));
   assertEquals(html.includes('#1'), false);
+});
+
+Deno.test("2027 product titles are WordPress-styled H2s with brand underline", () => {
+  const css = build2027Styles(brandPalette("#E11D48"), "Poppins");
+  if (/\.l27-title\{[^}]*font-size/.test(css) || /h2\.l27-title\{[^}]*font-size/.test(css)) throw new Error("title has fixed size");
+  if (!css.includes(".l27-title::after") || !css.includes("margin-bottom:10px")) throw new Error("missing underline");
+  if (/\.l27-post \*\{[^}]*font-family/.test(css)) throw new Error("font forced on all text");
 });

@@ -218,13 +218,13 @@ export function build2027Card(num: number, p: Card2027, desc: string, extras: Pr
   const paras = String(desc || '').split(/\n\s*\n/).map((y) => y.replace(/\s*\n\s*/g, ' ').trim()).filter(Boolean)
     .map((y) => `<p style="margin:0 0 14px 0;">${y}</p>`).join('');
   const list = (label: string, items: string[]) => items.length
-    ? `<p class="l27-pc" style="font-weight:700;margin:16px 0 6px 0;">${label}:</p><ul style="margin:0 0 12px 20px;line-height:1.7;">${items.map((i) => `<li>${esc(i)}</li>`).join('')}</ul>` : '';
+    ? `<p class="l27-pc" style="font-weight:700;margin:16px 0 6px 0;">${label}:</p><ul style="margin:0 0 12px 20px;">${items.map((i) => `<li>${esc(i)}</li>`).join('')}</ul>` : '';
   const dollars = tier ? `<span class="l27-pill" title="${PRICE_LABELS[tier - 1]}"><span class="l27-pl">Price</span>${[1, 2, 3, 4, 5].map((k) => `<span style="color:${k <= tier ? pal.accent : '#CBD2DB'};">$</span>`).join('')}</span>` : '';
   return `
 <div class="l27-card${num <= 3 ? ' l27-top' : ''}" data-name="${esc(p.title.toLowerCase())}" data-price="${tier ?? 0}" data-tag="${esc(tag)}" data-pos="${num}">
   ${banner}
   <div class="l27-body">
-  <h3 class="l27-title">${esc(p.title)}</h3>
+  <h2 class="l27-title">${esc(p.title)}</h2>
   ${p.imageUrl ? `<a href="${p.url}" target="_blank" rel="noopener noreferrer nofollow sponsored" class="l27-imgbox"><img src="${p.imageUrl}" alt="${esc(p.title)}" loading="lazy" /></a>` : ''}
   <div style="text-align:left;margin:20px 0;"><a href="${p.url}" target="_blank" rel="noopener noreferrer nofollow sponsored" class="l27-buy">Buy on Amazon</a></div>
   <div class="l27-divider"></div>
@@ -251,8 +251,8 @@ export function build2027Styles(pal: Palette, font?: string | null): string {
   const f = (font || '').trim();
   const fontOk = /^[A-Za-z][A-Za-z ]{1,39}$/.test(f);
   return `${fontOk ? `<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=${encodeURIComponent(f)}:wght@400;600;700&display=swap">` : ''}<style>
-.l27-post{${fontOk ? `font-family:'${f}',sans-serif;` : ''}}
-.l27-post *{${fontOk ? `font-family:'${f}',sans-serif !important;` : ''}box-sizing:border-box;}
+.l27-post *{box-sizing:border-box;}
+${fontOk ? `.l27-filters,.l27-filters *,.l27-banner,.l27-banner *,.l27-pill,.l27-pill *,.l27-stars,.l27-stars *,.l27-buy,.l27-empty,.l27-empty *{font-family:'${f}',sans-serif !important;}` : ''}
 .l27-filters{display:flex;flex-wrap:wrap;gap:.45rem .6rem;align-items:center;margin:1.5rem 0;padding:.7rem 1rem;position:relative;background:#fff;border:1px solid #EBDCE1;border-radius:.875rem;box-shadow:0 1px 2px rgba(43,26,36,.06);}
 .l27-filters::before{content:"FILTER GIFTS";flex-basis:100%;margin:0 0 .15rem;display:block;font-size:.7rem;font-weight:800;line-height:1;letter-spacing:.14em;color:#2B1A24;}
 .l27-fg{display:flex;flex-direction:row;align-items:center;gap:.35rem;margin:0;}
@@ -278,7 +278,8 @@ export function build2027Styles(pal: Palette, font?: string | null): string {
 .l27-banner span::after{content:'';position:absolute;left:0;bottom:-10px;border-top:10px solid #000;border-left:10px solid transparent;}
 .l27-body{padding:22px 24px;}
 .l27-top .l27-body{padding-top:76px;}
-.l27-title{font-size:1.3rem;font-weight:700;color:#1A202C;margin:0 0 16px 0;text-align:left;line-height:1.3;}
+.l27-post h2.l27-title{margin:0;text-align:left;}
+.l27-title::after{content:"";display:block;width:48px;height:3px;background:${pal.accent};border-radius:2px;margin-top:8px;margin-bottom:10px;}
 .l27-imgbox{display:flex;align-items:center;justify-content:flex-start;height:300px;margin:0 0 16px 0;background:#fff;}
 .l27-imgbox img{max-height:300px;max-width:100%;width:auto;height:auto;object-fit:contain;box-shadow:none !important;transition:transform .2s ease;}
 .l27-imgbox img:hover{transform:scale(1.04);}

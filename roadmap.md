@@ -1,4 +1,6 @@
 # Roadmap
+- [ ] Apply Listicle 2027 grouped generation, deterministic categories/criteria, and Llama 8B/1B routing
+- [ ] Run regression checks, deploy and measure a generation-only sample; do not promise $5 before measurement
 - [x] Retry truncated network streams in all batch runs (14 checks passed; worker deployed)
 - [x] Resume My Good Recipes from saved paid outputs (running in app; new published posts recorded)
 - [x] Per-run recipe-card model option (Mistral Small 24B allowed), tested, worker deployed

@@ -1,6 +1,7 @@
 import { DI_VISION_CHAIN, DI_VISION_PRIMARY, parseVisionJson } from './vision-chain.ts';
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { recipeImageQueries } from './recipe-image-queries.ts';
+import { ECONOMY_CHUNK, ECONOMY_PROSE, economyModel, economyTokenLimit, economyPrompts, economyRows, economyCriteria } from './listicle-economy.ts';
 import { spreadParagraphs, stepLinesHtml, wordCount, flattenSteps } from './recipe-spacing.ts';
 import { needsListicleRepair, LISTICLE_LLAMA, isListicleLlamaOnly, isListicleMistralOnly, isListicleLlamaQwen, LISTICLE_QWEN, isListicleDeepSeekOnly, resolveListicleModel, listicleRepairModel } from './listicle-models.ts';
 import { pickTop3ByReviews, pickTop3ByReviewOrder, top3AmazonQuery, top3BroaderQueries, pickTop3ByAmazonOrder, audienceGender, productConflictsAudience, audienceAge, productConflictsAge, nameFromAmazonTitle, acceptProductName, acceptLooseProductName, productNameKey, buildTop3Section, buildTop3ProductBlock, amazonButtonStyle, top3FontStyle, buildExtrasPrompt, parseExtras, stripIntroPreamble, isRefusalDescription, chunkIndexes, TOP3_DESC_CHUNK, productFactSheet, itemTypeWord, descriptionDrifts, isFillerOnlyName, isVagueProductName, properCaseName, nameMatchesDescription, factFallbackName, copiesAmazonWording, moreHeading, listOrderTopLast } from './listicle-top3.ts';
@@ -1459,6 +1460,63 @@ interface BatchedProductResult {
   product?: AmazonProduct;
   productDescription?: string;
   displayTitle?: string;
+  economyExtras?: { long: string; pros: string[]; cons: string[] };
+}
+
+async function generateEconomyProducts(products: AmazonProduct[], topic: string, rules: string): Promise<BatchedProductResult[]> {
+  const limits = extractProductLimits(rules);
+  const groups = chunkIndexes(products.length, ECONOMY_CHUNK);
+  const usedDescriptions = new Set<string>();
+  const parts = await mapWithConcurrency(groups, 3, async (ids) => {
+    const input = ids.map((id) => ({ id, title: products[id].title, facts: productFactSheet(products[id]) }));
+    const prompts = economyPrompts(topic, rules, input);
+    const [prose, structured] = await Promise.all([
+      generateWithAI(prompts.prose, true, undefined, undefined, false, 'l27-prose'),
+      generateWithAI(prompts.structured, true, undefined, undefined, false, 'l27-structured'),
+    ]);
+    const descriptions = economyRows(prose, ids);
+    const details = economyRows(structured, ids);
+    return await Promise.all(ids.map(async (id): Promise<BatchedProductResult> => {
+      const product = products[id];
+      const validDescription = (raw: string) => {
+        const d = enforceDescriptionLimits(cleanDescription(raw), limits);
+        return d.length >= 40 && d.split(/\n\s*\n/).filter(Boolean).length >= 2 && !isRefusalDescription(d)
+          && !descriptionDrifts(d, product) && !copiesAmazonWording(d, product) ? d : '';
+      };
+      const validTitle = (raw: string, description: string) => {
+        const source = `${product.title} ${productFactSheet(product)} ${description}`;
+        const name = acceptProductName(raw, source, topic, new Set<string>()) || acceptLooseProductName(raw, topic, new Set<string>());
+        return name && !isFillerOnlyName(name) && !isVagueProductName(name) && nameMatchesDescription(name, description) ? properCaseName(name) : '';
+      };
+      let description = validDescription(descriptions.get(id)?.description || '');
+      let detail = details.get(id);
+      let name = validTitle(detail?.title || '', description);
+      const fingerprint = (d: string) => d.toLowerCase().replace(/[^a-z]+/g, ' ').trim().slice(0, 80);
+      if (description && usedDescriptions.has(fingerprint(description))) description = '';
+      if (description) usedDescriptions.add(fingerprint(description));
+      if (!description || !name || !detail?.pros?.length || !detail?.cons?.length) {
+        // Only failed fields for this product are paid for again; successful prose is retained.
+        const single = economyPrompts(topic, rules, [{ id, title: product.title, facts: productFactSheet(product) }]);
+        const tasks = [!description ? single.prose : '', (!name || !detail?.pros?.length || !detail?.cons?.length) ? single.structured : ''].filter(Boolean);
+        const repaired = await Promise.all(tasks.map((prompt) => generateWithAI(prompt, true, undefined, undefined, false, 'l27-repair')));
+        for (const raw of repaired) {
+          const row = economyRows(raw, [id]).get(id);
+          if (!description && row?.description) {
+            const candidate = validDescription(row.description);
+            if (candidate && !usedDescriptions.has(fingerprint(candidate))) { description = candidate; usedDescriptions.add(fingerprint(candidate)); }
+          }
+          if (row?.title) detail = row;
+        }
+        name = validTitle(detail?.title || '', description);
+      }
+      if (!description || !name || !detail?.pros?.length || !detail?.cons?.length) {
+        throw new Error(`Listicle 2027 quality check failed for product ${id + 1}; retry this post rather than publishing incomplete content.`);
+      }
+      return { index: id, skipped: false, product, productDescription: description, displayTitle: name,
+        economyExtras: { long: '', pros: detail.pros, cons: detail.cons } };
+    }));
+  });
+  return parts.flat().sort((a, b) => a.index - b.index);
 }
 
 async function generateProductsBatched(
@@ -4833,7 +4891,7 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
             model, temperature,
             // Qwen explains its naming unless told not to; force a bare one-line answer.
             messages: model === LISTICLE_QWEN && label === 'top3-title' ? [{ role: 'system', content: 'Reply with the product name only, on one line. No explanation, no quotes, no lists, no extra words.' }, ...messages.filter((m: any) => m.role !== 'system')] : messages,
-            max_tokens: isLlama ? ((listicleLlamaOnly || listicleLlamaQwen) && jsonMode ? 4000 : 2500) : model === LISTICLE_QWEN ? (label === 'top3-title' ? 60 : 1500) : 6000,
+            max_tokens: economyTokenLimit(label) ?? (isLlama ? ((listicleLlamaOnly || listicleLlamaQwen) && jsonMode ? 4000 : 2500) : model === LISTICLE_QWEN ? (label === 'top3-title' ? 60 : 1500) : 6000),
             ...(isLlama ? { presence_penalty: 0.3, frequency_penalty: 0.3 } : {}),
             ...(jsonMode ? { response_format: { type: 'json_object' } } : {}),
           }),
@@ -4844,16 +4902,16 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
         recordUsage(data, 'openai-like', label, model);
         return data.choices?.[0]?.message?.content || '';
       };
-      const model = resolveListicleModel(label, modelOverride, listicleLlamaOnly, listicleMistralOnly, listicleLlamaQwen, listicleDeepSeekOnly);
-      const repairModel = listicleRepairModel(listicleLlamaOnly, listicleLlamaQwen, listicleDeepSeekOnly);
+      const model = economyModel(label) || resolveListicleModel(label, modelOverride, listicleLlamaOnly, listicleMistralOnly, listicleLlamaQwen, listicleDeepSeekOnly);
+      const repairModel = economyModel(label) ? ECONOMY_PROSE : listicleRepairModel(listicleLlamaOnly, listicleLlamaQwen, listicleDeepSeekOnly);
       // Llama needs extra room for multi-product JSON when it writes everything.
       let out = '';
       try { out = await callDI(model); } catch (e) {
-        if (model !== LISTICLE_LLAMA) throw e;
+        if (model !== LISTICLE_LLAMA && !economyModel(label)) throw e;
         console.warn(`Listicle [${label}] Llama failed, retrying with ${repairModel}:`, e instanceof Error ? e.message : e);
       }
       // Product names are meant to be short; only an empty name needs a repair.
-      if (model === LISTICLE_LLAMA && (out === '' || needsListicleRepair(model, out, label === 'top3-title' ? 3 : 40))) {
+      if ((model === LISTICLE_LLAMA || economyModel(label)) && (out === '' || needsListicleRepair(model, out, label === 'top3-title' ? 3 : 40))) {
         progress(`Repairing ${label} with ${repairModel}`);
         try { out = await callDI(repairModel); } catch (e) { if (!listicleLlamaOnly && !listicleLlamaQwen) throw e; out = ''; }
       }
@@ -15343,7 +15401,10 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
     // for any product whose batched output is malformed or too short.
     console.log('Product prompt (sample):', productPrompt.substring(0, 200) + '...');
     const audienceNote = top3Gender ? `\n\nIMPORTANT: The gift recipient is described in "${topic}". Write only about that recipient (${top3Gender === 'male' ? 'a man — use he/him' : 'a woman — use she/her'}); never mention a different recipient.` : '';
-    const productResultsPromise = generateProductsBatched(finalProducts, topic, productPrompt + audienceNote, isListicleTop3 ? TOP3_DESC_CHUNK : undefined, isListicleTop3, isListicle2027 ? 6 : 3);
+    const economyEnabled = isListicle2027 && listicleDeepinfra && listicleLlamaOnly;
+    const productResultsPromise = economyEnabled
+      ? generateEconomyProducts(finalProducts, topic, productPrompt + audienceNote)
+      : generateProductsBatched(finalProducts, topic, productPrompt + audienceNote, isListicleTop3 ? TOP3_DESC_CHUNK : undefined, isListicleTop3, isListicle2027 ? 6 : 3);
 
     // The 3-best-products listicle never uses a search-derived featured image, so
     // skip the Google/Bing/DDG image crawl entirely for it. Every other template
@@ -15560,7 +15621,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       const factsFor = new Map(keptResults.map((r) => [r.product.title, productFactSheet(r.product, 300)]));
       const descFor = new Map(keptResults.map((r) => [r.product.title, String(r.productDescription || '').replace(/<[^>]+>/g, ' ').slice(0, 600)]));
       const askName = (amz: string, avoid: string[], hint = '') => generateWithAI(`${hint}Post title: ${title || topic}\nAmazon product name: ${amz}\n${factsFor.get(amz) ? `Product facts:\n${factsFor.get(amz)}\n` : ''}${descFor.get(amz) ? `Description already written for this item:\n${descFor.get(amz)}\n` : ''}\nName the same item the description talks about; for a gift set name the set (e.g. Tumbler and Tote Bag Set). Write a short, natural product name (3 to 8 words) for this item in a gift guide matching the post title. It must say what the item actually is (for example tumbler, socks, blanket, bracelet, mug) using that word from the Amazon name. You may rephrase the describing words to fit the post. No made-up nicknames, no brand codes, no sizes, no "gift"/"gifts", no ALL CAPS, do not copy the post title.${avoid.length ? ` Do not use any of these names: ${avoid.join('; ')}.` : ''} Output only the name.`, false, undefined, undefined, false, 'top3-title');
-      const firstNames = await Promise.all(keptResults.map((r) => askName(r.product.title, []).catch(() => '')));
+      const firstNames = await Promise.all(keptResults.map((r) => economyEnabled && r.displayTitle ? Promise.resolve(r.displayTitle) : askName(r.product.title, []).catch(() => '')));
       const taken = new Set<string>();
       const tidyTitles: string[] = [];
       for (let ti = 0; ti < keptResults.length; ti++) {
@@ -15603,13 +15664,14 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         reviewCount: r.product.reviewCount,
         productGroup: r.product.productGroup,
       }));
-      let extras: ReturnType<typeof parseExtras> = new Array(cards.length).fill(undefined);
+      let extras: ReturnType<typeof parseExtras> = keptResults.map((r) => r.economyExtras);
       // Write pros/cons in small parallel groups: one call for all 10 products
       // ran past the AI time limit and left every product without pros/cons.
       progress('Writing pros and cons');
       const EXTRAS_GROUP = 3;
       const groups: number[][] = [];
-      for (let g = 0; g < cards.length; g += EXTRAS_GROUP) groups.push(cards.slice(g, g + EXTRAS_GROUP).map((_, k) => g + k));
+      const extrasNeeded = cards.map((_, i) => i).filter((i) => !extras[i]?.pros.length || !extras[i]?.cons.length);
+      for (let g = 0; g < extrasNeeded.length; g += EXTRAS_GROUP) groups.push(extrasNeeded.slice(g, g + EXTRAS_GROUP));
       await Promise.all(groups.map(async (idxs) => {
         const prompt = buildExtrasPrompt(topic, idxs.map((i) => cards[i].title));
         for (let attempt = 0; attempt < 2; attempt++) {
@@ -15638,16 +15700,10 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       if (isListicle2027) {
         // One list of all products in Amazon order; first 3 get banners (no top-3 row, no "More" heading).
         const pal = brandPalette((request as any).themeColor);
-        // One AI call picks a shopper category per product from a fixed list (keyword fallback per item).
+        // Deterministic categories from complete Amazon names/facts, not only rewritten titles.
         const names = cards.map((c) => c.title);
-        let cats = names.map((n) => normalizeCategory('', n));
-        progress(`Choosing categories for ${names.length} products`);
-        const [catRaw, critRaw] = await Promise.all([
-          generateWithAI(buildCategoryPrompt(names), true, undefined, undefined, false, 'top3-title').catch((e) => { console.warn('L27 category step failed, using keyword fallback:', e instanceof Error ? e.message : e); return null; }),
-          generateWithAI(buildCriteriaPrompt(title || topic, names), false, undefined, undefined, false, 'top3-title').catch((e) => { console.warn('L27 criteria step failed, using fallback:', e instanceof Error ? e.message : e); return null; }),
-        ]);
-        if (catRaw) { try { cats = parseCategories(catRaw, names); } catch (_) { /* keyword fallback */ } }
-        l27Criteria = renderCriteriaBox(cleanCriteria(critRaw) || fallbackCriteria(title || topic), pal);
+        const cats = names.map((n, i) => normalizeCategory('', `${n} ${keptResults[i].product.title} ${productFactSheet(keptResults[i].product)}`));
+        l27Criteria = renderCriteriaBox(economyCriteria(title || topic), pal);
         // Deals box: listed products first, then other related candidates that carry a live Amazon deal.
         const dealPool = [
           ...cards.map((c, i) => ({ asin: c.asin, title: c.title, imageUrl: c.imageUrl, url: c.url, deal: keptResults[i].product.deal })),

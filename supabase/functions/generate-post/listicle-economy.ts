@@ -1,0 +1,57 @@
+// Cost-saving path for Listicle 2027 only; rendering and Amazon selection stay unchanged.
+export const ECONOMY_PROSE = 'meta-llama/Meta-Llama-3.1-8B-Instruct';
+export const ECONOMY_STRUCTURED = 'meta-llama/Llama-3.2-1B-Instruct';
+export const ECONOMY_CHUNK = 6;
+
+export function economyModel(label: string): string | undefined {
+  if (label === 'l27-prose' || label === 'l27-repair') return ECONOMY_PROSE;
+  if (label === 'l27-structured') return ECONOMY_STRUCTURED;
+  return undefined;
+}
+
+export function economyTokenLimit(label: string): number | undefined {
+  if (label === 'l27-prose') return 1800;
+  if (label === 'l27-structured' || label === 'l27-repair') return 1600;
+  return undefined;
+}
+
+export interface EconomyInput { id: number; title: string; facts: string }
+export interface EconomyOutput { id: number; title: string; description: string; pros: string[]; cons: string[] }
+
+export function economyPrompts(topic: string, rules: string, items: EconomyInput[]) {
+  const shared = rules.replace(/\{\{PRODUCT_TITLE\}\}|\{product_title\}|\{product_name\}/g, 'the corresponding Amazon item')
+    .replace(/\{\{TOPIC\}\}|\{topic\}/g, topic);
+  const input = `Topic: ${topic}\nItems: ${JSON.stringify(items)}`;
+  const facts = 'Use only supplied Amazon facts. Never invent specifications, reviews, safety claims or defects. Keep every item tied to its ID. No extra items or commentary.';
+  return {
+    prose: `${input}\n${facts}\nFollow these unchanged description instructions:\n${shared}\nName the actual item in the first sentence; use original wording, not copied Amazon text. Return JSON {"items":[{"id":0,"description":"paragraph one\\n\\nparagraph two"}]} for each supplied ID.`,
+    structured: `${input}\n${facts}\nFor every ID write a natural 3–8 word product title that names the actual item type from its Amazon title, without vague nicknames, brand codes or the post topic. Use title case. Write two concise factual pros and one limitation or purchase consideration supported by the facts. If a limitation is unknown, explicitly tell the reader what to check, rather than inventing it. Return JSON {"items":[{"id":0,"title":"Item Name","pros":["...","..."],"cons":["..."]}]}.`,
+  };
+}
+
+// IDs, not position, bind responses to products; missing/duplicate rows need targeted repair.
+export function economyRows(raw: string, expected: number[]): Map<number, Partial<EconomyOutput>> {
+  const rows = new Map<number, Partial<EconomyOutput>>();
+  const duplicates = new Set<number>();
+  try {
+    const data = JSON.parse(raw.replace(/^\s*```(?:json)?\s*/i, '').replace(/\s*```\s*$/, ''));
+    if (!Array.isArray(data.items)) return rows;
+    for (const item of data.items) {
+      if (!item || !Number.isInteger(item.id) || !expected.includes(item.id)) continue;
+      if (rows.has(item.id) || duplicates.has(item.id)) { rows.delete(item.id); duplicates.add(item.id); continue; }
+      const strings = (v: unknown): string[] => Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x.trim().length > 3).slice(0, 3) : [];
+      rows.set(item.id, {
+        id: item.id,
+        title: typeof item.title === 'string' ? item.title.trim() : '',
+        description: typeof item.description === 'string' ? item.description.trim() : '',
+        pros: strings(item.pros), cons: strings(item.cons),
+      });
+    }
+  } catch { /* Invalid JSON is repaired, never silently accepted. */ }
+  return rows;
+}
+
+export function economyCriteria(topic: string): string {
+  const title = topic.replace(/<[^>]*>/g, '').replace(/["<>]/g, '').trim();
+  return `For ${title}, our selection balances useful everyday items with enjoyable gifts across different interests and budgets. We use the available product details to consider what each item offers and whether it suits the intended recipient. Product descriptions highlight practical benefits and buying considerations. Prices, availability and any sale offers can change, so check the current Amazon listing and customer reviews before choosing a gift.`;
+}

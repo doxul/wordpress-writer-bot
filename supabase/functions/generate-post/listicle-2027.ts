@@ -244,11 +244,17 @@ export function build2027FilterBar(tags: string[], _tiers: number[] = []): strin
   return `<div class="l27-filters">${sel('price', 'Price', priceOpts)}${sel('sort', 'Sort by', [opt('pos', 'Our order'), opt('az', 'A - Z'), opt('za', 'Z - A')])}${sel('tag', 'Tags', tagOpts)}<div class="l27-fg l27-fsearch"><label class="l27-selwrap"><input type="text" class="l27-search" placeholder="" aria-label="Search gifts" /></label></div></div><p class="l27-empty" style="display:none;">No results found. <button type="button" class="l27-clear">Clear the Filters?</button></p>`;
 }
 
-export function build2027Styles(pal: Palette, font?: string | null): string {
+function oneLineCss(html: string): string {
+  // WordPress turns blank lines inside <style> into </p><p>, which breaks every rule after them.
+  return html.replace(/<style>([\s\S]*?)<\/style>/g, (_m, css) => `<style>${String(css).replace(/\s*\n\s*/g, '')}</style>`);
+}
+
+export function build2027Styles(pal: Palette, font?: string | null): string { return oneLineCss(build2027StylesRaw(pal, font)); }
+function build2027StylesRaw(pal: Palette, font?: string | null): string {
   const f = (font || '').trim();
   const fontOk = /^[A-Za-z][A-Za-z ]{1,39}$/.test(f);
   return `${fontOk ? `<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=${encodeURIComponent(f)}:wght@400;600;700&display=swap">` : ''}<style>
-.l27-post *{box-sizing:border-box;}
+.l27-post :where(div,span,p,a,img,ul,li,select,input,label,button,section){box-sizing:border-box;}
 .l27-filters>p,.l27-filters br,.l27-fg>br,.l27d br,.l27d p:empty{display:none !important;}.l27-filters>p:has(.l27-fg){display:contents !important;}
 ${fontOk ? `.l27-filters,.l27-filters *,.l27-banner,.l27-banner *,.l27-pill,.l27-pill *,.l27-stars,.l27-stars *,.l27-buy,.l27-empty,.l27-empty *{font-family:'${f}',sans-serif !important;}` : ''}
 .l27-filters{display:flex;flex-wrap:wrap;gap:.45rem .6rem;align-items:center;margin:1.5rem 0;padding:.7rem 1rem;position:relative;background:#fff;border:1px solid #EBDCE1;border-radius:.875rem;box-shadow:0 1px 2px rgba(43,26,36,.06);}
@@ -351,7 +357,8 @@ export function dealBadge(d: DealInfo | undefined): string {
   return d?.savingsPct ? `-${Math.round(d.savingsPct)}%` : 'Deal';
 }
 
-export function renderDealsBox(items: DealItem[], topic: string, pal: Palette): string {
+export function renderDealsBox(items: DealItem[], topic: string, pal: Palette): string { return oneLineCss(renderDealsBoxRaw(items, topic, pal)); }
+function renderDealsBoxRaw(items: DealItem[], topic: string, pal: Palette): string {
   if (items.length < DEALS_MIN) return '';
   const ends = items.map((i) => (i.deal?.endTime ? Date.parse(i.deal.endTime) : NaN)).filter(Number.isFinite) as number[];
   const end = ends.length ? Math.max(...ends) : 0;
@@ -406,7 +413,8 @@ export function cleanCriteria(raw: string | null | undefined): string | null {
   return s;
 }
 
-export function renderCriteriaBox(text: string, pal: Palette): string {
+export function renderCriteriaBox(text: string, pal: Palette): string { return oneLineCss(renderCriteriaBoxRaw(text, pal)); }
+function renderCriteriaBoxRaw(text: string, pal: Palette): string {
   const tag = encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 34 18'><path d='M6 9 L11 3.4' fill='none' stroke='${pal.dark}' stroke-width='1.3' stroke-linecap='round'/><path d='M11 2H30a2 2 0 0 1 2 2V14a2 2 0 0 1-2 2H11L3 9Z' fill='${pal.solid}'/><circle cx='7.4' cy='9' r='1.7' fill='#FFFFFF'/></svg>`);
   return `<style>
 .l27c{position:relative;background:#fff;border:1.5px solid #D8C4BA;border-radius:.875rem;padding:1.25rem 1.5rem;margin:1.75rem 0;box-shadow:0 1px 2px rgba(36,28,34,.06),0 2px 8px rgba(36,28,34,.05);overflow:hidden;}

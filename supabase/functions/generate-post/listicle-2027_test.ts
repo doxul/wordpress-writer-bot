@@ -155,3 +155,12 @@ Deno.test('deals box carries no script of its own; countdown lives in the main s
   const js = _b27s().replace(/^<script>|<\/script>$/g, '');
   if (!js.includes(".l27d'") || js.includes('<')) throw new Error('countdown missing or contains <');
 });
+
+import { build2027Styles as _b27st } from './listicle-2027.ts';
+Deno.test('style blocks have no line breaks or asterisks (WordPress-safe)', () => {
+  const pal = brandPalette('#E9631C');
+  const all = _b27st(pal, null) + renderCriteriaBox('x', pal) + renderDealsBox([di('A', 'Deal'), di('B', 'Deal')], 'x', pal);
+  for (const m of all.matchAll(/<style>([\s\S]*?)<\/style>/g)) {
+    if (m[1].includes('\n') || m[1].includes('*')) throw new Error('unsafe css: ' + m[1].slice(0, 80));
+  }
+});

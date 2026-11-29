@@ -146,3 +146,12 @@ Deno.test('criteria box uses brand colour side border and fallback text', () => 
   if (!html.includes(`repeating-linear-gradient(45deg,${pal.solid} 0 8px,${pal.dark} 8px 16px)`) || !html.includes('Our Gift Selection Criteria')) throw new Error('box');
   if (cleanCriteria('too short') !== null) throw new Error('short accepted');
 });
+
+import { build2027Script as _b27s } from './listicle-2027.ts';
+Deno.test('deals box carries no script of its own; countdown lives in the main script', () => {
+  const pal = brandPalette('#E9631C');
+  const html = renderDealsBox([di('A', 'Cyber Monday Deal', '2026-12-01T00:00:00Z'), di('B', 'Cyber Monday Deal')], 'x', pal);
+  if (html.includes('<script')) throw new Error('deals script present');
+  const js = _b27s().replace(/^<script>|<\/script>$/g, '');
+  if (!js.includes(".l27d'") || js.includes('<')) throw new Error('countdown missing or contains <');
+});

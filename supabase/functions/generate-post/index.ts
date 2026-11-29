@@ -4,7 +4,7 @@ import { recipeImageQueries } from './recipe-image-queries.ts';
 import { spreadParagraphs, stepLinesHtml, wordCount, flattenSteps } from './recipe-spacing.ts';
 import { needsListicleRepair, LISTICLE_LLAMA, isListicleLlamaOnly, isListicleMistralOnly, isListicleLlamaQwen, LISTICLE_QWEN, isListicleDeepSeekOnly, resolveListicleModel, listicleRepairModel } from './listicle-models.ts';
 import { pickTop3ByReviews, pickTop3ByReviewOrder, top3AmazonQuery, top3BroaderQueries, pickTop3ByAmazonOrder, audienceGender, productConflictsAudience, audienceAge, productConflictsAge, nameFromAmazonTitle, acceptProductName, acceptLooseProductName, productNameKey, buildTop3Section, buildTop3ProductBlock, amazonButtonStyle, top3FontStyle, buildExtrasPrompt, parseExtras, stripIntroPreamble, isRefusalDescription, chunkIndexes, TOP3_DESC_CHUNK, productFactSheet, itemTypeWord, descriptionDrifts, isFillerOnlyName, isVagueProductName, properCaseName, nameMatchesDescription, factFallbackName, copiesAmazonWording, moreHeading, listOrderTopLast } from './listicle-top3.ts';
-import { brandPalette, build2027Card, pickDealItems, renderDealsBox, renderCriteriaBox, buildCriteriaPrompt, cleanCriteria, fallbackCriteria, build2027FilterBar, build2027Styles, build2027Script, buildCategoryPrompt, parseCategories, normalizeCategory, l27ItemCount, PRICE_BANDS, priceBandOf, pickByPriceBands } from './listicle-2027.ts';
+import { brandPalette, build2027Card, toBlocks2027, pickDealItems, renderDealsBox, renderCriteriaBox, buildCriteriaPrompt, cleanCriteria, fallbackCriteria, build2027FilterBar, build2027Styles, build2027Script, buildCategoryPrompt, parseCategories, normalizeCategory, l27ItemCount, PRICE_BANDS, priceBandOf, pickByPriceBands } from './listicle-2027.ts';
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { scoreResearch, groundingReport } from "../_shared/grounding.ts";
 import { creatorsConfigured, creatorsSearch } from "../_shared/amazon-creators.ts";
@@ -15550,6 +15550,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
     let top3Html = '';
     let l27Head = '';
     let l27Deals = '';
+    let l27Cards: string[] = [];
     let l27Criteria = '';
     if (isListicleTop3) {
       // Writer sometimes echoes the topic ("Best Gifts For Grandpa…") as a product name, and
@@ -15656,7 +15657,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         console.log(`L27 deals: ${dealPool.filter((d) => d.deal?.badge).length} badged, showing ${dealItems.length}`);
         l27Deals = renderDealsBox(dealItems, topic, pal);
         cards.forEach((c: any, i: number) => { c.category = cats[i]; });
-        listBody = `<div class="l27-list">${cards.map((c, i) => build2027Card(i + 1, c, stripAsterisks(keptResults[i].productDescription), extras[i], pal)).join('\n')}</div>`;
+        l27Cards = cards.map((c, i) => build2027Card(i + 1, c, stripAsterisks(keptResults[i].productDescription), extras[i], pal));
         top3Html = build2027FilterBar(cats);
         l27Head = build2027Styles(pal, (request as any).fontFamily);
       }
@@ -15668,17 +15669,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       if (!isListicle2027) top3Html = amazonButtonStyle((request as any).themeColor) + buildTop3Section(topic, top3Idx.map((i) => cards[i]));
     }
     const top3Font = isListicleTop3 && !isListicle2027 ? top3FontStyle((request as any).fontFamily) : '';
-    const content = isListicle2027 ? `${mobileStyles}${l27Head}
-<div class="l27-post">
-<div style="margin-bottom: 30px;">
-${cleanIntro}
-</div>
-${l27Deals}
-${top3Html}
-${listBody}
-${l27Criteria}
-${build2027Script()}
-</div>` : `${mobileStyles}${top3Font}
+    const content = isListicle2027 ? toBlocks2027({ head: `${mobileStyles}${l27Head}`, intro: cleanIntro, deals: l27Deals, filters: top3Html, cards: l27Cards, criteria: l27Criteria, script: build2027Script() }) : `${mobileStyles}${top3Font}
 ${top3Font ? '<div class="top3-post">' : ''}
 <div style="margin-bottom: 30px;">
 ${cleanIntro}

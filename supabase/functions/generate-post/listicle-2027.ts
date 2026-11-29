@@ -254,7 +254,7 @@ function build2027StylesRaw(pal: Palette, font?: string | null): string {
   const f = (font || '').trim();
   const fontOk = /^[A-Za-z][A-Za-z ]{1,39}$/.test(f);
   return `${fontOk ? `<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=${encodeURIComponent(f)}:wght@400;600;700&display=swap">` : ''}<style>
-.l27-post :where(div,span,p,a,img,ul,li,select,input,label,button,section){box-sizing:border-box;}
+:where(.l27-card,.l27-filters,.l27d,.l27c) :where(div,span,p,a,img,ul,li,select,input,label,button,section){box-sizing:border-box;}
 .l27-filters>p,.l27-filters br,.l27-fg>br,.l27d br,.l27d p:empty{display:none !important;}.l27-filters>p:has(.l27-fg){display:contents !important;}
 ${fontOk ? `.l27-filters,.l27-filters *,.l27-banner,.l27-banner *,.l27-pill,.l27-pill *,.l27-stars,.l27-stars *,.l27-buy,.l27-empty,.l27-empty *{font-family:'${f}',sans-serif !important;}` : ''}
 .l27-filters{display:flex;flex-wrap:wrap;gap:.45rem .6rem;align-items:center;margin:1.5rem 0;padding:.7rem 1rem;position:relative;background:#fff;border:1px solid #EBDCE1;border-radius:.875rem;box-shadow:0 1px 2px rgba(43,26,36,.06);}
@@ -275,14 +275,14 @@ ${fontOk ? `.l27-filters,.l27-filters *,.l27-banner,.l27-banner *,.l27-pill,.l27
 .l27-clear{background:none;border:0;color:#2B1A24;font-weight:700;cursor:pointer;padding:0;}
 @media (max-width:47.9375em){.l27-filters{gap:.5rem .75rem;}}
 .l27-list{display:flex;flex-direction:column;gap:36px;padding-top:12px;max-width:720px;margin:0 auto;}
-.l27-card{position:relative;overflow:visible !important;background:#fff;border:1px solid #E6E9EE;border-radius:16px;overflow:hidden;box-shadow:0 4px 16px rgba(16,24,40,.06);width:100%;}
+.l27-card{max-width:720px;margin:0 auto 36px !important;position:relative;overflow:visible !important;background:#fff;border:1px solid #E6E9EE;border-radius:16px;overflow:hidden;box-shadow:0 4px 16px rgba(16,24,40,.06);width:100%;}
 .l27-top{border-color:${pal.border};box-shadow:0 8px 24px rgba(16,24,40,.10);}
 .l27-banner{position:absolute;top:16px;left:-10px;z-index:2;padding:0;}
 .l27-banner span{display:inline-block;position:relative;background:#111;color:#fff;font-weight:700;font-size:20px;line-height:1.2;letter-spacing:.01em;padding:10px 22px 10px 20px;border-radius:0 4px 4px 0;box-shadow:0 3px 10px rgba(16,24,40,.18);}
 .l27-banner span::after{content:'';position:absolute;left:0;bottom:-10px;border-top:10px solid #000;border-left:10px solid transparent;}
 .l27-body{padding:22px 24px;}
 .l27-top .l27-body{padding-top:76px;}
-.l27-post h2.l27-title{margin:0;text-align:left;}
+.l27-card h2.l27-title{margin:0;text-align:left;}
 .l27-title::after{content:"";display:block;width:48px;height:3px;background:${pal.accent};border-radius:2px;margin-top:8px;margin-bottom:10px;}
 .l27-imgbox{display:flex;align-items:center;justify-content:flex-start;height:300px;margin:0 0 16px 0;background:#fff;}
 .l27-imgbox img{max-height:300px;max-width:100%;width:auto;height:auto;object-fit:contain;box-shadow:none !important;transition:transform .2s ease;}
@@ -303,7 +303,7 @@ ${fontOk ? `.l27-filters,.l27-filters *,.l27-banner,.l27-banner *,.l27-pill,.l27
 
 /** Inline filter/sort/search; posts render fine without it if WordPress strips scripts. */
 export function build2027Script(): string {
-  return `<script>(function(){var r=document.currentScript&&document.currentScript.closest('.l27-post');if(!r)return;[].forEach.call(r.querySelectorAll('.l27d'),function(b){var end=+b.getAttribute('data-end')||0;function t(){var n=Date.now()/1e3;[].forEach.call(b.querySelectorAll('li[data-until]'),function(li){if(n>=+li.getAttribute('data-until'))li.style.display='none';});var live=[].filter.call(b.querySelectorAll('.l27d-grid li'),function(li){return li.style.display!=='none';}).length;if((end&&n>=end)||${DEALS_MIN}>live){b.style.display='none';return false;}if(!end)return false;var d=Math.max(0,Math.floor(end-n)),v=[Math.min(99,Math.floor(d/3600)),Math.floor(d%3600/60),d%60],u=b.querySelectorAll('.l27d-u');[].forEach.call(u,function(el,i){var q=el.querySelectorAll('b'),p=('0'+v[i]).slice(-2);if(q.length>1){q[0].textContent=p.charAt(0);q[1].textContent=p.charAt(1);}});return true;}if(t()){var k=setInterval(function(){if(!t())clearInterval(k);},1000);}});var L=r.querySelector('.l27-list');if(!L)return;var s={price:'0',tag:'',sort:'pos',q:''};var cards=[].slice.call(L.querySelectorAll('.l27-card'));var sels=[].slice.call(r.querySelectorAll('.l27-sel'));var q=r.querySelector('.l27-search');function apply(){var n=0;cards.slice().sort(function(a,b){if(s.sort==='az')return a.dataset.name.localeCompare(b.dataset.name);if(s.sort==='za')return b.dataset.name.localeCompare(a.dataset.name);return a.dataset.pos-b.dataset.pos;}).forEach(function(c){L.appendChild(c);var ok=(s.price==='0'||c.dataset.price===s.price)&&(!s.tag||c.dataset.tag===s.tag)&&(!s.q||c.dataset.name.indexOf(s.q)>-1);c.style.display=ok?'':'none';if(ok)n++;});var e=r.querySelector('.l27-empty');if(e)e.style.display=n?'none':'';}sels.forEach(function(x){x.addEventListener('change',function(){s[x.dataset.g]=x.value;apply();});});if(q)q.addEventListener('input',function(){s.q=q.value.trim().toLowerCase();apply();});r.addEventListener('click',function(e){if(e.target.closest('.l27-clear')){s={price:'0',tag:'',sort:'pos',q:''};if(q)q.value='';sels.forEach(function(x){x.selectedIndex=0;});apply();}});})();</script>`;
+  return `<script>(function(){var r=document;[].forEach.call(r.querySelectorAll('.l27d'),function(b){var end=+b.getAttribute('data-end')||0;function t(){var n=Date.now()/1e3;[].forEach.call(b.querySelectorAll('li[data-until]'),function(li){if(n>=+li.getAttribute('data-until'))li.style.display='none';});var live=[].filter.call(b.querySelectorAll('.l27d-grid li'),function(li){return li.style.display!=='none';}).length;if((end&&n>=end)||${DEALS_MIN}>live){b.style.display='none';return false;}if(!end)return false;var d=Math.max(0,Math.floor(end-n)),v=[Math.min(99,Math.floor(d/3600)),Math.floor(d%3600/60),d%60],u=b.querySelectorAll('.l27d-u');[].forEach.call(u,function(el,i){var q=el.querySelectorAll('b'),p=('0'+v[i]).slice(-2);if(q.length>1){q[0].textContent=p.charAt(0);q[1].textContent=p.charAt(1);}});return true;}if(t()){var k=setInterval(function(){if(!t())clearInterval(k);},1000);}});var s={price:'0',tag:'',sort:'pos',q:''};var cards=[].slice.call(r.querySelectorAll('.l27-card'));if(!cards.length)return;var slots=cards.map(function(c){var m=document.createElement('span');m.style.display='none';c.parentNode.insertBefore(m,c);return m;});var sels=[].slice.call(r.querySelectorAll('.l27-sel'));var q=r.querySelector('.l27-search');function apply(){var n=0;cards.slice().sort(function(a,b){if(s.sort==='az')return a.dataset.name.localeCompare(b.dataset.name);if(s.sort==='za')return b.dataset.name.localeCompare(a.dataset.name);return a.dataset.pos-b.dataset.pos;}).forEach(function(c,i){slots[i].parentNode.insertBefore(c,slots[i].nextSibling);var ok=(s.price==='0'||c.dataset.price===s.price)&&(!s.tag||c.dataset.tag===s.tag)&&(!s.q||c.dataset.name.indexOf(s.q)>-1);c.style.display=ok?'':'none';if(ok)n++;});var e=r.querySelector('.l27-empty');if(e)e.style.display=n?'none':'';}sels.forEach(function(x){x.addEventListener('change',function(){s[x.dataset.g]=x.value;apply();});});if(q)q.addEventListener('input',function(){s.q=q.value.trim().toLowerCase();apply();});r.addEventListener('click',function(e){if(e.target.closest('.l27-clear')){s={price:'0',tag:'',sort:'pos',q:''};if(q)q.value='';sels.forEach(function(x){x.selectedIndex=0;});apply();}});})();</script>`;
 }
 
 // ---- Deals box (GiftRabbit "Cyber Monday deals on …") and selection-criteria callout ----
@@ -424,4 +424,25 @@ function renderCriteriaBoxRaw(text: string, pal: Palette): string {
 .l27c-description{margin:0;color:#5A4E56;}
 .l27c-description p{margin:0;}
 </style><div class="l27c"><p class="l27c-heading">Our Gift Selection Criteria</p><div class="l27c-description"><p>${esc(text)}</p></div></div>`;
+}
+
+/** WordPress block markup: each part its own Custom HTML block, intro paragraphs as Paragraph blocks,
+ *  so ad plugins can sit between product cards and each card is editable on its own. */
+export function wpHtmlBlock(html: string): string {
+  const h = String(html || '').trim();
+  return h ? `<!-- wp:html -->\n${h}\n<!-- /wp:html -->` : '';
+}
+export function introToParagraphBlocks(intro: string): string {
+  const raw = String(intro || '').trim();
+  if (!raw) return '';
+  const paras = /<p[\s>]/i.test(raw)
+    ? [...raw.matchAll(/<p[^>]*>([\s\S]*?)<\/p>/gi)].map((m) => m[1].trim())
+    : raw.split(/\n\s*\n/).map((x) => x.replace(/\s*\n\s*/g, ' ').trim());
+  const rest = /<p[\s>]/i.test(raw) ? raw.replace(/<p[^>]*>[\s\S]*?<\/p>/gi, '').trim() : '';
+  const blocks = paras.filter(Boolean).map((x) => `<!-- wp:paragraph -->\n<p>${x}</p>\n<!-- /wp:paragraph -->`);
+  if (rest) blocks.push(wpHtmlBlock(rest));
+  return blocks.join('\n\n');
+}
+export function toBlocks2027(parts: { head: string; intro: string; deals: string; filters: string; cards: string[]; criteria: string; script: string }): string {
+  return [wpHtmlBlock(parts.head), introToParagraphBlocks(parts.intro), wpHtmlBlock(parts.deals), wpHtmlBlock(parts.filters), ...parts.cards.map(wpHtmlBlock), wpHtmlBlock(parts.criteria), wpHtmlBlock(parts.script)].filter(Boolean).join('\n\n');
 }

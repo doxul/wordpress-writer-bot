@@ -164,3 +164,11 @@ Deno.test('style blocks have no line breaks or asterisks (WordPress-safe)', () =
     if (m[1].includes('\n') || m[1].includes('*')) throw new Error('unsafe css: ' + m[1].slice(0, 80));
   }
 });
+
+import { toBlocks2027 as _tb } from './listicle-2027.ts';
+Deno.test('each product card is its own Custom HTML block; intro becomes paragraph blocks', () => {
+  const out = _tb({ head: '<style>a{}</style>', intro: '<p>One</p>\n<p>Two</p>', deals: '', filters: '<div class="l27-filters"></div>', cards: ['<div class="l27-card">A</div>', '<div class="l27-card">B</div>'], criteria: '<div class="l27c"></div>', script: '<script>x</script>' });
+  const blocks = [...out.matchAll(/<!-- wp:html -->\n([\s\S]*?)\n<!-- \/wp:html -->/g)].map((m) => m[1]);
+  if (blocks.filter((b) => b.includes('l27-card')).length !== 2 || blocks.some((b) => (b.match(/l27-card/g) || []).length > 1)) throw new Error('cards not one per block');
+  if ((out.match(/<!-- wp:paragraph -->/g) || []).length !== 2) throw new Error('intro paragraphs');
+});

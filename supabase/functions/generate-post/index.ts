@@ -519,6 +519,8 @@ interface AmazonProduct {
 }
 
 interface GenerateRequest {
+  siteUrl?: string;
+  conclusionPrompt?: string;
   existingProducts?: { asin: string; title: string; imageUrl: string; features?: string[] }[];
   topic: string;
   keywords: string[];
@@ -1471,7 +1473,7 @@ async function generateEconomyProducts(products: AmazonProduct[], topic: string,
     const input = ids.map((id) => ({ id, title: products[id].title, facts: productFactSheet(products[id]) }));
     const prompts = economyPrompts(topic, rules, input);
     const [prose, structured] = await Promise.all([
-      generateWithAI(prompts.prose, true, undefined, undefined, false, 'l27-prose'),
+      generateWithAI(prompts.prose, false, undefined, undefined, false, 'l27-prose'),
       generateWithAI(prompts.structured, true, undefined, undefined, false, 'l27-structured'),
     ]);
     const descriptions = economyRows(prose, ids);
@@ -1497,8 +1499,9 @@ async function generateEconomyProducts(products: AmazonProduct[], topic: string,
       if (!description || !name || !detail?.pros?.length || !detail?.cons?.length) {
         // Only failed fields for this product are paid for again; successful prose is retained.
         const single = economyPrompts(topic, rules, [{ id, title: product.title, facts: productFactSheet(product) }]);
-        const tasks = [!description ? single.prose : '', (!name || !detail?.pros?.length || !detail?.cons?.length) ? single.structured : ''].filter(Boolean);
-        const repaired = await Promise.all(tasks.map((prompt) => generateWithAI(prompt, true, undefined, undefined, false, 'l27-repair')));
+        const tasks = [!description ? { prompt: single.prose, json: false } : null,
+          (!name || !detail?.pros?.length || !detail?.cons?.length) ? { prompt: single.structured, json: true } : null];
+        const repaired = await Promise.all(tasks.map((task) => task ? generateWithAI(task.prompt, task.json, undefined, undefined, false, 'l27-repair') : Promise.resolve('')));
         for (const raw of repaired) {
           const row = economyRows(raw, [id]).get(id);
           if (!description && row?.description) {
@@ -1510,6 +1513,7 @@ async function generateEconomyProducts(products: AmazonProduct[], topic: string,
         name = validTitle(detail?.title || '', description);
       }
       if (!description || !name || !detail?.pros?.length || !detail?.cons?.length) {
+        console.warn(`L27 rejected product ${id}: amazon=${product.title.slice(0, 180)} descriptionValid=${!!description} nameValid=${!!name} pros=${detail?.pros?.length || 0} cons=${detail?.cons?.length || 0} rawName=${detail?.title || ''} rawDescription=${descriptions.get(id)?.description || ''}`);
         throw new Error(`Listicle 2027 quality check failed for product ${id + 1}; retry this post rather than publishing incomplete content.`);
       }
       return { index: id, skipped: false, product, productDescription: description, displayTitle: name,
@@ -10914,7 +10918,7 @@ The sources above are all that could be verified. Write only what they support.
           };
           // Walk every <tr ...>...</tr> and pull the FIRST direct <th> + <td> pair.
           // Use a depth-aware scan so nested tables inside cells don't pollute the match.
-          const rows: Array<[string, string]> = [];
+          const rows: Array<[string, string, string]> = [];
           const trRe = /<tr\b[^>]*>([\s\S]*?)<\/tr>/gi;
           let trM: RegExpExecArray | null;
           while ((trM = trRe.exec(table)) !== null) {
@@ -10925,11 +10929,11 @@ The sources above are all that could be verified. Write only what they support.
             if (!thM || !tdM) continue;
             const label = stripHtml(thM[1]).toLowerCase();
             const value = stripHtml(tdM[1]);
-            if (label && value && label.length < 60) rows.push([label, value]);
+            if (label && value && label.length < 60) rows.push([label, value, tdM[1]]);
           }
           let father = '', mother = '';
           const unmatched: string[] = [];
-          for (const [label, value] of rows) {
+          for (const [label, value, rawCell] of rows) {
             if (/^height\b/.test(label) && !out.height) {
               const cm = value.match(/(\d{2,3})\s*cm/i);
               const ftin = value.match(/(\d)\s*ft\s*(\d{1,2})\s*in/i) || value.match(/(\d)['′]\s*(\d{1,2})/);
@@ -10947,7 +10951,6 @@ The sources above are all that could be verified. Write only what they support.
               // Preserve Wikipedia's "<small>(m. YYYY–YYYY)</small>" spans before
               // stripHtml drops them. Match each <a>Name</a> ... (m. YYYY[–YYYY])
               // pair in the raw cell HTML for "Name (m. YYYY–YYYY)" rendering.
-              const rawCell = tdM[1];
               const spouseParts: string[] = [];
               const aWithDateRe = /<a\b[^>]*>([^<]+)<\/a>[^<]*(?:<small>)?\s*\(\s*m\.?\s*([0-9]{4})\s*[–\-—]\s*(present|[0-9]{4})\s*\)/gi;
               let am: RegExpExecArray | null;

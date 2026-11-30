@@ -1,5 +1,6 @@
 import { assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
 import { ECONOMY_CHUNK, economyModel, economyTokenLimit, economyPrompts, economyRows } from './listicle-economy.ts';
+import { normalizeCategory } from './listicle-2027.ts';
 
 Deno.test('Option C keeps prose on 8B', () => {
   assertEquals(economyModel('l27-prose'), 'meta-llama/Meta-Llama-3.1-8B-Instruct');
@@ -31,4 +32,23 @@ Deno.test('Duplicate IDs, missing rows, unknown IDs and malformed JSON cannot pa
   const result = economyRows('{"items":[{"id":2,"title":"A"},{"id":2,"title":"B"},{"id":99,"title":"C"}]}', [2, 5]);
   assertEquals(result.size, 0);
   assertEquals(economyRows('bad json', [2]).size, 0);
+});
+
+Deno.test('Step 2 categorizes food from Amazon facts without AI', () => {
+  assertEquals(normalizeCategory('', 'Premium Assortment Chocolate Candy Gourmet Snacks'), 'Food & Drink');
+});
+Deno.test('Step 2 categorizes gadgets without AI', () => {
+  assertEquals(normalizeCategory('', 'Bluetooth Speaker'), 'Gadgets');
+});
+Deno.test('Step 2 categorizes hardware without AI', () => {
+  assertEquals(normalizeCategory('', 'Cordless Drill Tool Kit'), 'Tools & Hardware');
+});
+
+Deno.test('Grouped prose uses ID markers without JSON grammar and retains paragraphs', () => {
+  const rows = economyRows('===ITEM 7===\nFirst paragraph.\n\nSecond paragraph.\n===END===\n===ITEM 9===\nOther item.\n===END===', [7, 9]);
+  assertEquals(rows.get(7)?.description, 'First paragraph.\n\nSecond paragraph.');
+  assertEquals(rows.get(9)?.description, 'Other item.');
+});
+Deno.test('Truncated prose requires repair instead of accepting an incomplete item', () => {
+  assertEquals(economyRows('===ITEM 7===\nTruncated response', [7]).size, 0);
 });

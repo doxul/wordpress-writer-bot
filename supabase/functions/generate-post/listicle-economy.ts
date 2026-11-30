@@ -22,10 +22,11 @@ export function economyPrompts(topic: string, rules: string, items: EconomyInput
   const shared = rules.replace(/\{\{PRODUCT_TITLE\}\}|\{product_title\}|\{product_name\}/g, 'the corresponding Amazon item')
     .replace(/\{\{TOPIC\}\}|\{topic\}/g, topic);
   const input = `Topic: ${topic}\nItems: ${JSON.stringify(items)}`;
-  const facts = 'Use only supplied Amazon facts. Never invent specifications, reviews, safety claims or defects. Keep every item tied to its ID. No extra items or commentary.';
+  const firstId = items[0]?.id ?? 0;
+  const facts = `Use only supplied Amazon facts. Never invent specifications, reviews, safety claims or defects. Copy the exact IDs ${items.map((i) => i.id).join(', ')}; do not renumber them. Return exactly ${items.length} items. No extra items or commentary.`;
   return {
-    prose: `${input}\n${facts}\nFollow these unchanged description instructions:\n${shared}\nName the actual item in the first sentence; use original wording, not copied Amazon text. Return JSON {"items":[{"id":0,"description":"paragraph one\\n\\nparagraph two"}]} for each supplied ID.`,
-    structured: `${input}\n${facts}\nFor every ID write a natural 3–8 word product title that names the actual item type from its Amazon title, without vague nicknames, brand codes or the post topic. Use title case. Write two concise factual pros and one limitation or purchase consideration supported by the facts. If a limitation is unknown, explicitly tell the reader what to check, rather than inventing it. Return JSON {"items":[{"id":0,"title":"Item Name","pros":["...","..."],"cons":["..."]}]}.`,
+    prose: `${input}\n${facts}\nFollow these unchanged description instructions:\n${shared}\nName the actual item in the first sentence; use original wording, not copied Amazon text. Output plain prose, NOT JSON. For every item use ===ITEM id=== on its own line, then the two description paragraphs, then ===END===. Use all these item markers in order: ${items.map((i) => `===ITEM ${i.id}===`).join(', ')}. Write all ${items.length} descriptions, not just the first.`,
+    structured: `${input}\n${facts}\nFor every ID write a natural 3–8 word product title that names the actual item type from its Amazon title, without vague nicknames, brand codes or the post topic. Use title case. Write two concise factual pros and one limitation or purchase consideration supported by the facts. If a limitation is unknown, explicitly tell the reader what to check, rather than inventing it. Return JSON {"items":[{"id":${firstId},"title":"Item Name","pros":["...","..."],"cons":["..."]}]}.`,
   };
 }
 
@@ -33,6 +34,15 @@ export function economyPrompts(topic: string, rules: string, items: EconomyInput
 export function economyRows(raw: string, expected: number[]): Map<number, Partial<EconomyOutput>> {
   const rows = new Map<number, Partial<EconomyOutput>>();
   const duplicates = new Set<number>();
+  if (/===ITEM\s+\d+===/.test(raw)) {
+    for (const match of raw.matchAll(/===ITEM\s+(\d+)===([\s\S]*?)===END===/g)) {
+      const id = Number(match[1]);
+      if (!expected.includes(id)) continue;
+      if (rows.has(id) || duplicates.has(id)) { rows.delete(id); duplicates.add(id); continue; }
+      rows.set(id, { id, description: match[2].trim() });
+    }
+    return rows;
+  }
   try {
     const data = JSON.parse(raw.replace(/^\s*```(?:json)?\s*/i, '').replace(/\s*```\s*$/, ''));
     if (!Array.isArray(data.items)) return rows;

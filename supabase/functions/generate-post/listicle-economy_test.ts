@@ -1,5 +1,5 @@
 import { assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
-import { ECONOMY_CHUNK, economyModel, economyTokenLimit, economyPrompts, economyRows } from './listicle-economy.ts';
+import { ECONOMY_CHUNK, economyModel, economyTokenLimit, economyPrompts, economyRows, copiedPhrases } from './listicle-economy.ts';
 import { normalizeCategory } from './listicle-2027.ts';
 
 Deno.test('Option C keeps prose on 8B', () => {
@@ -51,4 +51,9 @@ Deno.test('Grouped prose uses ID markers without JSON grammar and retains paragr
 });
 Deno.test('Truncated prose requires repair instead of accepting an incomplete item', () => {
   assertEquals(economyRows('===ITEM 7===\nTruncated response', [7]).size, 0);
+});
+
+Deno.test('Targeted repair identifies the exact six-word Amazon phrase to avoid', () => {
+  assertEquals(copiedPhrases('It covers every year since the day of birth.', ['Every year since the day of birth']), ['every year since the day of', 'year since the day of birth']);
+  assertEquals(copiedPhrases('A useful gift for everyday comfort.', ['Warm fleece blanket']), []);
 });

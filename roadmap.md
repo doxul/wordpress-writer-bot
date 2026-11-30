@@ -1,6 +1,6 @@
 # Roadmap
-- [ ] Apply Listicle 2027 grouped generation, deterministic categories/criteria, and Llama 8B/1B routing
-- [ ] Run regression checks, deploy and measure a generation-only sample; do not promise $5 before measurement
+- [x] Apply Listicle 2027 grouped generation, deterministic categories/criteria, and Llama 8B/1B routing
+- [x] Run 78 regression checks, deploy, generate 30 real products as a test user, verify filters/mobile; sample projects $6.03/10k AI-only including repairs, not a $5 guarantee
 - [x] Retry truncated network streams in all batch runs (14 checks passed; worker deployed)
 - [x] Resume My Good Recipes from saved paid outputs (running in app; new published posts recorded)
 - [x] Per-run recipe-card model option (Mistral Small 24B allowed), tested, worker deployed

@@ -18,6 +18,13 @@ export function economyTokenLimit(label: string): number | undefined {
 export interface EconomyInput { id: number; title: string; facts: string }
 export interface EconomyOutput { id: number; title: string; description: string; pros: string[]; cons: string[] }
 
+export function copiedPhrases(description: string, sources: string[]): string[] {
+  const words = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().split(/\s+/);
+  const runs = (s: string) => { const w = words(s); return w.slice(0, Math.max(0, w.length - 5)).map((_, i) => w.slice(i, i + 6).join(' ')); };
+  const sourceRuns = new Set(sources.flatMap(runs));
+  return [...new Set(runs(description).filter((s) => sourceRuns.has(s)))].slice(0, 12);
+}
+
 export function economyPrompts(topic: string, rules: string, items: EconomyInput[]) {
   const shared = rules.replace(/\{\{PRODUCT_TITLE\}\}|\{product_title\}|\{product_name\}/g, 'the corresponding Amazon item')
     .replace(/\{\{TOPIC\}\}|\{topic\}/g, topic);
@@ -25,7 +32,7 @@ export function economyPrompts(topic: string, rules: string, items: EconomyInput
   const firstId = items[0]?.id ?? 0;
   const facts = `Use only supplied Amazon facts. Never invent specifications, reviews, safety claims or defects. Copy the exact IDs ${items.map((i) => i.id).join(', ')}; do not renumber them. Return exactly ${items.length} items. No extra items or commentary.`;
   return {
-    prose: `${input}\n${facts}\nFollow these unchanged description instructions:\n${shared}\nName the actual item in the first sentence; use original wording, not copied Amazon text. Output plain prose, NOT JSON. For every item use ===ITEM id=== on its own line, then the two description paragraphs, then ===END===. Use all these item markers in order: ${items.map((i) => `===ITEM ${i.id}===`).join(', ')}. Write all ${items.length} descriptions, not just the first.`,
+    prose: `${input}\n${facts}\nFollow these unchanged description instructions:\n${shared}\nName the actual item in the first sentence; use original wording. Never copy six consecutive words from the Amazon title or facts; shorten long names to the item type. Focus on the stated recipient, not other recipients. Output plain prose, NOT JSON. For every item use ===ITEM id=== on its own line, then the two description paragraphs, then ===END===. Use all these item markers in order: ${items.map((i) => `===ITEM ${i.id}===`).join(', ')}. Write all ${items.length} descriptions, not just the first.`,
     structured: `${input}\n${facts}\nFor every ID write a natural 3–8 word product title that names the actual item type from its Amazon title, without vague nicknames, brand codes or the post topic. Use title case. Write two concise factual pros and one limitation or purchase consideration supported by the facts. If a limitation is unknown, explicitly tell the reader what to check, rather than inventing it. Return JSON {"items":[{"id":${firstId},"title":"Item Name","pros":["...","..."],"cons":["..."]}]}.`,
   };
 }
@@ -35,9 +42,10 @@ export function economyRows(raw: string, expected: number[]): Map<number, Partia
   const rows = new Map<number, Partial<EconomyOutput>>();
   const duplicates = new Set<number>();
   if (/===ITEM\s+\d+===/.test(raw)) {
-    for (const match of raw.matchAll(/===ITEM\s+(\d+)===([\s\S]*?)===END===/g)) {
+    for (const match of raw.matchAll(/===ITEM\s+(\d+)===([\s\S]*?)(?====END===|===ITEM\s+\d+===|$)/g)) {
       const id = Number(match[1]);
       if (!expected.includes(id)) continue;
+      if (!/[.!?]["')\]]?\s*$/.test(match[2])) continue;
       if (rows.has(id) || duplicates.has(id)) { rows.delete(id); duplicates.add(id); continue; }
       rows.set(id, { id, description: match[2].trim() });
     }

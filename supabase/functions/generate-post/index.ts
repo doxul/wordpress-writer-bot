@@ -1,7 +1,7 @@
 import { DI_VISION_CHAIN, DI_VISION_PRIMARY, parseVisionJson } from './vision-chain.ts';
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { recipeImageQueries } from './recipe-image-queries.ts';
-import { ECONOMY_CHUNK, ECONOMY_PROSE, economyModel, economyTokenLimit, economyPrompts, economyRows, economyCriteria } from './listicle-economy.ts';
+import { ECONOMY_CHUNK, ECONOMY_PROSE, economyModel, economyTokenLimit, economyPrompts, economyRows, economyCriteria, copiedPhrases } from './listicle-economy.ts';
 import { spreadParagraphs, stepLinesHtml, wordCount, flattenSteps } from './recipe-spacing.ts';
 import { needsListicleRepair, LISTICLE_LLAMA, isListicleLlamaOnly, isListicleMistralOnly, isListicleLlamaQwen, LISTICLE_QWEN, isListicleDeepSeekOnly, resolveListicleModel, listicleRepairModel } from './listicle-models.ts';
 import { pickTop3ByReviews, pickTop3ByReviewOrder, top3AmazonQuery, top3BroaderQueries, pickTop3ByAmazonOrder, audienceGender, productConflictsAudience, audienceAge, productConflictsAge, nameFromAmazonTitle, acceptProductName, acceptLooseProductName, productNameKey, buildTop3Section, buildTop3ProductBlock, amazonButtonStyle, top3FontStyle, buildExtrasPrompt, parseExtras, stripIntroPreamble, isRefusalDescription, chunkIndexes, TOP3_DESC_CHUNK, productFactSheet, itemTypeWord, descriptionDrifts, isFillerOnlyName, isVagueProductName, properCaseName, nameMatchesDescription, factFallbackName, copiesAmazonWording, moreHeading, listOrderTopLast } from './listicle-top3.ts';
@@ -1490,21 +1490,29 @@ async function generateEconomyProducts(products: AmazonProduct[], topic: string,
         const name = acceptProductName(raw, source, topic, new Set<string>()) || acceptLooseProductName(raw, topic, new Set<string>());
         return name && !isFillerOnlyName(name) && !isVagueProductName(name) && nameMatchesDescription(name, description) ? properCaseName(name) : '';
       };
-      let description = validDescription(descriptions.get(id)?.description || '');
+      let lastDescription = descriptions.get(id)?.description || '';
+      let description = validDescription(lastDescription);
       let detail = details.get(id);
       let name = validTitle(detail?.title || '', description);
       const fingerprint = (d: string) => d.toLowerCase().replace(/[^a-z]+/g, ' ').trim().slice(0, 80);
       if (description && usedDescriptions.has(fingerprint(description))) description = '';
       if (description) usedDescriptions.add(fingerprint(description));
-      if (!description || !name || !detail?.pros?.length || !detail?.cons?.length) {
+      for (let repair = 0; repair < 2 && (!description || !detail?.title || !detail?.pros?.length || !detail?.cons?.length); repair++) {
         // Only failed fields for this product are paid for again; successful prose is retained.
         const single = economyPrompts(topic, rules, [{ id, title: product.title, facts: productFactSheet(product) }]);
-        const tasks = [!description ? { prompt: single.prose, json: false } : null,
-          (!name || !detail?.pros?.length || !detail?.cons?.length) ? { prompt: single.structured, json: true } : null];
+        const forbidden = copiedPhrases(lastDescription, [product.title, ...(product.features || [])]);
+        const noun = itemTypeWord(product);
+        const repairRules = rules.replace(/\{\{PRODUCT_TITLE\}\}|\{product_title\}|\{product_name\}/g, 'this item').replace(/\{\{TOPIC\}\}|\{topic\}/g, topic);
+        const rewrite = lastDescription
+          ? `Reword this description for ${topic}, keeping the same factual meaning, without adding any claims.\n${lastDescription}\n\nUser instructions: ${repairRules}\nAvoid ALL these verbatim phrases: ${JSON.stringify(forbidden)}. Use different sentence openings. ${noun ? `Include the literal word "${noun}" in the first sentence.` : ''} Output only ===ITEM ${id}===, two fresh paragraphs, and ===END===.`
+          : `${single.prose}\n${noun ? `The first sentence MUST contain the exact word "${noun}".` : ''}`;
+        const tasks = [!description ? { prompt: rewrite, json: false } : null,
+          (!detail?.title || !detail?.pros?.length || !detail?.cons?.length) ? { prompt: single.structured, json: true } : null];
         const repaired = await Promise.all(tasks.map((task) => task ? generateWithAI(task.prompt, task.json, undefined, undefined, false, 'l27-repair') : Promise.resolve('')));
         for (const raw of repaired) {
           const row = economyRows(raw, [id]).get(id);
           if (!description && row?.description) {
+            lastDescription = row.description;
             const candidate = validDescription(row.description);
             if (candidate && !usedDescriptions.has(fingerprint(candidate))) { description = candidate; usedDescriptions.add(fingerprint(candidate)); }
           }
@@ -1512,11 +1520,14 @@ async function generateEconomyProducts(products: AmazonProduct[], topic: string,
         }
         name = validTitle(detail?.title || '', description);
       }
-      if (!description || !name || !detail?.pros?.length || !detail?.cons?.length) {
+      if (!description || !detail?.pros?.length || !detail?.cons?.length) {
         console.warn(`L27 rejected product ${id}: amazon=${product.title.slice(0, 180)} descriptionValid=${!!description} nameValid=${!!name} pros=${detail?.pros?.length || 0} cons=${detail?.cons?.length || 0} rawName=${detail?.title || ''} rawDescription=${descriptions.get(id)?.description || ''}`);
-        throw new Error(`Listicle 2027 quality check failed for product ${id + 1}; retry this post rather than publishing incomplete content.`);
+        const reason = !lastDescription ? 'missing description' : descriptionDrifts(lastDescription, product) ? 'description misses item type' : copiesAmazonWording(lastDescription, product) ? 'description copies Amazon' : !description ? 'description length, paragraphs or uniqueness' : !name ? 'product name' : 'pros/cons';
+        console.warn(`L27 final rejected description: ${lastDescription}`);
+        throw new Error(`Listicle 2027 quality check failed for product ${id + 1} (${reason}); retry this post rather than publishing incomplete content.`);
       }
-      return { index: id, skipped: false, product, productDescription: description, displayTitle: name,
+      // Final assembly retains its existing unique-name validation and hinted 8B re-asks.
+      return { index: id, skipped: false, product, productDescription: description, displayTitle: name || detail.title || cleanAmazonTitle(product.title),
         economyExtras: { long: '', pros: detail.pros, cons: detail.cons } };
     }));
   });
@@ -15767,7 +15778,8 @@ ${listBody}${top3Font ? '\n</div>' : ''}`;
     return new Response(
       JSON.stringify({ 
         success: false, 
-        error: error instanceof Error ? error.message : 'Failed to generate post' 
+        error: error instanceof Error ? error.message : 'Failed to generate post',
+        usage: tokenUsage,
       }),
       { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );

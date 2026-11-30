@@ -1,6 +1,6 @@
 # Roadmap
 - [x] Expose the existing Listicle 2027 DeepInfra 8B + 1B Economy hybrid in Bulk
-- [ ] Generate 20 of QTPie's current 38 topics privately and report measured AI cost
+- [x] Generate first 20 of QTPie's 38 topics (job 050fb5d3-a85b-4f0c-9dc1-d0c55cb4dc42); all 20 verified private in WordPress, 20–30 cards each; recorded-token AI estimate $0.02924, not a verified provider charge (logs lost early calls; retry accounting incomplete)
 - [x] Apply Listicle 2027 grouped generation, deterministic categories/criteria, and Llama 8B/1B routing
 - [x] Run 78 regression checks, deploy, generate 30 real products as a test user, verify filters/mobile; sample projects $6.03/10k AI-only including repairs, not a $5 guarantee
 - [x] Retry truncated network streams in all batch runs (14 checks passed; worker deployed)

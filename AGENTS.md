@@ -28,3 +28,4 @@
 - In-place rewrites with `rewrite_jobs.reuse_products` pass the post's existing Amazon products (tested `existing-products.ts`) to generate-post, which skips the Amazon search — used when a title's search returns too few products.
 - WordPress 401/403/Cloudflare-block responses during duplicate checks or the pre-publish slug guard pause the bulk job immediately (`bulk-generate/wp-access.ts`, tested) — a refused check must never be read as "no duplicate".
 - Listicle 2027's default DeepInfra mode uses local economy helpers for six-item 8B prose/1B structured groups, targeted 8B repairs, and deterministic categories/criteria; explicit comparison modes and other templates remain unchanged to isolate cost savings.
+- Bulk labels Listicle 2027's existing `llama-only` profile as the 8B + 1B Economy hybrid, separately from the top-three template's all-8B label — keeps displayed choices truthful without changing saved jobs or generator routing.

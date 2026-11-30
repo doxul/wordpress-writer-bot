@@ -62,6 +62,11 @@ const deepinfraListicleModels = [
   { value: DEEPINFRA_LISTICLE_DEEPSEEK_ONLY, label: 'DeepSeek V4 Flash (all steps)' },
 ];
 
+const deepinfra2027Models = [
+  { value: DEEPINFRA_LISTICLE_LLAMA_ONLY, label: 'Hybrid: Llama 3.1 8B + Llama 3.2 1B (Economy)' },
+  ...deepinfraListicleModels.slice(1),
+];
+
 const deepseekModels = [
   { value: 'deepseek-chat', label: 'DeepSeek V3 (Chat)' },
   { value: 'deepseek-reasoner', label: 'DeepSeek R1 (Reasoner)' },
@@ -533,7 +538,7 @@ export function BulkGenerator() {
     }
   };
 
-  const models = provider === 'mistral' ? mistralModels : provider === 'deepseek' ? deepseekModels : provider === 'lovable-ai' ? googleModels : provider === 'openai' ? openaiModels : provider === 'zai' ? zaiModels : provider === 'deepinfra' ? (isTop3Like ? deepinfraListicleModels : isDeepinfraRecipe ? deepinfraRecipeModels : deepinfraModels) : claudeModels;
+  const models = provider === 'mistral' ? mistralModels : provider === 'deepseek' ? deepseekModels : provider === 'lovable-ai' ? googleModels : provider === 'openai' ? openaiModels : provider === 'zai' ? zaiModels : provider === 'deepinfra' ? (selectedTemplate?.type === 'listicle_2027' ? deepinfra2027Models : isTop3Like ? deepinfraListicleModels : isDeepinfraRecipe ? deepinfraRecipeModels : deepinfraModels) : claudeModels;
   const selectedCount = topicStatuses.filter(t => t.selected).length;
 
   const getSiteName = (siteId: string | null) => {

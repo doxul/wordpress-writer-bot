@@ -13,6 +13,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { corsHeaders } from 'npm:@supabase/supabase-js@2/cors';
 import { classifyBatchFailure, shouldCarry, orderNextBatch } from './batch-carry.ts';
 import { deepinfraRecipeBody, mergeHybridHits, repairKindFor, applyRepair } from './deepinfra-recipe.ts';
+import { isL27BatchJob, l27Line, l27MergeRepairs, l27Texts, l27Usage } from './deepinfra-listicle.ts';
 
 declare const EdgeRuntime: {
   waitUntil(promise: Promise<unknown>): void;
@@ -1796,7 +1797,9 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
   //          and publish through the normal save/publish path.
   // The 3-best-products listicle needs live Amazon lookups, so DeepInfra runs it live
   // with the Mistral/Llama split inside generate-post instead of the batch path.
-  const isDI = job.ai_provider === 'deepinfra' && !['listicle_top3', 'listicle_2027'].includes((template as any)?.type);
+  // Listicle 2027 Economy is the exception: Amazon runs live in a prepare step, then writing is batched.
+  const l27Batch = isL27BatchJob(job.ai_provider, (template as any)?.type, job.ai_model);
+  const isDI = job.ai_provider === 'deepinfra' && (l27Batch || !['listicle_top3', 'listicle_2027'].includes((template as any)?.type));
   const useBatch = isDI || ((job as any).use_batch === true && (job.ai_provider || 'mistral') === 'mistral');
   const diModel = resolveDeepinfraWriterModel(job.ai_model);
   // Llama keeps its prose split; the default Mistral model writes combined output.
@@ -1922,8 +1925,8 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           carry_count: carryInfo.get(t.name)?.count ?? 0,
           topic_name: t.name,
           topic_keywords: t.keywords || [],
-          status: isDI ? 'prepared' : 'preparing',
-          ...(isDI ? { prepared: { deepinfra: true, hybrid: diHybrid }, prompts: diHybrid ? [{ label: 'combined' }, { label: 'recipe' }] : [{ label: 'combined' }] } : {}),
+          status: isDI && !l27Batch ? 'prepared' : 'preparing',
+          ...(isDI && !l27Batch ? { prepared: { deepinfra: true, hybrid: diHybrid }, prompts: diHybrid ? [{ label: 'combined' }, { label: 'recipe' }] : [{ label: 'combined' }] } : {}),
         }); })
       );
     }
@@ -1939,7 +1942,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
     // ---------- PHASE A: prepare ----------
     if (batchRow.status === 'preparing') {
       let rows = await loadTopicRows();
-      const pending = isDI ? [] : rows.filter((r: any) => r.status === 'preparing');
+      const pending = isDI && !l27Batch ? [] : rows.filter((r: any) => r.status === 'preparing');
       console.log(`Batch phase A: preparing ${pending.length}/${rows.length} topic(s)`);
       await setBatchPhase('preparing');
       for (let i = 0; i < pending.length; i += PARALLEL_BATCH_SIZE) {
@@ -1998,7 +2001,9 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       await setBatchPhase('submitting');
       await setActivity(`Batch mode — submitting ${prepared.length} topic(s) to ${isDI ? 'DeepInfra' : 'Mistral'} batch API`);
       const lines: string[] = [];
-      if (isDI) {
+      if (l27Batch) {
+        for (const r of prepared) for (const pr of (r.prompts || [])) lines.push(l27Line(r.id, pr));
+      } else if (isDI) {
         for (const r of prepared) {
           if (diHybrid) {
             const rp = buildDeepinfraRecipeRequest(r.topic_name, template, 'recipe');
@@ -2222,6 +2227,35 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           await Promise.all(slice.map(async (r: any) => {
             const src = topics.find((t) => t.name === r.topic_name);
             const topic: TopicItem = { name: r.topic_name, keywords: r.topic_keywords || [], is_skip: !!src?.is_skip };
+            if (l27Batch && !r.prepared?.l27) {
+              // Never fall through to a live generation for a topic whose prepare step failed.
+              failedPosts.push({ topic: r.topic_name, error: r.error || 'Listicle 2027 prepare failed' });
+              await supabase.from('mistral_batch_topics').update({ status: 'assembled' }).eq('id', r.id);
+              return;
+            }
+            if (l27Batch) {
+              const repairedL27 = !!(r.results || {}).repair;
+              const gen = await processSingleTopic(r.topic_index, topic, {
+                batchMode: 'assemble', noLiveTopup: true,
+                batchPrepared: { ...(r.prepared || {}), l27RepairsDone: repairedL27 }, batchTexts: l27Texts(r.results),
+              });
+              let outcome: any;
+              if (gen.success && gen.result?.mode === 'needs_repair' && !repairedL27) {
+                await supabase.from('mistral_batch_topics').update({ status: 'needs_repair', repair_kind: 'l27', prepared: { ...(r.prepared || {}), l27Repairs: gen.result.prompts || [] } }).eq('id', r.id);
+                return;
+              }
+              if (!gen.success || !gen.result || gen.result.mode) {
+                outcome = { failedPost: { topic: r.topic_name, error: gen.error || 'Listicle 2027 batch assemble failed' } };
+              } else {
+                const gr = gen.result; const u = l27Usage(r.results);
+                gr.usage = { ...(gr.usage || {}), prompt_tokens: u.prompt, completion_tokens: u.completion, calls: u.calls, batch: true };
+                outcome = await saveAndPublishPost(r.topic_index, topic, gr);
+              }
+              if (outcome.completedPost && !completedPosts.some((c: any) => c.topic === r.topic_name && !c.skipped)) completedPosts.push(outcome.completedPost);
+              if (outcome.failedPost) failedPosts.push(outcome.failedPost);
+              await supabase.from('mistral_batch_topics').update({ status: 'assembled', error: outcome.failedPost?.error?.slice(0, 500) || null }).eq('id', r.id);
+              return;
+            }
             const base = (r.prepared?.hybrid || (r.prompts || []).some((p: any) => p?.label === 'recipe'))
               ? mergeHybridHits((r.results || {}).combined, (r.results || {}).recipe)
               : (r.results || {}).combined;
@@ -2274,7 +2308,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         if (js === 'paused' || js === 'cancelled') { await persistCounts(); return { kind: 'continue' }; }
         await setBatchPhase('repairing');
         if (!batchRow.repair_batch_id) {
-          const lines = needRepair.map((r: any) => {
+          const lines = l27Batch ? needRepair.flatMap((r: any) => (r.prepared?.l27Repairs || []).map((pr: any) => l27Line(r.id, pr))) : needRepair.map((r: any) => {
             const rp = buildDeepinfraRecipeRequest(r.topic_name, template, r.repair_kind === 'full' ? 'all' : 'prose');
             return JSON.stringify({
               custom_id: `${r.id}::repair`, method: 'POST', url: '/v1/chat/completions',
@@ -2286,6 +2320,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
               },
             });
           });
+          if (!lines.length) throw new Error('Repair batch has no requests');
           const fid = await deepinfraUpload(lines.join('\n') + '\n', `bulk-${jobId}-${batchRow.id}-repair.jsonl`);
           const bid = await deepinfraCreateBatch(fid, { bulk_job_id: jobId, batch_row: batchRow.id, repair: 'true' });
           await supabase.from('mistral_batch_jobs').update({ repair_batch_id: bid, repair_file_id: fid, repair_status: 'submitted' }).eq('id', batchRow.id);
@@ -2301,6 +2336,13 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           if (['completed', 'failed', 'cancelled', 'expired'].includes(st)) {
             const parsed = info?.output_file_id ? parseBatchOutput(await deepinfraDownload(info.output_file_id)) : {};
             for (const r of needRepair) {
+              if (l27Batch) {
+                // Missing repair answers leave those items out at assembly; nothing is re-billed live.
+                const labels = (r.prepared?.l27Repairs || []).map((pr: any) => pr.label);
+                const { merged } = l27MergeRepairs(r.results, parsed, r.id, labels);
+                await supabase.from('mistral_batch_topics').update({ results: merged, status: 'returned' }).eq('id', r.id);
+                continue;
+              }
               const rep = parsed[`${r.id}::repair`] || { error: `Repair batch ${st}: no output` };
               if (!rep.text) {
                 const kind = classifyBatchFailure(rep.error, (rep as any).statusCode);

@@ -1,7 +1,7 @@
 import { DI_VISION_CHAIN, DI_VISION_PRIMARY, parseVisionJson } from './vision-chain.ts';
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { recipeImageQueries } from './recipe-image-queries.ts';
-import { ECONOMY_CHUNK, ECONOMY_PROSE, economyModel, economyTokenLimit, economyPrompts, economyRows, economyCriteria, copiedPhrases } from './listicle-economy.ts';
+import { ECONOMY_CHUNK, ECONOMY_PROSE, economyModel, economyTokenLimit, economyPrompts, economyRows, economyCriteria, copiedPhrases, l27BatchPrompt, l27RepairLabel, type L27BatchPrompt } from './listicle-economy.ts';
 import { spreadParagraphs, stepLinesHtml, wordCount, flattenSteps } from './recipe-spacing.ts';
 import { needsListicleRepair, LISTICLE_LLAMA, isListicleLlamaOnly, isListicleMistralOnly, isListicleLlamaQwen, LISTICLE_QWEN, isListicleDeepSeekOnly, resolveListicleModel, listicleRepairModel } from './listicle-models.ts';
 import { pickTop3ByReviews, pickTop3ByReviewOrder, top3AmazonQuery, top3BroaderQueries, pickTop3ByAmazonOrder, audienceGender, productConflictsAudience, audienceAge, productConflictsAge, nameFromAmazonTitle, acceptProductName, acceptLooseProductName, productNameKey, buildTop3Section, buildTop3ProductBlock, amazonButtonStyle, top3FontStyle, buildExtrasPrompt, parseExtras, stripIntroPreamble, isRefusalDescription, chunkIndexes, TOP3_DESC_CHUNK, productFactSheet, itemTypeWord, descriptionDrifts, isFillerOnlyName, isVagueProductName, properCaseName, nameMatchesDescription, factFallbackName, copiesAmazonWording, moreHeading, listOrderTopLast } from './listicle-top3.ts';
@@ -28,6 +28,8 @@ export type BatchPreparedContext = {
   youtube?: string;
   searloCalls?: number;
   subjectClass?: SubjectClass;
+  l27?: { products: any[] };
+  l27RepairsDone?: boolean;
 };
 type BatchCapturedPrompt = {
   label: string;
@@ -52,7 +54,11 @@ function resetBatchState(mode: unknown, prepared: unknown, texts: unknown) {
     ? { ...(texts as Record<string, string>) }
     : {};
   batchPrompts = [];
+  l27RepairQueue = [];
 }
+// Listicle 2027 batch assemble: texts come from the DeepInfra batch; failed items queue one batch repair round, never live calls.
+let l27RepairQueue: L27BatchPrompt[] = [];
+const isL27BatchAssemble = () => batchMode === 'assemble' && !!batchPrepared.l27;
 
 // Shared regex: any heading matching these tokens is treated as a per-year /
 // per-project earnings section and is EXEMPT from the total-net-worth
@@ -1469,13 +1475,17 @@ async function generateEconomyProducts(products: AmazonProduct[], topic: string,
   const limits = extractProductLimits(rules);
   const groups = chunkIndexes(products.length, ECONOMY_CHUNK);
   const usedDescriptions = new Set<string>();
+  const fromBatch = isL27BatchAssemble();
   const parts = await mapWithConcurrency(groups, 3, async (ids) => {
+    const g = groups.indexOf(ids);
     const input = ids.map((id) => ({ id, title: products[id].title, facts: productFactSheet(products[id]) }));
     const prompts = economyPrompts(topic, rules, input);
-    const [prose, structured] = await Promise.all([
-      generateWithAI(prompts.prose, false, undefined, undefined, false, 'l27-prose'),
-      generateWithAI(prompts.structured, true, undefined, undefined, false, 'l27-structured'),
-    ]);
+    const [prose, structured] = fromBatch
+      ? [batchTexts[`l27-prose-${g}`] || '', batchTexts[`l27-structured-${g}`] || '']
+      : await Promise.all([
+        generateWithAI(prompts.prose, false, undefined, undefined, false, 'l27-prose'),
+        generateWithAI(prompts.structured, true, undefined, undefined, false, 'l27-structured'),
+      ]);
     const descriptions = economyRows(prose, ids);
     const details = economyRows(structured, ids);
     return await Promise.all(ids.map(async (id): Promise<BatchedProductResult> => {
@@ -1497,6 +1507,7 @@ async function generateEconomyProducts(products: AmazonProduct[], topic: string,
       const fingerprint = (d: string) => d.toLowerCase().replace(/[^a-z]+/g, ' ').trim().slice(0, 80);
       if (description && usedDescriptions.has(fingerprint(description))) description = '';
       if (description) usedDescriptions.add(fingerprint(description));
+      let queued = false;
       for (let repair = 0; repair < 2 && (!description || !detail?.title || !detail?.pros?.length || !detail?.cons?.length); repair++) {
         // Only failed fields for this product are paid for again; successful prose is retained.
         const single = economyPrompts(topic, rules, [{ id, title: product.title, facts: productFactSheet(product) }]);
@@ -1508,7 +1519,20 @@ async function generateEconomyProducts(products: AmazonProduct[], topic: string,
           : `${single.prose}\n${noun ? `The first sentence MUST contain the exact word "${noun}".` : ''}`;
         const tasks = [!description ? { prompt: rewrite, json: false } : null,
           (!detail?.title || !detail?.pros?.length || !detail?.cons?.length) ? { prompt: single.structured, json: true } : null];
-        const repaired = await Promise.all(tasks.map((task) => task ? generateWithAI(task.prompt, task.json, undefined, undefined, false, 'l27-repair') : Promise.resolve('')));
+        let repaired: string[];
+        if (fromBatch) {
+          // One batch repair round: round-0 prompts are queued, their answers arrive on the next assemble.
+          if (repair > 0) break;
+          const keys = tasks.map((task, k) => task ? l27RepairLabel(repair, id, k === 0 ? 'd' : 's') : '');
+          if (keys.some((k) => k && !(k in batchTexts)) && !batchPrepared.l27RepairsDone) {
+            tasks.forEach((task, k) => { if (task) l27RepairQueue.push(l27BatchPrompt(keys[k], task.prompt)); });
+            queued = true;
+            break;
+          }
+          repaired = keys.map((k) => (k && batchTexts[k]) || '');
+        } else {
+          repaired = await Promise.all(tasks.map((task) => task ? generateWithAI(task.prompt, task.json, undefined, undefined, false, 'l27-repair') : Promise.resolve('')));
+        }
         for (const raw of repaired) {
           const row = economyRows(raw, [id]).get(id);
           if (!description && row?.description) {
@@ -1519,6 +1543,12 @@ async function generateEconomyProducts(products: AmazonProduct[], topic: string,
           if (row?.title) detail = row;
         }
         name = validTitle(detail?.title || '', description);
+      }
+      if (queued) return { index: id, skipped: true, product };
+      if (fromBatch && (!description || !detail?.pros?.length || !detail?.cons?.length)) {
+        // After its batch repair, a still-failing item is left out (no live re-bill); the post must keep 20+ items.
+        console.warn(`L27 batch: dropping product ${id + 1} after repair batch`);
+        return { index: id, skipped: true, product };
       }
       if (!description || !detail?.pros?.length || !detail?.cons?.length) {
         console.warn(`L27 rejected product ${id}: amazon=${product.title.slice(0, 180)} descriptionValid=${!!description} nameValid=${!!name} pros=${detail?.pros?.length || 0} cons=${detail?.cons?.length || 0} rawName=${detail?.title || ''} rawDescription=${descriptions.get(id)?.description || ''}`);
@@ -4859,6 +4889,11 @@ const AI_CALL_TIMEOUT_MS = 45000;
 async function generateWithAI(prompt: string, strictUserPrompt: boolean = false, modelOverride?: string, systemPrompt?: string, jsonMode: boolean = false, label: string = "other"): Promise<string> {
   // Batch mode: the three writer calls are either captured (prepare) or served
   // from the batch output (assemble). Every other AI call still runs live.
+  if (isL27BatchAssemble()) {
+    // Batch runs serve only batch texts; callers fall back deterministically (names) or fail visibly.
+    if (label === 'intro' && batchTexts.intro?.trim()) return batchTexts.intro;
+    throw new Error(`Listicle 2027 batch: live AI call "${label}" disabled`);
+  }
   if (batchMode !== 'off' && BATCH_WRITER_LABELS.has(label)) {
     if (batchMode === 'prepare') {
       batchPrompts.push({
@@ -15289,14 +15324,17 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
     queryVariants = queryVariants.slice(0, 4);
     // Rewrite of an existing post: reuse the products already on the page, no new search.
     const existingIn = isListicleTop3 && Array.isArray(request.existingProducts) ? request.existingProducts.filter((p) => p && /^[A-Z0-9]{10}$/.test(String(p.asin)) && p.title && p.imageUrl) : [];
-    const useExisting = existingIn.length >= 4;
+    const l27Saved = isL27BatchAssemble() && Array.isArray(batchPrepared.l27?.products) ? batchPrepared.l27!.products as AmazonProduct[] : null;
+    const useExisting = existingIn.length >= 4 || !!l27Saved;
     if (useExisting) queryVariants = [];
     console.log(`Search query variants (${queryVariants.length}): ${JSON.stringify(queryVariants)}`);
 
     const targetPool = itemCount * 4;
     let pool: AmazonProduct[] = [];
     let usedQueries = 0;
-    if (useExisting) {
+    if (l27Saved) {
+      pool = l27Saved;
+    } else if (useExisting) {
       const tag = amazonAffiliateTag || '';
       pool = await Promise.all(existingIn.map(async (e) => {
         const asin = String(e.asin).toUpperCase();
@@ -15380,7 +15418,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
     const uniqueCandidates = pool;
     console.log(`Final candidate pool: ${uniqueCandidates.length} unique relevant products from ${usedQueries} query/queries`);
 
-    let finalProducts = isListicle2027 ? pickByPriceBands(uniqueCandidates, itemCount) : isListicleTop3 ? uniqueCandidates.slice(0, itemCount) : await selectUniqueProductsWithAI(topic, uniqueCandidates, itemCount);
+    let finalProducts = l27Saved ? l27Saved.slice() : isListicle2027 ? pickByPriceBands(uniqueCandidates, itemCount) : isListicleTop3 ? uniqueCandidates.slice(0, itemCount) : await selectUniqueProductsWithAI(topic, uniqueCandidates, itemCount);
 
     // Safety fallback: fill from remaining unique candidates if AI returned too few
     if (finalProducts.length < itemCount) {
@@ -15416,6 +15454,16 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
     console.log('Product prompt (sample):', productPrompt.substring(0, 200) + '...');
     const audienceNote = top3Gender ? `\n\nIMPORTANT: The gift recipient is described in "${topic}". Write only about that recipient (${top3Gender === 'male' ? 'a man — use he/him' : 'a woman — use she/her'}); never mention a different recipient.` : '';
     const economyEnabled = isListicle2027 && listicleDeepinfra && listicleLlamaOnly;
+    if (batchMode === 'prepare' && economyEnabled) {
+      // Batch prepare: Amazon work is done; hand back the products and fully parameterised writer requests.
+      const l27Prompts = [l27BatchPrompt('intro', filledIntroPrompt), ...chunkIndexes(finalProducts.length, ECONOMY_CHUNK).flatMap((ids, g) => {
+        const p = economyPrompts(topic, productPrompt + audienceNote, ids.map((id) => ({ id, title: finalProducts[id].title, facts: productFactSheet(finalProducts[id]) })));
+        return [l27BatchPrompt(`l27-prose-${g}`, p.prose), l27BatchPrompt(`l27-structured-${g}`, p.structured)];
+      })];
+      batchPrepared.l27 = { products: finalProducts };
+      console.log(`L27 batch prepare: ${finalProducts.length} products, ${l27Prompts.length} request(s)`);
+      return new Response(JSON.stringify({ success: true, mode: 'prepare', prepared: batchPrepared, prompts: l27Prompts, usage: tokenUsage }), { headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
+    }
     const productResultsPromise = economyEnabled
       ? generateEconomyProducts(finalProducts, topic, productPrompt + audienceNote)
       : generateProductsBatched(finalProducts, topic, productPrompt + audienceNote, isListicleTop3 ? TOP3_DESC_CHUNK : undefined, isListicleTop3, isListicle2027 ? 6 : 3);
@@ -15429,6 +15477,10 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       isListicleTop3 ? Promise.resolve('') : searchFeaturedImage(topic),
     ]);
 
+    if (l27Saved && l27RepairQueue.length) {
+      console.log(`L27 batch assemble: ${l27RepairQueue.length} repair request(s) queued`);
+      return new Response(JSON.stringify({ success: true, mode: 'needs_repair', prompts: l27RepairQueue }), { headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
+    }
     const sortedResults = productResults.sort((a, b) => a.index - b.index);
 
     // Spare-pool refill: for every skipped slot, try a spare Amazon candidate
@@ -15436,7 +15488,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
     const skippedIndices = sortedResults
       .map((r, i) => (r.skipped ? i : -1))
       .filter(i => i >= 0);
-    if (skippedIndices.length > 0 && sparePool.length > 0) {
+    if (!l27Saved && skippedIndices.length > 0 && sparePool.length > 0) {
       console.log(`Refill: ${skippedIndices.length} skipped slot(s), ${sparePool.length} spare(s) available.`);
       for (const idx of skippedIndices) {
         const spare = sparePool.shift();
@@ -15470,7 +15522,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
     // + up to N per-product AI calls — safely within the 50s budget.
     let lastDitchUsed = false;
     const stillSkipped = sortedResults.map((r, i) => (r.skipped ? i : -1)).filter(i => i >= 0);
-    if (stillSkipped.length > 0) {
+    if (!l27Saved && stillSkipped.length > 0) {
       try {
         lastDitchUsed = true;
         const broadQuery = (queryVariants[0] || topic).trim();
@@ -15520,6 +15572,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
     for (let i = 0; i < sortedResults.length; i++) {
       const r = sortedResults[i];
       if (r && !r.skipped && r.product && r.productDescription && r.displayTitle) continue;
+      if (l27Saved) continue; // batch runs never ship generic filler descriptions
       // Try to use the product already assigned to this slot from finalProducts.
       const candidate = (r && r.product) || finalProducts[i];
       if (!candidate || !candidate.imageUrl || !/\/dp\//i.test(candidate.detailPageUrl || '')) {
@@ -15550,7 +15603,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
     }
 
     // HARD GUARD: never ship a listicle with too few products. Throw so bulk-generate retries.
-    const minRequired = Math.max(3, Math.ceil(itemCount / 3));
+    const minRequired = l27Saved ? Math.min(20, l27Saved.length) : Math.max(3, Math.ceil(itemCount / 3));
     if (keptResults.length < minRequired) {
       throw new Error(
         `LISTICLE-EMPTY: only ${keptResults.length}/${itemCount} valid products found ` +

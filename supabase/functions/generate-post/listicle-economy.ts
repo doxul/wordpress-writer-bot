@@ -73,3 +73,19 @@ export function economyCriteria(topic: string): string {
   const title = topic.replace(/<[^>]*>/g, '').replace(/["<>]/g, '').trim();
   return `For ${title}, our selection balances useful everyday items with enjoyable gifts across different interests and budgets. We use the available product details to consider what each item offers and whether it suits the intended recipient. Product descriptions highlight practical benefits and buying considerations. Prices, availability and any sale offers can change, so check the current Amazon listing and customer reviews before choosing a gift.`;
 }
+// DeepInfra batch requests for Listicle 2027; parameters mirror the live economy calls.
+export interface L27BatchPrompt {
+  label: string; prompt: string; systemPrompt: null; strictUserPrompt: boolean; jsonMode: false;
+  model: string; temperature: number; max_tokens: number; presence_penalty?: number; frequency_penalty?: number;
+}
+export function l27BatchPrompt(label: string, prompt: string): L27BatchPrompt {
+  const structured = label.startsWith('l27-structured') || (label.startsWith('l27-repair') && label.endsWith('-s'));
+  const model = label.startsWith('l27-structured') ? ECONOMY_STRUCTURED : ECONOMY_PROSE;
+  const max_tokens = label === 'intro' ? 2500 : label.startsWith('l27-prose') ? 1800 : 1600;
+  return {
+    label, prompt, systemPrompt: null, strictUserPrompt: structured, jsonMode: false, model,
+    temperature: structured ? 0.3 : 0.7, max_tokens,
+    ...(model === ECONOMY_PROSE ? { presence_penalty: 0.3, frequency_penalty: 0.3 } : {}),
+  };
+}
+export const l27RepairLabel = (round: number, id: number, kind: 'd' | 's') => `l27-repair-${round}-${id}-${kind}`;

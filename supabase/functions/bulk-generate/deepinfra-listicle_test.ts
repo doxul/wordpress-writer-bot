@@ -27,3 +27,10 @@ Deno.test("texts and usage ignore the repair marker; repairs merge by label", ()
   assertEquals(l27Texts(merged), { intro: 'Hi', 'l27-repair-0-1-d': 'fixed' });
   assertEquals(l27Usage(merged), { prompt: 13, completion: 7, calls: 3 });
 });
+
+import { uniqueLines } from "./deepinfra-listicle.ts";
+Deno.test("duplicate custom ids are removed before submission", () => {
+  const a = l27Line('r1', l27BatchPrompt('l27-repair-0-3-d', 'x'));
+  const b = l27Line('r1', l27BatchPrompt('l27-repair-0-4-d', 'y'));
+  assertEquals(uniqueLines([a, b, a]).length, 2);
+});

@@ -36,3 +36,8 @@ export function l27MergeRepairs(results: Record<string, Hit> | null | undefined,
   merged.repair = { text: 'l27' } as Hit;
   return { merged, missing };
 }
+// DeepInfra rejects a whole batch on one duplicate custom_id; keep the first line per id.
+export function uniqueLines(lines: string[]): string[] {
+  const seen = new Set<string>();
+  return lines.filter((l) => { const id = String(JSON.parse(l)?.custom_id || ''); if (seen.has(id)) return false; seen.add(id); return true; });
+}

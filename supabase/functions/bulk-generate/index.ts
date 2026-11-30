@@ -13,7 +13,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { corsHeaders } from 'npm:@supabase/supabase-js@2/cors';
 import { classifyBatchFailure, shouldCarry, orderNextBatch } from './batch-carry.ts';
 import { deepinfraRecipeBody, mergeHybridHits, repairKindFor, applyRepair } from './deepinfra-recipe.ts';
-import { isL27BatchJob, l27Line, l27MergeRepairs, l27Texts, l27Usage } from './deepinfra-listicle.ts';
+import { isL27BatchJob, l27Line, l27MergeRepairs, l27Texts, l27Usage, uniqueLines } from './deepinfra-listicle.ts';
 
 declare const EdgeRuntime: {
   waitUntil(promise: Promise<unknown>): void;
@@ -2002,7 +2002,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       await setActivity(`Batch mode — submitting ${prepared.length} topic(s) to ${isDI ? 'DeepInfra' : 'Mistral'} batch API`);
       const lines: string[] = [];
       if (l27Batch) {
-        for (const r of prepared) for (const pr of (r.prompts || [])) lines.push(l27Line(r.id, pr));
+        lines.push(...uniqueLines(prepared.flatMap((r: any) => (r.prompts || []).map((pr: any) => l27Line(r.id, pr)))));
       } else if (isDI) {
         for (const r of prepared) {
           if (diHybrid) {
@@ -2308,7 +2308,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         if (js === 'paused' || js === 'cancelled') { await persistCounts(); return { kind: 'continue' }; }
         await setBatchPhase('repairing');
         if (!batchRow.repair_batch_id) {
-          const lines = l27Batch ? needRepair.flatMap((r: any) => (r.prepared?.l27Repairs || []).map((pr: any) => l27Line(r.id, pr))) : needRepair.map((r: any) => {
+          const lines = l27Batch ? uniqueLines(needRepair.flatMap((r: any) => (r.prepared?.l27Repairs || []).map((pr: any) => l27Line(r.id, pr)))) : needRepair.map((r: any) => {
             const rp = buildDeepinfraRecipeRequest(r.topic_name, template, r.repair_kind === 'full' ? 'all' : 'prose');
             return JSON.stringify({
               custom_id: `${r.id}::repair`, method: 'POST', url: '/v1/chat/completions',

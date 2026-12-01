@@ -89,3 +89,7 @@ export function l27BatchPrompt(label: string, prompt: string): L27BatchPrompt {
   };
 }
 export const l27RepairLabel = (round: number, id: number, kind: 'd' | 's') => `l27-repair-${round}-${id}-${kind}`;
+
+/** Listicle 2027 ships whenever it has more than 10 good products (user rule). */
+export const L27_MIN_PRODUCTS = 11;
+export function l27MinOk(kept: number): boolean { return kept >= L27_MIN_PRODUCTS; }

@@ -57,3 +57,7 @@ Deno.test('Targeted repair identifies the exact six-word Amazon phrase to avoid'
   assertEquals(copiedPhrases('It covers every year since the day of birth.', ['Every year since the day of birth']), ['every year since the day of', 'year since the day of birth']);
   assertEquals(copiedPhrases('A useful gift for everyday comfort.', ['Warm fleece blanket']), []);
 });
+import { l27MinOk as _l27MinOk } from "./listicle-economy.ts";
+Deno.test("l27MinOk: more than 10 products publishes", () => {
+  if (!_l27MinOk(11) || !_l27MinOk(30) || _l27MinOk(10)) throw new Error("min rule broken");
+});

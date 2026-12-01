@@ -32,6 +32,14 @@ export function promptTitle(title: string, max = PROMPT_TITLE_MAX): string {
   const at = cut.lastIndexOf(' ');
   return (at > 20 ? cut.slice(0, at) : t.slice(0, max)).replace(/[\s,;:|\-–—(]+$/, '');
 }
+const WEAK_CON_START = /^(please\s+)?(check|verify|confirm|make sure|ensure|look at|double[- ]check|measure|review)\b/i;
+/** Half-finished cons like "Check size" are dropped so the repair asks again. */
+export function isWeakCon(con: string): boolean {
+  const c = String(con || '').trim().replace(/[.!]+$/, '');
+  if (WEAK_CON_START.test(c)) return true;
+  if (c.split(/\s+/).filter(Boolean).length < 4) return true;
+  return /\b(and|or|the|a|an|to|of|for|with|but|is|might|may|could)$/i.test(c);
+}
 /** Pros/cons below the 3-pro / 2-con target get one structured repair. */
 export function extrasShort(d?: { pros?: string[]; cons?: string[] }): boolean {
   return (d?.pros?.length || 0) < MIN_PROS || (d?.cons?.length || 0) < MIN_CONS;
@@ -56,7 +64,7 @@ export function economyPrompts(topic: string, rules: string, items: EconomyInput
   const facts = `Use only supplied Amazon facts. Never invent specifications, reviews, safety claims or defects. Copy the exact IDs ${items.map((i) => i.id).join(', ')}; do not renumber them. Return exactly ${items.length} items. No extra items or commentary.`;
   return {
     prose: `${input}\n${facts}\nFollow these unchanged description instructions:\n${shared}\nName the actual item in the first sentence; use original wording. Never copy six consecutive words from the Amazon title or facts; shorten long names to the item type. Focus on the stated recipient, not other recipients. Output plain prose, NOT JSON. For every item use ===ITEM id=== on its own line, then the two description paragraphs, then ===END===. Use all these item markers in order: ${items.map((i) => `===ITEM ${i.id}===`).join(', ')}. Write all ${items.length} descriptions, not just the first.`,
-    structured: `${briefInput}\n${facts}\nFor every ID write a natural 3–8 word product title that names the actual item type from its Amazon title, without vague nicknames, brand codes or the post topic. Use title case. Write 3 to 4 concise factual pros and 2 to 3 cons (limitations or purchase considerations), each a different point supported by the facts. If a limitation is unknown, tell the reader what to check rather than inventing it. Return JSON {"items":[{"id":${firstId},"title":"Item Name","pros":["...","...","..."],"cons":["...","..."]}]}.`,
+    structured: `${briefInput}\n${facts}\nFor every ID write a natural 3–8 word product title that names the actual item type from its Amazon title, without vague nicknames, brand codes or the post topic. Use title case. Write 3 to 4 concise factual pros and 2 to 3 cons (limitations or purchase considerations), each a different point supported by the facts. Each con is a complete sentence about a possible drawback a buyer might notice, using hedged words like might, may or could, for example "Weight might be too much for small shelves" or "Size might not fit on smaller walls". Base cons on the item type and facts (size, weight, material, care, batteries, assembly, fit). Never start a con with Check, Verify, Confirm, Make sure or Look at, and never write fragments like "Check size". Return JSON {"items":[{"id":${firstId},"title":"Item Name","pros":["...","...","..."],"cons":["...","..."]}]}.`,
   };
 }
 
@@ -85,7 +93,7 @@ export function economyRows(raw: string, expected: number[]): Map<number, Partia
         id: item.id,
         title: typeof item.title === 'string' ? item.title.trim() : '',
         description: typeof item.description === 'string' ? item.description.trim() : '',
-        pros: strings(item.pros, MAX_PROS), cons: strings(item.cons, MAX_CONS),
+        pros: strings(item.pros, MAX_PROS), cons: strings(item.cons, 99).filter((c) => !isWeakCon(c)).slice(0, MAX_CONS),
       });
     }
   } catch { /* Invalid JSON is repaired, never silently accepted. */ }

@@ -94,7 +94,7 @@ Deno.test('Prompt titles are cut to 90 chars at a word break', () => {
   assertEquals(promptTitle('Mug'), 'Mug');
 });
 Deno.test('Parser keeps up to 4 pros and 3 cons', () => {
-  const r = economyRows('{"items":[{"id":1,"title":"Mug","pros":["aaaa","bbbb","cccc","dddd","eeee"],"cons":["ffff","gggg","hhhh","iiii"]}]}', [1]).get(1);
+  const r = economyRows('{"items":[{"id":1,"title":"Mug","pros":["aaaa","bbbb","cccc","dddd","eeee"],"cons":["Size might be small for some","Weight could feel heavy daily","Color may differ from photos","Batteries might not be included"]}]}', [1]).get(1);
   assertEquals(r?.pros?.length, MAX_PROS);
   assertEquals(r?.cons?.length, MAX_CONS);
 });
@@ -102,4 +102,14 @@ Deno.test('Fewer than 3 pros or 2 cons is sent to repair', () => {
   assertEquals(extrasShort({ pros: ['a', 'b'], cons: ['c', 'd'] }), true);
   assertEquals(extrasShort({ pros: ['a', 'b', 'c'], cons: ['d'] }), true);
   assertEquals(extrasShort({ pros: ['a', 'b', 'c'], cons: ['d', 'e'] }), false);
+});
+
+import { isWeakCon } from './listicle-economy.ts';
+Deno.test('weak check-style cons are rejected, proper cons kept', () => {
+  assertEquals(isWeakCon('Check size'), true);
+  assertEquals(isWeakCon('Verify weight before buying'), true);
+  assertEquals(isWeakCon('Weight might be too much for small shelves'), false);
+  const rows = economyRows(JSON.stringify({ items: [{ id: 1, title: 'Wall Clock', pros: ['a b c d', 'e f g h', 'i j k l'], cons: ['Check size', 'Check weight'] }] }), [1]);
+  assertEquals(rows.get(1)?.cons, []);
+  assertEquals(extrasShort(rows.get(1) as any), true);
 });

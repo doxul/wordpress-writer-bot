@@ -1,4 +1,4 @@
-import { useState, useMemo, useCallback } from 'react';
+import { useState, useMemo, useCallback, useEffect } from 'react';
 import { Tags, Plus, Trash2, FileText, Globe, CheckSquare, XSquare, Loader2, AlertCircle, ChevronLeft, ChevronRight, Filter, RefreshCw, FlaskConical, Download } from 'lucide-react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -15,6 +15,9 @@ import { supabase } from '@/integrations/supabase/client';
 import { findDuplicateSlug, slugVariants } from '@/lib/slugify';
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { TopicQualityReview } from './TopicQualityReview';
+import { checkTopicQuality, suggestNiche, type TopicReviewRow } from '@/lib/topicQuality';
 import { createTopicsCsv, topicExportHeaders, topicExportValues, deliverTopicExport, type TopicExportRow } from '@/lib/topicExport';
 
 interface SkippedTopic {
@@ -75,6 +78,47 @@ export function Topics() {
 
   const sites = wordpressConfig?.sites || [];
 
+  // Site niche used by the topic quality check.
+  const [niche, setNiche] = useState('');
+  const [nicheNotes, setNicheNotes] = useState('');
+  const [nicheSuggested, setNicheSuggested] = useState(false);
+  const [qualityProgress, setQualityProgress] = useState<string | null>(null);
+  const [reviewRows, setReviewRows] = useState<TopicReviewRow[]>([]);
+  const [reviewMode, setReviewMode] = useState<'add' | 'cleanup' | null>(null);
+  const [reviewSiteId, setReviewSiteId] = useState('');
+  const [reviewBusy, setReviewBusy] = useState(false);
+  const [cleaningSiteId, setCleaningSiteId] = useState<string | null>(null);
+  const [pendingSkipped, setPendingSkipped] = useState<SkippedTopic[]>([]);
+
+  useEffect(() => {
+    if (!bulkSiteId) return;
+    let cancelled = false;
+    setNicheSuggested(false);
+    (async () => {
+      const { data } = await supabase.from('wordpress_sites').select('niche, niche_notes').eq('id', bulkSiteId).maybeSingle();
+      if (cancelled) return;
+      setNiche(data?.niche ?? '');
+      setNicheNotes(data?.niche_notes ?? '');
+      if (!data?.niche) {
+        const s = await suggestNiche(bulkSiteId);
+        if (!cancelled && s) { setNiche(s); setNicheSuggested(true); }
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [bulkSiteId]);
+
+  const loadSiteNiche = async (siteId: string) => {
+    const { data } = await supabase.from('wordpress_sites').select('niche, niche_notes').eq('id', siteId).maybeSingle();
+    return { niche: data?.niche ?? '', notes: data?.niche_notes ?? '' };
+  };
+
+  const saveNiche = async () => {
+    if (!bulkSiteId) return;
+    const { error } = await supabase.from('wordpress_sites').update({ niche: niche.trim() || null, niche_notes: nicheNotes.trim() || null }).eq('id', bulkSiteId);
+    if (!error) setNicheSuggested(false);
+    return !error;
+  };
+
   const handleBulkAddTopics = async () => {
     const topicLines = bulkTopics.split('\n').map((t) => t.trim()).filter(Boolean);
 
@@ -112,6 +156,35 @@ export function Topics() {
       toAdd.push({ name: line, keywords: [], postsCount: 0, siteId: bulkSiteId, isSkip: markAsSkip });
     });
 
+    if (!markAsSkip && toAdd.length > 0) {
+      if (!niche.trim()) {
+        setIsBulkAdding(false);
+        toast({ title: 'Set the site niche first', description: 'Type the niche (for example "gifts") so off-topic keywords can be removed.', variant: 'destructive' });
+        return;
+      }
+      await saveNiche();
+      setQualityProgress(`Checking 0 / ${toAdd.length.toLocaleString()}`);
+      const { rows, aiErrors } = await checkTopicQuality(bulkSiteId, toAdd.map((t) => ({ name: t.name })), niche.trim(), nicheNotes.trim(),
+        (d, t) => setQualityProgress(`Checking ${d.toLocaleString()} / ${t.toLocaleString()}`));
+      // A fixed name can collide with a live post or another fixed line.
+      const seen = new Set<string>();
+      const final = rows.map((r) => {
+        if (r.verdict === 'removed') return r;
+        const live = findDuplicateSlug(r.cleaned, existingSlugs) || findDuplicateSlug(r.cleaned, seen);
+        if (live) return { ...r, verdict: 'removed' as const, reason: 'duplicate after fixing', include: false };
+        for (const v of slugVariants(r.cleaned).slice(0, 2)) seen.add(v);
+        return r;
+      });
+      setQualityProgress(null);
+      setPendingSkipped(skipped);
+      setReviewRows(final);
+      setReviewSiteId(bulkSiteId);
+      setReviewMode('add');
+      setIsBulkAdding(false);
+      if (aiErrors > 0) toast({ title: 'Some topics were only rule-checked', description: 'The AI check failed for part of the list; those lines are marked "not AI-checked".' });
+      return;
+    }
+
     if (toAdd.length > 0) {
       await addTopicsBulk(toAdd);
     }
@@ -131,6 +204,67 @@ export function Topics() {
         ? `Added ${toAdd.length.toLocaleString()} skip topics (dup check bypassed). Toggle "Skip Duplicate Check" in Bulk Generate to publish with -2 slugs.`
         : `Added ${toAdd.length.toLocaleString()} of ${uniqueLines.length.toLocaleString()}. Skipped: ${liveSkipped.toLocaleString()} already live on WordPress, ${listSkipped.toLocaleString()} repeated or a spelling variant within your list.`,
     });
+  };
+
+  const confirmReview = async () => {
+    setReviewBusy(true);
+    try {
+      if (reviewMode === 'add') {
+        const chosen = reviewRows.filter((r) => r.include);
+        if (chosen.length) await addTopicsBulk(chosen.map((r) => ({ name: r.verdict === 'fixed' ? r.cleaned : r.original, keywords: [], postsCount: 0, siteId: reviewSiteId })));
+        await loadTopicCounts();
+        setBulkTopics('');
+        setSkippedTopics(pendingSkipped);
+        toast({ title: 'Topics added', description: `Added ${chosen.length.toLocaleString()}, left out ${(reviewRows.length - chosen.length).toLocaleString()} low-quality, plus ${pendingSkipped.length.toLocaleString()} already live or repeated.` });
+      } else if (reviewMode === 'cleanup') {
+        const toDelete = reviewRows.filter((r) => !r.include && r.id).map((r) => r.id!);
+        const toFix = reviewRows.filter((r) => r.include && r.verdict === 'fixed' && r.id);
+        if (toDelete.length) await removeTopicsBulk(toDelete);
+        for (let i = 0; i < toFix.length; i += 20) {
+          await Promise.all(toFix.slice(i, i + 20).map((r) => supabase.from('topics').update({ name: r.cleaned }).eq('id', r.id!)));
+        }
+        await loadTopicCounts();
+        toast({ title: 'Topic list cleaned', description: `Removed ${toDelete.length.toLocaleString()}, fixed ${toFix.length.toLocaleString()}. Reload the site's topics to see the new names.` });
+      }
+      setReviewMode(null);
+      setReviewRows([]);
+    } finally {
+      setReviewBusy(false);
+    }
+  };
+
+  const handleCleanupSite = async (siteId: string) => {
+    const { niche: siteNiche, notes } = await loadSiteNiche(siteId);
+    let useNiche = siteNiche;
+    if (!useNiche) {
+      const suggested = await suggestNiche(siteId);
+      const answer = window.prompt(`What is this site's niche? Topics that don't fit it will be marked for removal.`, suggested || '');
+      if (!answer?.trim()) return;
+      useNiche = answer.trim();
+      await supabase.from('wordpress_sites').update({ niche: useNiche }).eq('id', siteId);
+    }
+    setCleaningSiteId(siteId);
+    try {
+      const all: { id: string; name: string }[] = [];
+      for (let from = 0; ; from += 1000) {
+        const { data, error } = await supabase.from('topics').select('id, name').eq('site_id', siteId).order('id').range(from, from + 999);
+        if (error) throw error;
+        all.push(...(data ?? []).map((r) => ({ id: String(r.id), name: String(r.name) })));
+        if (!data || data.length < 1000) break;
+      }
+      setQualityProgress(`Checking 0 / ${all.length.toLocaleString()}`);
+      const { rows, aiErrors } = await checkTopicQuality(siteId, all, useNiche, notes,
+        (d, t) => setQualityProgress(`Checking ${d.toLocaleString()} / ${t.toLocaleString()}`));
+      setReviewRows(rows);
+      setReviewSiteId(siteId);
+      setReviewMode('cleanup');
+      if (aiErrors > 0) toast({ title: 'Some topics were only rule-checked', description: 'The AI check failed for part of the list.' });
+    } catch {
+      toast({ title: 'Clean up failed', variant: 'destructive' });
+    } finally {
+      setQualityProgress(null);
+      setCleaningSiteId(null);
+    }
   };
 
   const handleDeleteTopic = async (id: string) => {
@@ -408,6 +542,14 @@ export function Topics() {
               </SelectContent>
             </Select>
           </div>
+          {bulkSiteId && !markAsSkip && (
+            <div className="space-y-2">
+              <Label htmlFor="site-niche">Site niche</Label>
+              <Input id="site-niche" value={niche} onChange={(e) => setNiche(e.target.value)} placeholder="e.g. gifts" className="bg-input" />
+              <Input value={nicheNotes} onChange={(e) => setNicheNotes(e.target.value)} placeholder="Optional notes, e.g. always fine: personalized, baskets, mugs" className="bg-input" />
+              {nicheSuggested && <p className="text-xs text-muted-foreground">Suggested from this site's posts. It's saved when you add topics.</p>}
+            </div>
+          )}
           <div className="space-y-2">
             <Label>Topics (one per line)</Label>
             <Textarea
@@ -443,7 +585,7 @@ export function Topics() {
             {isBulkAdding ? (
               <>
                 <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                {markAsSkip ? 'Adding Skip Topics...' : 'Matching & Adding...'}
+                {markAsSkip ? 'Adding Skip Topics...' : (qualityProgress ?? 'Matching & Adding...')}
               </>
             ) : (
               <>
@@ -678,6 +820,19 @@ export function Topics() {
                               Match & remove published ({(total - remaining).toLocaleString()})
                             </Button>
                           )}
+                          {siteId !== 'unassigned' && (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => handleCleanupSite(siteId)}
+                              disabled={cleaningSiteId !== null}
+                              className="text-xs h-7"
+                              title="Check every topic for off-niche, dated or broken keywords"
+                            >
+                              {cleaningSiteId === siteId ? <Loader2 className="w-3 h-3 mr-1 animate-spin" /> : <FlaskConical className="w-3 h-3 mr-1" />}
+                              {cleaningSiteId === siteId && qualityProgress ? qualityProgress : 'Clean up topics'}
+                            </Button>
+                          )}
                           <Button
                             variant="destructive"
                             size="sm"
@@ -859,6 +1014,15 @@ export function Topics() {
           </Button>
         </DialogContent>
       </Dialog>
+      <TopicQualityReview
+        open={reviewMode !== null}
+        mode={reviewMode ?? 'add'}
+        rows={reviewRows}
+        busy={reviewBusy}
+        onOpenChange={(o) => { if (!o) { setReviewMode(null); setReviewRows([]); } }}
+        onChange={setReviewRows}
+        onConfirm={confirmReview}
+      />
     </div>
   );
 }

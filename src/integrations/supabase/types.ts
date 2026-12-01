@@ -1653,6 +1653,8 @@ export type Database = {
           id: string
           is_connected: boolean | null
           name: string
+          niche: string | null
+          niche_notes: string | null
           site_url: string
           updated_at: string
           user_id: string
@@ -1666,6 +1668,8 @@ export type Database = {
           id?: string
           is_connected?: boolean | null
           name: string
+          niche?: string | null
+          niche_notes?: string | null
           site_url: string
           updated_at?: string
           user_id: string
@@ -1678,6 +1682,8 @@ export type Database = {
           id?: string
           is_connected?: boolean | null
           name?: string
+          niche?: string | null
+          niche_notes?: string | null
           site_url?: string
           updated_at?: string
           user_id?: string

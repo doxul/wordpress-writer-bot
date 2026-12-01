@@ -1,0 +1,1 @@
+ALTER TABLE public.wordpress_sites ADD COLUMN IF NOT EXISTS niche text, ADD COLUMN IF NOT EXISTS niche_notes text;

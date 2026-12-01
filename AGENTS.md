@@ -31,3 +31,4 @@
 - Listicle 2027 + DeepInfra + `llama-only` uses the DeepInfra batch windows (`bulk-generate/deepinfra-listicle.ts`, tested) with live Amazon prepare and saved products; listicle_top3 stays live — Amazon data is free live, AI writing is cheaper batched.
 - Bulk labels Listicle 2027's existing `llama-only` profile as the 8B + 1B Economy hybrid, separately from the top-three template's all-8B label — keeps displayed choices truthful without changing saved jobs or generator routing.
 - Bulk jobs with status 'pending' and current_activity 'Queued' are started one at a time per site by the `start_next_queued_bulk_job` trigger when the previous job finishes — long multi-group runs need no sandbox process to chain them.
+- Topic adds/cleanups go through `topic-quality` (tested `topic-rules.ts` + AI niche check) and a confirm dialog; AI failure = rules-only — bad keywords wasted paid runs.

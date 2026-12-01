@@ -2,7 +2,7 @@ import { DI_VISION_CHAIN, DI_VISION_PRIMARY, parseVisionJson } from './vision-ch
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { recipeImageQueries } from './recipe-image-queries.ts';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { ECONOMY_CHUNK, ECONOMY_PROSE, economyModel, economyTokenLimit, economyPrompts, economyRows, economyCriteria, copiedPhrases, economyProseFor, ECONOMY_PROSE_TURBO, l27BatchPrompt, l27RepairLabel, type L27BatchPrompt, L27_MIN_PRODUCTS } from './listicle-economy.ts';
+import { ECONOMY_CHUNK, ECONOMY_PROSE, economyModel, economyTokenLimit, economyPrompts, economyRows, economyCriteria, copiedPhrases, economyProseFor, ECONOMY_PROSE_TURBO, l27BatchPrompt, l27RepairLabel, type L27BatchPrompt, L27_MIN_PRODUCTS, extrasShort, BRIEF_FACTS_MAX } from './listicle-economy.ts';
 import { spreadParagraphs, stepLinesHtml, wordCount, flattenSteps } from './recipe-spacing.ts';
 import { needsListicleRepair, LISTICLE_LLAMA, isListicleLlamaOnly, isListicleMistralOnly, isListicleLlamaQwen, LISTICLE_QWEN, isListicleDeepSeekOnly, resolveListicleModel, listicleRepairModel } from './listicle-models.ts';
 import { pickTop3ByReviews, pickTop3ByReviewOrder, top3AmazonQuery, top3BroaderQueries, pickTop3ByAmazonOrder, audienceGender, productConflictsAudience, audienceAge, productConflictsAge, nameFromAmazonTitle, acceptProductName, acceptLooseProductName, productNameKey, buildTop3Section, buildTop3ProductBlock, amazonButtonStyle, top3FontStyle, buildExtrasPrompt, parseExtras, stripIntroPreamble, isRefusalDescription, chunkIndexes, TOP3_DESC_CHUNK, productFactSheet, itemTypeWord, descriptionDrifts, isFillerOnlyName, isVagueProductName, properCaseName, nameMatchesDescription, factFallbackName, copiesAmazonWording, moreHeading, listOrderTopLast } from './listicle-top3.ts';
@@ -1487,7 +1487,7 @@ async function generateEconomyProducts(products: AmazonProduct[], topic: string,
   const fromBatch = isL27BatchAssemble();
   const parts = await mapWithConcurrency(groups, 3, async (ids) => {
     const g = groups.indexOf(ids);
-    const input = ids.map((id) => ({ id, title: products[id].title, facts: productFactSheet(products[id]) }));
+    const input = ids.map((id) => ({ id, title: products[id].title, facts: productFactSheet(products[id]), briefFacts: productFactSheet(products[id], BRIEF_FACTS_MAX) }));
     const prompts = economyPrompts(topic, rules, input);
     const [prose, structured] = fromBatch
       ? [l27Ctx().texts[`l27-prose-${g}`] || '', l27Ctx().texts[`l27-structured-${g}`] || '']
@@ -1519,9 +1519,9 @@ async function generateEconomyProducts(products: AmazonProduct[], topic: string,
       let queued = false;
       // Batch runs cannot re-ask names live at assembly, so a weak name joins the one batch repair round.
       const weakName = () => fromBatch && !name;
-      for (let repair = 0; repair < 2 && (!description || !detail?.title || !detail?.pros?.length || !detail?.cons?.length || (repair === 0 && weakName())); repair++) {
+      for (let repair = 0; repair < 2 && (!description || !detail?.title || !detail?.pros?.length || !detail?.cons?.length || (repair === 0 && (weakName() || extrasShort(detail)))); repair++) {
         // Only failed fields for this product are paid for again; successful prose is retained.
-        const single = economyPrompts(topic, rules, [{ id, title: product.title, facts: productFactSheet(product) }]);
+        const single = economyPrompts(topic, rules, [{ id, title: product.title, facts: productFactSheet(product), briefFacts: productFactSheet(product, BRIEF_FACTS_MAX) }]);
         const forbidden = copiedPhrases(lastDescription, [product.title, ...(product.features || [])]);
         const noun = itemTypeWord(product);
         const repairRules = rules.replace(/\{\{PRODUCT_TITLE\}\}|\{product_title\}|\{product_name\}/g, 'this item').replace(/\{\{TOPIC\}\}|\{topic\}/g, topic);
@@ -1529,7 +1529,7 @@ async function generateEconomyProducts(products: AmazonProduct[], topic: string,
           ? `Reword this description for ${topic}, keeping the same factual meaning, without adding any claims.\n${lastDescription}\n\nUser instructions: ${repairRules}\nAvoid ALL these verbatim phrases: ${JSON.stringify(forbidden)}. Use different sentence openings. ${noun ? `Include the literal word "${noun}" in the first sentence.` : ''} Output only ===ITEM ${id}===, two fresh paragraphs, and ===END===.`
           : `${single.prose}\n${noun ? `The first sentence MUST contain the exact word "${noun}".` : ''}`;
         const tasks = [!description ? { prompt: rewrite, json: false } : null,
-          (!detail?.title || !detail?.pros?.length || !detail?.cons?.length || weakName()) ? { prompt: weakName() && detail?.title ? `${single.structured}\nThe earlier title "${detail.title}" did not clearly name the item. Name the actual item type and one real feature, e.g. "Insulated Coffee Tumbler".` : single.structured, json: true } : null];
+          (!detail?.title || extrasShort(detail) || weakName()) ? { prompt: weakName() && detail?.title ? `${single.structured}\nThe earlier title "${detail.title}" did not clearly name the item. Name the actual item type and one real feature, e.g. "Insulated Coffee Tumbler".` : single.structured, json: true } : null];
         let repaired: string[];
         if (fromBatch) {
           // One batch repair round: round-0 prompts are queued, their answers arrive on the next assemble.
@@ -1551,7 +1551,11 @@ async function generateEconomyProducts(products: AmazonProduct[], topic: string,
             const candidate = validDescription(row.description);
             if (candidate && !usedDescriptions.has(fingerprint(candidate))) { description = candidate; usedDescriptions.add(fingerprint(candidate)); }
           }
-          if (row?.title) detail = fromBatch && detail?.pros?.length && !row.pros?.length ? { ...detail, title: row.title } : row;
+          if (row?.title) {
+            // Keep whichever answer has the longer pros/cons lists; never lose earlier good points.
+            const pick = (a?: string[], b?: string[]) => ((b?.length || 0) >= (a?.length || 0) ? b : a) || [];
+            detail = { ...row, pros: pick(detail?.pros, row.pros), cons: pick(detail?.cons, row.cons) };
+          }
         }
         name = validTitle(detail?.title || '', description);
       }
@@ -15470,7 +15474,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
     if (l27Ctx().mode === 'prepare' && economyEnabled) {
       // Batch prepare: Amazon work is done; hand back the products and fully parameterised writer requests.
       const l27Prompts = [l27BatchPrompt('intro', filledIntroPrompt, l27Prose()), ...chunkIndexes(finalProducts.length, ECONOMY_CHUNK).flatMap((ids, g) => {
-        const p = economyPrompts(topic, productPrompt + audienceNote, ids.map((id) => ({ id, title: finalProducts[id].title, facts: productFactSheet(finalProducts[id]) })));
+        const p = economyPrompts(topic, productPrompt + audienceNote, ids.map((id) => ({ id, title: finalProducts[id].title, facts: productFactSheet(finalProducts[id]), briefFacts: productFactSheet(finalProducts[id], BRIEF_FACTS_MAX) })));
         return [l27BatchPrompt(`l27-prose-${g}`, p.prose, l27Prose()), l27BatchPrompt(`l27-structured-${g}`, p.structured, l27Prose())];
       })];
       const l27Prepared = { ...l27Ctx().prepared, l27: { products: finalProducts } };

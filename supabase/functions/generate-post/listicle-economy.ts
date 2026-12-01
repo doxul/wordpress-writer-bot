@@ -2,7 +2,7 @@
 export const ECONOMY_PROSE = 'meta-llama/Meta-Llama-3.1-8B-Instruct';
 export const ECONOMY_STRUCTURED = 'meta-llama/Llama-3.2-1B-Instruct';
 export const ECONOMY_PROSE_TURBO = 'meta-llama/Meta-Llama-3.1-8B-Instruct-Turbo';
-export const ECONOMY_CHUNK = 6;
+export const ECONOMY_CHUNK = 10;
 /** Job ai_model for Listicle 2027 Economy with Turbo 8B prose/repairs (cheaper output). */
 export const L27_TURBO = 'llama-turbo';
 export const isL27Turbo = (aiModel: unknown) => String(aiModel || '').trim().toLowerCase() === L27_TURBO;
@@ -15,12 +15,29 @@ export function economyModel(label: string, prose: string = ECONOMY_PROSE): stri
 }
 
 export function economyTokenLimit(label: string): number | undefined {
-  if (label === 'l27-prose') return 1800;
-  if (label === 'l27-structured' || label === 'l27-repair') return 1600;
+  if (label === 'l27-prose') return 3000;
+  if (label === 'l27-structured' || label === 'l27-repair') return 2600;
   return undefined;
 }
 
-export interface EconomyInput { id: number; title: string; facts: string }
+export interface EconomyInput { id: number; title: string; facts: string; briefFacts?: string }
+export const PROMPT_TITLE_MAX = 90;
+export const BRIEF_FACTS_MAX = 250;
+export const MIN_PROS = 3, MAX_PROS = 4, MIN_CONS = 2, MAX_CONS = 3;
+/** Keyword-stuffed Amazon titles are cut at a word break before entering prompts (saves input tokens). */
+export function promptTitle(title: string, max = PROMPT_TITLE_MAX): string {
+  const t = String(title || '').replace(/\s+/g, ' ').trim();
+  if (t.length <= max) return t;
+  const cut = t.slice(0, max + 1);
+  const at = cut.lastIndexOf(' ');
+  return (at > 20 ? cut.slice(0, at) : t.slice(0, max)).replace(/[\s,;:|\-–—(]+$/, '');
+}
+/** Pros/cons below the 3-pro / 2-con target get one structured repair. */
+export function extrasShort(d?: { pros?: string[]; cons?: string[] }): boolean {
+  return (d?.pros?.length || 0) < MIN_PROS || (d?.cons?.length || 0) < MIN_CONS;
+}
+const itemLines = (items: EconomyInput[], brief: boolean) => items
+  .map((i) => `[#${i.id}] ${promptTitle(i.title)} | ${(brief && i.briefFacts) || i.facts}`.replace(/\s+/g, ' ').trim()).join('\n');
 export interface EconomyOutput { id: number; title: string; description: string; pros: string[]; cons: string[] }
 
 export function copiedPhrases(description: string, sources: string[]): string[] {
@@ -33,12 +50,13 @@ export function copiedPhrases(description: string, sources: string[]): string[] 
 export function economyPrompts(topic: string, rules: string, items: EconomyInput[]) {
   const shared = rules.replace(/\{\{PRODUCT_TITLE\}\}|\{product_title\}|\{product_name\}/g, 'the corresponding Amazon item')
     .replace(/\{\{TOPIC\}\}|\{topic\}/g, topic);
-  const input = `Topic: ${topic}\nItems: ${JSON.stringify(items)}`;
+  const input = `Topic: ${topic}\nItems ([#id] title | facts):\n${itemLines(items, false)}`;
+  const briefInput = `Topic: ${topic}\nItems ([#id] title | facts):\n${itemLines(items, true)}`;
   const firstId = items[0]?.id ?? 0;
   const facts = `Use only supplied Amazon facts. Never invent specifications, reviews, safety claims or defects. Copy the exact IDs ${items.map((i) => i.id).join(', ')}; do not renumber them. Return exactly ${items.length} items. No extra items or commentary.`;
   return {
     prose: `${input}\n${facts}\nFollow these unchanged description instructions:\n${shared}\nName the actual item in the first sentence; use original wording. Never copy six consecutive words from the Amazon title or facts; shorten long names to the item type. Focus on the stated recipient, not other recipients. Output plain prose, NOT JSON. For every item use ===ITEM id=== on its own line, then the two description paragraphs, then ===END===. Use all these item markers in order: ${items.map((i) => `===ITEM ${i.id}===`).join(', ')}. Write all ${items.length} descriptions, not just the first.`,
-    structured: `${input}\n${facts}\nFor every ID write a natural 3–8 word product title that names the actual item type from its Amazon title, without vague nicknames, brand codes or the post topic. Use title case. Write two concise factual pros and one limitation or purchase consideration supported by the facts. If a limitation is unknown, explicitly tell the reader what to check, rather than inventing it. Return JSON {"items":[{"id":${firstId},"title":"Item Name","pros":["...","..."],"cons":["..."]}]}.`,
+    structured: `${briefInput}\n${facts}\nFor every ID write a natural 3–8 word product title that names the actual item type from its Amazon title, without vague nicknames, brand codes or the post topic. Use title case. Write 3 to 4 concise factual pros and 2 to 3 cons (limitations or purchase considerations), each a different point supported by the facts. If a limitation is unknown, tell the reader what to check rather than inventing it. Return JSON {"items":[{"id":${firstId},"title":"Item Name","pros":["...","...","..."],"cons":["...","..."]}]}.`,
   };
 }
 
@@ -62,12 +80,12 @@ export function economyRows(raw: string, expected: number[]): Map<number, Partia
     for (const item of data.items) {
       if (!item || !Number.isInteger(item.id) || !expected.includes(item.id)) continue;
       if (rows.has(item.id) || duplicates.has(item.id)) { rows.delete(item.id); duplicates.add(item.id); continue; }
-      const strings = (v: unknown): string[] => Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x.trim().length > 3).slice(0, 3) : [];
+      const strings = (v: unknown, max: number): string[] => Array.isArray(v) ? [...new Set(v.filter((x): x is string => typeof x === 'string' && x.trim().length > 3).map((x) => x.trim()))].slice(0, max) : [];
       rows.set(item.id, {
         id: item.id,
         title: typeof item.title === 'string' ? item.title.trim() : '',
         description: typeof item.description === 'string' ? item.description.trim() : '',
-        pros: strings(item.pros), cons: strings(item.cons),
+        pros: strings(item.pros, MAX_PROS), cons: strings(item.cons, MAX_CONS),
       });
     }
   } catch { /* Invalid JSON is repaired, never silently accepted. */ }
@@ -86,7 +104,7 @@ export interface L27BatchPrompt {
 export function l27BatchPrompt(label: string, prompt: string, prose: string = ECONOMY_PROSE): L27BatchPrompt {
   const structured = label.startsWith('l27-structured') || (label.startsWith('l27-repair') && label.endsWith('-s'));
   const model = label.startsWith('l27-structured') ? ECONOMY_STRUCTURED : prose;
-  const max_tokens = label === 'intro' ? 2500 : label.startsWith('l27-prose') ? 1800 : 1600;
+  const max_tokens = label === 'intro' ? 2500 : label.startsWith('l27-prose') ? 3000 : 2600;
   return {
     label, prompt, systemPrompt: null, strictUserPrompt: structured, jsonMode: false, model,
     temperature: structured ? 0.3 : 0.7, max_tokens,

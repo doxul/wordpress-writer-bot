@@ -14,7 +14,7 @@ Deno.test("batch lines keep live model routing and ids", () => {
   const st = JSON.parse(l27Line('r1', l27BatchPrompt('l27-structured-2', 'S')));
   const rep = JSON.parse(l27Line('r1', l27BatchPrompt(l27RepairLabel(0, 4, 's'), 'R')));
   assertEquals(prose.custom_id, 'r1::l27-prose-0');
-  assertEquals([prose.body.model, prose.body.max_tokens, prose.body.temperature], [ECONOMY_PROSE, 1800, 0.7]);
+  assertEquals([prose.body.model, prose.body.max_tokens, prose.body.temperature], [ECONOMY_PROSE, 3000, 0.7]);
   assertEquals([st.body.model, st.body.temperature, st.body.presence_penalty], [ECONOMY_STRUCTURED, 0.3, undefined]);
   assertEquals([rep.body.model, rep.body.temperature], [ECONOMY_PROSE, 0.3]);
   assertEquals(prose.url, '/v1/chat/completions');

@@ -12,10 +12,10 @@ Deno.test('Repairs retain 8B quality and other templates are not rerouted', () =
   assertEquals(economyModel('l27-repair'), 'meta-llama/Meta-Llama-3.1-8B-Instruct');
   assertEquals(economyModel('product'), undefined);
 });
-Deno.test('Step 1 uses six product chunks and bounded generation', () => {
-  assertEquals(ECONOMY_CHUNK, 6);
-  assertEquals(economyTokenLimit('l27-prose'), 1800);
-  assertEquals(economyTokenLimit('l27-structured'), 1600);
+Deno.test('Step 1 uses ten product chunks and bounded generation', () => {
+  assertEquals(ECONOMY_CHUNK, 10);
+  assertEquals(economyTokenLimit('l27-prose'), 3000);
+  assertEquals(economyTokenLimit('l27-structured'), 2600);
 });
 Deno.test('Shared description instructions and product facts remain in grouped prompts', () => {
   const prompts = economyPrompts('Gifts for Dad', 'Write four sentences about {product_title} for {topic}.', [{ id: 7, title: 'Coffee Mug', facts: 'Ceramic, 12 ounces' }]);
@@ -71,4 +71,35 @@ Deno.test('llama-turbo routes Listicle 2027 prose and repairs to 8B Turbo, struc
   assertEquals(l27BatchPrompt('l27-repair-1-3-d', 'x', prose).model, prose);
   assertEquals(l27BatchPrompt('l27-structured-0', 'x', prose).model, 'meta-llama/Llama-3.2-1B-Instruct');
   assertEquals(l27BatchPrompt('l27-prose-0', 'x', prose).presence_penalty, 0.3);
+});
+
+import { promptTitle, extrasShort, MAX_PROS, MAX_CONS } from './listicle-economy.ts';
+Deno.test('Items are sent as compact lines, not JSON', () => {
+  const p = economyPrompts('Gifts', 'x', [{ id: 3, title: 'Mug', facts: 'Ceramic' }]);
+  assertEquals(p.prose.includes('[#3] Mug | Ceramic'), true);
+  assertEquals(p.prose.includes('"facts"'), false);
+});
+Deno.test('Structured prompt uses short facts and asks for 3-4 pros and 2-3 cons', () => {
+  const p = economyPrompts('Gifts', 'x', [{ id: 3, title: 'Mug', facts: 'Ceramic long facts here', briefFacts: 'Ceramic' }]);
+  assertEquals(p.structured.includes('[#3] Mug | Ceramic\n'), true);
+  assertEquals(p.structured.includes('long facts here'), false);
+  assertEquals(p.prose.includes('long facts here'), true);
+  assertEquals(p.structured.includes('3 to 4'), true);
+  assertEquals(p.structured.includes('2 to 3 cons'), true);
+});
+Deno.test('Prompt titles are cut to 90 chars at a word break', () => {
+  const t = promptTitle('Insulated Stainless Steel Water Bottle 32oz Double Wall Vacuum Flask with Straw Lid BPA Free Leak Proof for Hiking Camping');
+  assertEquals(t.length <= 90, true);
+  assertEquals(t.endsWith(' '), false);
+  assertEquals(promptTitle('Mug'), 'Mug');
+});
+Deno.test('Parser keeps up to 4 pros and 3 cons', () => {
+  const r = economyRows('{"items":[{"id":1,"title":"Mug","pros":["aaaa","bbbb","cccc","dddd","eeee"],"cons":["ffff","gggg","hhhh","iiii"]}]}', [1]).get(1);
+  assertEquals(r?.pros?.length, MAX_PROS);
+  assertEquals(r?.cons?.length, MAX_CONS);
+});
+Deno.test('Fewer than 3 pros or 2 cons is sent to repair', () => {
+  assertEquals(extrasShort({ pros: ['a', 'b'], cons: ['c', 'd'] }), true);
+  assertEquals(extrasShort({ pros: ['a', 'b', 'c'], cons: ['d'] }), true);
+  assertEquals(extrasShort({ pros: ['a', 'b', 'c'], cons: ['d', 'e'] }), false);
 });

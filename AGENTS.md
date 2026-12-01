@@ -28,7 +28,7 @@
 - In-place rewrites with `rewrite_jobs.reuse_products` pass the post's existing Amazon products (tested `existing-products.ts`) to generate-post, which skips the Amazon search — used when a title's search returns too few products.
 - WordPress 401/403/Cloudflare-block responses during duplicate checks or the pre-publish slug guard pause the bulk job immediately (`bulk-generate/wp-access.ts`, tested) — a refused check must never be read as "no duplicate".
 - Listicle 2027's default DeepInfra mode uses local economy helpers for six-item 8B prose/1B structured groups, targeted 8B repairs, and deterministic categories/criteria; explicit comparison modes and other templates remain unchanged to isolate cost savings.
-- Listicle 2027 + DeepInfra + `llama-only` uses the DeepInfra batch windows (`bulk-generate/deepinfra-listicle.ts`, tested) with live Amazon prepare and saved products; listicle_top3 stays live — Amazon data is free live, AI writing is cheaper batched.
+- Listicle 2027 + DeepInfra `llama-only` batches AI writing (`deepinfra-listicle.ts`) after live Amazon prepare; listicle_top3 stays live — batch is cheaper.
 - Bulk labels Listicle 2027's existing `llama-only` profile as the 8B + 1B Economy hybrid, separately from the top-three template's all-8B label — keeps displayed choices truthful without changing saved jobs or generator routing.
 - Bulk jobs with status 'pending' and current_activity 'Queued' are started one at a time per site by the `start_next_queued_bulk_job` trigger when the previous job finishes — long multi-group runs need no sandbox process to chain them.
 - Topic adds/cleanups go through `topic-quality` (tested `topic-rules.ts` + AI niche check) and a confirm dialog; AI failure = rules-only — bad keywords wasted paid runs.

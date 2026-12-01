@@ -30,6 +30,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           claude_api_key?: string | null
           created_at?: string
@@ -73,6 +74,7 @@ export type Database = {
           updated_at: string
           value: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           field: string
@@ -106,7 +108,7 @@ export type Database = {
           dry_run: boolean
           error: string | null
           failed_count: number
-          failed_posts: Json
+          failed_posts: NonNullable<Json>
           id: string
           processed_count: number
           site_id: string
@@ -116,6 +118,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           blocks_after?: number
           blocks_before?: number
@@ -126,7 +129,7 @@ export type Database = {
           dry_run?: boolean
           error?: string | null
           failed_count?: number
-          failed_posts?: Json
+          failed_posts?: NonNullable<Json>
           id?: string
           processed_count?: number
           site_id: string
@@ -146,7 +149,7 @@ export type Database = {
           dry_run?: boolean
           error?: string | null
           failed_count?: number
-          failed_posts?: Json
+          failed_posts?: NonNullable<Json>
           id?: string
           processed_count?: number
           site_id?: string
@@ -173,14 +176,14 @@ export type Database = {
           ai_provider: string | null
           auto_publish: boolean
           batch_phase: string | null
-          completed_posts: Json
+          completed_posts: NonNullable<Json>
           completion_tokens: number
           created_at: string
           current_activity: string | null
           current_index: number
           error: string | null
           facts_model: string | null
-          failed_posts: Json
+          failed_posts: NonNullable<Json>
           heartbeat_at: string | null
           id: string
           lease_expires_at: string | null
@@ -197,7 +200,7 @@ export type Database = {
           style_color: string | null
           style_font: string | null
           template_id: string
-          topics: Json
+          topics: NonNullable<Json>
           total_count: number
           total_tokens: number
           transient_retries: number
@@ -208,20 +211,21 @@ export type Database = {
           worker_attempt: number
           worker_token: string | null
         }
+        ComputedFields: never
         Insert: {
           ai_calls_count?: number
           ai_model?: string | null
           ai_provider?: string | null
           auto_publish?: boolean
           batch_phase?: string | null
-          completed_posts?: Json
+          completed_posts?: NonNullable<Json>
           completion_tokens?: number
           created_at?: string
           current_activity?: string | null
           current_index?: number
           error?: string | null
           facts_model?: string | null
-          failed_posts?: Json
+          failed_posts?: NonNullable<Json>
           heartbeat_at?: string | null
           id?: string
           lease_expires_at?: string | null
@@ -238,7 +242,7 @@ export type Database = {
           style_color?: string | null
           style_font?: string | null
           template_id: string
-          topics?: Json
+          topics?: NonNullable<Json>
           total_count?: number
           total_tokens?: number
           transient_retries?: number
@@ -255,14 +259,14 @@ export type Database = {
           ai_provider?: string | null
           auto_publish?: boolean
           batch_phase?: string | null
-          completed_posts?: Json
+          completed_posts?: NonNullable<Json>
           completion_tokens?: number
           created_at?: string
           current_activity?: string | null
           current_index?: number
           error?: string | null
           facts_model?: string | null
-          failed_posts?: Json
+          failed_posts?: NonNullable<Json>
           heartbeat_at?: string | null
           id?: string
           lease_expires_at?: string | null
@@ -279,7 +283,7 @@ export type Database = {
           style_color?: string | null
           style_font?: string | null
           template_id?: string
-          topics?: Json
+          topics?: NonNullable<Json>
           total_count?: number
           total_tokens?: number
           transient_retries?: number
@@ -306,7 +310,7 @@ export type Database = {
           current_page: number
           error: string | null
           failed_count: number
-          failed_posts: Json
+          failed_posts: NonNullable<Json>
           freed_bytes: number
           id: string
           migrated_count: number
@@ -318,12 +322,13 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           current_page?: number
           error?: string | null
           failed_count?: number
-          failed_posts?: Json
+          failed_posts?: NonNullable<Json>
           freed_bytes?: number
           id?: string
           migrated_count?: number
@@ -340,7 +345,7 @@ export type Database = {
           current_page?: number
           error?: string | null
           failed_count?: number
-          failed_posts?: Json
+          failed_posts?: NonNullable<Json>
           freed_bytes?: number
           id?: string
           migrated_count?: number
@@ -373,6 +378,7 @@ export type Database = {
           verdict: string
           wp_post_id: number | null
         }
+        ComputedFields: never
         Insert: {
           body_chars?: number | null
           confidence?: string
@@ -445,6 +451,7 @@ export type Database = {
           user_id: string
           worker_token: string | null
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           error?: string | null
@@ -502,6 +509,7 @@ export type Database = {
           status: string | null
           wp_post_id: number | null
         }
+        ComputedFields: never
         Insert: {
           claimed_at?: string | null
           claimed_by?: string | null
@@ -561,6 +569,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           conclusion_prompt?: string | null
           content_prompt?: string | null
@@ -630,6 +639,7 @@ export type Database = {
           reason: string | null
           subject_key: string
         }
+        ComputedFields: never
         Insert: {
           cache_key: string
           created_at?: string
@@ -671,6 +681,7 @@ export type Database = {
           user_id: string
           window_start: number
         }
+        ComputedFields: never
         Insert: {
           bulk_job_id: string
           created_at?: string
@@ -727,15 +738,16 @@ export type Database = {
           id: string
           prepare_searlo_calls: number
           prepared: Json | null
-          prompts: Json
+          prompts: NonNullable<Json>
           repair_kind: string | null
-          results: Json
+          results: NonNullable<Json>
           status: string
           topic_index: number
           topic_keywords: string[]
           topic_name: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           batch_job_id: string
           bulk_job_id: string
@@ -745,9 +757,9 @@ export type Database = {
           id?: string
           prepare_searlo_calls?: number
           prepared?: Json | null
-          prompts?: Json
+          prompts?: NonNullable<Json>
           repair_kind?: string | null
-          results?: Json
+          results?: NonNullable<Json>
           status?: string
           topic_index?: number
           topic_keywords?: string[]
@@ -763,9 +775,9 @@ export type Database = {
           id?: string
           prepare_searlo_calls?: number
           prepared?: Json | null
-          prompts?: Json
+          prompts?: NonNullable<Json>
           repair_kind?: string | null
-          results?: Json
+          results?: NonNullable<Json>
           status?: string
           topic_index?: number
           topic_keywords?: string[]
@@ -797,6 +809,7 @@ export type Database = {
           job_id: string
           person_key: string
         }
+        ComputedFields: never
         Insert: {
           canonical_key: string
           canonical_name: string
@@ -828,7 +841,7 @@ export type Database = {
           evidence: string | null
           finding_type: string
           group_key: string
-          group_members: Json
+          group_members: NonNullable<Json>
           id: string
           job_id: string
           post_url: string | null
@@ -838,13 +851,14 @@ export type Database = {
           title: string | null
           wp_post_id: number | null
         }
+        ComputedFields: never
         Insert: {
           confidence?: string
           created_at?: string
           evidence?: string | null
           finding_type: string
           group_key: string
-          group_members?: Json
+          group_members?: NonNullable<Json>
           id?: string
           job_id: string
           post_url?: string | null
@@ -860,7 +874,7 @@ export type Database = {
           evidence?: string | null
           finding_type?: string
           group_key?: string
-          group_members?: Json
+          group_members?: NonNullable<Json>
           id?: string
           job_id?: string
           post_url?: string | null
@@ -893,7 +907,7 @@ export type Database = {
           distinct_names: number
           error: string | null
           findings_count: number
-          groups: Json
+          groups: NonNullable<Json>
           groups_found: number
           heartbeat_at: string | null
           id: string
@@ -908,12 +922,13 @@ export type Database = {
           user_id: string
           worker_token: string | null
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           distinct_names?: number
           error?: string | null
           findings_count?: number
-          groups?: Json
+          groups?: NonNullable<Json>
           groups_found?: number
           heartbeat_at?: string | null
           id?: string
@@ -933,7 +948,7 @@ export type Database = {
           distinct_names?: number
           error?: string | null
           findings_count?: number
-          groups?: Json
+          groups?: NonNullable<Json>
           groups_found?: number
           heartbeat_at?: string | null
           id?: string
@@ -965,6 +980,7 @@ export type Database = {
           person_key: string
           toks: string[]
         }
+        ComputedFields: never
         Insert: {
           job_id: string
           n: number
@@ -994,16 +1010,17 @@ export type Database = {
           done_at: string | null
           idx: number
           job_id: string
-          members: Json
+          members: NonNullable<Json>
           person_key: string
         }
+        ComputedFields: never
         Insert: {
           claimed_at?: string | null
           claimed_by?: string | null
           done_at?: string | null
           idx: number
           job_id: string
-          members?: Json
+          members?: NonNullable<Json>
           person_key: string
         }
         Update: {
@@ -1012,7 +1029,7 @@ export type Database = {
           done_at?: string | null
           idx?: number
           job_id?: string
-          members?: Json
+          members?: NonNullable<Json>
           person_key?: string
         }
         Relationships: [
@@ -1035,6 +1052,7 @@ export type Database = {
           status: string | null
           wp_post_id: number | null
         }
+        ComputedFields: never
         Insert: {
           canonical_key?: string | null
           canonical_name?: string | null
@@ -1085,6 +1103,7 @@ export type Database = {
           winner_url: string | null
           wp_post_id: number | null
         }
+        ComputedFields: never
         Insert: {
           action?: string
           applied_at?: string | null
@@ -1159,6 +1178,7 @@ export type Database = {
           updated_at: string
           worker_token: string | null
         }
+        ComputedFields: never
         Insert: {
           audit_job_id?: string | null
           batch_size?: number
@@ -1223,6 +1243,7 @@ export type Database = {
           window_days: number
           wp_post_id: number | null
         }
+        ComputedFields: never
         Insert: {
           fetched_at?: string
           ga_views?: number
@@ -1277,6 +1298,7 @@ export type Database = {
           updated_at: string
           window_days: number
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           end_date?: string | null
@@ -1358,6 +1380,7 @@ export type Database = {
           user_id: string
           wordpress_post_id: number | null
         }
+        ComputedFields: never
         Insert: {
           ai_model: string
           ai_provider: string
@@ -1441,6 +1464,7 @@ export type Database = {
           template_id: string | null
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           id?: string
           item_guid: string
@@ -1468,7 +1492,7 @@ export type Database = {
           cost_usd: number | null
           error: string | null
           id: string
-          internal_links: Json
+          internal_links: NonNullable<Json>
           job_id: string
           orig_content: string | null
           orig_featured_media: number | null
@@ -1480,13 +1504,14 @@ export type Database = {
           updated_at: string
           wp_post_id: number | null
         }
+        ComputedFields: never
         Insert: {
           attempts?: number
           check_result?: Json | null
           cost_usd?: number | null
           error?: string | null
           id?: string
-          internal_links?: Json
+          internal_links?: NonNullable<Json>
           job_id: string
           orig_content?: string | null
           orig_featured_media?: number | null
@@ -1504,7 +1529,7 @@ export type Database = {
           cost_usd?: number | null
           error?: string | null
           id?: string
-          internal_links?: Json
+          internal_links?: NonNullable<Json>
           job_id?: string
           orig_content?: string | null
           orig_featured_media?: number | null
@@ -1541,6 +1566,7 @@ export type Database = {
           template_id: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           ai_model?: string
           created_at?: string
@@ -1584,6 +1610,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           id?: string
@@ -1631,6 +1658,7 @@ export type Database = {
           user_id: string
           username: string
         }
+        ComputedFields: never
         Insert: {
           amazon_affiliate_tag?: string | null
           application_password: string
@@ -1666,6 +1694,7 @@ export type Database = {
           synced_at: string
           wp_post_id: number | null
         }
+        ComputedFields: never
         Insert: {
           id?: string
           site_id: string
@@ -1698,6 +1727,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           current_page?: number
@@ -1743,14 +1773,14 @@ export type Database = {
           ai_provider: string | null
           auto_publish: boolean
           batch_phase: string | null
-          completed_posts: Json
+          completed_posts: NonNullable<Json>
           completion_tokens: number
           created_at: string
           current_activity: string | null
           current_index: number
           error: string | null
           facts_model: string | null
-          failed_posts: Json
+          failed_posts: NonNullable<Json>
           heartbeat_at: string | null
           id: string
           lease_expires_at: string | null
@@ -1767,7 +1797,7 @@ export type Database = {
           style_color: string | null
           style_font: string | null
           template_id: string
-          topics: Json
+          topics: NonNullable<Json>
           total_count: number
           total_tokens: number
           transient_retries: number
@@ -1838,7 +1868,7 @@ export type Database = {
         Returns: number
       }
       get_remaining_topic_counts: {
-        Args: never
+        Args: Record<PropertyKey, never>
         Returns: {
           remaining: number
           site_id: string
@@ -1980,7 +2010,7 @@ export type Database = {
       }
       post_merge_stage_revert: { Args: { p_site_id: string }; Returns: string }
       recover_expired_bulk_generation_jobs: {
-        Args: never
+        Args: Record<PropertyKey, never>
         Returns: {
           job_id: string
         }[]

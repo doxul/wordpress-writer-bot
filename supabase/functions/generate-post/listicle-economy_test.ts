@@ -1,5 +1,5 @@
 import { assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
-import { ECONOMY_CHUNK, economyModel, economyTokenLimit, economyPrompts, economyRows, copiedPhrases } from './listicle-economy.ts';
+import { ECONOMY_CHUNK, economyModel, economyTokenLimit, economyPrompts, economyRows, copiedPhrases, economyProseFor, l27BatchPrompt } from './listicle-economy.ts';
 import { normalizeCategory } from './listicle-2027.ts';
 
 Deno.test('Option C keeps prose on 8B', () => {

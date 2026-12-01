@@ -42,7 +42,9 @@ describe('3-best-products listicle on DeepInfra', () => {
 describe('Listicle 2027 models', () => {
   test('submits the existing economy hybrid profile for Listicle 2027', () => {
     expect(resolveBulkModel('deepinfra', 'listicle_2027', 'llama-only')).toBe('llama-only');
-    expect(resolveBulkModel('deepinfra', 'listicle_2027', 'unknown')).toBe('llama-only');
+    expect(resolveBulkModel('deepinfra', 'listicle_2027', 'unknown')).toBe('llama-turbo');
+    expect(resolveBulkModel('deepinfra', 'listicle_2027', 'llama-turbo')).toBe('llama-turbo');
+    expect(resolveBulkModel('deepinfra', 'listicle_top3', 'llama-turbo')).toBe('llama-only');
   });
   test('uses the same DeepInfra listicle models as the 3 Best Products template', () => {
     expect(resolveBulkModel('deepinfra', 'listicle_2027', 'deepseek-only')).toBe('deepseek-only');

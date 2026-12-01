@@ -61,3 +61,14 @@ import { l27MinOk as _l27MinOk } from "./listicle-economy.ts";
 Deno.test("l27MinOk: 5 or more products publishes", () => {
   if (!_l27MinOk(5) || !_l27MinOk(30) || _l27MinOk(4)) throw new Error("min rule broken");
 });
+
+Deno.test('llama-turbo routes Listicle 2027 prose and repairs to 8B Turbo, structured stays 1B', () => {
+  const prose = economyProseFor('llama-turbo');
+  assertEquals(prose, 'meta-llama/Meta-Llama-3.1-8B-Instruct-Turbo');
+  assertEquals(economyProseFor('llama-only'), 'meta-llama/Meta-Llama-3.1-8B-Instruct');
+  assertEquals(economyModel('l27-repair', prose), prose);
+  assertEquals(l27BatchPrompt('l27-prose-0', 'x', prose).model, prose);
+  assertEquals(l27BatchPrompt('l27-repair-1-3-d', 'x', prose).model, prose);
+  assertEquals(l27BatchPrompt('l27-structured-0', 'x', prose).model, 'meta-llama/Llama-3.2-1B-Instruct');
+  assertEquals(l27BatchPrompt('l27-prose-0', 'x', prose).presence_penalty, 0.3);
+});

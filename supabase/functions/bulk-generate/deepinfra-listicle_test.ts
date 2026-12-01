@@ -34,3 +34,8 @@ Deno.test("duplicate custom ids are removed before submission", () => {
   const b = l27Line('r1', l27BatchPrompt('l27-repair-0-4-d', 'y'));
   assertEquals(uniqueLines([a, b, a]).length, 2);
 });
+
+Deno.test('llama-turbo Listicle 2027 jobs use the batch path', () => {
+  assertEquals(isL27BatchJob('deepinfra', 'listicle_2027', 'llama-turbo'), true);
+  assertEquals(isL27BatchJob('deepinfra', 'listicle_top3', 'llama-turbo'), false);
+});

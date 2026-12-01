@@ -1,10 +1,15 @@
 // Cost-saving path for Listicle 2027 only; rendering and Amazon selection stay unchanged.
 export const ECONOMY_PROSE = 'meta-llama/Meta-Llama-3.1-8B-Instruct';
 export const ECONOMY_STRUCTURED = 'meta-llama/Llama-3.2-1B-Instruct';
+export const ECONOMY_PROSE_TURBO = 'meta-llama/Meta-Llama-3.1-8B-Instruct-Turbo';
 export const ECONOMY_CHUNK = 6;
+/** Job ai_model for Listicle 2027 Economy with Turbo 8B prose/repairs (cheaper output). */
+export const L27_TURBO = 'llama-turbo';
+export const isL27Turbo = (aiModel: unknown) => String(aiModel || '').trim().toLowerCase() === L27_TURBO;
+export const economyProseFor = (aiModel: unknown) => isL27Turbo(aiModel) ? ECONOMY_PROSE_TURBO : ECONOMY_PROSE;
 
-export function economyModel(label: string): string | undefined {
-  if (label === 'l27-prose' || label === 'l27-repair') return ECONOMY_PROSE;
+export function economyModel(label: string, prose: string = ECONOMY_PROSE): string | undefined {
+  if (label === 'l27-prose' || label === 'l27-repair') return prose;
   if (label === 'l27-structured') return ECONOMY_STRUCTURED;
   return undefined;
 }
@@ -78,14 +83,14 @@ export interface L27BatchPrompt {
   label: string; prompt: string; systemPrompt: null; strictUserPrompt: boolean; jsonMode: false;
   model: string; temperature: number; max_tokens: number; presence_penalty?: number; frequency_penalty?: number;
 }
-export function l27BatchPrompt(label: string, prompt: string): L27BatchPrompt {
+export function l27BatchPrompt(label: string, prompt: string, prose: string = ECONOMY_PROSE): L27BatchPrompt {
   const structured = label.startsWith('l27-structured') || (label.startsWith('l27-repair') && label.endsWith('-s'));
-  const model = label.startsWith('l27-structured') ? ECONOMY_STRUCTURED : ECONOMY_PROSE;
+  const model = label.startsWith('l27-structured') ? ECONOMY_STRUCTURED : prose;
   const max_tokens = label === 'intro' ? 2500 : label.startsWith('l27-prose') ? 1800 : 1600;
   return {
     label, prompt, systemPrompt: null, strictUserPrompt: structured, jsonMode: false, model,
     temperature: structured ? 0.3 : 0.7, max_tokens,
-    ...(model === ECONOMY_PROSE ? { presence_penalty: 0.3, frequency_penalty: 0.3 } : {}),
+    ...(model !== ECONOMY_STRUCTURED ? { presence_penalty: 0.3, frequency_penalty: 0.3 } : {}),
   };
 }
 export const l27RepairLabel = (round: number, id: number, kind: 'd' | 's') => `l27-repair-${round}-${id}-${kind}`;

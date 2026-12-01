@@ -2,7 +2,7 @@ import { DI_VISION_CHAIN, DI_VISION_PRIMARY, parseVisionJson } from './vision-ch
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { recipeImageQueries } from './recipe-image-queries.ts';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { ECONOMY_CHUNK, ECONOMY_PROSE, economyModel, economyTokenLimit, economyPrompts, economyRows, economyCriteria, copiedPhrases, l27BatchPrompt, l27RepairLabel, type L27BatchPrompt, L27_MIN_PRODUCTS } from './listicle-economy.ts';
+import { ECONOMY_CHUNK, ECONOMY_PROSE, economyModel, economyTokenLimit, economyPrompts, economyRows, economyCriteria, copiedPhrases, economyProseFor, ECONOMY_PROSE_TURBO, l27BatchPrompt, l27RepairLabel, type L27BatchPrompt, L27_MIN_PRODUCTS } from './listicle-economy.ts';
 import { spreadParagraphs, stepLinesHtml, wordCount, flattenSteps } from './recipe-spacing.ts';
 import { needsListicleRepair, LISTICLE_LLAMA, isListicleLlamaOnly, isListicleMistralOnly, isListicleLlamaQwen, LISTICLE_QWEN, isListicleDeepSeekOnly, resolveListicleModel, listicleRepairModel } from './listicle-models.ts';
 import { pickTop3ByReviews, pickTop3ByReviewOrder, top3AmazonQuery, top3BroaderQueries, pickTop3ByAmazonOrder, audienceGender, productConflictsAudience, audienceAge, productConflictsAge, nameFromAmazonTitle, acceptProductName, acceptLooseProductName, productNameKey, buildTop3Section, buildTop3ProductBlock, amazonButtonStyle, top3FontStyle, buildExtrasPrompt, parseExtras, stripIntroPreamble, isRefusalDescription, chunkIndexes, TOP3_DESC_CHUNK, productFactSheet, itemTypeWord, descriptionDrifts, isFillerOnlyName, isVagueProductName, properCaseName, nameMatchesDescription, factFallbackName, copiesAmazonWording, moreHeading, listOrderTopLast } from './listicle-top3.ts';
@@ -62,10 +62,11 @@ function resetBatchState(mode: unknown, prepared: unknown, texts: unknown, scope
 }
 // Listicle 2027 batch assemble: texts come from the DeepInfra batch; failed items queue one batch repair round, never live calls.
 // Request-scoped: one isolate can serve concurrent requests, and module globals leaked repair prompts between them.
-type L27Ctx = { mode: 'off' | 'prepare' | 'assemble'; prepared: BatchPreparedContext; texts: Record<string, string>; queue: L27BatchPrompt[] };
+type L27Ctx = { mode: 'off' | 'prepare' | 'assemble'; prepared: BatchPreparedContext; texts: Record<string, string>; queue: L27BatchPrompt[]; prose?: string };
 const l27Als = new AsyncLocalStorage<L27Ctx>();
 const l27Ctx = (): L27Ctx => l27Als.getStore() || { mode: 'off', prepared: {}, texts: {}, queue: [] };
 const runL27Scoped = (req: Request) => l27Als.run({ mode: 'off', prepared: {}, texts: {}, queue: [] }, () => handleRequest(req));
+const l27Prose = () => l27Ctx().prose || ECONOMY_PROSE;
 const isL27BatchAssemble = () => l27Ctx().mode === 'assemble' && !!l27Ctx().prepared.l27;
 
 // Shared regex: any heading matching these tokens is treated as a per-year /
@@ -1535,7 +1536,7 @@ async function generateEconomyProducts(products: AmazonProduct[], topic: string,
           if (repair > 0) break;
           const keys = tasks.map((task, k) => task ? l27RepairLabel(repair, id, k === 0 ? 'd' : 's') : '');
           if (keys.some((k) => k && !(k in l27Ctx().texts)) && !l27Ctx().prepared.l27RepairsDone) {
-            tasks.forEach((task, k) => { if (task) l27Ctx().queue.push(l27BatchPrompt(keys[k], task.prompt)); });
+            tasks.forEach((task, k) => { if (task) l27Ctx().queue.push(l27BatchPrompt(keys[k], task.prompt, l27Prose())); });
             queued = true;
             break;
           }
@@ -4943,7 +4944,7 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
       const apiKey = Deno.env.get("DEEPINFRA_API_KEY");
       if (!apiKey) throw new Error("DEEPINFRA_API_KEY is not configured");
       const callDI = async (model: string): Promise<string> => {
-        const isLlama = model === LISTICLE_LLAMA;
+        const isLlama = model === LISTICLE_LLAMA || model === ECONOMY_PROSE_TURBO;
         const r = await fetch('https://api.deepinfra.com/v1/openai/chat/completions', {
           method: 'POST',
           headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
@@ -4962,8 +4963,8 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
         recordUsage(data, 'openai-like', label, model);
         return data.choices?.[0]?.message?.content || '';
       };
-      const model = economyModel(label) || resolveListicleModel(label, modelOverride, listicleLlamaOnly, listicleMistralOnly, listicleLlamaQwen, listicleDeepSeekOnly);
-      const repairModel = economyModel(label) ? ECONOMY_PROSE : listicleRepairModel(listicleLlamaOnly, listicleLlamaQwen, listicleDeepSeekOnly);
+      const model = economyModel(label, l27Prose()) || resolveListicleModel(label, modelOverride, listicleLlamaOnly, listicleMistralOnly, listicleLlamaQwen, listicleDeepSeekOnly);
+      const repairModel = economyModel(label) ? l27Prose() : listicleRepairModel(listicleLlamaOnly, listicleLlamaQwen, listicleDeepSeekOnly);
       // Llama needs extra room for multi-product JSON when it writes everything.
       let out = '';
       try { out = await callDI(model); } catch (e) {
@@ -7170,6 +7171,8 @@ async function handleRequest(req: Request): Promise<Response> {
     // ai_model 'deepseek-only': DeepSeek V4 Flash 0731 writes every step (quality/cost comparison).
     listicleDeepSeekOnly = listicleDeepinfra && !listicleMistralOnly && !listicleLlamaQwen && isListicleDeepSeekOnly(request.aiModel);
     listicleLlamaOnly = listicleDeepinfra && !listicleMistralOnly && !listicleLlamaQwen && !listicleDeepSeekOnly;
+    // ai_model 'llama-turbo': Listicle 2027 Economy with Turbo 8B prose/repairs (request-scoped).
+    { const st = l27Als.getStore(); if (st) st.prose = isListicle2027 ? economyProseFor(request.aiModel) : undefined; }
     // Photo repair: re-run the recipe photo search for one live WordPress post and
     // swap only its lead featured image; article text is left untouched.
     const repair = (request as any).imageRepair;
@@ -15466,9 +15469,9 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
     const economyEnabled = isListicle2027 && listicleDeepinfra && listicleLlamaOnly;
     if (l27Ctx().mode === 'prepare' && economyEnabled) {
       // Batch prepare: Amazon work is done; hand back the products and fully parameterised writer requests.
-      const l27Prompts = [l27BatchPrompt('intro', filledIntroPrompt), ...chunkIndexes(finalProducts.length, ECONOMY_CHUNK).flatMap((ids, g) => {
+      const l27Prompts = [l27BatchPrompt('intro', filledIntroPrompt, l27Prose()), ...chunkIndexes(finalProducts.length, ECONOMY_CHUNK).flatMap((ids, g) => {
         const p = economyPrompts(topic, productPrompt + audienceNote, ids.map((id) => ({ id, title: finalProducts[id].title, facts: productFactSheet(finalProducts[id]) })));
-        return [l27BatchPrompt(`l27-prose-${g}`, p.prose), l27BatchPrompt(`l27-structured-${g}`, p.structured)];
+        return [l27BatchPrompt(`l27-prose-${g}`, p.prose, l27Prose()), l27BatchPrompt(`l27-structured-${g}`, p.structured, l27Prose())];
       })];
       const l27Prepared = { ...l27Ctx().prepared, l27: { products: finalProducts } };
       console.log(`L27 batch prepare: ${finalProducts.length} products, ${l27Prompts.length} request(s)`);

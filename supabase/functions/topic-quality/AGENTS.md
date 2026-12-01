@@ -1,0 +1,2 @@
+- Topic quality uses local tested cleanup plus schema-validated, uniquely indexed AI verdicts; rejected edits and uncertain classifications preserve the original for review — valid search fragments must not be lost.
+- Typo cleanup is context-aware and duplicate keys retain word order/prepositions — acronyms, plural recipients and relationship direction carry meaning.

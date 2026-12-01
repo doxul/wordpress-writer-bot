@@ -3,7 +3,8 @@ import { createClient } from 'npm:@supabase/supabase-js@2';
 import { streamResponse, GatewayError } from 'npm:@lovable.dev/ai-gateway@0.1.21';
 import type {} from '../_shared/ai-gateway/models.d.ts';
 import { z } from 'npm:zod@3';
-import { applyRules, keepsMeaning, normalizeKey, type RuleResult } from './topic-rules.ts';
+import { applyRules } from './topic-rules.ts';
+import { applyAiReviews, qualityPrompt, QUALITY_FORMAT } from './topic-decisions.ts';
 
 const Body = z.object({
   siteId: z.string().uuid(),
@@ -16,11 +17,12 @@ const Body = z.object({
 const json = (b: unknown, status = 200) =>
   new Response(JSON.stringify(b), { status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
 
-async function ask(prompt: string): Promise<string> {
+async function ask(prompt: string, structured = false): Promise<string> {
   const stream = await streamResponse({
     model: 'openai/gpt-6-astra',
     input: [{ role: 'user', content: prompt }],
     reasoning: { effort: 'low' },
+    ...(structured ? { text: { format: QUALITY_FORMAT } } : {}),
   });
   let text = '';
   for await (const ev of stream) {
@@ -39,7 +41,14 @@ Deno.serve(async (req) => {
   const parsed = Body.safeParse(await req.json().catch(() => ({})));
   if (!parsed.success) return json({ error: parsed.error.flatten().fieldErrors }, 400);
   const { siteId, lines, nicheNotes, suggestNiche } = parsed.data;
-  const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
+  const url = Deno.env.get('SUPABASE_URL');
+  const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+  if (!url || !serviceKey) return json({ error: 'Service configuration unavailable' }, 500);
+  const db = createClient(url, serviceKey);
+  const token = req.headers.get('Authorization')?.replace(/^Bearer\s+/i, '');
+  if (!token) return json({ error: 'Sign in to review topics' }, 401);
+  const { data: auth, error: authError } = await db.auth.getUser(token);
+  if (authError || !auth.user) return json({ error: 'Sign in to review topics' }, 401);
 
   try {
     if (suggestNiche) {
@@ -51,55 +60,20 @@ Deno.serve(async (req) => {
     }
 
     const niche = (parsed.data.niche ?? '').trim();
-    const ruled: RuleResult[] = applyRules(lines);
+    const ruled = applyRules(lines, niche);
     const pending = ruled.map((r, i) => ({ r, i })).filter(({ r }) => r.verdict !== 'removed');
 
     if (niche && pending.length) {
-      const list = pending.map(({ r }, n) => `${n + 1}. ${r.cleaned}`).join('\n');
-      const prompt = `You review blog keyword ideas for a website whose niche is "${niche}".${nicheNotes ? ` Notes: ${nicheNotes}` : ''}
-For each numbered keyword decide:
-- "niche": true if a post on this topic fits the niche.
-- "sense": true if it is a sensible, natural English search phrase.
-- "fix": a corrected version ONLY if it has spelling/grammar errors (same meaning, same intent, no new words), else "".
-- "reason": when niche or sense is false, one of: off-niche, nonsense, local/store-only, news headline, game/in-game item, brand store, other.
-${/gift/i.test(niche) ? 'Gift posts are filled from Amazon products, so news headlines, local delivery/stores, in-game items and video game characters are not a fit.\n' : ''}Reply with ONLY a JSON array, one object per keyword in order: [{"n":1,"niche":true,"sense":true,"fix":"","reason":""}]
-
-${list}`;
-      const arr = parseJson(await ask(prompt));
-      if (Array.isArray(arr)) {
-        for (const item of arr as Array<Record<string, unknown>>) {
-          const n = Number(item?.n) - 1;
-          const p = pending[n];
-          if (!p || typeof item !== 'object') continue;
-          const r = p.r;
-          if (item.niche === false || item.sense === false) {
-            r.verdict = 'removed';
-            r.reason = String(item.reason || (item.niche === false ? 'off-niche' : 'nonsense')).slice(0, 40);
-            continue;
-          }
-          const fix = typeof item.fix === 'string' ? item.fix.trim().toLowerCase() : '';
-          if (fix && fix !== r.cleaned) {
-            if (keepsMeaning(r.cleaned, fix)) { r.cleaned = fix; r.verdict = 'fixed'; r.reason = 'grammar/spelling'; }
-            else { r.verdict = 'removed'; r.reason = 'nonsense'; }
-          }
-        }
-      } else {
-        for (const { r } of pending) if (r.verdict === 'keep') r.reason = 'not AI-checked';
-      }
+      const prompt = qualityPrompt(niche, nicheNotes ?? '', pending.map(({ r }) => r.cleaned));
+      const reviewed = applyAiReviews(ruled, parseJson(await ask(prompt, true)), niche);
+      return json({ results: reviewed.results, ...(reviewed.incomplete ? { aiError: 'Some AI decisions were incomplete; originals kept' } : {}) });
     }
-
-    // Final dedupe within this chunk after AI fixes.
-    const seen = new Set<string>();
-    for (const r of ruled) {
-      if (r.verdict === 'removed') continue;
-      const k = normalizeKey(r.cleaned);
-      if (seen.has(k)) { r.verdict = 'removed'; r.reason = 'duplicate after fixing'; } else seen.add(k);
-    }
+    for (const { r } of pending) r.reason = 'not AI-checked: site niche missing';
     return json({ results: ruled });
   } catch (e) {
     const msg = e instanceof GatewayError ? `${e.code}: ${e.message}` : String(e);
     console.error('topic-quality failed', msg);
     // Rules-only fallback so nothing is silently removed by a failed AI call.
-    return json({ results: applyRules(lines).map((r) => r.verdict === 'removed' ? r : { ...r, reason: 'not AI-checked' }), aiError: msg });
+    return json({ results: applyRules(lines, parsed.data.niche).map((r) => r.verdict === 'removed' ? r : { ...r, reason: 'not AI-checked' }), aiError: msg });
   }
 });

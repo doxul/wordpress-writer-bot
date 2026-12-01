@@ -12,7 +12,7 @@ import { Switch } from '@/components/ui/switch';
 import { useToast } from '@/hooks/use-toast';
 import { useAppStore } from '@/stores/appStore';
 import { supabase } from '@/integrations/supabase/client';
-import { findDuplicateSlug, slugVariants } from '@/lib/slugify';
+import { findTopicDuplicate, topicDuplicateVariants } from '@/lib/topicDuplicates';
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
@@ -175,11 +175,11 @@ export function Topics() {
     // pasted list ("chicken & rice" vs "chicken rice") are caught too.
     const uploadSlugs = new Set<string>();
     uniqueLines.forEach((line) => {
-      const liveHit = markAsSkip ? null : findDuplicateSlug(line, existingSlugs);
+      const liveHit = markAsSkip ? null : findTopicDuplicate(line, existingSlugs, niche);
       if (liveHit) { skipped.push({ topicName: line, slug: liveHit, reason: 'live' }); return; }
-      const listHit = findDuplicateSlug(line, uploadSlugs);
+      const listHit = findTopicDuplicate(line, uploadSlugs, niche);
       if (listHit) { skipped.push({ topicName: line, slug: listHit, reason: 'list' }); return; }
-      for (const v of slugVariants(line).slice(0, 2)) uploadSlugs.add(v);
+      for (const v of topicDuplicateVariants(line, niche).slice(0, 2)) uploadSlugs.add(v);
       toAdd.push({ name: line, keywords: [], postsCount: 0, siteId: bulkSiteId, isSkip: markAsSkip });
     });
 
@@ -197,9 +197,9 @@ export function Topics() {
       const seen = new Set<string>();
       const final = rows.map((r) => {
         if (r.verdict === 'removed') return r;
-        const live = findDuplicateSlug(r.cleaned, existingSlugs) || findDuplicateSlug(r.cleaned, seen);
+        const live = findTopicDuplicate(r.cleaned, existingSlugs, niche) || findTopicDuplicate(r.cleaned, seen, niche);
         if (live) return { ...r, verdict: 'removed' as const, reason: 'duplicate after fixing', include: false };
-        for (const v of slugVariants(r.cleaned).slice(0, 2)) seen.add(v);
+        for (const v of topicDuplicateVariants(r.cleaned, niche).slice(0, 2)) seen.add(v);
         return r;
       });
       setQualityProgress(null);

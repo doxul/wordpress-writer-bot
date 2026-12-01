@@ -10,24 +10,70 @@ Deno.test('years and dates are removed', () => {
 });
 
 Deno.test('common typos are fixed', () => {
-  assertEquals(applyRules(['gifs for girfriend'])[0].cleaned, 'gifts for girlfriend');
+  assertEquals(applyRules(['gifs for girfriend'], 'gifts')[0].cleaned, 'gifts for girlfriend');
   assertEquals(applyRules(['aniversary gifts'])[0].cleaned, 'anniversary gifts');
 });
 
 Deno.test('junk and length rules remove bad lines', () => {
   assertEquals(applyRules(['www.amazon.com gifts'])[0].verdict, 'removed');
   assertEquals(applyRules(['gifts'])[0].reason, 'too short');
-  assertEquals(applyRules(['gifts gifts for mom'])[0].reason, 'repeated word');
-  assertEquals(applyRules(['one two three four five six seven eight nine ten eleven twelve thirteen'])[0].reason, 'too long');
+  assertEquals(applyRules(['gifts gifts for mom'])[0].cleaned, 'gifts for mom');
+  assertEquals(applyRules(['one two three four five six seven eight nine ten eleven twelve thirteen'])[0].reason, 'review: unusual wording');
   assertEquals(applyRules(['gifts for her'])[0].verdict, 'keep');
 });
 
 Deno.test('duplicates created by cleanup are removed', () => {
   const r = applyRules(['gifts for mom', 'gifts for mom 2025', 'mom gifts for']);
-  assertEquals(r.map((x) => x.verdict), ['keep', 'removed', 'removed']);
+  assertEquals(r.map((x) => x.verdict), ['keep', 'removed', 'fixed']);
 });
 
 Deno.test('AI fixes must keep the meaning', () => {
   assertEquals(keepsMeaning('gift for boyfrend birthday', 'birthday gifts for boyfriend'), true);
   assertEquals(keepsMeaning('warframe 1999 gifts', 'gifts for gamers'), false);
+});
+
+Deno.test('compound recipients are normalized without removal', () => {
+  assertEquals(applyRules(['gifts for step dads'])[0].cleaned, 'gifts for stepdads');
+  assertEquals(keepsMeaning('gifts for step dads', 'gifts for stepdads'), true);
+});
+
+Deno.test('additional corrections found in the last bulk review are safe', () => {
+  for (const [before, after] of [
+    ['gifts for co workers', 'gifts for coworkers'],
+    ['best gifts for inlaws', 'best gifts for in-laws'],
+    ['great gifts for woman', 'great gifts for women'],
+    ['gifts for 5yr olds', 'gifts for 5-year-olds'],
+    ['gifts for a guys car', "gifts for a guy's car"],
+    ['gifts for fire fighters', 'gifts for firefighters'],
+    ['gifts for new home owners', 'gifts for new homeowners'],
+    ['gifts for god mom', 'gifts for godmom'],
+  ]) assertEquals(keepsMeaning(before, after), true, before);
+});
+
+Deno.test('pet birthday possessives retain meaning', () => {
+  assertEquals(keepsMeaning('gifts for dogs birthday', "gifts for dog's birthday"), true);
+});
+
+Deno.test('plural parents are not incorrectly made possessive', () => {
+  assertEquals(applyRules(['gifts for new mothers'])[0].cleaned, 'gifts for new mothers');
+  assertEquals(applyRules(['gifts for fathers'])[0].cleaned, 'gifts for fathers');
+});
+
+Deno.test('valid acronyms and accented names survive free checks', () => {
+  for (const name of ['gf recipes', 'gifs for discord', 'gifts for LGBTQ friends', 'gifts for Beyoncé fans', 'gifts for DND players']) {
+    assertEquals(applyRules([name])[0].verdict, 'keep');
+  }
+});
+
+Deno.test('AI cannot drop recipients, numbers or change relationship direction', () => {
+  assertEquals(keepsMeaning('gifts for boyfriend birthday', 'gifts for birthday'), false);
+  assertEquals(keepsMeaning('gifts for 13 year old boy', 'gifts for 14 year old boy'), false);
+  assertEquals(keepsMeaning('gifts from daughter', 'gifts for daughter'), false);
+  assertEquals(keepsMeaning('gifts for sister', 'gifts for sitter'), false);
+});
+
+Deno.test('ages, budgets and anniversaries are not calendar dates', () => {
+  for (const name of ['gifts for 25 year olds', 'gifts under $2025', 'gifts for 50th anniversary']) {
+    assertEquals(applyRules([name])[0].cleaned, name);
+  }
 });

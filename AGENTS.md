@@ -31,5 +31,5 @@
 - Listicle 2027 + DeepInfra `llama-only` batches AI writing (`deepinfra-listicle.ts`) after live Amazon prepare; listicle_top3 stays live — batch is cheaper.
 - Bulk labels Listicle 2027's existing `llama-only` profile as the 8B + 1B Economy hybrid, separately from the top-three template's all-8B label — keeps displayed choices truthful without changing saved jobs or generator routing.
 - Bulk jobs with status 'pending' and current_activity 'Queued' are started one at a time per site by the `start_next_queued_bulk_job` trigger when the previous job finishes — long multi-group runs need no sandbox process to chain them.
-- Topic adds/cleanups go through `topic-quality` (tested `topic-rules.ts` + AI niche check) and a confirm dialog; AI failure = rules-only — bad keywords wasted paid runs.
+- Topics use tested `topic-quality` + confirm; unsafe edits keep originals; `topicDuplicates` limits name variants to bio niches — preserves gift recipients.
 - Slug sync prunes rows older than a fully successful pass; Topics Add syncs first; bulk re-confirms cache hits (`wp-gone.ts`) — stale slugs skipped fresh topics.

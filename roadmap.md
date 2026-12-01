@@ -1,4 +1,5 @@
 # Roadmap
+- [x] Audit all 2,970 latest keyword decisions; protect 57 on-niche false-sense verdicts, repair compound/possessive checks and gift duplicate matching; 25 tests passed and live QTPie review kept 7 valid/excluded 5 clear mismatches, without changing saved topics.
 - [x] Batch pricing for Listicle 2027 Economy (prepare → batch → one repair batch → assemble); 2-post private test job 1a6a79ac passed
 - [x] Run remaining 16 QTPie topics as private batch (job 08bc353d) and report measured cost
 - [x] Expose the existing Listicle 2027 DeepInfra 8B + 1B Economy hybrid in Bulk

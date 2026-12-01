@@ -41,7 +41,7 @@ export function TopicQualityReview({ open, rows, mode, busy, onOpenChange, onCha
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-3xl">
+      <DialogContent className="max-w-3xl max-h-[90dvh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Review topic quality</DialogTitle>
           <DialogDescription>
@@ -56,7 +56,7 @@ export function TopicQualityReview({ open, rows, mode, busy, onOpenChange, onCha
           </TabsList>
           {(['keep', 'fixed', 'removed'] as TopicVerdict[]).map((v) => (
             <TabsContent key={v} value={v}>
-              <ScrollArea className="h-[420px] border rounded-md">
+              <ScrollArea className="h-[min(420px,calc(90dvh-240px))] border rounded-md">
                 <div className="divide-y">
                   {rows.map((r, i) => r.verdict !== v ? null : (
                     <label key={i} className="flex items-start gap-3 p-2 text-sm cursor-pointer hover:bg-secondary/40">
@@ -68,7 +68,7 @@ export function TopicQualityReview({ open, rows, mode, busy, onOpenChange, onCha
                           <span className={COLORS[v]}>{v === 'removed' ? r.original : r.cleaned}</span>
                         )}
                       </div>
-                      {r.reason && <span className="text-xs text-muted-foreground shrink-0">{r.reason}</span>}
+                      {r.reason && <span className="text-xs text-muted-foreground max-w-[45%] break-words">{r.reason}</span>}
                     </label>
                   ))}
                   {counts[v] === 0 && <p className="p-4 text-sm text-muted-foreground">Nothing here.</p>}

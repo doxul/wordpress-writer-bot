@@ -1,6 +1,6 @@
 # Roadmap
 - [x] Batch pricing for Listicle 2027 Economy (prepare → batch → one repair batch → assemble); 2-post private test job 1a6a79ac passed
-- [ ] Run remaining 16 QTPie topics as private batch (job 08bc353d) and report measured cost
+- [x] Run remaining 16 QTPie topics as private batch (job 08bc353d) and report measured cost
 - [x] Expose the existing Listicle 2027 DeepInfra 8B + 1B Economy hybrid in Bulk
 - [x] Generate first 20 of QTPie's 38 topics (job 050fb5d3-a85b-4f0c-9dc1-d0c55cb4dc42); all 20 verified private in WordPress, 20–30 cards each; recorded-token AI estimate $0.02924, not a verified provider charge (logs lost early calls; retry accounting incomplete)
 - [x] Apply Listicle 2027 grouped generation, deterministic categories/criteria, and Llama 8B/1B routing

@@ -292,7 +292,7 @@ ${fontOk ? `.l27-filters,.l27-filters *,.l27-banner,.l27-banner *,.l27-pill,.l27
 .l27-divider{border-top:2px dotted #CBD2DB;margin:4px 0 16px 0;}
 .l27-pills{display:flex;flex-wrap:nowrap;justify-content:flex-start;align-items:center;gap:12px;margin:0 0 20px 0;}
 .l27-pill,.l27-stars{display:inline-flex;align-items:center;gap:2px;background:#F6EDE9;border:0;color:#4A5568;border-radius:999px;padding:7px 16px;font-size:13px;font-weight:500;line-height:1.4;white-space:nowrap;flex:0 0 auto;}
-.l27-stars span{font-size:1.05rem;}
+.l27-stars span:not(.l27-pl){font-size:1.05rem;}
 .l27-pl{font-weight:500;margin-right:6px;color:#4A5568;}
 .l27-stars b{margin-left:5px;font-weight:500;}
 .l27-rev{text-decoration:none !important;transition:all .15s ease;}

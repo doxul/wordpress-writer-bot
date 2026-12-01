@@ -111,6 +111,13 @@ Deno.test("2027 product titles are WordPress-styled H2s with brand underline", (
   if (/\.l27-post \*\{[^}]*font-family/.test(css)) throw new Error("font forced on all text");
 });
 
+Deno.test('rating label text keeps the 13px pill size, only star glyphs grow', () => {
+  const css = build2027Styles(brandPalette("#E11D48"), "Poppins");
+  if (/\.l27-stars span\{/.test(css)) throw new Error("star rule also sizes the rating label");
+  if (!/\.l27-stars span:not\(\.l27-pl\)\{font-size:1\.05rem;\}/.test(css)) throw new Error("star glyphs not sized");
+  if (!/\.l27-pill,\.l27-stars\{[^}]*font-size:13px/.test(css)) throw new Error("pill text not 13px");
+});
+
 import { pickDealItems, dealHeading, dealBadge, renderDealsBox, renderCriteriaBox, fallbackCriteria, cleanCriteria } from './listicle-2027.ts';
 
 const NOW = Date.parse('2026-11-29T12:00:00Z');

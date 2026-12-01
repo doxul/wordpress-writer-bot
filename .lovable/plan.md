@@ -4,6 +4,7 @@
 - Pill text (Our Rating, price, category, Read Reviews): 13px, weight 500. Pill colour, padding, height and gaps stay the same.
 - The product list and each product card become 725px wide (currently 720px), centred.
 - Applies to new Listicle 2027 posts only. Existing posts are untouched unless you ask.
+- After the fixes, run a 10-post test batch on QTPie from its current keywords with Economy Turbo, published as private, and report the results and cost.
 
 ## Technical details
 - `supabase/functions/generate-post/listicle-2027.ts`, CSS block:

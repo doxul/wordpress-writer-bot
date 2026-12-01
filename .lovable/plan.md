@@ -10,8 +10,8 @@ Generate posts for every QTPie Gifts topic (1,243 confirmed in the app) with the
 4. Monitor: watch for failed topics, repair batches and paused jobs; resume any paused job.
 5. Report: total prompt and completion tokens split by model (8B vs 1B, including repairs), total USD at DeepInfra batch rates, cost per post, projection per 2,000 and 10,000 posts, plus counts of published, skipped and failed topics.
 
-## Decision needed before starting
-- Publish status: private (as in the test runs), draft, or published.
+## Publish status
+- All posts are published as private on WordPress.
 
 ## Technical details
 - Site id `afe916b7-d3ee-4c48-85a0-a6ca50f8ce68`; jobs: `template=listicle_2027`, `ai_provider=deepinfra`, model `llama-only`, kicked via the bulk-generate watchdog.

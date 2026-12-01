@@ -113,3 +113,11 @@ Deno.test('weak check-style cons are rejected, proper cons kept', () => {
   assertEquals(rows.get(1)?.cons, []);
   assertEquals(extrasShort(rows.get(1) as any), true);
 });
+
+import { cleanCons } from './listicle-economy.ts';
+Deno.test('pro-style cons are rejected, real drawbacks kept', () => {
+  assertEquals(isWeakCon('Ideal for jogging and running'), true);
+  assertEquals(isWeakCon('A Disney-themed board book for infants'), true);
+  assertEquals(isWeakCon('Glass material could be fragile'), false);
+  assertEquals(cleanCons(['Soft fabric is easy to wash', 'Size might be small for adults'], ['Soft fabric is easy to wash']), ['Size might be small for adults']);
+});

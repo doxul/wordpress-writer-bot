@@ -23,7 +23,7 @@
 - listicle_top3 product names are writer-rewritten from Amazon's full name + post title and must pass tested `acceptProductName` (real item word from Amazon's name, 3–8 words, unique per post), else fall back to the cleaned Amazon name — keyword-stuffed Amazon names made word-only picks unreadable.
 - listicle_top3 descriptions and product names get an Amazon fact sheet (brand, category, specs, cleaned feature bullets) via tested `productFactSheet`; `descriptionDrifts` redoes a description that never names its item — keyword-only Amazon names left the writer guessing.
 - listicle_top3 'llama-qwen' mode (`listicle-models.ts`, tested): Llama 3.1 8B writes intro/descriptions, Qwen 2.5 7B does amazon-query, pros/cons (top3-extras), and repairs, while Llama writes product names (top3-title); Qwen ignored name-only instructions and its output is token-capped because rambling overran the rewrite timeout.
-- listicle_top3 'deepseek-only' mode routes every step and repair to DeepSeek-V4-Flash-0731 via `listicle-models.ts` (tested) — used for quality/cost comparison against Llama modes.
+- listicle_top3 'deepseek-only' routes all steps to DeepSeek-V4-Flash-0731 (`listicle-models.ts`) for comparison.
 - listicle_top3 product names are title-cased by tested `properCaseName` and rejected by tested `isVagueProductName` (vague describer, dangling end, no item word), getting one hinted re-ask before fallbacks — names like 'Young Bag' never said what the item was.
 - In-place rewrites with `rewrite_jobs.reuse_products` pass the post's existing Amazon products (tested `existing-products.ts`) to generate-post, which skips the Amazon search — used when a title's search returns too few products.
 - WordPress 401/403/Cloudflare-block responses during duplicate checks or the pre-publish slug guard pause the bulk job immediately (`bulk-generate/wp-access.ts`, tested) — a refused check must never be read as "no duplicate".
@@ -32,3 +32,4 @@
 - Bulk labels Listicle 2027's existing `llama-only` profile as the 8B + 1B Economy hybrid, separately from the top-three template's all-8B label — keeps displayed choices truthful without changing saved jobs or generator routing.
 - Bulk jobs with status 'pending' and current_activity 'Queued' are started one at a time per site by the `start_next_queued_bulk_job` trigger when the previous job finishes — long multi-group runs need no sandbox process to chain them.
 - Topic adds/cleanups go through `topic-quality` (tested `topic-rules.ts` + AI niche check) and a confirm dialog; AI failure = rules-only — bad keywords wasted paid runs.
+- Slug sync prunes rows older than a fully successful pass; Topics Add syncs first; bulk re-confirms cache hits (`wp-gone.ts`) — stale slugs skipped fresh topics.

@@ -1,3 +1,4 @@
+import { isGoneFromWp } from './wp-gone.ts';
 import { isWpAccessBlocked, wpBlockedMessage } from './wp-access.ts';
 import { transientAction, MAX_TRANSIENT_RETRIES } from './transient-errors.ts';
 import { returnedWindowFirst, shouldRunRecovery } from './worker-priority.ts';
@@ -2690,6 +2691,22 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           }
         }
       }
+      // Confirm cache hits still exist: a post trashed since the last sync
+      // must not block a fresh topic. Stale rows are removed from the cache.
+      await Promise.all([...cacheHits.entries()].map(async ([name, hit]) => {
+        if (!hit.wpPostId) return;
+        try {
+          const r = await fetch(`${dupHelpers.wpUrl}wp-json/wp/v2/posts/${hit.wpPostId}?_fields=id,status&context=edit`, {
+            headers: { 'Authorization': `Basic ${dupHelpers.wpCredentials}` }, signal: AbortSignal.timeout(8000),
+          });
+          const body = await r.json().catch(() => null);
+          if (isGoneFromWp(r.status, body)) {
+            console.log(`Dup-scan: cached "${hit.slug}" no longer exists on WordPress — treating "${name}" as new`);
+            cacheHits.delete(name);
+            await supabase.from('wp_slug_cache').delete().eq('site_id', job.site_id).eq('slug', hit.slug);
+          }
+        } catch { /* keep the match on network errors */ }
+      }));
       if (cacheHits.size > 0) {
         console.log(`Local cache hit: ${cacheHits.size}/${scanBatch.length} topics already in wp_slug_cache`);
       }

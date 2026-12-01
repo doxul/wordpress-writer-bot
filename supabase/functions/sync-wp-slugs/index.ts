@@ -132,6 +132,11 @@ async function processJob(jobId: string) {
     if (failure && 'error' in failure) throw new Error(failure.error);
 
     if (allEmpty) {
+      // Full pass succeeded: every live post was re-stamped after the job was
+      // created, so older rows are trashed/deleted posts. Prune them now.
+      const { error: pruneErr } = await supabase.from('wp_slug_cache')
+        .delete().eq('site_id', job.site_id).lt('synced_at', job.created_at);
+      if (pruneErr) throw new Error(`Could not remove old WordPress slugs: ${pruneErr.message}`);
       await supabase.from('wp_slug_sync_jobs').update({ status: 'completed' }).eq('id', jobId);
       return;
     }

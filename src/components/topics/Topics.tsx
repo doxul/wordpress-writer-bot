@@ -45,6 +45,24 @@ export async function loadAllSiteSlugs(siteId: string): Promise<Set<string>> {
   return found;
 }
 
+// Runs a fresh WordPress slug sync for the site and waits for it, so the
+// duplicate check never relies on posts that were trashed since the last sync.
+export async function freshSyncSiteSlugs(siteId: string, onProgress?: (msg: string) => void): Promise<{ ok: boolean; error?: string }> {
+  const { data: { user } } = await supabase.auth.getUser();
+  const { data, error } = await supabase.functions.invoke('sync-wp-slugs', { body: { site_id: siteId, user_id: user?.id } });
+  if (error || !data?.job_id) return { ok: false, error: error?.message || 'Sync did not start' };
+  const deadline = Date.now() + 10 * 60_000;
+  while (Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 2000));
+    const { data: job } = await supabase.from('wp_slug_sync_jobs')
+      .select('status,total_synced,error').eq('id', data.job_id).maybeSingle();
+    if (job?.status === 'completed') return { ok: true };
+    if (job?.status === 'failed') return { ok: false, error: job.error || 'Sync failed' };
+    onProgress?.(`Checking WordPress for existing posts… ${(job?.total_synced ?? 0).toLocaleString()}`);
+  }
+  return { ok: false, error: 'Sync took longer than 10 minutes' };
+}
+
 export function Topics() {
   const { toast } = useToast();
   const {
@@ -138,6 +156,15 @@ export function Topics() {
 
     // Slugify and look up against wp_slug_cache for this site.
     // Skip-topic mode bypasses dedup so duplicates can be force-published with -2 suffix.
+    if (!markAsSkip) {
+      setQualityProgress('Checking WordPress for existing posts…');
+      const sync = await freshSyncSiteSlugs(bulkSiteId, setQualityProgress);
+      setQualityProgress(null);
+      if (!sync.ok && !window.confirm(`Couldn't refresh this site's post list from WordPress (${sync.error}). Continue with the last saved list?`)) {
+        setIsBulkAdding(false);
+        return;
+      }
+    }
     const existingSlugs = markAsSkip
       ? new Set<string>()
       : await loadAllSiteSlugs(bulkSiteId);

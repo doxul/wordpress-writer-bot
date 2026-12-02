@@ -1,0 +1,1 @@
+- Reviews persist per site in `topic_quality_reviews`; CSV is sectioned Kept/Fixed/Rejected via tested `reviewRowsCsv` (unticked = rejected) — auditable history.

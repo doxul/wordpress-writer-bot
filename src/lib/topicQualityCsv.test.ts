@@ -1,4 +1,5 @@
-import { describe, it, expect } from 'vitest';
+/// <reference types="bun" />
+import { describe, it, expect } from 'bun:test';
 import { reviewRowsCsv, finalVerdict, type TopicReviewRow } from './topicQuality';
 
 const row = (o: Partial<TopicReviewRow>): TopicReviewRow => ({ original: 'a', cleaned: 'a', verdict: 'keep', reason: '', include: true, ...o });

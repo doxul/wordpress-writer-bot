@@ -3,7 +3,7 @@
 ## What changes
 When you add or clean up topics, these are now handled automatically:
 - **Info sentences rejected** — long statement/news/idea-style lines that aren't shopping keywords, e.g. "aldi is releasing new grocery items and gifts for december", "fun ways to give cash gifts for christmas". Reason shown: "informational, not commercial".
-- **Brackets removed** — "gifts for best friend (woman)" becomes "gifts for best friend woman"... rather, the AI rewords it to a clean title like "gifts for female best friend"; if no safe rewording exists, the brackets are simply dropped.
+- **Brackets removed** — "gifts for best friend (woman)" is reworded to a clean title like "gifts for female best friend"; if no safe rewording exists, the brackets are simply dropped.
 - **"gift(s)" must come before "for"** — "baskets for gifts", "boxes for gifts" are rejected (reason: "gift after for"). "gift baskets for her" stays.
 - Commercial keywords like "gifts for men", "gift baskets for mom", "best gifts for teachers" are kept as before.
 

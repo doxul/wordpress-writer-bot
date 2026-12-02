@@ -56,8 +56,32 @@ export function fixTypos(s: string, niche = ''): string {
   if (/gift/i.test(niche) && /\b(gifs|gits) for\b/.test(fixed)) fixed = fixed.replace(/\b(gifs|gits) for\b/g, 'gifts for');
   return fixed.replace(/\bstep[ -]+(dads?|moms?|fathers?|mothers?|sons?|daughters?|parents?)\b/g, 'step$1')
     .replace(/\bco[ -]+workers?\b/g, (w) => w.replace(/[ -]/g, ''))
-    .replace(/\b(home[ -]+owners?|fire[ -]+fighters?|god[ -]+moms?|in[ -]*laws?)\b/g, (w) => w.replace(/[ -]/g, ''))
+    .replace(/\b(home[ -]+owners?|fire[ -]+fighters?|god[ -]+moms?)\b/g, (w) => w.replace(/[ -]/g, ''))
+    .replace(/\b(mother|father|son|daughter|brother|sister|parents?)[ -]*in[ -]*laws?\b/g, (w) => w.replace(/[ -]*in[ -]*law/, '-in-law'))
+    .replace(/\bin[ -]*laws\b/g, 'in-laws').replace(/\binlaw\b/g, 'in-law')
     .replace(/\b(\d+)\s*yrs?\b/g, '$1 year');
+}
+
+function singular(w: string): string {
+  if (w in INFLECTIONS) return INFLECTIONS[w];
+  if (w.length > 4 && w.endsWith('ies')) return w.slice(0, -3) + 'y';
+  return w.length > 3 && w.endsWith('s') && !/(ss|us|is)$/.test(w) ? w.slice(0, -1) : w;
+}
+
+// "teacher gifts for teacher appreciation" / "man gifts for men": the recipient is said twice.
+export function dropRepeatedRecipient(s: string): string {
+  return s.replace(/\b([a-z]+) (gifts?|presents?) for ([a-z]+)\b/g, (m, a: string, g: string, b: string) =>
+    singular(a) === singular(b) ? `${g} for ${b}` : m);
+}
+
+// Affiliate topics are product lists; questions and how-tos are not.
+export function questionReason(s: string): string | null {
+  return /^(how|why|what|when|where|who|which|can|should|is|are|do|does)\b/.test(s) ? 'question / how-to' : null;
+}
+
+// Order and prepositions stay (from ≠ for); only plurals/possessives collapse.
+export function fuzzyKey(s: string): string {
+  return normalizeKey(s).replace(/'/g, '').split(' ').map(singular).join(' ');
 }
 
 export function junkReason(s: string): string | null {
@@ -82,15 +106,16 @@ export function applyRules(lines: string[], niche = ''): RuleResult[] {
     let cleaned = stripSymbols(stripDates(stripSymbols(original.toLowerCase())));
     cleaned = cleaned.replace(/\b(for|in|of|and|with|the)\s*$/g, '').trim();
     cleaned = fixTypos(cleaned, niche).replace(/\s+/g, ' ').trim();
-    cleaned = cleaned.split(' ').filter((w, i, ws) => i === 0 || w !== ws[i - 1]).join(' ');
-    const junk = junkReason(cleaned);
+    cleaned = dropRepeatedRecipient(cleaned.split(' ').filter((w, i, ws) => i === 0 || w !== ws[i - 1]).join(' '));
+    const junk = junkReason(cleaned) ?? questionReason(cleaned);
     if (junk) return { original, cleaned, verdict: 'removed' as const, reason: junk };
-    const key = normalizeKey(cleaned);
+    const key = fuzzyKey(cleaned);
     if (seen.has(key)) return { original, cleaned, verdict: 'removed' as const, reason: 'duplicate after fixing' };
     seen.add(key);
     const changed = cleaned !== original.trim().toLowerCase().replace(/\s+/g, ' ');
     const unusual = cleaned.split(' ').length > 12 || /[^\x00-\x7F]/.test(cleaned) || cleaned.split(' ').some((w) => w.length > 25 || (w.length > 5 && !/[aeiouy]/.test(w)));
-    return { original, cleaned, verdict: changed ? 'fixed' as const : 'keep' as const, reason: unusual ? 'review: unusual wording' : changed ? 'cleaned' : '' };
+    const brand = /^[a-z]{3,}(online|shop|store)\b/.test(cleaned);
+    return { original, cleaned, verdict: changed ? 'fixed' as const : 'keep' as const, reason: brand ? 'review: brand prefix' : unusual ? 'review: unusual wording' : changed ? 'cleaned' : '' };
   });
 }
 

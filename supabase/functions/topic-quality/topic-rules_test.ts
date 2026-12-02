@@ -77,3 +77,15 @@ Deno.test('ages, budgets and anniversaries are not calendar dates', () => {
     assertEquals(applyRules([name])[0].cleaned, name);
   }
 });
+
+Deno.test('reported keyword cases', () => {
+  const r = applyRules(['gifts for mothers on mothers day', "gifts for mother on mother's day", 'gifts for daughter', 'gifts from daughter', 'gifts for boyfriend', 'gifts for girlfriend'], 'gifts');
+  assertEquals(r.map((x) => x.verdict), ['keep', 'removed', 'keep', 'keep', 'keep', 'keep']);
+  assertEquals(applyRules(['teacher gifts for teacher appreciation'])[0].cleaned, 'gifts for teacher appreciation');
+  assertEquals(applyRules(['man gifts for men'])[0].cleaned, 'gifts for men');
+  assertEquals(applyRules(['how to make a bow ribbon for gifts'])[0].reason, 'question / how-to');
+  assertEquals(applyRules(['best gifts for mother inlaw'])[0].cleaned, 'best gifts for mother-in-law');
+  assertEquals(applyRules(['gifts for in laws'])[0].cleaned, 'gifts for in-laws');
+  assertEquals(applyRules(['gifts for step dads'])[0].cleaned, 'gifts for stepdads');
+  assertEquals(applyRules(['carakitonline surgery recovery luxe gifts for recovery'])[0].reason, 'review: brand prefix');
+});

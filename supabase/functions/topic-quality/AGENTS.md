@@ -1,2 +1,2 @@
 - Topic quality uses local tested cleanup plus schema-validated, uniquely indexed AI verdicts; rejected edits and uncertain classifications preserve the original for review — valid search fragments must not be lost.
-- Typo cleanup is context-aware and duplicate keys retain word order/prepositions — acronyms, plural recipients and relationship direction carry meaning.
+- Typo cleanup is context-aware and duplicate keys retain word order/prepositions — acronyms, plural recipients and relationship direction carry meaning.- Topic dedupe uses `fuzzyKey` (plural/possessive only, order and from/for kept); questions/how-tos are removed; repeated recipients collapse — affiliate lists got near-duplicates and question topics.

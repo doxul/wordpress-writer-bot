@@ -1,1 +1,2 @@
 - Batch-window phase reads select only the columns they need (`loadTopicRowsCols`) and filter by status in the query — loading full prepared/prompts JSONB for thousands of topics exceeded worker memory.
+- Repair batches submit in fixed slices of `REPAIR_SLICE` topics in stable id order, clearing the repair slot between slices — one 24k-prompt repair file exceeded worker memory.

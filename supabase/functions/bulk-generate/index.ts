@@ -20,6 +20,7 @@ declare const EdgeRuntime: {
   waitUntil(promise: Promise<unknown>): void;
 };
 
+const REPAIR_SLICE = 60;
 const BULK_BUILD_TAG = 'v2026-11-02-mistral-default-and-repairs';
 console.log(`bulk-generate BUILD=${BULK_BUILD_TAG} (module load)`);
 
@@ -2326,8 +2327,12 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       if (await assembleRows(todo) === 'continue') return { kind: 'continue' };
 
       // ---------- PHASE E: Mistral repair batch (preserve already-submitted repairs) ----------
-      const needRepairIds = (await loadTopicRowsCols('id', 'needs_repair')).map((r: any) => r.id);
-      const needRepair = needRepairIds.length ? await rowsByIds('id, topic_name, carry_count, repair_kind, prepared->l27Repairs', needRepairIds) : [];
+      // Repairs run in fixed slices (stable id order) so one window never holds every prompt in memory;
+      // a slice stays 'needs_repair' while in flight, so the same ids are re-derived on every invocation.
+      const allRepairIds = (await loadTopicRowsCols('id', 'needs_repair')).map((r: any) => String(r.id)).sort();
+      const needRepairIds = allRepairIds.slice(0, REPAIR_SLICE);
+      const needRepair: any[] = [];
+      for (let ci = 0; ci < needRepairIds.length; ci += 25) needRepair.push(...await rowsByIds('id, topic_name, carry_count, repair_kind, prepared->l27Repairs', needRepairIds.slice(ci, ci + 25)));
       if (needRepair.length) {
         const js = await readJobStatus();
         if (js === 'paused' || js === 'cancelled') { await persistCounts(); return { kind: 'continue' }; }
@@ -2357,7 +2362,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           const info = await deepinfraGetBatch(batchRow.repair_batch_id);
           const st = String(info?.status || '');
           const done = Number(info?.request_counts?.completed ?? 0) + Number(info?.request_counts?.failed ?? 0);
-          await setActivity(`DeepInfra repair batch — ${st} (${done}/${needRepair.length} done)`);
+          await setActivity(`DeepInfra repair batch — ${st} (${done} done; ${allRepairIds.length} topics left to repair)`);
           if (['completed', 'failed', 'cancelled', 'expired'].includes(st)) {
             const parsed = info?.output_file_id ? parseBatchOutput(await deepinfraDownload(info.output_file_id)) : {};
             for (let ci = 0; ci < needRepairIds.length; ci += 50) for (const r of await rowsByIds('id, carry_count, repair_kind, results, prepared->l27Repairs', needRepairIds.slice(ci, ci + 50))) {
@@ -2378,7 +2383,13 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
               }
               await supabase.from('mistral_batch_topics').update({ results: { ...(r.results || {}), repair: rep }, status: 'returned' }).eq('id', r.id);
             }
-            await supabase.from('mistral_batch_jobs').update({ repair_status: 'returned' }).eq('id', batchRow.id);
+            if (allRepairIds.length > needRepairIds.length) {
+              // More slices remain: clear the slot so the next invocation submits the next slice.
+              await supabase.from('mistral_batch_jobs').update({ repair_batch_id: null, repair_file_id: null, repair_status: null }).eq('id', batchRow.id);
+              batchRow = { ...batchRow, repair_batch_id: null, repair_status: null };
+            } else {
+              await supabase.from('mistral_batch_jobs').update({ repair_status: 'returned' }).eq('id', batchRow.id);
+            }
             break;
           }
           if (Date.now() - pollStart > BATCH_POLL_BUDGET || Date.now() - startTime > MAX_EXECUTION_TIME) {

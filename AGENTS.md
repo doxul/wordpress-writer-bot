@@ -33,4 +33,3 @@
 - Bulk jobs with status 'pending' and current_activity 'Queued' are started one at a time per site by the `start_next_queued_bulk_job` trigger when the previous job finishes — long multi-group runs need no sandbox process to chain them.
 - Topics use tested `topic-quality` + confirm; unsafe edits keep originals; `topicDuplicates` limits name variants to bio niches — preserves gift recipients.
 - Slug sync prunes rows older than a fully successful pass; Topics Add syncs first; bulk re-confirms cache hits (`wp-gone.ts`) — stale slugs skipped fresh topics.
-- Batch-window phase reads select only the columns they need (`loadTopicRowsCols`) and filter by status in the query — loading full prepared/prompts JSONB for thousands of topics exceeded worker memory.

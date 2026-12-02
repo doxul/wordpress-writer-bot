@@ -1,0 +1,1 @@
+- Batch-window phase reads select only the columns they need (`loadTopicRowsCols`) and filter by status in the query — loading full prepared/prompts JSONB for thousands of topics exceeded worker memory.

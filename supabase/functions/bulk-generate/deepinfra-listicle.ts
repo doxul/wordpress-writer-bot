@@ -1,6 +1,6 @@
 // Listicle 2027 DeepInfra batch helpers: prompts come fully parameterised from generate-post's prepare step.
 export const isL27BatchJob = (provider: unknown, templateType: unknown, model: unknown) =>
-  provider === 'deepinfra' && templateType === 'listicle_2027' && (!model || model === 'llama-only' || model === 'llama-turbo');
+  provider === 'deepinfra' && templateType === 'listicle_2027' && (!model || model === 'llama-only' || model === 'llama-turbo' || model === 'llama-lite');
 
 export function l27Line(rowId: string, pr: any): string {
   const messages = pr.systemPrompt ? [{ role: 'system', content: pr.systemPrompt }, { role: 'user', content: pr.prompt }] : [{ role: 'user', content: pr.prompt }];

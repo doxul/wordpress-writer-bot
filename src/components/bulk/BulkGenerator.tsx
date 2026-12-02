@@ -20,7 +20,7 @@ import { useAppStore } from '@/stores/appStore';
 import { useToast } from '@/hooks/use-toast';
 import { supabase } from '@/integrations/supabase/client';
 import type { AIProvider } from '@/types';
-import { DEEPINFRA_DEFAULT_MODEL, DEEPINFRA_RECIPE_HYBRID_MODEL, DEEPINFRA_LISTICLE_LLAMA_ONLY, DEEPINFRA_LISTICLE_LLAMA_QWEN, DEEPINFRA_LISTICLE_DEEPSEEK_ONLY, DEEPINFRA_L27_TURBO, resolveBulkModel } from '@/lib/bulkModelSelection';
+import { DEEPINFRA_DEFAULT_MODEL, DEEPINFRA_RECIPE_HYBRID_MODEL, DEEPINFRA_LISTICLE_LLAMA_ONLY, DEEPINFRA_LISTICLE_LLAMA_QWEN, DEEPINFRA_LISTICLE_DEEPSEEK_ONLY, DEEPINFRA_L27_TURBO, DEEPINFRA_L27_LITE, resolveBulkModel } from '@/lib/bulkModelSelection';
 
 const mistralModels = [
   { value: 'mistral-large-2512', label: 'mistral-large-2512 (mistral large 3)' },
@@ -64,6 +64,7 @@ const deepinfraListicleModels = [
 
 const deepinfra2027Models = [
   { value: DEEPINFRA_L27_TURBO, label: 'Hybrid: Llama 3.1 8B Turbo + Llama 3.2 1B (Economy Turbo)' },
+  { value: DEEPINFRA_L27_LITE, label: 'Economy Lite: Llama 3.1 8B Turbo single pass (lowest input cost)' },
   { value: DEEPINFRA_LISTICLE_LLAMA_ONLY, label: 'Hybrid: Llama 3.1 8B + Llama 3.2 1B (Economy)' },
   ...deepinfraListicleModels.slice(1),
 ];

@@ -121,3 +121,22 @@ Deno.test('pro-style cons are rejected, real drawbacks kept', () => {
   assertEquals(isWeakCon('Glass material could be fragile'), false);
   assertEquals(cleanCons(['Soft fabric is easy to wash', 'Size might be small for adults'], ['Soft fabric is easy to wash']), ['Size might be small for adults']);
 });
+
+import { liteCombinedPrompt as _lite, isL27Lite as _isLite, economyProseFor as _proseFor, ECONOMY_PROSE_TURBO as _TURBO, l27BatchPrompt as _bp, economyRows as _rows } from './listicle-economy.ts';
+Deno.test('lite: facts sent once, one combined prompt, Turbo model', () => {
+  const p = _lite('gifts for dad', 'Write 2 paragraphs about {product_title}.', [{ id: 0, title: 'Mug', facts: 'LONGFACTS', briefFacts: 'Brand: X. 14 oz ceramic' }]);
+  if (p.split('14 oz ceramic').length !== 2) throw new Error('facts must appear once');
+  if (p.includes('LONGFACTS')) throw new Error('full facts must not be sent');
+  if (!_isLite('llama-lite') || _proseFor('llama-lite') !== _TURBO) throw new Error('routing');
+  const b = _bp('l27-combined-0', p, _TURBO);
+  if (b.model !== _TURBO || b.max_tokens !== 4200) throw new Error('batch params');
+  if (_bp('l27-repair-0-3-c', p, _TURBO).model !== _TURBO) throw new Error('repair model');
+});
+Deno.test('lite: combined JSON parses description + pros/cons', () => {
+  const r = _rows(JSON.stringify({ items: [{ id: 2, title: 'Ceramic Coffee Mug', description: 'A mug. Nice.\n\nSecond para.', pros: ['Holds 14 oz', 'Ceramic body', 'Dishwasher safe'], cons: ['It might be too heavy for travel bags.', 'The handle could feel small for large hands.'] }] }), [2]).get(2)!;
+  if (!r.description?.includes('\n\n') || r.pros?.length !== 3 || r.cons?.length !== 2) throw new Error(JSON.stringify(r));
+});
+Deno.test('lite: paragraphs array joins into two paragraphs', () => {
+  const r = _rows(JSON.stringify({ items: [{ id: 1, title: 'Ceramic Coffee Mug', paragraphs: ['One. Two.', 'Three. Four.'], pros: ['a b c d'], cons: ['It might be heavy to carry.'] }] }), [1]).get(1)!;
+  if (r.description !== 'One. Two.\n\nThree. Four.') throw new Error(r.description);
+});

@@ -6,16 +6,21 @@ export const ECONOMY_CHUNK = 10;
 /** Job ai_model for Listicle 2027 Economy with Turbo 8B prose/repairs (cheaper output). */
 export const L27_TURBO = 'llama-turbo';
 export const isL27Turbo = (aiModel: unknown) => String(aiModel || '').trim().toLowerCase() === L27_TURBO;
-export const economyProseFor = (aiModel: unknown) => isL27Turbo(aiModel) ? ECONOMY_PROSE_TURBO : ECONOMY_PROSE;
+/** Job ai_model for Listicle 2027 Economy Lite: one 8B Turbo pass writes description + title + pros/cons (facts sent once). */
+export const L27_LITE = 'llama-lite';
+export const isL27Lite = (aiModel: unknown) => String(aiModel || '').trim().toLowerCase() === L27_LITE;
+export const economyProseFor = (aiModel: unknown) => isL27Turbo(aiModel) || isL27Lite(aiModel) ? ECONOMY_PROSE_TURBO : ECONOMY_PROSE;
+export const LITE_FACTS_MAX = 220, LITE_TITLE_MAX = 70;
 
 export function economyModel(label: string, prose: string = ECONOMY_PROSE): string | undefined {
-  if (label === 'l27-prose' || label === 'l27-repair') return prose;
+  if (label === 'l27-prose' || label === 'l27-repair' || label === 'l27-combined') return prose;
   if (label === 'l27-structured') return ECONOMY_STRUCTURED;
   return undefined;
 }
 
 export function economyTokenLimit(label: string): number | undefined {
   if (label === 'l27-prose') return 3000;
+  if (label === 'l27-combined') return 4200;
   if (label === 'l27-structured' || label === 'l27-repair') return 2600;
   return undefined;
 }
@@ -78,6 +83,20 @@ export function economyPrompts(topic: string, rules: string, items: EconomyInput
   };
 }
 
+/** Economy Lite: one compact prompt per group; facts appear once and rules are stated once. */
+export function liteCombinedPrompt(topic: string, rules: string, items: EconomyInput[]): string {
+  const shared = rules.replace(/\{\{PRODUCT_TITLE\}\}|\{product_title\}|\{product_name\}/g, 'the item')
+    .replace(/\{\{TOPIC\}\}|\{topic\}/g, topic).replace(/\s+/g, ' ').trim();
+  const lines = items.map((i) => `[#${i.id}] ${promptTitle(i.title, LITE_TITLE_MAX)} | ${i.briefFacts || i.facts}`.replace(/\s+/g, ' ').trim()).join('\n');
+  const firstId = items[0]?.id ?? 0;
+  return `Topic: ${topic}\nItems:\n${lines}\n\nFor each ID (${items.map((i) => i.id).join(', ')}; keep IDs, exactly ${items.length} items) write, using only the given facts (no invented specs, reviews or defects):
+- paragraphs: exactly 2 strings (2–3 sentences each). ${shared} Name the actual item type in sentence one; own words, never 6+ words copied from the title/facts; about the stated recipient only; no claims beyond the facts.
+- title: natural 3–8 word Title Case name of the actual item type; no brand codes, nicknames or topic.
+- pros: 3–4 distinct, specific factual points from the facts (not generic praise).
+- cons: 2–3 complete hedged sentences (might/may/could) about a real drawback of this specific item (size, weight, material, care, batteries, assembly, fit); unique per item; never praise, never start with Check/Verify/Make sure/Ideal/Perfect/Offers/Features/A/An.
+Write all ${items.length} items. Return only JSON {"items":[{"id":${firstId},"title":"...","paragraphs":["...","..."],"pros":["..."],"cons":["..."]}]}.`;
+}
+
 // IDs, not position, bind responses to products; missing/duplicate rows need targeted repair.
 export function economyRows(raw: string, expected: number[]): Map<number, Partial<EconomyOutput>> {
   const rows = new Map<number, Partial<EconomyOutput>>();
@@ -102,7 +121,8 @@ export function economyRows(raw: string, expected: number[]): Map<number, Partia
       rows.set(item.id, {
         id: item.id,
         title: typeof item.title === 'string' ? item.title.trim() : '',
-        description: typeof item.description === 'string' ? item.description.trim() : '',
+        description: Array.isArray(item.paragraphs) ? item.paragraphs.filter((x: unknown) => typeof x === 'string' && x.trim()).map((x: string) => x.trim()).join('\n\n')
+          : typeof item.description === 'string' ? item.description.trim() : '',
         pros: strings(item.pros, MAX_PROS), cons: cleanCons(strings(item.cons, 99), strings(item.pros, MAX_PROS)).slice(0, MAX_CONS),
       });
     }
@@ -120,16 +140,17 @@ export interface L27BatchPrompt {
   model: string; temperature: number; max_tokens: number; presence_penalty?: number; frequency_penalty?: number;
 }
 export function l27BatchPrompt(label: string, prompt: string, prose: string = ECONOMY_PROSE): L27BatchPrompt {
+  const combined = label.startsWith('l27-combined') || (label.startsWith('l27-repair') && label.endsWith('-c'));
   const structured = label.startsWith('l27-structured') || (label.startsWith('l27-repair') && label.endsWith('-s'));
   const model = label.startsWith('l27-structured') ? ECONOMY_STRUCTURED : prose;
-  const max_tokens = label === 'intro' ? 2500 : label.startsWith('l27-prose') ? 3000 : 2600;
+  const max_tokens = label === 'intro' ? 2500 : label.startsWith('l27-prose') ? 3000 : label.startsWith('l27-combined') ? 4200 : combined ? 900 : 2600;
   return {
-    label, prompt, systemPrompt: null, strictUserPrompt: structured, jsonMode: false, model,
-    temperature: structured ? 0.3 : 0.7, max_tokens,
+    label, prompt, systemPrompt: null, strictUserPrompt: structured || combined, jsonMode: false, model,
+    temperature: structured ? 0.3 : combined ? 0.6 : 0.7, max_tokens,
     ...(model !== ECONOMY_STRUCTURED ? { presence_penalty: 0.3, frequency_penalty: 0.3 } : {}),
   };
 }
-export const l27RepairLabel = (round: number, id: number, kind: 'd' | 's') => `l27-repair-${round}-${id}-${kind}`;
+export const l27RepairLabel = (round: number, id: number, kind: 'd' | 's' | 'c') => `l27-repair-${round}-${id}-${kind}`;
 
 /** Listicle 2027 ships whenever it has more than 10 good products (user rule). */
 export const L27_MIN_PRODUCTS = 5;

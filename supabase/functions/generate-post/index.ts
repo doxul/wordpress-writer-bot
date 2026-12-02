@@ -2,7 +2,7 @@ import { DI_VISION_CHAIN, DI_VISION_PRIMARY, parseVisionJson } from './vision-ch
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { recipeImageQueries } from './recipe-image-queries.ts';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { ECONOMY_CHUNK, ECONOMY_PROSE, economyModel, economyTokenLimit, economyPrompts, economyRows, economyCriteria, copiedPhrases, economyProseFor, ECONOMY_PROSE_TURBO, l27BatchPrompt, l27RepairLabel, type L27BatchPrompt, L27_MIN_PRODUCTS, extrasShort, BRIEF_FACTS_MAX } from './listicle-economy.ts';
+import { ECONOMY_CHUNK, ECONOMY_PROSE, economyModel, economyTokenLimit, economyPrompts, economyRows, economyCriteria, copiedPhrases, economyProseFor, ECONOMY_PROSE_TURBO, l27BatchPrompt, l27RepairLabel, type L27BatchPrompt, isL27Lite, liteCombinedPrompt, LITE_FACTS_MAX, L27_MIN_PRODUCTS, extrasShort, BRIEF_FACTS_MAX } from './listicle-economy.ts';
 import { spreadParagraphs, stepLinesHtml, wordCount, flattenSteps } from './recipe-spacing.ts';
 import { needsListicleRepair, LISTICLE_LLAMA, isListicleLlamaOnly, isListicleMistralOnly, isListicleLlamaQwen, LISTICLE_QWEN, isListicleDeepSeekOnly, resolveListicleModel, listicleRepairModel } from './listicle-models.ts';
 import { pickTop3ByReviews, pickTop3ByReviewOrder, top3AmazonQuery, top3BroaderQueries, pickTop3ByAmazonOrder, audienceGender, productConflictsAudience, audienceAge, productConflictsAge, nameFromAmazonTitle, acceptProductName, acceptLooseProductName, productNameKey, buildTop3Section, buildTop3ProductBlock, amazonButtonStyle, top3FontStyle, buildExtrasPrompt, parseExtras, stripIntroPreamble, isRefusalDescription, chunkIndexes, TOP3_DESC_CHUNK, productFactSheet, itemTypeWord, descriptionDrifts, isFillerOnlyName, isVagueProductName, properCaseName, nameMatchesDescription, factFallbackName, copiesAmazonWording, moreHeading, listOrderTopLast } from './listicle-top3.ts';
@@ -62,7 +62,7 @@ function resetBatchState(mode: unknown, prepared: unknown, texts: unknown, scope
 }
 // Listicle 2027 batch assemble: texts come from the DeepInfra batch; failed items queue one batch repair round, never live calls.
 // Request-scoped: one isolate can serve concurrent requests, and module globals leaked repair prompts between them.
-type L27Ctx = { mode: 'off' | 'prepare' | 'assemble'; prepared: BatchPreparedContext; texts: Record<string, string>; queue: L27BatchPrompt[]; prose?: string };
+type L27Ctx = { mode: 'off' | 'prepare' | 'assemble'; prepared: BatchPreparedContext; texts: Record<string, string>; queue: L27BatchPrompt[]; prose?: string; lite?: boolean };
 const l27Als = new AsyncLocalStorage<L27Ctx>();
 const l27Ctx = (): L27Ctx => l27Als.getStore() || { mode: 'off', prepared: {}, texts: {}, queue: [] };
 const runL27Scoped = (req: Request) => l27Als.run({ mode: 'off', prepared: {}, texts: {}, queue: [] }, () => handleRequest(req));
@@ -1485,11 +1485,15 @@ async function generateEconomyProducts(products: AmazonProduct[], topic: string,
   const groups = chunkIndexes(products.length, ECONOMY_CHUNK);
   const usedDescriptions = new Set<string>();
   const fromBatch = isL27BatchAssemble();
+  const liteInput = (ids: number[]) => ids.map((id) => ({ id, title: products[id].title, facts: '', briefFacts: productFactSheet(products[id], LITE_FACTS_MAX) }));
   const parts = await mapWithConcurrency(groups, 3, async (ids) => {
     const g = groups.indexOf(ids);
     const input = ids.map((id) => ({ id, title: products[id].title, facts: productFactSheet(products[id]), briefFacts: productFactSheet(products[id], BRIEF_FACTS_MAX) }));
+    const lite = !!l27Ctx().lite;
     const prompts = economyPrompts(topic, rules, input);
-    const [prose, structured] = fromBatch
+    const [prose, structured] = lite
+      ? await (async () => { const t = fromBatch ? (l27Ctx().texts[`l27-combined-${g}`] || '') : await generateWithAI(liteCombinedPrompt(topic, rules, liteInput(ids)), true, undefined, undefined, false, 'l27-combined'); return [t, t]; })()
+      : fromBatch
       ? [l27Ctx().texts[`l27-prose-${g}`] || '', l27Ctx().texts[`l27-structured-${g}`] || '']
       : await Promise.all([
         generateWithAI(prompts.prose, false, undefined, undefined, false, 'l27-prose'),
@@ -1530,11 +1534,16 @@ async function generateEconomyProducts(products: AmazonProduct[], topic: string,
           : `${single.prose}\n${noun ? `The first sentence MUST contain the exact word "${noun}".` : ''}`;
         const tasks = [!description ? { prompt: rewrite, json: false } : null,
           (!detail?.title || extrasShort(detail) || weakName()) ? { prompt: weakName() && detail?.title ? `${single.structured}\nThe earlier title "${detail.title}" did not clearly name the item. Name the actual item type and one real feature, e.g. "Insulated Coffee Tumbler".` : single.structured, json: true } : null];
+        if (lite) {
+          // Lite repairs re-ask one combined item, so facts are again sent only once.
+          const hint = weakName() && detail?.title ? `\nThe earlier title "${detail.title}" did not clearly name the item; name the actual item type.` : '';
+          tasks.splice(0, tasks.length, null, { prompt: liteCombinedPrompt(topic, rules, liteInput([id])) + hint, json: true });
+        }
         let repaired: string[];
         if (fromBatch) {
           // One batch repair round: round-0 prompts are queued, their answers arrive on the next assemble.
           if (repair > 0) break;
-          const keys = tasks.map((task, k) => task ? l27RepairLabel(repair, id, k === 0 ? 'd' : 's') : '');
+          const keys = tasks.map((task, k) => task ? l27RepairLabel(repair, id, lite ? 'c' : k === 0 ? 'd' : 's') : '');
           if (keys.some((k) => k && !(k in l27Ctx().texts)) && !l27Ctx().prepared.l27RepairsDone) {
             tasks.forEach((task, k) => { if (task) l27Ctx().queue.push(l27BatchPrompt(keys[k], task.prompt, l27Prose())); });
             queued = true;
@@ -7176,7 +7185,7 @@ async function handleRequest(req: Request): Promise<Response> {
     listicleDeepSeekOnly = listicleDeepinfra && !listicleMistralOnly && !listicleLlamaQwen && isListicleDeepSeekOnly(request.aiModel);
     listicleLlamaOnly = listicleDeepinfra && !listicleMistralOnly && !listicleLlamaQwen && !listicleDeepSeekOnly;
     // ai_model 'llama-turbo': Listicle 2027 Economy with Turbo 8B prose/repairs (request-scoped).
-    { const st = l27Als.getStore(); if (st) st.prose = isListicle2027 ? economyProseFor(request.aiModel) : undefined; }
+    { const st = l27Als.getStore(); if (st) { st.prose = isListicle2027 ? economyProseFor(request.aiModel) : undefined; st.lite = isListicle2027 && isL27Lite(request.aiModel); } }
     // Photo repair: re-run the recipe photo search for one live WordPress post and
     // swap only its lead featured image; article text is left untouched.
     const repair = (request as any).imageRepair;
@@ -15474,6 +15483,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
     if (l27Ctx().mode === 'prepare' && economyEnabled) {
       // Batch prepare: Amazon work is done; hand back the products and fully parameterised writer requests.
       const l27Prompts = [l27BatchPrompt('intro', filledIntroPrompt, l27Prose()), ...chunkIndexes(finalProducts.length, ECONOMY_CHUNK).flatMap((ids, g) => {
+        if (l27Ctx().lite) return [l27BatchPrompt(`l27-combined-${g}`, liteCombinedPrompt(topic, productPrompt + audienceNote, ids.map((id) => ({ id, title: finalProducts[id].title, facts: '', briefFacts: productFactSheet(finalProducts[id], LITE_FACTS_MAX) }))), l27Prose())];
         const p = economyPrompts(topic, productPrompt + audienceNote, ids.map((id) => ({ id, title: finalProducts[id].title, facts: productFactSheet(finalProducts[id]), briefFacts: productFactSheet(finalProducts[id], BRIEF_FACTS_MAX) })));
         return [l27BatchPrompt(`l27-prose-${g}`, p.prose, l27Prose()), l27BatchPrompt(`l27-structured-${g}`, p.structured, l27Prose())];
       })];

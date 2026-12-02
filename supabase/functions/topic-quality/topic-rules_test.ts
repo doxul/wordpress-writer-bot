@@ -89,3 +89,11 @@ Deno.test('reported keyword cases', () => {
   assertEquals(applyRules(['gifts for step dads'])[0].cleaned, 'gifts for stepdads');
   assertEquals(applyRules(['carakitonline surgery recovery luxe gifts for recovery'])[0].reason, 'review: brand prefix');
 });
+
+Deno.test('commercial-only rules from user examples', () => {
+  const r = applyRules(['fun ways to give cash gifts for christmas', 'aldi is releasing new grocery items and gifts for december', 'baskets for gifts', 'gifts for best friend (woman)', 'gift baskets for her', 'gifts for dogs birthday', 'gifts for step dads'], 'gifts');
+  assertEquals(r.slice(0, 3).map((x) => x.verdict), ['removed', 'removed', 'removed']);
+  assertEquals(r[3].cleaned.includes('('), false);
+  assertEquals(r[3].verdict === 'removed', false);
+  assertEquals(r.slice(4).map((x) => x.verdict === 'removed'), [false, false, false]);
+});

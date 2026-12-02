@@ -43,7 +43,7 @@ function stripSymbols(s: string): string {
     .replace(/[“”"«»`]/g, ' ')
     .replace(/[‘’]/g, "'")
     .replace(/^\s*(#?\d+[.)\]:-]|[-*•]+)\s+/, '')
-    .replace(/[|{}<>\[\]^~=_*\\]+/g, ' ')
+    .replace(/[|{}<>\[\]()^~=_*\\]+/g, ' ')
     .replace(/[?!.,;:]+$/g, '')
     .replace(/\s*&\s*/g, ' and ')
     .replace(/\s+/g, ' ')
@@ -72,6 +72,18 @@ function singular(w: string): string {
 export function dropRepeatedRecipient(s: string): string {
   return s.replace(/\b([a-z]+) (gifts?|presents?) for ([a-z]+)\b/g, (m, a: string, g: string, b: string) =>
     singular(a) === singular(b) ? `${g} for ${b}` : m);
+}
+
+// Affiliate posts need "gift(s) for X", never "X for gifts".
+export function giftAfterForReason(s: string): string | null {
+  const f = s.search(/\bfor\b/), g = s.search(/\bgifts?\b/);
+  return f >= 0 && g > f ? 'gift after "for"' : null;
+}
+
+// News statements and idea/tip sentences are informational, not commercial keywords.
+const INFO = /\b(is|are|was|were|will be)\s+(releasing|launching|announcing|coming|selling|recalling|opening|closing|offering)\b|\b(releases|announces|launches|unveils|recalls)\b|^(fun|creative|easy|simple|cute|clever|unique|cool|best)?\s*(ways?|tips|things|ideas on how|steps)\s+(to|for giving|on)\b|\bways to\b/;
+export function informationalReason(s: string): string | null {
+  return INFO.test(s) ? 'informational, not commercial' : null;
 }
 
 // Affiliate topics are product lists; questions and how-tos are not.
@@ -107,15 +119,15 @@ export function applyRules(lines: string[], niche = ''): RuleResult[] {
     cleaned = cleaned.replace(/\b(for|in|of|and|with|the)\s*$/g, '').trim();
     cleaned = fixTypos(cleaned, niche).replace(/\s+/g, ' ').trim();
     cleaned = dropRepeatedRecipient(cleaned.split(' ').filter((w, i, ws) => i === 0 || w !== ws[i - 1]).join(' '));
-    const junk = junkReason(cleaned) ?? questionReason(cleaned);
+    const junk = junkReason(cleaned) ?? questionReason(cleaned) ?? informationalReason(cleaned) ?? giftAfterForReason(cleaned);
     if (junk) return { original, cleaned, verdict: 'removed' as const, reason: junk };
     const key = fuzzyKey(cleaned);
     if (seen.has(key)) return { original, cleaned, verdict: 'removed' as const, reason: 'duplicate after fixing' };
     seen.add(key);
     const changed = cleaned !== original.trim().toLowerCase().replace(/\s+/g, ' ');
-    const unusual = cleaned.split(' ').length > 12 || /[^\x00-\x7F]/.test(cleaned) || cleaned.split(' ').some((w) => w.length > 25 || (w.length > 5 && !/[aeiouy]/.test(w)));
+    const unusual = cleaned.split(' ').length > 8 || /[^\x00-\x7F]/.test(cleaned) || cleaned.split(' ').some((w) => w.length > 25 || (w.length > 5 && !/[aeiouy]/.test(w)));
     const brand = /^[a-z]{3,}(online|shop|store)\b/.test(cleaned);
-    return { original, cleaned, verdict: changed ? 'fixed' as const : 'keep' as const, reason: brand ? 'review: brand prefix' : unusual ? 'review: unusual wording' : changed ? 'cleaned' : '' };
+    return { original, cleaned, verdict: changed ? 'fixed' as const : 'keep' as const, reason: brand ? 'review: brand prefix' : /[()]/.test(original) ? 'review: brackets' : unusual ? 'review: unusual wording' : changed ? 'cleaned' : '' };
   });
 }
 

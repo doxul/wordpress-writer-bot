@@ -1,7 +1,7 @@
 import { z } from 'npm:zod@3';
 import { applyRules, fuzzyKey, keepsMeaning, type RuleResult } from './topic-rules.ts';
 
-export const REVIEW_REASONS = ['', 'off-niche', 'nonsense', 'local/store-only', 'news headline', 'game/in-game item', 'brand store', 'other'] as const;
+export const REVIEW_REASONS = ['', 'off-niche', 'nonsense', 'local/store-only', 'news headline', 'game/in-game item', 'brand store', 'informational', 'other'] as const;
 const Review = z.object({
   n: z.number().int().positive(), niche: z.boolean(), sense: z.boolean(), fix: z.string().max(300),
   reason: z.enum(REVIEW_REASONS), confidence: z.enum(['high', 'uncertain']), explanation: z.string().max(300),
@@ -29,6 +29,7 @@ Examples of VALID topics: gifts for step dads; gifts for dogs birthday; retireme
 Questions and how-to phrases (how to make a bow) are not affiliate topics: niche=false, reason=other is NOT allowed, use reason=nonsense with explanation "question".
 A store/website name glued to the front ("carakitonline surgery recovery luxe gifts for recovery") or a pile of words with no phrase structure is reason=brand store or nonsense; give a short natural fix only if it keeps every meaningful idea ("luxe surgery recovery gifts").
 If a recipient is repeated ("teacher gifts for teacher appreciation", "man gifts for men") fix it to the shorter phrase ("gifts for teacher appreciation", "gifts for men"). Write in-law with hyphens (mother-in-law).
+Keep ONLY commercial, buyer-intent keywords suitable for an Amazon affiliate product list ("gifts for men", "gift baskets for mom", "best gifts for teachers"). Long sentences, news statements, tips or idea/how-to phrasing ("fun ways to give cash gifts for christmas", "aldi is releasing new grocery items and gifts for december") are niche=false, reason=informational, confidence=high. Words that were in brackets need a natural title fix ("gifts for best friend woman" -> "gifts for female best friend"). "gift"/"gifts" must come before "for".
 Mark sense=false only for genuinely uninterpretable wording, not awkward but understandable keywords. If a safe fix exists, sense=true.
 ${/gift/i.test(niche) ? `Gift niche includes physical gifts for pets, relatives, hobbies, gamers, fandoms, branded products, supplies, DIY gifts and gift etiquette. Amazon-specific gift queries are valid. Board games, Dungeons and Dragons, Disney, Harry Potter, and game merchandise for FANS/PLAYERS are valid. In-game NPC gifting/codes/virtual items are not physical gift ideas. Mere mention of a game or product brand does NOT prove irrelevance. Exclude a different-store-exclusive shopping query and explicitly location-bound delivery services: "coffee baskets for gifts delivery toronto ontario canada" seeks local delivery, so niche=false, reason=local/store-only, confidence=high. Conversely "food gifts to ship for christmas" and "delivered gifts for him" are generic shippable-product topics and valid. Religious gift products fit; spiritual-gift definitions/tests, song lyrics and news headlines do not.` : ''}
 For each n give niche (fits site), sense (interpretable), fix (safe correction or empty), reason (empty for valid; off-niche, nonsense, local/store-only, news headline, game/in-game item, brand store, other), confidence (high ONLY when unambiguous, otherwise uncertain), explanation (specific reason for an exclusion/uncertainty).
@@ -58,7 +59,7 @@ export function applyAiReviews(rows: RuleResult[], input: unknown, niche: string
     if (item.niche && fix && fix !== r.cleaned) {
       const candidate = applyRules([fix], niche)[0];
       // A glued shop name ("carakitonline ...") may be dropped; every other word must survive.
-      const base = r.reason === 'review: brand prefix' ? r.cleaned.split(' ').slice(1).join(' ') : r.cleaned;
+      const base = r.reason === 'review: brackets' ? r.cleaned + ' female male' : r.reason === 'review: brand prefix' ? r.cleaned.split(' ').slice(1).join(' ') : r.cleaned;
       if (candidate.verdict !== 'removed' && (keepsMeaning(r.cleaned, candidate.cleaned) || (base !== r.cleaned && subsetOf(candidate.cleaned, base)))) {
         r.cleaned = candidate.cleaned; r.verdict = 'fixed'; r.reason = 'grammar/spelling'; return;
       }

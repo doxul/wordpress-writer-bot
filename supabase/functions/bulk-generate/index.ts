@@ -1940,9 +1940,20 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         .order('topic_index', { ascending: true }).order('id', { ascending: true })
         .range(from, to));
 
+    // Lightweight loader: full rows carry large prepared/prompts JSONB and
+    // loading thousands at once exceeded the worker memory limit.
+    const LIGHT_COLS = 'id, status, topic_name, topic_keywords, topic_index, error';
+    const loadTopicRowsCols = (cols: string, status?: string | string[]) => loadAllBatchRows<any>((from, to) => {
+      let q = supabase.from('mistral_batch_topics').select(cols)
+        .eq('batch_job_id', batchRow.id).eq('bulk_job_id', jobId);
+      if (Array.isArray(status)) q = q.in('status', status);
+      else if (status) q = q.eq('status', status);
+      return q.order('topic_index', { ascending: true }).order('id', { ascending: true }).range(from, to);
+    });
+
     // ---------- PHASE A: prepare ----------
     if (batchRow.status === 'preparing') {
-      let rows = await loadTopicRows();
+      let rows = await loadTopicRowsCols(LIGHT_COLS);
       const pending = isDI && !l27Batch ? [] : rows.filter((r: any) => r.status === 'preparing');
       console.log(`Batch phase A: preparing ${pending.length}/${rows.length} topic(s)`);
       await setBatchPhase('preparing');
@@ -1983,8 +1994,9 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         }
       }
 
-      rows = await loadTopicRows();
-      const prepared = rows.filter((r: any) => r.status === 'prepared');
+      rows = await loadTopicRowsCols(LIGHT_COLS);
+      const preparedCount = rows.filter((r: any) => r.status === 'prepared').length;
+      const prepared = preparedCount === 0 ? [] : await loadTopicRowsCols('id, topic_name, topic_index, prompts', 'prepared');
       if (prepared.length === 0) {
         await supabase.from('mistral_batch_jobs').update({ status: 'failed', error: 'No topics could be prepared' }).eq('id', batchRow.id);
         return {
@@ -2093,7 +2105,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
     // Earlier truncated reads left paid output rows marked submitted even though
     // the provider finished. Re-download existing files, never re-submit them.
     const pendingOutputRows = isDI && ['awaiting_assembly', 'returned'].includes(batchRow.status)
-      ? (await loadTopicRows()).some((r: any) => r.status === 'submitted') : false;
+      ? (await loadTopicRowsCols('id', 'submitted')).length > 0 : false;
     if (batchRow.status === 'submitted' || batchRow.status === 'running' || pendingOutputRows) {
       await setBatchPhase('waiting');
       const pollStart = Date.now();
@@ -2298,12 +2310,12 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         return 'done';
       };
 
-      const all = await loadTopicRows();
+      const all = await loadTopicRowsCols('*', ['returned', 'failed']);
       const todo = all.filter((r: any) => wanted.has(r.topic_name) && (r.status === 'returned' || r.status === 'failed'));
       if (await assembleRows(todo) === 'continue') return { kind: 'continue' };
 
       // ---------- PHASE E: Mistral repair batch (preserve already-submitted repairs) ----------
-      const needRepair = (await loadTopicRows()).filter((r: any) => r.status === 'needs_repair');
+      const needRepair = await loadTopicRowsCols('*', 'needs_repair');
       if (needRepair.length) {
         const js = await readJobStatus();
         if (js === 'paused' || js === 'cancelled') { await persistCounts(); return { kind: 'continue' }; }
@@ -2372,7 +2384,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         if (again.length && await assembleRows(again) === 'continue') return { kind: 'continue' };
       }
 
-      const finalRows = await loadTopicRows();
+      const finalRows = await loadTopicRowsCols('id, status, topic_name, topic_keywords, topic_index, carry_count');
       const left = finalRows.filter((r: any) => r.status !== 'assembled' && r.status !== 'retry_next_batch' && r.status !== 'carried').length;
       if (left === 0) await supabase.from('mistral_batch_jobs').update({ status: 'assembled' }).eq('id', batchRow.id);
       await setBatchPhase(null);

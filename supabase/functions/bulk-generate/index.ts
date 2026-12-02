@@ -1951,6 +1951,17 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       return q.order('topic_index', { ascending: true }).order('id', { ascending: true }).range(from, to);
     });
 
+    // Heavy columns are fetched only for small id chunks; full-window loads exceeded worker memory.
+    const rowsByIds = async (cols: string, ids: string[]): Promise<any[]> => {
+      const out: any[] = [];
+      for (let i = 0; i < ids.length; i += 50) {
+        const { data, error } = await supabase.from('mistral_batch_topics').select(cols).in('id', ids.slice(i, i + 50)).eq('bulk_job_id', jobId);
+        if (error) throw new Error(`Could not read batch topics: ${error.message}`);
+        out.push(...(data || []));
+      }
+      return out;
+    };
+
     // ---------- PHASE A: prepare ----------
     if (batchRow.status === 'preparing') {
       let rows = await loadTopicRowsCols(LIGHT_COLS);
@@ -2158,12 +2169,12 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           }
           const outputFileId = info?.output_file;
           const fileIds = isDI ? [...(outputFileId ? String(outputFileId).split(',') : []), ...errorFiles] : [];
-          const jsonl = isDI
-            ? (await Promise.all(fileIds.map((f) => deepinfraDownload(f).catch(() => '')))).join('\n')
-            : await mistralDownloadFile(outputFileId);
-          const parsed = parseBatchOutput(jsonl);
-          const rows = await loadTopicRows();
-          for (const r of rows) {
+          // One file at a time: joining every output file into one string exceeded worker memory.
+          let parsed: ReturnType<typeof parseBatchOutput> = {};
+          if (isDI) { for (const f of fileIds) Object.assign(parsed, parseBatchOutput(await deepinfraDownload(f).catch(() => ''))); }
+          else parsed = parseBatchOutput(await mistralDownloadFile(outputFileId));
+          const importIds = (await loadTopicRowsCols('id, status')).filter((r: any) => shouldImportBatchOutput(isDI, r.status)).map((r: any) => r.id);
+          for (let ci = 0; ci < importIds.length; ci += 50) for (const r of await rowsByIds('id, status, carry_count, prompts', importIds.slice(ci, ci + 50))) {
             // Preserve completed posts, repairs and carry decisions on re-import.
             if (!shouldImportBatchOutput(isDI, r.status)) continue;
             const texts: Record<string, any> = {};
@@ -2217,7 +2228,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       // over 2,000-row windows exceeded the worker CPU limit.
       const doneTopics = new Set<string>(completedPosts.map((c: any) => c.topic));
       const toSettle: string[] = [];
-      for (const r of await loadTopicRows()) {
+      for (const r of await loadTopicRowsCols('id, status, topic_name, topic_index')) {
         const done = doneTopics.has(r.topic_name);
         if (shouldSettleBatchTopic(r.status, done)) { toSettle.push(r.id); continue; }
         if (done) continue;
@@ -2235,7 +2246,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           if (status === 'paused' || status === 'cancelled') { await persistCounts(); return 'continue'; }
           await renewLease();
           if (leaseLost) throw new Error('Worker lease lost before saved batch assembly');
-          const slice = todo.slice(i, i + PARALLEL_BATCH_SIZE);
+          const slice = await rowsByIds('*', todo.slice(i, i + PARALLEL_BATCH_SIZE).map((r: any) => r.id));
           await setActivity(`DeepInfra — assembling & publishing: ${slice.map((r: any) => r.topic_name).join(', ')}`);
           await Promise.all(slice.map(async (r: any) => {
             const src = topics.find((t) => t.name === r.topic_name);
@@ -2310,18 +2321,19 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         return 'done';
       };
 
-      const all = await loadTopicRowsCols('*', ['returned', 'failed']);
+      const all = await loadTopicRowsCols(LIGHT_COLS, ['returned', 'failed']);
       const todo = all.filter((r: any) => wanted.has(r.topic_name) && (r.status === 'returned' || r.status === 'failed'));
       if (await assembleRows(todo) === 'continue') return { kind: 'continue' };
 
       // ---------- PHASE E: Mistral repair batch (preserve already-submitted repairs) ----------
-      const needRepair = await loadTopicRowsCols('*', 'needs_repair');
+      const needRepairIds = (await loadTopicRowsCols('id', 'needs_repair')).map((r: any) => r.id);
+      const needRepair = needRepairIds.length ? await rowsByIds('id, topic_name, carry_count, repair_kind, prepared->l27Repairs', needRepairIds) : [];
       if (needRepair.length) {
         const js = await readJobStatus();
         if (js === 'paused' || js === 'cancelled') { await persistCounts(); return { kind: 'continue' }; }
         await setBatchPhase('repairing');
         if (!batchRow.repair_batch_id) {
-          const lines = l27Batch ? uniqueLines(needRepair.flatMap((r: any) => (r.prepared?.l27Repairs || []).map((pr: any) => l27Line(r.id, pr)))) : needRepair.map((r: any) => {
+          const lines = l27Batch ? uniqueLines(needRepair.flatMap((r: any) => (r.l27Repairs || []).map((pr: any) => l27Line(r.id, pr)))) : needRepair.map((r: any) => {
             const rp = buildDeepinfraRecipeRequest(r.topic_name, template, r.repair_kind === 'full' ? 'all' : 'prose');
             return JSON.stringify({
               custom_id: `${r.id}::repair`, method: 'POST', url: '/v1/chat/completions',
@@ -2348,10 +2360,10 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           await setActivity(`DeepInfra repair batch — ${st} (${done}/${needRepair.length} done)`);
           if (['completed', 'failed', 'cancelled', 'expired'].includes(st)) {
             const parsed = info?.output_file_id ? parseBatchOutput(await deepinfraDownload(info.output_file_id)) : {};
-            for (const r of needRepair) {
+            for (let ci = 0; ci < needRepairIds.length; ci += 50) for (const r of await rowsByIds('id, carry_count, repair_kind, results, prepared->l27Repairs', needRepairIds.slice(ci, ci + 50))) {
               if (l27Batch) {
                 // Missing repair answers leave those items out at assembly; nothing is re-billed live.
-                const labels = (r.prepared?.l27Repairs || []).map((pr: any) => pr.label);
+                const labels = (r.l27Repairs || []).map((pr: any) => pr.label);
                 const { merged } = l27MergeRepairs(r.results, parsed, r.id, labels);
                 await supabase.from('mistral_batch_topics').update({ results: merged, status: 'returned' }).eq('id', r.id);
                 continue;
@@ -2376,11 +2388,11 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           await new Promise((res) => setTimeout(res, BATCH_POLL_INTERVAL));
         }
         await setBatchPhase('assembling');
-        const again = (await loadTopicRows()).filter((r: any) => wanted.has(r.topic_name) && r.status === 'returned');
+        const again = (await loadTopicRowsCols(LIGHT_COLS, 'returned')).filter((r: any) => wanted.has(r.topic_name));
         if (await assembleRows(again) === 'continue') return { kind: 'continue' };
       } else {
         // Rows already repaired in an earlier invocation that still need publishing.
-        const again = (await loadTopicRows()).filter((r: any) => wanted.has(r.topic_name) && r.status === 'returned' && r.repair_kind);
+        const again = (await loadTopicRowsCols(`${LIGHT_COLS}, repair_kind`, 'returned')).filter((r: any) => wanted.has(r.topic_name) && r.repair_kind);
         if (again.length && await assembleRows(again) === 'continue') return { kind: 'continue' };
       }
 

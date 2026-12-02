@@ -1,4 +1,5 @@
 // Cost-saving path for Listicle 2027 only; rendering and Amazon selection stay unchanged.
+import JSON5 from 'npm:json5@2.2.3';
 export const ECONOMY_PROSE = 'meta-llama/Meta-Llama-3.1-8B-Instruct';
 export const ECONOMY_STRUCTURED = 'meta-llama/Llama-3.2-1B-Instruct';
 export const ECONOMY_PROSE_TURBO = 'meta-llama/Meta-Llama-3.1-8B-Instruct-Turbo';
@@ -11,6 +12,8 @@ export const L27_LITE = 'llama-lite';
 export const isL27Lite = (aiModel: unknown) => String(aiModel || '').trim().toLowerCase() === L27_LITE;
 export const economyProseFor = (aiModel: unknown) => isL27Turbo(aiModel) || isL27Lite(aiModel) ? ECONOMY_PROSE_TURBO : ECONOMY_PROSE;
 export const LITE_FACTS_MAX = 220, LITE_TITLE_MAX = 70;
+/** Lite groups are smaller: 8B Turbo JSON degraded after ~5 items in tests. */
+export const LITE_CHUNK = 5;
 
 export function economyModel(label: string, prose: string = ECONOMY_PROSE): string | undefined {
   if (label === 'l27-prose' || label === 'l27-repair' || label === 'l27-combined') return prose;
@@ -20,7 +23,7 @@ export function economyModel(label: string, prose: string = ECONOMY_PROSE): stri
 
 export function economyTokenLimit(label: string): number | undefined {
   if (label === 'l27-prose') return 3000;
-  if (label === 'l27-combined') return 4200;
+  if (label === 'l27-combined') return 2600;
   if (label === 'l27-structured' || label === 'l27-repair') return 2600;
   return undefined;
 }
@@ -97,6 +100,24 @@ export function liteCombinedPrompt(topic: string, rules: string, items: EconomyI
 Write all ${items.length} items. Return only JSON {"items":[{"id":${firstId},"title":"...","paragraphs":["...","..."],"pros":["..."],"cons":["..."]}]}.`;
 }
 
+/** 8B often emits JSON5-style output (single quotes, bare keys, trailing commas); accept it rather than re-billing a repair. */
+export function parseLooseJson(raw: string): any {
+  const t = String(raw || '').replace(/^\s*```(?:json)?\s*/i, '').replace(/\s*```\s*$/, '');
+  try { return JSON.parse(t); } catch { /* fall through */ }
+  const a = t.indexOf('{'), b = t.lastIndexOf('}');
+  try { return JSON5.parse(a >= 0 && b > a ? t.slice(a, b + 1) : t); } catch { /* salvage per item */ }
+  // Long outputs sometimes break mid-way; keep every item object that still parses on its own.
+  const items: unknown[] = [];
+  const starts = [...t.matchAll(/\{\s*["']?id["']?\s*:/g)].map((m) => m.index!);
+  starts.forEach((st, k) => {
+    const chunk = t.slice(st, k + 1 < starts.length ? starts[k + 1] : t.length);
+    for (let end = chunk.lastIndexOf('}'); end > 0; end = chunk.lastIndexOf('}', end - 1)) {
+      try { items.push(JSON5.parse(chunk.slice(0, end + 1))); break; } catch { /* shorter */ }
+    }
+  });
+  return { items };
+}
+
 // IDs, not position, bind responses to products; missing/duplicate rows need targeted repair.
 export function economyRows(raw: string, expected: number[]): Map<number, Partial<EconomyOutput>> {
   const rows = new Map<number, Partial<EconomyOutput>>();
@@ -112,7 +133,7 @@ export function economyRows(raw: string, expected: number[]): Map<number, Partia
     return rows;
   }
   try {
-    const data = JSON.parse(raw.replace(/^\s*```(?:json)?\s*/i, '').replace(/\s*```\s*$/, ''));
+    const data = parseLooseJson(raw);
     if (!Array.isArray(data.items)) return rows;
     for (const item of data.items) {
       if (!item || !Number.isInteger(item.id) || !expected.includes(item.id)) continue;
@@ -143,7 +164,7 @@ export function l27BatchPrompt(label: string, prompt: string, prose: string = EC
   const combined = label.startsWith('l27-combined') || (label.startsWith('l27-repair') && label.endsWith('-c'));
   const structured = label.startsWith('l27-structured') || (label.startsWith('l27-repair') && label.endsWith('-s'));
   const model = label.startsWith('l27-structured') ? ECONOMY_STRUCTURED : prose;
-  const max_tokens = label === 'intro' ? 2500 : label.startsWith('l27-prose') ? 3000 : label.startsWith('l27-combined') ? 4200 : combined ? 900 : 2600;
+  const max_tokens = label === 'intro' ? 2500 : label.startsWith('l27-prose') ? 3000 : label.startsWith('l27-combined') ? 2600 : combined ? 900 : 2600;
   return {
     label, prompt, systemPrompt: null, strictUserPrompt: structured || combined, jsonMode: false, model,
     temperature: structured ? 0.3 : combined ? 0.6 : 0.7, max_tokens,

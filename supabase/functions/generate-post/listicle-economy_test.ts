@@ -129,7 +129,7 @@ Deno.test('lite: facts sent once, one combined prompt, Turbo model', () => {
   if (p.includes('LONGFACTS')) throw new Error('full facts must not be sent');
   if (!_isLite('llama-lite') || _proseFor('llama-lite') !== _TURBO) throw new Error('routing');
   const b = _bp('l27-combined-0', p, _TURBO);
-  if (b.model !== _TURBO || b.max_tokens !== 4200) throw new Error('batch params');
+  if (b.model !== _TURBO || b.max_tokens !== 2600) throw new Error('batch params');
   if (_bp('l27-repair-0-3-c', p, _TURBO).model !== _TURBO) throw new Error('repair model');
 });
 Deno.test('lite: combined JSON parses description + pros/cons', () => {
@@ -139,4 +139,13 @@ Deno.test('lite: combined JSON parses description + pros/cons', () => {
 Deno.test('lite: paragraphs array joins into two paragraphs', () => {
   const r = _rows(JSON.stringify({ items: [{ id: 1, title: 'Ceramic Coffee Mug', paragraphs: ['One. Two.', 'Three. Four.'], pros: ['a b c d'], cons: ['It might be heavy to carry.'] }] }), [1]).get(1)!;
   if (r.description !== 'One. Two.\n\nThree. Four.') throw new Error(r.description);
+});
+Deno.test('lite: JSON5-style model output still parses', () => {
+  const r = _rows("Here: {items:[{id:4,title:'Wool Throw Blanket',paragraphs:['A. B.','C. D.',],pros:['Soft knit yarn'],cons:['It may shed fibres after washing.',],}]}", [4]).get(4)!;
+  if (r.title !== 'Wool Throw Blanket' || r.cons?.length !== 1) throw new Error(JSON.stringify(r));
+});
+Deno.test('lite: broken long output keeps the items that still parse', () => {
+  const raw = '{"items":[{"id":0,"title":"Glass Jar","paragraphs":["A. B.","C. D."],"pros":["x y z"],"cons":["It may chip if dropped."]},{"id":1,"title":"Cross",\n { pros: [ broken';
+  const m = _rows(raw, [0, 1]);
+  if (!m.get(0)?.title || m.has(1)) throw new Error('salvage');
 });

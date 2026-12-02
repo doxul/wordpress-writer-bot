@@ -2,7 +2,7 @@ import { DI_VISION_CHAIN, DI_VISION_PRIMARY, parseVisionJson } from './vision-ch
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { recipeImageQueries } from './recipe-image-queries.ts';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { ECONOMY_CHUNK, ECONOMY_PROSE, economyModel, economyTokenLimit, economyPrompts, economyRows, economyCriteria, copiedPhrases, economyProseFor, ECONOMY_PROSE_TURBO, l27BatchPrompt, l27RepairLabel, type L27BatchPrompt, isL27Lite, liteCombinedPrompt, LITE_FACTS_MAX, L27_MIN_PRODUCTS, extrasShort, BRIEF_FACTS_MAX } from './listicle-economy.ts';
+import { ECONOMY_CHUNK, ECONOMY_PROSE, economyModel, economyTokenLimit, economyPrompts, economyRows, economyCriteria, copiedPhrases, economyProseFor, ECONOMY_PROSE_TURBO, l27BatchPrompt, l27RepairLabel, type L27BatchPrompt, isL27Lite, liteCombinedPrompt, LITE_FACTS_MAX, LITE_CHUNK, L27_MIN_PRODUCTS, extrasShort, BRIEF_FACTS_MAX } from './listicle-economy.ts';
 import { spreadParagraphs, stepLinesHtml, wordCount, flattenSteps } from './recipe-spacing.ts';
 import { needsListicleRepair, LISTICLE_LLAMA, isListicleLlamaOnly, isListicleMistralOnly, isListicleLlamaQwen, LISTICLE_QWEN, isListicleDeepSeekOnly, resolveListicleModel, listicleRepairModel } from './listicle-models.ts';
 import { pickTop3ByReviews, pickTop3ByReviewOrder, top3AmazonQuery, top3BroaderQueries, pickTop3ByAmazonOrder, audienceGender, productConflictsAudience, audienceAge, productConflictsAge, nameFromAmazonTitle, acceptProductName, acceptLooseProductName, productNameKey, buildTop3Section, buildTop3ProductBlock, amazonButtonStyle, top3FontStyle, buildExtrasPrompt, parseExtras, stripIntroPreamble, isRefusalDescription, chunkIndexes, TOP3_DESC_CHUNK, productFactSheet, itemTypeWord, descriptionDrifts, isFillerOnlyName, isVagueProductName, properCaseName, nameMatchesDescription, factFallbackName, copiesAmazonWording, moreHeading, listOrderTopLast } from './listicle-top3.ts';
@@ -1482,7 +1482,7 @@ interface BatchedProductResult {
 
 async function generateEconomyProducts(products: AmazonProduct[], topic: string, rules: string): Promise<BatchedProductResult[]> {
   const limits = extractProductLimits(rules);
-  const groups = chunkIndexes(products.length, ECONOMY_CHUNK);
+  const groups = chunkIndexes(products.length, l27Ctx().lite ? LITE_CHUNK : ECONOMY_CHUNK);
   const usedDescriptions = new Set<string>();
   const fromBatch = isL27BatchAssemble();
   const liteInput = (ids: number[]) => ids.map((id) => ({ id, title: products[id].title, facts: '', briefFacts: productFactSheet(products[id], LITE_FACTS_MAX) }));
@@ -15482,7 +15482,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
     const economyEnabled = isListicle2027 && listicleDeepinfra && listicleLlamaOnly;
     if (l27Ctx().mode === 'prepare' && economyEnabled) {
       // Batch prepare: Amazon work is done; hand back the products and fully parameterised writer requests.
-      const l27Prompts = [l27BatchPrompt('intro', filledIntroPrompt, l27Prose()), ...chunkIndexes(finalProducts.length, ECONOMY_CHUNK).flatMap((ids, g) => {
+      const l27Prompts = [l27BatchPrompt('intro', filledIntroPrompt, l27Prose()), ...chunkIndexes(finalProducts.length, l27Ctx().lite ? LITE_CHUNK : ECONOMY_CHUNK).flatMap((ids, g) => {
         if (l27Ctx().lite) return [l27BatchPrompt(`l27-combined-${g}`, liteCombinedPrompt(topic, productPrompt + audienceNote, ids.map((id) => ({ id, title: finalProducts[id].title, facts: '', briefFacts: productFactSheet(finalProducts[id], LITE_FACTS_MAX) }))), l27Prose())];
         const p = economyPrompts(topic, productPrompt + audienceNote, ids.map((id) => ({ id, title: finalProducts[id].title, facts: productFactSheet(finalProducts[id]), briefFacts: productFactSheet(finalProducts[id], BRIEF_FACTS_MAX) })));
         return [l27BatchPrompt(`l27-prose-${g}`, p.prose, l27Prose()), l27BatchPrompt(`l27-structured-${g}`, p.structured, l27Prose())];

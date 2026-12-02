@@ -149,3 +149,11 @@ Deno.test('lite: broken long output keeps the items that still parse', () => {
   const m = _rows(raw, [0, 1]);
   if (!m.get(0)?.title || m.has(1)) throw new Error('salvage');
 });
+
+import { needsBatchRepair as _nbr, repairItemCount as _ric } from './listicle-economy.ts';
+Deno.test('repair batch needs 4+ distinct failing items', () => {
+  const l = (id: number, k = 'c') => `l27-repair-0-${id}-${k}`;
+  if (_ric([l(1, 'd'), l(1, 's'), l(2)]) !== 2) throw new Error('count');
+  if (_nbr([l(1), l(2), l(3)])) throw new Error('3 items must skip repair');
+  if (!_nbr([l(1), l(2), l(3), l(4)])) throw new Error('4 items must repair');
+});

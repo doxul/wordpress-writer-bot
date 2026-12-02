@@ -2,7 +2,7 @@ import { DI_VISION_CHAIN, DI_VISION_PRIMARY, parseVisionJson } from './vision-ch
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { recipeImageQueries } from './recipe-image-queries.ts';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { ECONOMY_CHUNK, ECONOMY_PROSE, economyModel, economyTokenLimit, economyPrompts, economyRows, economyCriteria, copiedPhrases, economyProseFor, ECONOMY_PROSE_TURBO, l27BatchPrompt, l27RepairLabel, type L27BatchPrompt, isL27Lite, liteCombinedPrompt, LITE_FACTS_MAX, LITE_CHUNK, L27_MIN_PRODUCTS, extrasShort, BRIEF_FACTS_MAX } from './listicle-economy.ts';
+import { ECONOMY_CHUNK, ECONOMY_PROSE, economyModel, economyTokenLimit, economyPrompts, economyRows, economyCriteria, copiedPhrases, economyProseFor, ECONOMY_PROSE_TURBO, l27BatchPrompt, l27RepairLabel, type L27BatchPrompt, isL27Lite, liteCombinedPrompt, LITE_FACTS_MAX, LITE_CHUNK, L27_MIN_PRODUCTS, extrasShort, BRIEF_FACTS_MAX, needsBatchRepair } from './listicle-economy.ts';
 import { spreadParagraphs, stepLinesHtml, wordCount, flattenSteps } from './recipe-spacing.ts';
 import { needsListicleRepair, LISTICLE_LLAMA, isListicleLlamaOnly, isListicleMistralOnly, isListicleLlamaQwen, LISTICLE_QWEN, isListicleDeepSeekOnly, resolveListicleModel, listicleRepairModel } from './listicle-models.ts';
 import { pickTop3ByReviews, pickTop3ByReviewOrder, top3AmazonQuery, top3BroaderQueries, pickTop3ByAmazonOrder, audienceGender, productConflictsAudience, audienceAge, productConflictsAge, nameFromAmazonTitle, acceptProductName, acceptLooseProductName, productNameKey, buildTop3Section, buildTop3ProductBlock, amazonButtonStyle, top3FontStyle, buildExtrasPrompt, parseExtras, stripIntroPreamble, isRefusalDescription, chunkIndexes, TOP3_DESC_CHUNK, productFactSheet, itemTypeWord, descriptionDrifts, isFillerOnlyName, isVagueProductName, properCaseName, nameMatchesDescription, factFallbackName, copiesAmazonWording, moreHeading, listOrderTopLast } from './listicle-top3.ts';
@@ -15504,12 +15504,21 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       isListicleTop3 ? Promise.resolve('') : searchFeaturedImage(topic),
     ]);
 
-    const l27Queue = [...new Map(l27Ctx().queue.map((p) => [p.label, p])).values()];
+    let l27Queue = [...new Map(l27Ctx().queue.map((p) => [p.label, p])).values()];
+    let finalProductResults = productResults;
+    if (l27Saved && l27Queue.length && !needsBatchRepair(l27Queue.map((p) => p.label))) {
+      // Fewer than 4 weak items: skip the repair round, publish minor flaws as-is and drop only broken items.
+      console.log(`L27 batch assemble: ${l27Queue.length} repair request(s) below item threshold; publishing without repair`);
+      l27Ctx().queue.length = 0;
+      l27Ctx().prepared.l27RepairsDone = true;
+      finalProductResults = await generateEconomyProducts(finalProducts, topic, productPrompt + audienceNote);
+      l27Queue = [];
+    }
     if (l27Saved && l27Queue.length) {
       console.log(`L27 batch assemble: ${l27Queue.length} repair request(s) queued`);
       return new Response(JSON.stringify({ success: true, mode: 'needs_repair', prompts: l27Queue }), { headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
     }
-    const sortedResults = productResults.sort((a, b) => a.index - b.index);
+    const sortedResults = finalProductResults.sort((a, b) => a.index - b.index);
 
     // Spare-pool refill: for every skipped slot, try a spare Amazon candidate
     // with a single per-product AI call. Cheap insurance against the 7/8-out-of-10 issue.

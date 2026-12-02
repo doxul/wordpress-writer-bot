@@ -36,6 +36,13 @@ When unsure, keep niche=true, sense=true, confidence=uncertain. Do not exclude m
 KEYWORDS: ${JSON.stringify(keywords.map((keyword, i) => ({ n: i + 1, keyword })))}`;
 }
 
+// Brand-prefix rewrites may drop the shop name and repeated words, but never add new ideas.
+function subsetOf(fix: string, base: string): boolean {
+  const words = (x: string) => x.replace(/'s\b/g, '').split(/[^a-z0-9]+/).filter((w) => w && !/^(the|a|an|for|of|and|to|in|on|with)$/.test(w)).map((w) => w.replace(/s$/, ''));
+  const have = new Set(words(base)); const want = words(fix);
+  return want.length >= 2 && want.every((w) => have.has(w));
+}
+
 export function applyAiReviews(rows: RuleResult[], input: unknown, niche: string): { results: RuleResult[]; incomplete: boolean } {
   const pending = rows.filter((r) => r.verdict !== 'removed');
   const raw = z.object({ reviews: z.array(z.unknown()) }).safeParse(input);
@@ -50,7 +57,9 @@ export function applyAiReviews(rows: RuleResult[], input: unknown, niche: string
     // Correct grammar even if the classifier incorrectly marked the original sense=false.
     if (item.niche && fix && fix !== r.cleaned) {
       const candidate = applyRules([fix], niche)[0];
-      if (candidate.verdict !== 'removed' && keepsMeaning(r.cleaned, candidate.cleaned)) {
+      // A glued shop name ("carakitonline ...") may be dropped; every other word must survive.
+      const base = r.reason === 'review: brand prefix' ? r.cleaned.split(' ').slice(1).join(' ') : r.cleaned;
+      if (candidate.verdict !== 'removed' && (keepsMeaning(r.cleaned, candidate.cleaned) || (base !== r.cleaned && subsetOf(candidate.cleaned, base)))) {
         r.cleaned = candidate.cleaned; r.verdict = 'fixed'; r.reason = 'grammar/spelling'; return;
       }
       r.reason = 'review: original kept; unsafe correction'; return;

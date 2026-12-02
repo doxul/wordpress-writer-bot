@@ -63,3 +63,9 @@ Deno.test('final dedupe retains direction of gift relationships', () => {
   const results = applyAiReviews(applyRules(['gifts from daughter', 'gifts for daughter']), { reviews: [] }, 'gifts').results;
   assertEquals(results.map((r) => r.verdict), ['keep', 'keep']);
 });
+Deno.test('glued shop name may be dropped but nothing invented', () => {
+  const run = (fix: string) => applyAiReviews(applyRules(['carakitonline surgery recovery luxe gifts for recovery'], 'gifts'), { reviews: [{
+    n: 1, niche: true, sense: false, fix, reason: 'brand store', confidence: 'high', explanation: 'store name prefix' }] }, 'gifts').results[0];
+  assertEquals(run('luxe surgery recovery gifts').cleaned, 'luxe surgery recovery gifts');
+  assertEquals(run('luxe surgery recovery gifts for nurses').cleaned, 'carakitonline surgery recovery luxe gifts for recovery');
+});

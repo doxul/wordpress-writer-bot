@@ -1,10 +1,8 @@
 import { corsHeaders } from 'npm:@supabase/supabase-js@2/cors';
 import { createClient } from 'npm:@supabase/supabase-js@2';
-import { streamResponse, GatewayError } from 'npm:@lovable.dev/ai-gateway@0.1.21';
-import type {} from '../_shared/ai-gateway/models.d.ts';
 import { z } from 'npm:zod@3';
 import { applyRules } from './topic-rules.ts';
-import { applyAiReviews, qualityPrompt, QUALITY_FORMAT } from './topic-decisions.ts';
+import { applyAiReviews, qualityPrompt } from './topic-decisions.ts';
 
 const Body = z.object({
   siteId: z.string().uuid(),
@@ -17,18 +15,22 @@ const Body = z.object({
 const json = (b: unknown, status = 200) =>
   new Response(JSON.stringify(b), { status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
 
+// Lovable AI credits ran out; DeepInfra DeepSeek is the project's paid model account.
 async function ask(prompt: string, structured = false): Promise<string> {
-  const stream = await streamResponse({
-    model: 'openai/gpt-6-astra',
-    input: [{ role: 'user', content: prompt }],
-    reasoning: { effort: 'low' },
-    ...(structured ? { text: { format: QUALITY_FORMAT } } : {}),
+  const key = Deno.env.get('DEEPINFRA_API_KEY');
+  if (!key) throw new Error('DEEPINFRA_API_KEY is not configured');
+  const res = await fetch('https://api.deepinfra.com/v1/openai/chat/completions', {
+    method: 'POST', signal: AbortSignal.timeout(40_000),
+    headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      model: 'deepseek-ai/DeepSeek-V4-Flash-0731', temperature: 0, max_tokens: 8000,
+      messages: [{ role: 'user', content: structured ? `${prompt}\nReply with only a JSON object: {"reviews":[{"n","niche","sense","fix","reason","confidence","explanation"}]}` : prompt }],
+      ...(structured ? { response_format: { type: 'json_object' } } : {}),
+    }),
   });
-  let text = '';
-  for await (const ev of stream) {
-    if (ev.type === 'response.output_text.delta') text += ev.delta;
-  }
-  return text;
+  if (!res.ok) throw new Error(`deepinfra ${res.status}: ${(await res.text()).slice(0, 200)}`);
+  const data = await res.json();
+  return String(data?.choices?.[0]?.message?.content ?? '');
 }
 
 function parseJson(text: string): unknown {
@@ -71,7 +73,7 @@ Deno.serve(async (req) => {
     for (const { r } of pending) r.reason = 'not AI-checked: site niche missing';
     return json({ results: ruled });
   } catch (e) {
-    const msg = e instanceof GatewayError ? `${e.code}: ${e.message}` : String(e);
+    const msg = e instanceof Error ? e.message : String(e);
     console.error('topic-quality failed', msg);
     // Rules-only fallback so nothing is silently removed by a failed AI call.
     return json({ results: applyRules(lines, parsed.data.niche).map((r) => r.verdict === 'removed' ? r : { ...r, reason: 'not AI-checked' }), aiError: msg });

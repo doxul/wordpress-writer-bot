@@ -17,7 +17,8 @@ import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuIte
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { TopicQualityReview } from './TopicQualityReview';
-import { checkTopicQuality, suggestNiche, type TopicReviewRow } from '@/lib/topicQuality';
+import { checkTopicQuality, suggestNiche, saveReview, updateReview, type TopicReviewRow } from '@/lib/topicQuality';
+import { TopicReviewHistory } from './TopicReviewHistory';
 import { createTopicsCsv, topicExportHeaders, topicExportValues, deliverTopicExport, type TopicExportRow } from '@/lib/topicExport';
 
 interface SkippedTopic {
@@ -104,6 +105,8 @@ export function Topics() {
   const [reviewRows, setReviewRows] = useState<TopicReviewRow[]>([]);
   const [reviewMode, setReviewMode] = useState<'add' | 'cleanup' | null>(null);
   const [reviewSiteId, setReviewSiteId] = useState('');
+  const [reviewRecordId, setReviewRecordId] = useState<string | null>(null);
+  const [historyTick, setHistoryTick] = useState(0);
   const [reviewBusy, setReviewBusy] = useState(false);
   const [cleaningSiteId, setCleaningSiteId] = useState<string | null>(null);
   const [pendingSkipped, setPendingSkipped] = useState<SkippedTopic[]>([]);
@@ -206,6 +209,8 @@ export function Topics() {
       setPendingSkipped(skipped);
       setReviewRows(final);
       setReviewSiteId(bulkSiteId);
+      setReviewRecordId(await saveReview(bulkSiteId, 'add', final, aiErrors));
+      setHistoryTick((t) => t + 1);
       setReviewMode('add');
       setIsBulkAdding(false);
       if (aiErrors > 0) toast({ title: 'Some topics were only rule-checked', description: 'The AI check failed for part of the list; those lines are marked "not AI-checked".' });
@@ -253,6 +258,9 @@ export function Topics() {
         await loadTopicCounts();
         toast({ title: 'Topic list cleaned', description: `Removed ${toDelete.length.toLocaleString()}, fixed ${toFix.length.toLocaleString()}. Reload the site's topics to see the new names.` });
       }
+      if (reviewRecordId) await updateReview(reviewRecordId, reviewRows, 'confirmed');
+      setReviewRecordId(null);
+      setHistoryTick((t) => t + 1);
       setReviewMode(null);
       setReviewRows([]);
     } finally {
@@ -284,6 +292,8 @@ export function Topics() {
         (d, t) => setQualityProgress(`Checking ${d.toLocaleString()} / ${t.toLocaleString()}`));
       setReviewRows(rows);
       setReviewSiteId(siteId);
+      setReviewRecordId(await saveReview(siteId, 'cleanup', rows, aiErrors));
+      setHistoryTick((t) => t + 1);
       setReviewMode('cleanup');
       if (aiErrors > 0) toast({ title: 'Some topics were only rule-checked', description: 'The AI check failed for part of the list.' });
     } catch {
@@ -675,6 +685,8 @@ export function Topics() {
         </CardContent>
       </Card>
 
+      {bulkSiteId && <TopicReviewHistory siteId={bulkSiteId} siteName={sites.find((x) => x.id === bulkSiteId)?.name ?? 'site'} refreshKey={historyTick} />}
+
       {/* Topics List */}
       <Card className="animate-fade-in" style={{ animationDelay: '50ms' }}>
         <CardHeader>
@@ -1046,7 +1058,12 @@ export function Topics() {
         mode={reviewMode ?? 'add'}
         rows={reviewRows}
         busy={reviewBusy}
-        onOpenChange={(o) => { if (!o) { setReviewMode(null); setReviewRows([]); } }}
+        onOpenChange={(o) => {
+          if (!o) {
+            if (reviewRecordId && !reviewBusy) { void updateReview(reviewRecordId, reviewRows, 'cancelled').then(() => setHistoryTick((t) => t + 1)); setReviewRecordId(null); }
+            setReviewMode(null); setReviewRows([]);
+          }
+        }}
         onChange={setReviewRows}
         onConfirm={confirmReview}
       />

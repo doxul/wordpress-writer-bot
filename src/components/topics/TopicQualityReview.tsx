@@ -5,7 +5,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Button } from '@/components/ui/button';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Download, Loader2 } from 'lucide-react';
-import { reviewRowsCsv, type TopicReviewRow, type TopicVerdict } from '@/lib/topicQuality';
+import { reviewRowsCsv, downloadCsv, type TopicReviewRow, type TopicVerdict } from '@/lib/topicQuality';
 
 interface Props {
   open: boolean;
@@ -32,11 +32,7 @@ export function TopicQualityReview({ open, rows, mode, busy, onOpenChange, onCha
   const toggle = (idx: number) => onChange(rows.map((r, i) => (i === idx ? { ...r, include: !r.include } : r)));
 
   const downloadRemoved = () => {
-    const blob = new Blob([reviewRowsCsv(rows.filter((r) => r.verdict === 'removed'))], { type: 'text/csv' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = 'removed-topics.csv';
-    a.click();
+    downloadCsv(`topic-review-${new Date().toISOString().slice(0, 10)}.csv`, reviewRowsCsv(rows));
   };
 
   return (
@@ -78,8 +74,8 @@ export function TopicQualityReview({ open, rows, mode, busy, onOpenChange, onCha
           ))}
         </Tabs>
         <div className="flex items-center justify-between gap-2">
-          <Button variant="outline" size="sm" onClick={downloadRemoved} disabled={counts.removed === 0}>
-            <Download className="w-4 h-4 mr-1" /> Download removed (CSV)
+          <Button variant="outline" size="sm" onClick={downloadRemoved} disabled={rows.length === 0}>
+            <Download className="w-4 h-4 mr-1" /> Download CSV (kept / fixed / rejected)
           </Button>
           <Button variant="gradient" onClick={onConfirm} disabled={busy}>
             {busy && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}

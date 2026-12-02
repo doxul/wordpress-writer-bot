@@ -1597,6 +1597,60 @@ export type Database = {
         }
         Relationships: []
       }
+      topic_quality_reviews: {
+        Row: {
+          ai_unchecked: number
+          created_at: string
+          fixed_count: number
+          id: string
+          kept_count: number
+          mode: string
+          rejected_count: number
+          rows: NonNullable<Json>
+          site_id: string
+          status: string
+          updated_at: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          ai_unchecked?: number
+          created_at?: string
+          fixed_count?: number
+          id?: string
+          kept_count?: number
+          mode?: string
+          rejected_count?: number
+          rows?: NonNullable<Json>
+          site_id: string
+          status?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Update: {
+          ai_unchecked?: number
+          created_at?: string
+          fixed_count?: number
+          id?: string
+          kept_count?: number
+          mode?: string
+          rejected_count?: number
+          rows?: NonNullable<Json>
+          site_id?: string
+          status?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "topic_quality_reviews_site_id_fkey"
+            columns: ["site_id"]
+            isOneToOne: false
+            referencedRelation: "wordpress_sites"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       topics: {
         Row: {
           created_at: string

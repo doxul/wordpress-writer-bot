@@ -61,7 +61,71 @@ export async function suggestNiche(siteId: string): Promise<string> {
   return typeof data?.niche === 'string' ? data.niche : '';
 }
 
+export type FinalVerdict = 'keep' | 'fixed' | 'removed';
+/** What the user finally decided: an unticked row counts as rejected; a re-included rejected row counts as kept. */
+export function finalVerdict(r: TopicReviewRow): FinalVerdict {
+  if (!r.include) return 'removed';
+  if (r.verdict === 'removed') return r.cleaned && r.cleaned !== r.original ? 'fixed' : 'keep';
+  return r.verdict;
+}
+
+export function reviewCounts(rows: TopicReviewRow[]) {
+  const c = { keep: 0, fixed: 0, removed: 0 };
+  for (const r of rows) c[finalVerdict(r)]++;
+  return c;
+}
+
+/** CSV with separate Kept, Fixed and Rejected sections. */
 export function reviewRowsCsv(rows: TopicReviewRow[]): string {
-  const esc = (s: string) => `"${s.replace(/"/g, '""')}"`;
-  return ['original,cleaned,verdict,reason', ...rows.map((r) => [r.original, r.cleaned, r.verdict, r.reason].map(esc).join(','))].join('\n');
+  const esc = (s: string) => `"${(s ?? '').replace(/"/g, '""')}"`;
+  const out: string[] = [];
+  const sections: [FinalVerdict, string][] = [['keep', 'KEPT'], ['fixed', 'FIXED'], ['removed', 'REJECTED']];
+  for (const [v, title] of sections) {
+    const list = rows.filter((r) => finalVerdict(r) === v);
+    if (out.length) out.push('');
+    out.push(`${esc(`${title} (${list.length})`)}`);
+    out.push('original,cleaned,reason');
+    for (const r of list) out.push([r.original, v === 'removed' ? '' : r.cleaned, r.reason].map(esc).join(','));
+  }
+  return out.join('\n');
+}
+
+export interface TopicReviewRecord {
+  id: string; site_id: string; mode: string; rows: TopicReviewRow[];
+  kept_count: number; fixed_count: number; rejected_count: number; ai_unchecked: number;
+  status: string; created_at: string;
+}
+
+const countCols = (rows: TopicReviewRow[]) => {
+  const c = reviewCounts(rows);
+  return { kept_count: c.keep, fixed_count: c.fixed, rejected_count: c.removed };
+};
+
+export async function saveReview(siteId: string, mode: 'add' | 'cleanup', rows: TopicReviewRow[], aiUnchecked: number): Promise<string | null> {
+  const { data, error } = await supabase.from('topic_quality_reviews')
+    .insert({ site_id: siteId, mode, rows: rows as never, ai_unchecked: aiUnchecked, ...countCols(rows) })
+    .select('id').single();
+  return error ? null : data.id;
+}
+
+export async function updateReview(id: string, rows: TopicReviewRow[], status: 'confirmed' | 'cancelled') {
+  await supabase.from('topic_quality_reviews').update({ rows: rows as never, status, ...countCols(rows) }).eq('id', id);
+}
+
+export async function listReviews(siteId: string): Promise<TopicReviewRecord[]> {
+  const { data, error } = await supabase.from('topic_quality_reviews').select('*').eq('site_id', siteId).order('created_at', { ascending: false }).limit(50);
+  if (error) throw error;
+  return (data ?? []) as unknown as TopicReviewRecord[];
+}
+
+export async function deleteReview(id: string) {
+  await supabase.from('topic_quality_reviews').delete().eq('id', id);
+}
+
+export function downloadCsv(name: string, csv: string) {
+  const blob = new Blob([csv], { type: 'text/csv' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
 }

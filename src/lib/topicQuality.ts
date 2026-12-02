@@ -10,7 +10,8 @@ export interface TopicReviewRow {
   id?: string;
 }
 
-const CHUNK = 100;
+// Small DeepSeek responses stay within the function's 40-second AI deadline.
+const CHUNK = 30;
 const PARALLEL = 3;
 
 // Runs pasted or existing topics through the topic-quality function in chunks.

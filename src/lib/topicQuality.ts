@@ -10,9 +10,9 @@ export interface TopicReviewRow {
   id?: string;
 }
 
-// Small DeepSeek responses stay within the function's 40-second AI deadline.
-const CHUNK = 30;
-const PARALLEL = 3;
+// Llama 3.3 70B needs ~3s per topic; 8-topic chunks stay well inside the 40-second AI deadline.
+const CHUNK = 8;
+const PARALLEL = 4;
 
 // Runs pasted or existing topics through the topic-quality function in chunks.
 export async function checkTopicQuality(

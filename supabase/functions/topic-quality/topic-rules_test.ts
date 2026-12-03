@@ -1,5 +1,5 @@
 import { assertEquals } from 'jsr:@std/assert@1';
-import { applyRules, keepsMeaning, stripDates } from './topic-rules.ts';
+import { applyRules, keepsMeaning, stripDates, safeAiRewrite } from './topic-rules.ts';
 
 Deno.test('years and dates are removed', () => {
   assertEquals(stripDates('gifts for mom 2025').trim(), 'gifts for mom');
@@ -117,4 +117,9 @@ Deno.test('bare numeric gift recipients require age or birthday context', () => 
   for (const name of ['gifts for 13 year old boy', 'gifts for 5-year-olds', 'gifts for 50th anniversary', 'birthday gifts for 50th woman']) {
     assertEquals(applyRules([name], 'gifts')[0].verdict === 'removed', false, name);
   }
+});
+
+Deno.test('safeAiRewrite accepts trade stem clarifications', () => {
+  assertEquals(safeAiRewrite('gifts for trades', 'gifts for tradesmen'), true);
+  assertEquals(safeAiRewrite('gifts for trades', 'gifts for tradespeople'), true);
 });

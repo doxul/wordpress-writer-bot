@@ -221,6 +221,14 @@ export function safeAiRewrite(before: string, after: string): boolean {
     }
     if (compound >= 0) { unmatched.splice(compound, 2); continue; }
 
+    // Stem extensions clarify a recipient: trades -> tradesmen / tradespeople.
+    const stemBase = word.replace(/s$/, '');
+    const stem = word.length >= 4 && !RELATIONSHIP_WORDS.has(word)
+      ? unmatched.findIndex((w) => w.length > word.length && w.startsWith(word.length > 4 ? word : stemBase) &&
+        /^(s)?(men|man|women|woman|people|person|persons|folks?)$/.test(w.slice(word.length > 4 ? word.length : stemBase.length)))
+      : -1;
+    if (stem >= 0) { unmatched.splice(stem, 1); continue; }
+
     // Professional acronyms may expand when every initial lines up: pmhnp ->
     // psychiatric mental health nurse practitioners. This avoids arbitrary long guesses.
     const phraseExpansion = !abbreviationUsed && word.length >= 4 && word.length <= 6 && !RELATIONSHIP_WORDS.has(word)

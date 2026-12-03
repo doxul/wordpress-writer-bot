@@ -2,7 +2,7 @@
 
 ## 1. Layout fixes (new posts only, Listicle 2027)
 - **"Our Rating" pill same size as the others**: right now the star symbols are drawn larger (about 17px) than the 13px text, so that pill is taller. Fix it by making the stars the same size as the pill text and locking the line height so every pill is the same height. The pill width/padding stays as it is.
-- **All pill text 14px** (Our Rating, Price, Category, Read Reviews). Weight 500 and the color #4A5568 stay the same. The row still stays on one line on desktop and wraps under 700px.
+- **All pill text 15px** (Our Rating, Price, Category, Read Reviews). Weight 500 and the color #4A5568 stay the same. The row still stays on one line on desktop and wraps under 700px.
 - **Product photo**: 50px space above it.
 - **Buy on Amazon button**: 50px space above and below it.
 - **Product numbering**: put "1.", "2.", "3." … in front of each product title, with the same font, size and weight as the title. No "#" symbol. The numbers follow the order on the page, so they stay 1, 2, 3 after a visitor filters or sorts.
@@ -21,6 +21,6 @@ Compare the new run with the 921-post Economy Turbo run (15.92M input / 7.24M ou
 - how many posts were published and how many were skipped
 
 ## Technical details
-- `generate-post/listicle-2027.ts`: in `.l27-pill,.l27-stars`, change font-size to 14px; set `.l27-stars span:not(.l27-pl)` to `font-size:inherit; line-height:1`; set `.l27-imgbox` margin to `50px 0 16px`; set the buy wrapper margin to `50px 0`; add an `l27-num` span inside `h2.l27-title`, numbered with a CSS counter on visible cards (the counter must work with the WordPress-safe one-line CSS with no `*`), or let `build2027Script` set the numbers after sorting/filtering, with a server-rendered fallback number.
-- Update the related tests and the AGENTS.md pill-style rule (13px → 14px).
+- `generate-post/listicle-2027.ts`: in `.l27-pill,.l27-stars`, change font-size to 15px; set `.l27-stars span:not(.l27-pl)` to `font-size:inherit; line-height:1`; set `.l27-imgbox` margin to `50px 0 16px`; set the buy wrapper margin to `50px 0`; add an `l27-num` span inside `h2.l27-title`, numbered with a CSS counter on visible cards (the counter must work with the WordPress-safe one-line CSS with no `*`), or let `build2027Script` set the numbers after sorting/filtering, with a server-rendered fallback number.
+- Update the related tests and the AGENTS.md pill-style rule (13px → 15px).
 - Deploy `generate-post`, insert the bulk job for 50 topics with `llama-lite`, and read the tokens from the job/AI usage logs.

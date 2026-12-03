@@ -105,7 +105,7 @@ Deno.test('Prompt titles are cut to 90 chars at a word break', () => {
   assertEquals(promptTitle('Mug'), 'Mug');
 });
 Deno.test('Parser keeps up to 4 pros and 3 cons', () => {
-  const r = economyRows('{"items":[{"id":1,"title":"Mug","pros":["aaaa","bbbb","cccc","dddd","eeee"],"cons":["Size might be small for some","Weight could feel heavy daily","Color may differ from photos","Batteries might not be included"]}]}', [1]).get(1);
+  const r = economyRows('{"items":[{"id":1,"title":"Mug","pros":["It holds plenty of coffee","The glaze resists chips well","It is dishwasher safe daily","The handle stays cool always","It stacks neatly in cupboards"],"cons":["Size might be small for some","Weight could feel heavy daily","Color may differ from photos","Batteries might not be included"]}]}', [1]).get(1);
   assertEquals(r?.pros?.length, MAX_PROS);
   assertEquals(r?.cons?.length, MAX_CONS);
 });
@@ -148,7 +148,7 @@ Deno.test('lite: facts sent once, one combined prompt, Turbo model', () => {
   if (_bp('l27-repair-0-3-c', p, _TURBO).model !== _TURBO) throw new Error('repair model');
 });
 Deno.test('lite: combined JSON parses description + pros/cons', () => {
-  const r = _rows(JSON.stringify({ items: [{ id: 2, title: 'Ceramic Coffee Mug', description: 'A mug. Nice.\n\nSecond para.', pros: ['Holds 14 oz', 'Ceramic body', 'Dishwasher safe'], cons: ['It might be too heavy for travel bags.', 'The handle could feel small for large hands.'] }] }), [2]).get(2)!;
+  const r = _rows(JSON.stringify({ items: [{ id: 2, title: 'Ceramic Coffee Mug', description: 'A mug. Nice.\n\nSecond para.', pros: ['It holds 14 oz of coffee', 'The ceramic body keeps drinks warm', 'It is safe in the dishwasher'], cons: ['It might be too heavy for travel bags.', 'The handle could feel small for large hands.'] }] }), [2]).get(2)!;
   if (!r.description?.includes('\n\n') || r.pros?.length !== 3 || r.cons?.length !== 2) throw new Error(JSON.stringify(r));
 });
 Deno.test('lite: paragraphs array joins into two paragraphs', () => {

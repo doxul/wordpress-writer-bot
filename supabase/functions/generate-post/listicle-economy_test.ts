@@ -172,3 +172,15 @@ Deno.test('repair batch needs 4+ distinct failing items', () => {
   if (_nbr([l(1), l(2), l(3)])) throw new Error('3 items must skip repair');
   if (!_nbr([l(1), l(2), l(3), l(4)])) throw new Error('4 items must repair');
 });
+
+import { isWeakPro, cleanPros } from './listicle-economy.ts';
+Deno.test('fragment pros are weak; full-sentence pros pass', () => {
+  assertEquals(isWeakPro('Real rose'), true);
+  assertEquals(isWeakPro("It's a real rose that lasts"), false);
+  assertEquals(isWeakPro('Comes with a gift box and'), true);
+  assertEquals(cleanPros(['Real rose', 'It comes in a gift box', 'It comes in a gift box.']), ['It comes in a gift box']);
+});
+Deno.test('one good pro left after cleanup triggers repair', () => {
+  const pros = cleanPros(['Real rose', 'Soft fabric', 'It ships with a velvet gift box']);
+  assertEquals(extrasShort({ pros, cons: ['It might wilt if left in direct sun', 'The box could arrive slightly dented'] }), true);
+});

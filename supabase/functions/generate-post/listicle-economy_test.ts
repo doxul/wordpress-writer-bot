@@ -98,8 +98,10 @@ Deno.test('Parser keeps up to 4 pros and 3 cons', () => {
   assertEquals(r?.pros?.length, MAX_PROS);
   assertEquals(r?.cons?.length, MAX_CONS);
 });
-Deno.test('Fewer than 3 pros or 2 cons is sent to repair', () => {
-  assertEquals(extrasShort({ pros: ['a', 'b'], cons: ['c', 'd'] }), true);
+Deno.test('2 pros and 2 cons pass; fewer is sent to repair', () => {
+  assertEquals(extrasShort({ pros: ['a', 'b'], cons: ['c', 'd'] }), false);
+  assertEquals(extrasShort({ pros: ['a', 'b'], cons: ['c'] }), true);
+  assertEquals(extrasShort({ pros: ['a'], cons: ['c', 'd'] }), true);
   assertEquals(extrasShort({ pros: ['a', 'b', 'c'], cons: ['d'] }), true);
   assertEquals(extrasShort({ pros: ['a', 'b', 'c'], cons: ['d', 'e'] }), false);
 });
@@ -119,6 +121,8 @@ Deno.test('pro-style cons are rejected, real drawbacks kept', () => {
   assertEquals(isWeakCon('Ideal for jogging and running'), true);
   assertEquals(isWeakCon('A Disney-themed board book for infants'), true);
   assertEquals(isWeakCon('Glass material could be fragile'), false);
+  assertEquals(isWeakCon('Stitching around the edges wears out over time'), false);
+  assertEquals(isWeakCon('Colors look duller than the listing photos'), false);
   assertEquals(cleanCons(['Soft fabric is easy to wash', 'Size might be small for adults'], ['Soft fabric is easy to wash']), ['Size might be small for adults']);
 });
 

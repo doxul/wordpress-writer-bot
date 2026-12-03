@@ -31,7 +31,7 @@ export function economyTokenLimit(label: string): number | undefined {
 export interface EconomyInput { id: number; title: string; facts: string; briefFacts?: string }
 export const PROMPT_TITLE_MAX = 90;
 export const BRIEF_FACTS_MAX = 250;
-export const MIN_PROS = 3, MAX_PROS = 4, MIN_CONS = 2, MAX_CONS = 3;
+export const MIN_PROS = 2, MAX_PROS = 4, MIN_CONS = 2, MAX_CONS = 3;
 /** Keyword-stuffed Amazon titles are cut at a word break before entering prompts (saves input tokens). */
 export function promptTitle(title: string, max = PROMPT_TITLE_MAX): string {
   const t = String(title || '').replace(/\s+/g, ' ').trim();
@@ -47,18 +47,18 @@ export function isWeakCon(con: string): boolean {
   if (WEAK_CON_START.test(c)) return true;
   if (c.split(/\s+/).filter(Boolean).length < 4) return true;
   if (/\b(and|or|the|a|an|to|of|for|with|but|is|might|may|could)$/i.test(c)) return true;
-  if (PRAISE_START.test(c)) return true;
-  return !DRAWBACK.test(c);
+  // Drawback words only rescue praise-sounding starts; plain drawback sentences pass without them.
+  return PRAISE_START.test(c) && !DRAWBACK.test(c);
 }
 const PRAISE_START = /^(ideal|perfect|great|excellent|offers?|offering|provides?|providing|features?|includes?|designed|made with|a|an|vibrates|lights up)\b/i;
-const DRAWBACK = /\b(might|may|could|can|can't|cannot|not|no|only|requires?|needs?|limited|small|smaller|large|bulky|heavy|fragile|expensive|pricey|costly|difficult|hard|less|lacks?|without|tricky|learning curve|wears?|fade|break|noisy|loud|sensitive|separately|assembly|batteries|setup|bigger)\b/i;
+const DRAWBACK = /\b(might|may|could|can|can't|cannot|not|no|only|takes?|uneven|thin|short|slight|slightly|occasionally|some users|price|requires?|needs?|limited|small|smaller|large|bulky|heavy|fragile|expensive|pricey|costly|difficult|hard|less|lacks?|without|tricky|learning curve|wears?|fade|break|noisy|loud|sensitive|separately|assembly|batteries|setup|bigger)\b/i;
 const norm = (x: string) => x.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 /** Drops weak cons and cons that repeat one of the product's pros. */
 export function cleanCons(cons: string[], pros: string[]): string[] {
   const p = new Set(pros.map(norm));
   return cons.filter((c) => !isWeakCon(c) && !p.has(norm(c)));
 }
-/** Pros/cons below the 3-pro / 2-con target get one structured repair. */
+/** Pros/cons below the 2-pro / 2-con pass minimum get one structured repair. */
 export function extrasShort(d?: { pros?: string[]; cons?: string[] }): boolean {
   return (d?.pros?.length || 0) < MIN_PROS || (d?.cons?.length || 0) < MIN_CONS;
 }

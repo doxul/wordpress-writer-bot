@@ -123,3 +123,13 @@ Deno.test('safeAiRewrite accepts trade stem clarifications', () => {
   assertEquals(safeAiRewrite('gifts for trades', 'gifts for tradesmen'), true);
   assertEquals(safeAiRewrite('gifts for trades', 'gifts for tradespeople'), true);
 });
+
+Deno.test('single-theme simplification drops one leading modifier only', () => {
+  assertEquals(safeAiRewrite('hostess gifts for people who have everything', 'gifts for people who have everything'), true);
+  assertEquals(safeAiRewrite("football valentine's gifts for him", "valentine's gifts for him"), true);
+  assertEquals(safeAiRewrite('gifts for football', 'gifts for football lovers'), true);
+  assertEquals(safeAiRewrite('football gifts', 'gifts for football lovers'), true);
+  assertEquals(safeAiRewrite('mom gifts for daughter', 'gifts for daughter'), false);
+  assertEquals(safeAiRewrite('hostess gifts', 'gifts'), false);
+  assertEquals(safeAiRewrite('gifts for him from mom', 'gifts from mom'), false);
+});

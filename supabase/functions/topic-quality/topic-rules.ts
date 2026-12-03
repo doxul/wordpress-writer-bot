@@ -213,6 +213,16 @@ const RELATIONSHIP_WORDS = new Set(['mother', 'father', 'mom', 'dad', 'mum', 'mo
 
 // AI may expand shorthand or add a clarifier, but may not discard the original idea.
 export function safeAiRewrite(before: string, after: string): boolean {
+  if (safeAiRewriteCore(before, after)) return true;
+  // Single-theme simplification: one modifier word before "gift(s)" may be dropped
+  // when the rest still names who/what it is for (stacked recipients, mashups).
+  const m = before.trim().toLowerCase().match(/^([a-z'’-]+)\s+(\S.*\bgifts?\b.*\bfor\s+\S.*)$/);
+  if (!m || RELATIONSHIP_WORDS.has(m[1]) || !/^[a-z'’-]+\s+(\S+\s+)?gifts?\b/.test(before.trim().toLowerCase())) return false;
+  if (meaningTokens(after).includes(m[1])) return false;
+  return safeAiRewriteCore(m[2], after);
+}
+
+function safeAiRewriteCore(before: string, after: string): boolean {
   if (!preservesNumbersAndDirection(before, after)) return false;
   const quantities = (s: string) => meaningTokens(s).filter((w) => QUANTITY_WORDS.test(w)).sort().join('|');
   if (quantities(before) !== quantities(after)) return false;

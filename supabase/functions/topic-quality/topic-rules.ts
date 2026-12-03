@@ -17,6 +17,10 @@ export const TYPOS: Record<string, string> = {
   womens: "women's", mens: "men's", childrens: "children's",
   glama: 'grandma', glamma: 'grandma', glammas: 'grandmas', glamas: 'grandmas',
   kidult: 'adult collector', kidults: 'adult collectors',
+  // US-English site: common Spanish recipient words become their English search term.
+  madres: 'mothers', madre: 'mother', padres: 'fathers', abuela: 'grandma', abuelas: 'grandmas', abuelo: 'grandpa', abuelos: 'grandparents',
+  retiros: 'retirees', retirados: 'retirees', hermana: 'sister', hermano: 'brother', esposa: 'wife', esposo: 'husband',
+  novia: 'girlfriend', novio: 'boyfriend', maestra: 'teacher', maestro: 'teacher', maestras: 'teachers', maestros: 'teachers', vaqueros: 'cowboys',
   teh: 'the', ofr: 'for', adn: 'and', wiht: 'with',
   recipie: 'recipe', receipe: 'recipe', recipies: 'recipes', receipes: 'recipes', chiken: 'chicken',
   netowrth: 'net worth', networth: 'net worth', biograpy: 'biography',
@@ -141,6 +145,27 @@ export function normalizeKey(s: string): string {
 export function stripPlatformTags(s: string): string {
   return s.replace(/\s+(?:on\s+)?(reddit|tiktok|pinterest|youtube|quora|forums?|amazon prime|amazon)\s*$/g, '').trim();
 }
+// Region-specific festivals and relative terms do not fit a US-English gift site.
+const NON_US_OCCASIONS = /\b(rakhi|raksha ?bandhan|bhai ?dooj|diwali|deepavali|eid|eidi|karva ?chauth|karwa ?chauth|onam|pongal|lohri|holi|bhabhi|bhabi|jiju|nanad)\b/;
+export function nonUsOccasionReason(s: string): string | null {
+  return NON_US_OCCASIONS.test(s) ? 'non-US festival / region-specific' : null;
+}
+// Shopping clutter is not part of a gift-guide title: "valentine's day gifts for her sale" -> "... for her".
+export function stripShoppingClutter(s: string): string {
+  const out = s.replace(/\s+(?:on sale|for sale|sales?|deals?|promo(?:tions?)?(?: codes?)?|coupons?(?: codes?)?|discounts?|clearance|near me|free shipping)\s*$/, '').trim();
+  return out !== s && /\bgifts?\b/.test(out) && !/\b(for|and|of|to)$/.test(out) ? out : s;
+}
+// Consoles are not recipients; their players are: "gifts for xbox" -> "gifts for xbox gamers".
+const GAMING_DEVICES = 'xbox(?: one| series [xs])?|playstation(?: \\d)?|ps[345]|nintendo switch|nintendo|switch|steam deck|gaming pc|wii|oculus|meta quest|vr';
+export function gamingAudience(s: string): string {
+  return s.replace(new RegExp(`\\b(gifts? for (?:an? )?)(${GAMING_DEVICES})$`), '$1$2 gamers');
+}
+// Three-letter recipients must be a recognizable word or acronym (qma, bsf are not).
+const KNOWN_SHORT = new Set(('mom dad men him her kid boy guy mum nan pop vet bff ceo cfo cto coo cna lpn emt ems dog cat son pet gal fan sis bro pal nun art tea car man gym dds dvm mba phd cpa rns nps god cop doc pig cow owl fox bee elk ram hen emu tot bae boo you all two one six ten she gfs bfs qbs dnd pta').split(' '));
+export function obscureAcronymReason(s: string): string | null {
+  const m = s.match(/\bgifts? for ([a-z]{3})s?$/);
+  return m && !KNOWN_SHORT.has(m[1]) && !KNOWN_SHORT.has(s.match(/([a-z]+)$/)![1]) ? 'nonsense: obscure acronym with no clear recipient' : null;
+}
 // "Gifts" as spiritual talents, not products to buy.
 export function spiritualGiftReason(s: string): string | null {
   return /\b(scripture|bible verses?|verses? about|spiritual gifts?|gifts? (?:of|from) (?:the )?(?:holy )?(?:god|spirit)|gifts? for god)\b/.test(s) ? 'spiritual gifts, not products' : null;
@@ -176,7 +201,8 @@ export function applyRules(lines: string[], niche = ''): RuleResult[] {
     cleaned = stripPlatformTags(cleaned);
     cleaned = fixTypos(cleaned, niche).replace(/\s+/g, ' ').trim();
     cleaned = dropOccasionMaterial(dropRepeatedRecipient(cleaned.split(' ').filter((w, i, ws) => i === 0 || w !== ws[i - 1]).join(' ')));
-    const junk = junkReason(cleaned) ?? questionReason(cleaned) ?? informationalReason(cleaned) ?? giftAfterForReason(cleaned) ?? nonUsCurrencyReason(cleaned) ?? bareNumberGiftRecipientReason(cleaned) ?? spiritualGiftReason(cleaned) ?? personalNameReason(cleaned) ?? vagueAudienceReason(cleaned);
+    if (/gift/i.test(niche)) cleaned = gamingAudience(stripShoppingClutter(cleaned));
+    const junk = junkReason(cleaned) ?? questionReason(cleaned) ?? informationalReason(cleaned) ?? giftAfterForReason(cleaned) ?? nonUsCurrencyReason(cleaned) ?? bareNumberGiftRecipientReason(cleaned) ?? spiritualGiftReason(cleaned) ?? personalNameReason(cleaned) ?? vagueAudienceReason(cleaned) ?? (/gift/i.test(niche) ? nonUsOccasionReason(cleaned) : null);
     if (junk) return { original, cleaned, verdict: 'removed' as const, reason: junk };
     const key = fuzzyKey(cleaned);
     if (seen.has(key)) return { original, cleaned, verdict: 'removed' as const, reason: 'duplicate after fixing' };
@@ -235,6 +261,21 @@ export function keepsMeaning(before: string, after: string): boolean {
 
 const QUANTITY_WORDS = /^(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)$/;
 const RELATIONSHIP_WORDS = new Set(['mother', 'father', 'mom', 'dad', 'mum', 'mommy', 'daddy', 'son', 'daughter', 'child', 'brother', 'sister', 'sitter', 'husband', 'wife', 'boyfriend', 'girlfriend', 'grandma', 'grandpa', 'grandmother', 'grandfather', 'aunt', 'uncle', 'cousin', 'nephew', 'niece']);
+
+// Minimum guards for a rewrite of an original the AI judged broken: ages, quantities,
+// from/for direction, relationship words and a short recipient must survive.
+export function criticalGuards(before: string, after: string): boolean {
+  const forLen = (x: string) => (x.toLowerCase().match(/\bfor\s+(.*)$/)?.[1] ?? '').split(/\s+/).filter(Boolean).length;
+  if (forLen(after) > Math.max(4, forLen(before)) || !preservesNumbersAndDirection(before, after)) return false;
+  const quantities = (s: string) => meaningTokens(s).filter((w) => QUANTITY_WORDS.test(w)).sort().join('|');
+  if (quantities(before) !== quantities(after)) return false;
+  if (/\bgifts?\b/.test(before) && !/\bgifts?\b/.test(after)) return false;
+  const kept = meaningTokens(after); const had = meaningTokens(before);
+  if (!had.filter((w) => RELATIONSHIP_WORDS.has(w)).every((w) => kept.includes(w))) return false;
+  // Never invent a recipient: the new "for ..." phrase must reuse an original word (clarifiers aside).
+  const recipient = meaningTokens(after.toLowerCase().match(/\bfor\s+(.*)$/)?.[1] ?? '').filter((w) => !/^(fan|lover|gamer|player|patient|people|owner|enthusiast|collector)$/.test(w));
+  return !recipient.length || recipient.some((w) => had.includes(w));
+}
 
 // AI may expand shorthand or add a clarifier, but may not discard the original idea.
 export function safeAiRewrite(before: string, after: string): boolean {

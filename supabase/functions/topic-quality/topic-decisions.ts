@@ -1,5 +1,5 @@
 import { z } from 'npm:zod@3';
-import { applyRules, fuzzyKey, safeAiRewrite, type RuleResult } from './topic-rules.ts';
+import { applyRules, criticalGuards, fuzzyKey, obscureAcronymReason, safeAiRewrite, type RuleResult } from './topic-rules.ts';
 
 export const REVIEW_REASONS = ['', 'off-niche', 'nonsense', 'local/store-only', 'news headline', 'game/in-game item', 'brand store', 'informational', 'other'] as const;
 const Review = z.object({
@@ -65,6 +65,11 @@ export function applyAiReviews(rows: RuleResult[], input: unknown, niche: string
       if (candidate.verdict !== 'removed' && !/^(\d+\+?\s+)?(best|top)\s+\d|^\d+\+?\s/.test(candidate.cleaned) && (safeAiRewrite(r.cleaned, candidate.cleaned) || (base !== r.cleaned && subsetOf(candidate.cleaned, base)))) {
         r.cleaned = candidate.cleaned; r.verdict = 'fixed'; r.reason = 'grammar/spelling'; return;
       }
+      // When the AI judged the original broken, its fix needs only the critical guards.
+      const flawed = !item.sense || item.reason === 'nonsense' || item.reason === 'brand store' || r.reason.startsWith('review:');
+      if (flawed && candidate.verdict !== 'removed' && !/^(\d+\+?\s+)?(best|top)\s+\d|^\d+\+?\s/.test(candidate.cleaned) && criticalGuards(r.cleaned, candidate.cleaned)) {
+        r.cleaned = candidate.cleaned; r.verdict = 'fixed'; r.reason = 'AI rewrite of flawed original'; return;
+      }
       // A fix that local rules reject (e.g. a typo "corrected" into a first name) condemns the original too.
       if (candidate.verdict === 'removed' && candidate.reason !== 'duplicate after fixing') { r.verdict = 'removed'; r.reason = candidate.reason; return; }
       // Do not keep a confidently nonsensical original merely because its fix was unsafe.
@@ -75,6 +80,8 @@ export function applyAiReviews(rows: RuleResult[], input: unknown, niche: string
       r.verdict = 'removed'; r.reason = 'nonsense: single-letter recipient has no clear meaning'; return;
     }
     const gift = /gift/i.test(niche);
+    const obscure = gift ? obscureAcronymReason(r.cleaned) : null;
+    if (obscure) { r.verdict = 'removed'; r.reason = obscure; return; }
     const amazon = gift && /\bamazon\b/.test(r.cleaned) && /\bgifts?\b/.test(r.cleaned);
     const fandom = gift && /\b(fans?|lovers?|gamers?|players?)\b/.test(r.cleaned);
     // Terse fragments may survive uncertainty, but a confident nonsense verdict is not grammar-only.

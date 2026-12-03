@@ -18,7 +18,7 @@ Deno.test('AI may expand a recognizable abbreviation', () => {
   const r = review('gifts for qbs', { fix: 'gifts for quarterbacks' });
   assertEquals(r.verdict, 'fixed');
   assertEquals(r.cleaned, 'gifts for quarterbacks');
-  assertEquals(review('gifts for xb', { fix: 'gifts for xbox' }).cleaned, 'gifts for xbox');
+  assertEquals(review('gifts for xb', { fix: 'gifts for xbox' }).cleaned, 'gifts for xbox gamers');
 });
 
 Deno.test('AI may add clarifying words without dropping the original idea', () => {
@@ -59,7 +59,7 @@ Deno.test('a lone-letter gift recipient needs a valid AI rewrite', () => {
   assertEquals(review('gifts for x').verdict, 'removed');
   const fixed = review('gifts for x', { fix: 'gifts for xbox' });
   assertEquals(fixed.verdict, 'fixed');
-  assertEquals(fixed.cleaned, 'gifts for xbox');
+  assertEquals(fixed.cleaned, 'gifts for xbox gamers');
 });
 
 Deno.test('repairable grammar is fixed before a false nonsense verdict', () => {
@@ -138,4 +138,25 @@ Deno.test('glued shop name may be dropped but nothing invented', () => {
     n: 1, niche: true, sense: false, fix, reason: 'brand store', confidence: 'high', explanation: 'store name prefix' }] }, 'gifts').results[0];
   assertEquals(run('luxe surgery recovery gifts').cleaned, 'luxe surgery recovery gifts');
   assertEquals(run('luxe surgery recovery gifts for nurses').cleaned, 'carakitonline surgery recovery luxe gifts for recovery');
+});
+
+Deno.test('user-reported keywords: US-English, clutter, gaming and acronyms', () => {
+  assertEquals(review('gifts for xbox').cleaned, 'gifts for xbox gamers');
+  assertEquals(review("valentine's day gifts for her sale").cleaned, "valentine's day gifts for her");
+  assertEquals(review('gifts for madres').cleaned, 'gifts for mothers');
+  assertEquals(review('gifts for retiros').cleaned, 'gifts for retirees');
+  for (const k of ['rakhi gifts for brother and bhabhi', 'eid gifts for sister-in-law', 'diwali gifts for employees']) assertEquals(review(k).verdict, 'removed');
+  assertEquals(review('gifts for qma').verdict, 'removed');
+  assertEquals(review('gifts for bsf').verdict, 'removed');
+  for (const k of ['gifts for mom', 'gifts for dads', 'gifts for ceo', 'gifts for kids', 'gifts for sales reps']) assertEquals(review(k).verdict === 'removed', false, k);
+});
+
+Deno.test('a flawed original takes the AI fix when only the critical guards pass', () => {
+  const r = review('gifts for nurse cute cheap stuff', { sense: false, reason: 'nonsense', fix: 'cute nurse gifts' });
+  assertEquals(r.verdict, 'fixed');
+  assertEquals(r.cleaned, 'cute nurse gifts');
+  const age = review('gifts for 13 year old fitness boy', { sense: false, reason: 'nonsense', fix: 'gifts for 14 year old athletes' });
+  assertEquals(age.verdict === 'fixed', false);
+  const rel = review('gifts for mom fitness yoga thing', { sense: false, reason: 'nonsense', fix: 'yoga gifts for women' });
+  assertEquals(rel.verdict === 'fixed', false);
 });

@@ -193,4 +193,5 @@ Deno.test('photo box is 360px (264px small) and Buy button has 30px above / 20px
   assert(/\.l27-imgbox img\{max-height:264px/.test(css));
   const card = build2027Card(1, { title: 'Mug', url: 'https://amazon.com/dp/X', image: 'https://x/y.jpg', price: '$10' } as any, 'A mug.', { pros: ['a', 'b'], cons: ['c', 'd'] } as any, brandPalette('#F2545B'));
   assert(card.includes('margin:30px 0 20px 0'));
+  assert(/\.l27-buy\{[^}]*padding:9px 24px/.test(css));
 });

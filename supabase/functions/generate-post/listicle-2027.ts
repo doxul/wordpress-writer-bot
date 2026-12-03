@@ -287,7 +287,7 @@ ${fontOk ? `.l27-filters,.l27-filters *,.l27-banner,.l27-banner *,.l27-pill,.l27
 .l27-imgbox{display:flex;align-items:center;justify-content:flex-start;height:360px;margin:50px 0 16px 0;background:#fff;}
 .l27-imgbox img{max-height:360px;max-width:100%;width:auto;height:auto;object-fit:contain;box-shadow:none !important;transition:transform .2s ease;}
 .l27-imgbox img:hover{transform:scale(1.04);}
-.l27-buy{display:inline-block;background:${pal.solid};color:${pal.onSolid} !important;font-weight:700;text-decoration:none !important;padding:12px 34px;border-radius:999px;transition:transform .15s ease,box-shadow .15s ease;box-shadow:0 4px 12px rgba(16,24,40,.12);}
+.l27-buy{display:inline-block;background:${pal.solid};color:${pal.onSolid} !important;font-weight:700;text-decoration:none !important;padding:9px 24px;border-radius:999px;transition:transform .15s ease,box-shadow .15s ease;box-shadow:0 4px 12px rgba(16,24,40,.12);}
 .l27-buy:hover{transform:translateY(-1px);box-shadow:0 6px 16px rgba(16,24,40,.18);}
 .l27-divider{border-top:2px dotted #CBD2DB;margin:4px 0 16px 0;}
 .l27-pills{display:flex;flex-wrap:nowrap;justify-content:flex-start;align-items:center;gap:12px;margin:0 0 20px 0;}

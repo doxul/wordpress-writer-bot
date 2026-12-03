@@ -1,5 +1,5 @@
 import { assertEquals, assert } from 'https://deno.land/std@0.224.0/assert/mod.ts';
-import { priceTier, tagFor, normalizeCategory, parseCategories, l27ItemCount, build2027FilterBar, priceBandOf, pickByPriceBands, buildStars, estimateRating, brandPalette, build2027Card, reviewsUrl, build2027Styles } from './listicle-2027.ts';
+import { priceTier, tagFor, normalizeCategory, parseCategories, l27ItemCount, build2027FilterBar, priceBandOf, pickByPriceBands, buildStars, estimateRating, brandPalette, build2027Card, reviewsUrl, build2027Styles, build2027Script } from './listicle-2027.ts';
 
 Deno.test('priceTier maps price to 1-5 dollar signs', () => {
   assertEquals(priceTier('$12.99'), 1);
@@ -111,11 +111,11 @@ Deno.test("2027 product titles are WordPress-styled H2s with brand underline", (
   if (/\.l27-post \*\{[^}]*font-family/.test(css)) throw new Error("font forced on all text");
 });
 
-Deno.test('rating label text keeps the 13px pill size, only star glyphs grow', () => {
+Deno.test('all pill text is 15px and rating stars match the pill size', () => {
   const css = build2027Styles(brandPalette("#E11D48"), "Poppins");
   if (/\.l27-stars span\{/.test(css)) throw new Error("star rule also sizes the rating label");
-  if (!/\.l27-stars span:not\(\.l27-pl\)\{font-size:1\.05rem;\}/.test(css)) throw new Error("star glyphs not sized");
-  if (!/\.l27-pill,\.l27-stars\{[^}]*font-size:13px/.test(css)) throw new Error("pill text not 13px");
+  if (!/\.l27-stars span:not\(\.l27-pl\)\{font-size:inherit;line-height:1;\}/.test(css)) throw new Error("stars not pill-sized");
+  if (!/\.l27-pill,\.l27-stars\{[^}]*font-size:15px/.test(css)) throw new Error("pill text not 15px");
 });
 
 import { pickDealItems, dealHeading, dealBadge, renderDealsBox, renderCriteriaBox, fallbackCriteria, cleanCriteria } from './listicle-2027.ts';
@@ -178,4 +178,11 @@ Deno.test('each product card is its own Custom HTML block; intro becomes paragra
   const blocks = [...out.matchAll(/<!-- wp:html -->\n([\s\S]*?)\n<!-- \/wp:html -->/g)].map((m) => m[1]);
   if (blocks.filter((b) => b.includes('l27-card')).length !== 2 || blocks.some((b) => (b.match(/l27-card/g) || []).length > 1)) throw new Error('cards not one per block');
   if ((out.match(/<!-- wp:paragraph -->/g) || []).length !== 2) throw new Error('intro paragraphs');
+});
+
+Deno.test('cards are numbered "1." with the title and renumbered by the script', () => {
+  const html = build2027Card(2, { title: 'Mug', url: 'https://amazon.com/dp/X', imageUrl: '' } as any, 'd', undefined, brandPalette('#E11D48'));
+  if (!html.includes('<span class="l27-num">2.</span> Mug')) throw new Error(html);
+  if (html.includes('#2') ) throw new Error('hash numbering');
+  if (!build2027Script().includes("nm.textContent=n+'.'")) throw new Error('no renumber');
 });

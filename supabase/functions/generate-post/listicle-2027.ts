@@ -224,9 +224,9 @@ export function build2027Card(num: number, p: Card2027, desc: string, extras: Pr
 <div class="l27-card${num <= 3 ? ' l27-top' : ''}" data-name="${esc(p.title.toLowerCase())}" data-price="${tier ?? 0}" data-tag="${esc(tag)}" data-pos="${num}">
   ${banner}
   <div class="l27-body">
-  <h2 class="l27-title">${esc(p.title)}</h2>
+  <h2 class="l27-title"><span class="l27-num">${num}.</span> ${esc(p.title)}</h2>
   ${p.imageUrl ? `<a href="${p.url}" target="_blank" rel="noopener noreferrer nofollow sponsored" class="l27-imgbox"><img src="${p.imageUrl}" alt="${esc(p.title)}" loading="lazy" /></a>` : ''}
-  <div style="text-align:left;margin:20px 0;"><a href="${p.url}" target="_blank" rel="noopener noreferrer nofollow sponsored" class="l27-buy">Buy on Amazon</a></div>
+  <div style="text-align:left;margin:50px 0;"><a href="${p.url}" target="_blank" rel="noopener noreferrer nofollow sponsored" class="l27-buy">Buy on Amazon</a></div>
   <div class="l27-divider"></div>
   <div class="l27-pills">${buildStars(rating, pal.accent, 'Our Rating')}${dollars}<span class="l27-pill">${tagIcon}${esc(tag)}</span><a class="l27-pill l27-rev" href="${reviewsUrl(p.asin, p.url)}" target="_blank" rel="noopener noreferrer nofollow sponsored">Read Reviews</a></div>
   ${paras}
@@ -282,17 +282,17 @@ ${fontOk ? `.l27-filters,.l27-filters *,.l27-banner,.l27-banner *,.l27-pill,.l27
 .l27-banner span::after{content:'';position:absolute;left:0;bottom:-10px;border-top:10px solid #000;border-left:10px solid transparent;}
 .l27-body{padding:22px 24px;}
 .l27-top .l27-body{padding-top:76px;}
-.l27-card h2.l27-title{margin:0;text-align:left;}
+.l27-card h2.l27-title{margin:0;text-align:left;}.l27-num{font:inherit;margin-right:4px;}
 .l27-title::after{content:"";display:block;width:48px;height:3px;background:${pal.accent};border-radius:2px;margin-top:8px;margin-bottom:10px;}
-.l27-imgbox{display:flex;align-items:center;justify-content:flex-start;height:300px;margin:0 0 16px 0;background:#fff;}
+.l27-imgbox{display:flex;align-items:center;justify-content:flex-start;height:300px;margin:50px 0 16px 0;background:#fff;}
 .l27-imgbox img{max-height:300px;max-width:100%;width:auto;height:auto;object-fit:contain;box-shadow:none !important;transition:transform .2s ease;}
 .l27-imgbox img:hover{transform:scale(1.04);}
 .l27-buy{display:inline-block;background:${pal.solid};color:${pal.onSolid} !important;font-weight:700;text-decoration:none !important;padding:12px 34px;border-radius:999px;transition:transform .15s ease,box-shadow .15s ease;box-shadow:0 4px 12px rgba(16,24,40,.12);}
 .l27-buy:hover{transform:translateY(-1px);box-shadow:0 6px 16px rgba(16,24,40,.18);}
 .l27-divider{border-top:2px dotted #CBD2DB;margin:4px 0 16px 0;}
 .l27-pills{display:flex;flex-wrap:nowrap;justify-content:flex-start;align-items:center;gap:12px;margin:0 0 20px 0;}
-.l27-pill,.l27-stars{display:inline-flex;align-items:center;gap:2px;background:#F6EDE9;border:0;color:#4A5568;border-radius:999px;padding:7px 16px;font-size:13px;font-weight:500;line-height:1.4;white-space:nowrap;flex:0 0 auto;}
-.l27-stars span:not(.l27-pl){font-size:1.05rem;}
+.l27-pill,.l27-stars{display:inline-flex;align-items:center;gap:2px;background:#F6EDE9;border:0;color:#4A5568;border-radius:999px;padding:7px 16px;font-size:15px;font-weight:500;line-height:1.4;white-space:nowrap;flex:0 0 auto;}
+.l27-stars span:not(.l27-pl){font-size:inherit;line-height:1;}
 .l27-pl{font-weight:500;margin-right:6px;color:#4A5568;}
 .l27-stars b{margin-left:5px;font-weight:500;}
 .l27-rev{text-decoration:none !important;transition:all .15s ease;}
@@ -304,7 +304,7 @@ ${fontOk ? `.l27-filters,.l27-filters *,.l27-banner,.l27-banner *,.l27-pill,.l27
 
 /** Inline filter/sort/search; posts render fine without it if WordPress strips scripts. */
 export function build2027Script(): string {
-  return `<script>(function(){var r=document;[].forEach.call(r.querySelectorAll('.l27d'),function(b){var end=+b.getAttribute('data-end')||0;function t(){var n=Date.now()/1e3;[].forEach.call(b.querySelectorAll('li[data-until]'),function(li){if(n>=+li.getAttribute('data-until'))li.style.display='none';});var live=[].filter.call(b.querySelectorAll('.l27d-grid li'),function(li){return li.style.display!=='none';}).length;if((end&&n>=end)||${DEALS_MIN}>live){b.style.display='none';return false;}if(!end)return false;var d=Math.max(0,Math.floor(end-n)),v=[Math.min(99,Math.floor(d/3600)),Math.floor(d%3600/60),d%60],u=b.querySelectorAll('.l27d-u');[].forEach.call(u,function(el,i){var q=el.querySelectorAll('b'),p=('0'+v[i]).slice(-2);if(q.length>1){q[0].textContent=p.charAt(0);q[1].textContent=p.charAt(1);}});return true;}if(t()){var k=setInterval(function(){if(!t())clearInterval(k);},1000);}});var s={price:'0',tag:'',sort:'pos',q:''};var cards=[].slice.call(r.querySelectorAll('.l27-card'));if(!cards.length)return;var slots=cards.map(function(c){var m=document.createElement('span');m.style.display='none';c.parentNode.insertBefore(m,c);return m;});var sels=[].slice.call(r.querySelectorAll('.l27-sel'));var q=r.querySelector('.l27-search');function apply(){var n=0;cards.slice().sort(function(a,b){if(s.sort==='az')return a.dataset.name.localeCompare(b.dataset.name);if(s.sort==='za')return b.dataset.name.localeCompare(a.dataset.name);return a.dataset.pos-b.dataset.pos;}).forEach(function(c,i){slots[i].parentNode.insertBefore(c,slots[i].nextSibling);var ok=(s.price==='0'||c.dataset.price===s.price)&&(!s.tag||c.dataset.tag===s.tag)&&(!s.q||c.dataset.name.indexOf(s.q)>-1);c.style.display=ok?'':'none';if(ok)n++;});var e=r.querySelector('.l27-empty');if(e)e.style.display=n?'none':'';}sels.forEach(function(x){x.addEventListener('change',function(){s[x.dataset.g]=x.value;apply();});});if(q)q.addEventListener('input',function(){s.q=q.value.trim().toLowerCase();apply();});r.addEventListener('click',function(e){if(e.target.closest('.l27-clear')){s={price:'0',tag:'',sort:'pos',q:''};if(q)q.value='';sels.forEach(function(x){x.selectedIndex=0;});apply();}});})();</script>`;
+  return `<script>(function(){var r=document;[].forEach.call(r.querySelectorAll('.l27d'),function(b){var end=+b.getAttribute('data-end')||0;function t(){var n=Date.now()/1e3;[].forEach.call(b.querySelectorAll('li[data-until]'),function(li){if(n>=+li.getAttribute('data-until'))li.style.display='none';});var live=[].filter.call(b.querySelectorAll('.l27d-grid li'),function(li){return li.style.display!=='none';}).length;if((end&&n>=end)||${DEALS_MIN}>live){b.style.display='none';return false;}if(!end)return false;var d=Math.max(0,Math.floor(end-n)),v=[Math.min(99,Math.floor(d/3600)),Math.floor(d%3600/60),d%60],u=b.querySelectorAll('.l27d-u');[].forEach.call(u,function(el,i){var q=el.querySelectorAll('b'),p=('0'+v[i]).slice(-2);if(q.length>1){q[0].textContent=p.charAt(0);q[1].textContent=p.charAt(1);}});return true;}if(t()){var k=setInterval(function(){if(!t())clearInterval(k);},1000);}});var s={price:'0',tag:'',sort:'pos',q:''};var cards=[].slice.call(r.querySelectorAll('.l27-card'));if(!cards.length)return;var slots=cards.map(function(c){var m=document.createElement('span');m.style.display='none';c.parentNode.insertBefore(m,c);return m;});var sels=[].slice.call(r.querySelectorAll('.l27-sel'));var q=r.querySelector('.l27-search');function apply(){var n=0;cards.slice().sort(function(a,b){if(s.sort==='az')return a.dataset.name.localeCompare(b.dataset.name);if(s.sort==='za')return b.dataset.name.localeCompare(a.dataset.name);return a.dataset.pos-b.dataset.pos;}).forEach(function(c,i){slots[i].parentNode.insertBefore(c,slots[i].nextSibling);var ok=(s.price==='0'||c.dataset.price===s.price)&&(!s.tag||c.dataset.tag===s.tag)&&(!s.q||c.dataset.name.indexOf(s.q)>-1);c.style.display=ok?'':'none';if(ok){n++;var nm=c.querySelector('.l27-num');if(nm)nm.textContent=n+'.';}});var e=r.querySelector('.l27-empty');if(e)e.style.display=n?'none':'';}sels.forEach(function(x){x.addEventListener('change',function(){s[x.dataset.g]=x.value;apply();});});if(q)q.addEventListener('input',function(){s.q=q.value.trim().toLowerCase();apply();});r.addEventListener('click',function(e){if(e.target.closest('.l27-clear')){s={price:'0',tag:'',sort:'pos',q:''};if(q)q.value='';sels.forEach(function(x){x.selectedIndex=0;});apply();}});})();</script>`;
 }
 
 // ---- Deals box (GiftRabbit "Cyber Monday deals on …") and selection-criteria callout ----

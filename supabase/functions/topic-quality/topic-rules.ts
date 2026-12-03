@@ -150,9 +150,15 @@ function editDistance(a: string, b: string): number {
   return row[b.length];
 }
 
+function preservesNumbersAndDirection(before: string, after: string): boolean {
+  if (/\bfrom\b/i.test(before) !== /\bfrom\b/i.test(after)) return false;
+  const numbers = (s: string) => (normalizeKey(s).match(/\b\d+(?:st|nd|rd|th)?/g) ?? []).sort();
+  return numbers(before).join('|') === numbers(after).join('|');
+}
+
 // Require every content word and number to survive; never punish a rejected edit.
 export function keepsMeaning(before: string, after: string): boolean {
-  if (/\bfrom\b/i.test(before) !== /\bfrom\b/i.test(after)) return false;
+  if (!preservesNumbersAndDirection(before, after)) return false;
   const a = meaningTokens(before); const b = meaningTokens(after);
   if (!a.length || a.length !== b.length) return false;
   const unmatched = [...b]; const missing: string[] = [];
@@ -168,4 +174,37 @@ export function keepsMeaning(before: string, after: string): boolean {
   if (recipients.has(x) && recipients.has(y)) return false;
   if (/\d/.test(x + y) || Math.min(x.length, y.length) < 5) return false;
   return editDistance(x, y) <= (Math.min(x.length, y.length) >= 7 ? 2 : 1);
+}
+
+const QUANTITY_WORDS = /^(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)$/;
+const RELATIONSHIP_WORDS = new Set(['mother', 'father', 'mom', 'dad', 'mum', 'mommy', 'daddy', 'son', 'daughter', 'child', 'brother', 'sister', 'sitter', 'husband', 'wife', 'boyfriend', 'girlfriend', 'grandma', 'grandpa', 'grandmother', 'grandfather', 'aunt', 'uncle', 'cousin', 'nephew', 'niece']);
+
+// AI may expand shorthand or add a clarifier, but may not discard the original idea.
+export function safeAiRewrite(before: string, after: string): boolean {
+  if (!preservesNumbersAndDirection(before, after)) return false;
+  const quantities = (s: string) => meaningTokens(s).filter((w) => QUANTITY_WORDS.test(w)).sort().join('|');
+  if (quantities(before) !== quantities(after)) return false;
+  if (keepsMeaning(before, after)) return true;
+
+  const original = meaningTokens(before);
+  const unmatched = [...meaningTokens(after)];
+  let abbreviationUsed = false;
+  for (const word of original) {
+    const exact = unmatched.indexOf(word);
+    if (exact >= 0) { unmatched.splice(exact, 1); continue; }
+
+    // Joined/split compounds are equivalent: goodluck = good luck.
+    let compound = -1;
+    for (let i = 0; i < unmatched.length - 1; i++) {
+      if (unmatched[i] + unmatched[i + 1] === word) { compound = i; break; }
+    }
+    if (compound >= 0) { unmatched.splice(compound, 2); continue; }
+
+    // Permit one recognizable short-form expansion, such as qbs -> quarterbacks.
+    const expansion = !abbreviationUsed && word.length <= 4 && !RELATIONSHIP_WORDS.has(word)
+      ? unmatched.findIndex((w) => w.length >= 4 && w[0] === word[0]) : -1;
+    if (expansion >= 0) { unmatched.splice(expansion, 1); abbreviationUsed = true; continue; }
+    return false;
+  }
+  return true;
 }

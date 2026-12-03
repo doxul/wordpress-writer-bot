@@ -8,10 +8,58 @@ function review(name: string, overrides: Record<string, unknown> = {}) {
   }] }, 'gifts').results[0];
 }
 
-Deno.test('unsafe AI edits preserve original rather than remove it', () => {
+Deno.test('unsafe AI edits preserve a valid original rather than changing its recipient', () => {
   const r = review('gifts for dogs birthday', { fix: 'gifts for birthday party guests' });
   assertEquals(r.verdict, 'keep');
   assertEquals(r.cleaned, 'gifts for dogs birthday');
+});
+
+Deno.test('AI may expand a recognizable abbreviation', () => {
+  const r = review('gifts for qbs', { fix: 'gifts for quarterbacks' });
+  assertEquals(r.verdict, 'fixed');
+  assertEquals(r.cleaned, 'gifts for quarterbacks');
+  assertEquals(review('gifts for xb', { fix: 'gifts for xbox' }).cleaned, 'gifts for xbox');
+});
+
+Deno.test('AI may add clarifying words without dropping the original idea', () => {
+  const r = review('gifts for pancreatitis', { fix: 'gifts for pancreatitis patients' });
+  assertEquals(r.verdict, 'fixed');
+  assertEquals(r.cleaned, 'gifts for pancreatitis patients');
+  assertEquals(review('gifts for goodluck', { fix: 'good luck gifts' }).cleaned, 'good luck gifts');
+});
+
+Deno.test('AI rewrites cannot change ages or quantities', () => {
+  for (const [name, fix] of [
+    ['gifts for 13 year old boy', 'gifts for 14 year old boy'],
+    ['gifts for 50th anniversary', 'gifts for 60th anniversary'],
+    ['gifts for two mothers', 'gifts for three mothers'],
+  ]) {
+    const r = review(name, { fix });
+    assertEquals(r.verdict, 'keep');
+    assertEquals(r.cleaned, name);
+  }
+});
+
+Deno.test('AI rewrites cannot reverse gift direction', () => {
+  const r = review('gifts from daughter', { fix: 'gifts for daughter' });
+  assertEquals(r.verdict, 'keep');
+  assertEquals(r.cleaned, 'gifts from daughter');
+});
+
+Deno.test('an unsalvageable original is removed when its AI rewrite is unsafe', () => {
+  const r = review('gifts for x', {
+    niche: false, sense: false, fix: 'gifts for birthday party guests', reason: 'nonsense',
+    explanation: 'The single-letter recipient has no interpretable meaning',
+  });
+  assertEquals(r.verdict, 'removed');
+  assertEquals(r.reason.startsWith('nonsense:'), true);
+});
+
+Deno.test('a lone-letter gift recipient needs a valid AI rewrite', () => {
+  assertEquals(review('gifts for x').verdict, 'removed');
+  const fixed = review('gifts for x', { fix: 'gifts for xbox' });
+  assertEquals(fixed.verdict, 'fixed');
+  assertEquals(fixed.cleaned, 'gifts for xbox');
 });
 
 Deno.test('repairable grammar is fixed before a false nonsense verdict', () => {

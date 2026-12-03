@@ -15,7 +15,7 @@ const Body = z.object({
 const json = (b: unknown, status = 200) =>
   new Response(JSON.stringify(b), { status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
 
-// Lovable AI credits ran out; DeepInfra DeepSeek is the project's paid model account.
+// Lovable AI credits ran out; keyword reviews use DeepInfra Llama 3.3 70B Turbo (user choice: best quality per cost).
 async function ask(prompt: string, structured = false): Promise<string> {
   const key = Deno.env.get('DEEPINFRA_API_KEY');
   if (!key) throw new Error('DEEPINFRA_API_KEY is not configured');
@@ -23,7 +23,7 @@ async function ask(prompt: string, structured = false): Promise<string> {
     method: 'POST', signal: AbortSignal.timeout(40_000),
     headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      model: 'deepseek-ai/DeepSeek-V4-Flash-0731', temperature: 0, max_tokens: 8000,
+      model: 'meta-llama/Llama-3.3-70B-Instruct-Turbo', temperature: 0, max_tokens: 8000,
       messages: [{ role: 'user', content: structured ? `${prompt}\nReply with only a JSON object: {"reviews":[{"n","niche","sense","fix","reason","confidence","explanation"}]}` : prompt }],
       ...(structured ? { response_format: { type: 'json_object' } } : {}),
     }),

@@ -2,7 +2,7 @@ import { DI_VISION_CHAIN, DI_VISION_PRIMARY, parseVisionJson } from './vision-ch
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { recipeImageQueries } from './recipe-image-queries.ts';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { ECONOMY_CHUNK, ECONOMY_PROSE, economyModel, economyTokenLimit, economyPrompts, economyRows, economyCriteria, copiedPhrases, economyProseFor, ECONOMY_PROSE_TURBO, l27BatchPrompt, l27RepairLabel, type L27BatchPrompt, isL27Lite, liteCombinedPrompt, LITE_FACTS_MAX, LITE_CHUNK, L27_MIN_PRODUCTS, extrasShort, BRIEF_FACTS_MAX, needsBatchRepair } from './listicle-economy.ts';
+import { ECONOMY_CHUNK, ECONOMY_PROSE, economyModel, economyTokenLimit, economyPrompts, economyRows, economyCriteria, copiedPhrases, economyProseFor, ECONOMY_PROSE_TURBO, l27BatchPrompt, l27RepairLabel, type L27BatchPrompt, isL27Lite, liteCombinedPrompt, LITE_FACTS_MAX, LITE_CHUNK, L27_MIN_PRODUCTS, extrasShort, BRIEF_FACTS_MAX, needsBatchRepair, descriptionLengthOk } from './listicle-economy.ts';
 import { spreadParagraphs, stepLinesHtml, wordCount, flattenSteps } from './recipe-spacing.ts';
 import { needsListicleRepair, LISTICLE_LLAMA, isListicleLlamaOnly, isListicleMistralOnly, isListicleLlamaQwen, LISTICLE_QWEN, isListicleDeepSeekOnly, resolveListicleModel, listicleRepairModel } from './listicle-models.ts';
 import { pickTop3ByReviews, pickTop3ByReviewOrder, top3AmazonQuery, top3BroaderQueries, pickTop3ByAmazonOrder, audienceGender, productConflictsAudience, audienceAge, productConflictsAge, nameFromAmazonTitle, acceptProductName, acceptLooseProductName, productNameKey, buildTop3Section, buildTop3ProductBlock, amazonButtonStyle, top3FontStyle, buildExtrasPrompt, parseExtras, stripIntroPreamble, isRefusalDescription, chunkIndexes, TOP3_DESC_CHUNK, productFactSheet, itemTypeWord, descriptionDrifts, isFillerOnlyName, isVagueProductName, properCaseName, nameMatchesDescription, factFallbackName, copiesAmazonWording, moreHeading, listOrderTopLast } from './listicle-top3.ts';
@@ -1505,7 +1505,7 @@ async function generateEconomyProducts(products: AmazonProduct[], topic: string,
       const product = products[id];
       const validDescription = (raw: string) => {
         const d = enforceDescriptionLimits(cleanDescription(raw), limits);
-        return d.length >= 40 && d.split(/\n\s*\n/).filter(Boolean).length >= 2 && !isRefusalDescription(d)
+        return descriptionLengthOk(d) && !isRefusalDescription(d)
           && !descriptionDrifts(d, product) && !copiesAmazonWording(d, product) ? d : '';
       };
       const validTitle = (raw: string, description: string) => {
@@ -1576,7 +1576,7 @@ async function generateEconomyProducts(products: AmazonProduct[], topic: string,
       }
       if (!description || !detail?.pros?.length || !detail?.cons?.length) {
         console.warn(`L27 rejected product ${id}: amazon=${product.title.slice(0, 180)} descriptionValid=${!!description} nameValid=${!!name} pros=${detail?.pros?.length || 0} cons=${detail?.cons?.length || 0} rawName=${detail?.title || ''} rawDescription=${descriptions.get(id)?.description || ''}`);
-        const reason = !lastDescription ? 'missing description' : descriptionDrifts(lastDescription, product) ? 'description misses item type' : copiesAmazonWording(lastDescription, product) ? 'description copies Amazon' : !description ? 'description length, paragraphs or uniqueness' : !name ? 'product name' : 'pros/cons';
+        const reason = !lastDescription ? 'missing description' : descriptionDrifts(lastDescription, product) ? 'description misses item type' : copiesAmazonWording(lastDescription, product) ? 'description copies Amazon' : !description ? 'description word length or uniqueness' : !name ? 'product name' : 'pros/cons';
         console.warn(`L27 final rejected description: ${lastDescription}`);
         throw new Error(`Listicle 2027 quality check failed for product ${id + 1} (${reason}); retry this post rather than publishing incomplete content.`);
       }

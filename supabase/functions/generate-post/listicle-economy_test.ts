@@ -1,6 +1,17 @@
 import { assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
 import { ECONOMY_CHUNK, economyModel, economyTokenLimit, economyPrompts, economyRows, copiedPhrases, economyProseFor, l27BatchPrompt } from './listicle-economy.ts';
 import { normalizeCategory } from './listicle-2027.ts';
+import { descriptionLengthOk } from './listicle-economy.ts';
+
+Deno.test('One thorough paragraph passes the description word minimum; short descriptions do not', () => {
+  const paragraph = 'This ceramic mug holds a generous serving of coffee for a relaxed morning at home. Its wide handle gives the recipient a comfortable place to grip while the solid base helps it sit steadily on a desk beside their breakfast.';
+  assertEquals(paragraph.split(/\s+/).length, 40);
+  assertEquals(descriptionLengthOk(paragraph), true);
+  assertEquals(descriptionLengthOk(paragraph.replace('Its wide', '\n\nIts wide')), true);
+  assertEquals(descriptionLengthOk(paragraph.split(/\s+/).slice(0, 39).join(' ')), false);
+  assertEquals(descriptionLengthOk('A ceramic mug for morning coffee.\n\nIt sits on a desk.'), false);
+  assertEquals(descriptionLengthOk(''), false);
+});
 
 Deno.test('Option C keeps prose on 8B', () => {
   assertEquals(economyModel('l27-prose'), 'meta-llama/Meta-Llama-3.1-8B-Instruct');

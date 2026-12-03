@@ -32,6 +32,11 @@ export interface EconomyInput { id: number; title: string; facts: string; briefF
 export const PROMPT_TITLE_MAX = 90;
 export const BRIEF_FACTS_MAX = 250;
 export const MIN_PROS = 2, MAX_PROS = 4, MIN_CONS = 2, MAX_CONS = 3;
+/** One substantial paragraph is enough; paragraph breaks do not determine quality. */
+export const L27_MIN_DESCRIPTION_WORDS = 40;
+export function descriptionLengthOk(description: string): boolean {
+  return description.trim().split(/\s+/).filter(Boolean).length >= L27_MIN_DESCRIPTION_WORDS;
+}
 /** Keyword-stuffed Amazon titles are cut at a word break before entering prompts (saves input tokens). */
 export function promptTitle(title: string, max = PROMPT_TITLE_MAX): string {
   const t = String(title || '').replace(/\s+/g, ' ').trim();

@@ -89,10 +89,10 @@ Deno.test('an off-niche verdict cannot be rescued by its grammar rewrite', () =>
   assertEquals(r.reason.startsWith('off-niche:'), true);
 });
 
-Deno.test('professional acronyms expand only when all initials line up', () => {
-  const fixed = review('gifts for pmhnp', { fix: 'gifts for psychiatric mental health nurse practitioners' });
-  assertEquals(fixed.verdict, 'fixed');
-  assertEquals(fixed.cleaned, 'gifts for psychiatric mental health nurse practitioners');
+Deno.test('professional acronyms expand to a short main profession, never a long credential', () => {
+  assertEquals(review('gifts for pmhnp', { fix: 'gifts for nurse practitioners' }).cleaned, 'gifts for nurse practitioners');
+  assertEquals(review('gifts for pmhnp', { fix: 'gifts for psychiatric mental health nurse practitioners' }).cleaned, 'gifts for pmhnp');
+  assertEquals(review('gifts for barbera', { fix: 'gifts for barbara' }).verdict, 'removed');
   assertEquals(review('gifts for bsf', { fix: 'gifts for best friends' }).cleaned, 'gifts for best friends');
 });
 

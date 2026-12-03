@@ -15,6 +15,7 @@ export const TYPOS: Record<string, string> = {
   wedding: 'wedding', weding: 'wedding', personalised: 'personalized', personlized: 'personalized',
   recieve: 'receive', freind: 'friend', freinds: 'friends', firend: 'friend', grandpa: 'grandpa',
   womens: "women's", mens: "men's", childrens: "children's",
+  glama: 'grandma', glamma: 'grandma', glammas: 'grandmas', glamas: 'grandmas',
   teh: 'the', ofr: 'for', adn: 'and', wiht: 'with',
   recipie: 'recipe', receipe: 'recipe', recipies: 'recipes', receipes: 'recipes', chiken: 'chicken',
   netowrth: 'net worth', networth: 'net worth', biograpy: 'biography',
@@ -143,6 +144,29 @@ export function stripPlatformTags(s: string): string {
 export function spiritualGiftReason(s: string): string | null {
   return /\b(scripture|bible verses?|verses? about|spiritual gifts?|gifts? (?:of|from) (?:the )?(?:holy )?(?:god|spirit)|gifts? for god)\b/.test(s) ? 'spiritual gifts, not products' : null;
 }
+// Private first names are not gift-guide audiences: "gifts for barbara" (also typo'd "barbera").
+const FIRST_NAMES = new Set(('barbara barbera robyn robin michael david james john robert william richard thomas christopher daniel matthew anthony donald steven paul andrew joshua kenneth kevin brian george timothy ronald jason edward jeffrey ryan jacob gary nicholas eric jonathan stephen larry justin scott brandon benjamin samuel gregory alexander patrick dennis tyler aaron jose adam nathan henry zachary douglas peter kyle noah ethan jeremy walter christian keith roger terry austin sean gerald carl harold dylan arthur lawrence jordan jesse bryan billy bruce gabriel joe logan alan juan albert willie elijah wayne randy vincent liam mason ' +
+  'mary patricia jennifer linda elizabeth susan jessica sarah karen lisa nancy betty sandra margaret ashley kimberly emily donna michelle carol amanda melissa deborah stephanie rebecca sharon laura cynthia dorothy amy kathleen angela shirley brenda emma anna pamela nicole samantha katherine christine helen debra rachel carolyn janet maria catherine heather diane olivia julie joyce victoria ruth virginia lauren kelly christina joan evelyn judith andrea hannah megan cheryl jacqueline martha madison teresa gloria sara janice kathryn abigail sophia frances jean alice judy isabella julia beverly denise danielle marilyn amber brittany diana natalie charlotte kayla alexis lori ava mia harper ella chloe zoey riley nora lily aria jenna becky kathy debbie tammy wendy').split(' '));
+export function personalNameReason(s: string): string | null {
+  const m = s.match(/\bgifts?\s+for\s+([a-z]+)$/);
+  return m && FIRST_NAMES.has(m[1]) ? "nonsense: a private person's first name" : null;
+}
+
+// Digital/abstract audiences are not giftable personas.
+export function vagueAudienceReason(s: string): string | null {
+  return /\bgifts?\s+for\s+(?:my\s+|your\s+)?(followers|subscribers|viewers|likers|users|members|audiences?|everyone|anyone|people)$/.test(s) ? 'too vague: no clear recipient persona' : null;
+}
+
+// A material word on a non-anniversary occasion is clutter: "pearl gifts for valentine's day" -> "valentine's day gifts".
+const MATERIALS = 'pearl|wood|wooden|gold|golden|silver|leather|crystal|diamond|paper|cotton|tin|copper|bronze|steel|iron|glass|ruby|sapphire|emerald|lace|silk|wool';
+export function dropOccasionMaterial(s: string): string {
+  if (/anniversary/.test(s)) return s;
+  const m = s.match(new RegExp(`^(?:${MATERIALS})\\s+gifts?\\s+for\\s+((?:valentine'?s?|mother'?s?|father'?s?|christmas|easter|halloween|thanksgiving|hanukkah|new year'?s?|graduation|birthday)(?:\\s+day|\\s+eve)?)$`));
+  if (m) return `${m[1]} gifts`;
+  const n = s.match(new RegExp(`^(?:${MATERIALS})\\s+((?:valentine'?s?|mother'?s?|father'?s?|christmas|easter|halloween|thanksgiving)(?:\\s+day)?\\s+gifts?)$`));
+  return n ? n[1] : s;
+}
+
 export function applyRules(lines: string[], niche = ''): RuleResult[] {
   const seen = new Set<string>();
   return lines.map((original) => {
@@ -150,8 +174,8 @@ export function applyRules(lines: string[], niche = ''): RuleResult[] {
     cleaned = cleaned.replace(/\b(for|in|of|and|with|the)\s*$/g, '').trim();
     cleaned = stripPlatformTags(cleaned);
     cleaned = fixTypos(cleaned, niche).replace(/\s+/g, ' ').trim();
-    cleaned = dropRepeatedRecipient(cleaned.split(' ').filter((w, i, ws) => i === 0 || w !== ws[i - 1]).join(' '));
-    const junk = junkReason(cleaned) ?? questionReason(cleaned) ?? informationalReason(cleaned) ?? giftAfterForReason(cleaned) ?? nonUsCurrencyReason(cleaned) ?? bareNumberGiftRecipientReason(cleaned) ?? spiritualGiftReason(cleaned);
+    cleaned = dropOccasionMaterial(dropRepeatedRecipient(cleaned.split(' ').filter((w, i, ws) => i === 0 || w !== ws[i - 1]).join(' ')));
+    const junk = junkReason(cleaned) ?? questionReason(cleaned) ?? informationalReason(cleaned) ?? giftAfterForReason(cleaned) ?? nonUsCurrencyReason(cleaned) ?? bareNumberGiftRecipientReason(cleaned) ?? spiritualGiftReason(cleaned) ?? personalNameReason(cleaned) ?? vagueAudienceReason(cleaned);
     if (junk) return { original, cleaned, verdict: 'removed' as const, reason: junk };
     const key = fuzzyKey(cleaned);
     if (seen.has(key)) return { original, cleaned, verdict: 'removed' as const, reason: 'duplicate after fixing' };
@@ -224,6 +248,9 @@ export function safeAiRewrite(before: string, after: string): boolean {
 }
 
 function safeAiRewriteCore(before: string, after: string): boolean {
+  // Unwieldy recipients make bad titles: cap the phrase after "for" at 4 words unless the original was as long.
+  const forLen = (x: string) => (x.toLowerCase().match(/\bfor\s+(.*)$/)?.[1] ?? '').split(/\s+/).filter(Boolean).length;
+  if (forLen(after) > Math.max(4, forLen(before))) return false;
   if (!preservesNumbersAndDirection(before, after)) return false;
   const quantities = (s: string) => meaningTokens(s).filter((w) => QUANTITY_WORDS.test(w)).sort().join('|');
   if (quantities(before) !== quantities(after)) return false;
@@ -254,10 +281,11 @@ function safeAiRewriteCore(before: string, after: string): boolean {
     // Professional acronyms may expand when every initial lines up: pmhnp ->
     // psychiatric mental health nurse practitioners. This avoids arbitrary long guesses.
     const phraseExpansion = !abbreviationUsed && word.length >= 4 && word.length <= 6 && !RELATIONSHIP_WORDS.has(word)
-      ? unmatched.findIndex((_, start) => start + word.length <= unmatched.length &&
-        unmatched.slice(start, start + word.length).map((w) => w[0]).join('') === word)
-      : -1;
-    if (phraseExpansion >= 0) { unmatched.splice(phraseExpansion, word.length); abbreviationUsed = true; continue; }
+      ? [3, 2].map((len) => len <= word.length ? unmatched.findIndex((_, start) => start + len <= unmatched.length &&
+        unmatched.slice(start, start + len).map((w) => w[0]).join('') === (len === word.length ? word : word.slice(-len))) : -1)
+      : [-1, -1];
+    const pLen = phraseExpansion[0] >= 0 ? 3 : phraseExpansion[1] >= 0 ? 2 : 0;
+    if (pLen) { unmatched.splice(phraseExpansion[pLen === 3 ? 0 : 1], pLen); abbreviationUsed = true; continue; }
     // Hyphenated expansions keep their small words in the initials: sahm -> stay-at-home mom.
     const acro = word.replace(/s$/, '');
     const hyphen = !abbreviationUsed && acro.length >= 3 && acro.length <= 5 && !RELATIONSHIP_WORDS.has(word)

@@ -3,3 +3,5 @@
 - Commercial-only: local `informationalReason`/`giftAfterForReason` reject info sentences and "X for gifts"; brackets are stripped and AI-reworded — affiliate posts need buyer-intent titles.
 - US-only gift budgets: local tested rules reject non-US currencies and bare numeric recipients such as "gifts for 86", while explicit ages, birthdays, ordinals and US-dollar budgets remain valid.
 - Gift-niche prompt explains posts are titled "30 Best [keyword]" but fixes must never add numbers/"best"/"top" (rejected in `applyAiReviews`); local tested rules strip platform tags (reddit, on amazon), remove spiritual "gifts", collapse "men's … gifts for men"; `safeAiRewrite` accepts hyphenated acronyms (sahms → stay-at-home moms) and decades as ages (70s → 70 year olds).
+
+- Local tested rules remove private first names (also when an AI typo fix yields one), vague digital audiences (followers/subscribers), drop material words on non-anniversary occasions (pearl gifts for valentine's day → valentine's day gifts), map glama → grandma, and cap rewritten recipients at 4 words (pmhnp → nurse practitioners) — the AI let these through.

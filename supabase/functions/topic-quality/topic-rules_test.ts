@@ -133,3 +133,16 @@ Deno.test('single-theme simplification drops one leading modifier only', () => {
   assertEquals(safeAiRewrite('hostess gifts', 'gifts'), false);
   assertEquals(safeAiRewrite('gifts for him from mom', 'gifts from mom'), false);
 });
+
+import { applyRules as ar2, safeAiRewrite as sar2 } from './topic-rules.ts';
+Deno.test('names, vague audiences, occasion materials, slang, short acronym expansions', () => {
+  const r = (s: string) => ar2([s], 'gifts')[0];
+  if (r('gifts for barbara').verdict !== 'removed' || r('gifts for barbera').verdict !== 'removed') throw new Error('name kept');
+  if (r('gifts for followers').verdict !== 'removed') throw new Error('vague kept');
+  if (r("pearl gifts for valentine's day").cleaned !== "valentine's day gifts") throw new Error(r("pearl gifts for valentine's day").cleaned);
+  if (r('pearl anniversary gifts').cleaned !== 'pearl anniversary gifts') throw new Error('anniversary changed');
+  if (r('gifts for glama').cleaned !== 'gifts for grandma') throw new Error('slang');
+  if (r('gifts for mom').verdict === 'removed') throw new Error('mom removed');
+  if (!sar2('gifts for pmhnp', 'gifts for nurse practitioners')) throw new Error('short expansion rejected');
+  if (sar2('gifts for pmhnp', 'gifts for psychiatric mental health nurse practitioners')) throw new Error('long expansion accepted');
+});

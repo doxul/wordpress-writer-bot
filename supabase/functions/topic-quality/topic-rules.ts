@@ -16,6 +16,7 @@ export const TYPOS: Record<string, string> = {
   recieve: 'receive', freind: 'friend', freinds: 'friends', firend: 'friend', grandpa: 'grandpa',
   womens: "women's", mens: "men's", childrens: "children's",
   glama: 'grandma', glamma: 'grandma', glammas: 'grandmas', glamas: 'grandmas',
+  kidult: 'adult collector', kidults: 'adult collectors',
   teh: 'the', ofr: 'for', adn: 'and', wiht: 'with',
   recipie: 'recipe', receipe: 'recipe', recipies: 'recipes', receipes: 'recipes', chiken: 'chicken',
   netowrth: 'net worth', networth: 'net worth', biograpy: 'biography',

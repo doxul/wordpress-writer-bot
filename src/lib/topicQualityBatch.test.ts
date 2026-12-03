@@ -19,7 +19,7 @@ mock.module('@/integrations/supabase/client', () => ({
 
 const { checkTopicQuality } = await import('./topicQuality');
 
-it('reviews a 2,476-topic upload in ordered batches of at most 30 without losing topics', async () => {
+it('reviews a 2,476-topic upload in ordered batches of at most 8 without losing topics', async () => {
   requests.length = 0;
   const lines = Array.from({ length: 2476 }, (_, i) => ({ name: `gifts for recipient ${i}`, id: String(i) }));
   const progress: number[] = [];

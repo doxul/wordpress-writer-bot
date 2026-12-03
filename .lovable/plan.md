@@ -10,8 +10,7 @@ Most posts should skip the fix-up round. A product passes with at least 2 pros a
 4. Existing posts and the running/finished jobs are untouched; applies to new runs.
 
 ## Verify
-- Replay the 50-post run's saved first-pass output through the new checks and report how many of the 38 posts would still need fix-ups (expected: far fewer than 38).
-- Run a private 10-post QTPie test with Economy Lite and report repairs, pros/cons counts and cost.
+- No replay of old runs. Checking is done with one new 50-post run (step 7 below).
 
 ## Technical details
 - `generate-post/listicle-economy.ts`: `MIN_PROS` 3→2 (`MIN_CONS` stays 2); in `isWeakCon` drop the final `!DRAWBACK.test(c)` rejection, keep it only combined with `PRAISE_START`; widen `DRAWBACK` (e.g. "takes", "uneven", "thin", "short", "slight", "occasionally", "some users", "price").

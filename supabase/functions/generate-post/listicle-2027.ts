@@ -226,7 +226,7 @@ export function build2027Card(num: number, p: Card2027, desc: string, extras: Pr
   <div class="l27-body">
   <h2 class="l27-title"><span class="l27-num">${num}.</span> ${esc(p.title)}</h2>
   ${p.imageUrl ? `<a href="${p.url}" target="_blank" rel="noopener noreferrer nofollow sponsored" class="l27-imgbox"><img src="${p.imageUrl}" alt="${esc(p.title)}" loading="lazy" /></a>` : ''}
-  <div style="text-align:left;margin:50px 0 5px 0;"><a href="${p.url}" target="_blank" rel="noopener noreferrer nofollow sponsored" class="l27-buy">Buy on Amazon</a></div>
+  <div style="text-align:left;margin:30px 0 20px 0;"><a href="${p.url}" target="_blank" rel="noopener noreferrer nofollow sponsored" class="l27-buy">Buy on Amazon</a></div>
   <div class="l27-divider"></div>
   <div class="l27-pills">${buildStars(rating, pal.accent, 'Our Rating')}${dollars}<span class="l27-pill">${tagIcon}${esc(tag)}</span><a class="l27-pill l27-rev" href="${reviewsUrl(p.asin, p.url)}" target="_blank" rel="noopener noreferrer nofollow sponsored">Read Reviews</a></div>
   ${paras}

@@ -187,10 +187,10 @@ Deno.test('cards are numbered "1." with the title and renumbered by the script',
   if (!build2027Script().includes("nm.textContent=n+'.'")) throw new Error('no renumber');
 });
 
-Deno.test('photo box is 360px (264px small) and Buy button has 5px below', () => {
+Deno.test('photo box is 360px (264px small) and Buy button has 30px above / 20px below', () => {
   const css = build2027Styles(brandPalette('#F2545B'), 'Poppins');
   assert(/\.l27-imgbox\{[^}]*height:360px/.test(css));
   assert(/\.l27-imgbox img\{max-height:264px/.test(css));
   const card = build2027Card(1, { title: 'Mug', url: 'https://amazon.com/dp/X', image: 'https://x/y.jpg', price: '$10' } as any, 'A mug.', { pros: ['a', 'b'], cons: ['c', 'd'] } as any, brandPalette('#F2545B'));
-  assert(card.includes('margin:50px 0 5px 0'));
+  assert(card.includes('margin:30px 0 20px 0'));
 });

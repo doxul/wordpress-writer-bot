@@ -444,6 +444,18 @@ export function introToParagraphBlocks(intro: string): string {
   if (rest) blocks.push(wpHtmlBlock(rest));
   return blocks.join('\n\n');
 }
-export function toBlocks2027(parts: { head: string; intro: string; deals: string; filters: string; cards: string[]; criteria: string; script: string }): string {
-  return [wpHtmlBlock(parts.head), introToParagraphBlocks(parts.intro), wpHtmlBlock(parts.deals), wpHtmlBlock(parts.filters), ...parts.cards.map(wpHtmlBlock), wpHtmlBlock(parts.criteria), wpHtmlBlock(parts.script)].filter(Boolean).join('\n\n');
+/** H2 under the filter bar: "gifts for mothers" -> "Best 30+ gift ideas for mothers". */
+export function giftIdeasHeading(topic: string): string {
+  let t = String(topic || '').replace(/\s+/g, ' ').trim().replace(/^(the\s+)?best\s+/i, '');
+  if (!t) return '';
+  if (/\bgifts\b/i.test(t)) t = t.replace(/\bgifts\b/i, 'gift ideas');
+  else if (/\bgift\b/i.test(t)) t = t.replace(/\bgift\b/i, 'gift ideas');
+  return `Best 30+ ${t}`;
+}
+export function headingBlock(text: string): string {
+  const t = esc(text);
+  return t ? `<!-- wp:heading -->\n<h2 class="wp-block-heading l27-h2">${t}</h2>\n<!-- /wp:heading -->` : '';
+}
+export function toBlocks2027(parts: { head: string; intro: string; deals: string; filters: string; heading?: string; cards: string[]; criteria: string; script: string }): string {
+  return [wpHtmlBlock(parts.head), introToParagraphBlocks(parts.intro), wpHtmlBlock(parts.deals), wpHtmlBlock(parts.filters), headingBlock(parts.heading || ''), ...parts.cards.map(wpHtmlBlock), wpHtmlBlock(parts.criteria), wpHtmlBlock(parts.script)].filter(Boolean).join('\n\n');
 }

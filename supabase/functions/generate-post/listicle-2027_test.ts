@@ -195,3 +195,13 @@ Deno.test('photo box is 360px (264px small) and Buy button has 30px above / 20px
   assert(card.includes('margin:30px 0 20px 0'));
   assert(/\.l27-buy\{[^}]*padding:9px 24px/.test(css));
 });
+
+import { giftIdeasHeading as _gih, toBlocks2027 as _tb2 } from './listicle-2027.ts';
+Deno.test('heading under filters says "Best 30+ gift ideas for ..."', () => {
+  if (_gih('gifts for mothers') !== 'Best 30+ gift ideas for mothers') throw new Error(_gih('gifts for mothers'));
+  if (_gih('gifts for plumbers') !== 'Best 30+ gift ideas for plumbers') throw new Error('plumbers');
+  if (_gih('best gifts for men') !== 'Best 30+ gift ideas for men') throw new Error(_gih('best gifts for men'));
+  const out = _tb2({ head: '', intro: '', deals: '', filters: '<div class="l27-filters"></div>', heading: _gih('gifts for dad'), cards: ['<div class="l27-card">A</div>'], criteria: '', script: '' });
+  const f = out.indexOf('l27-filters'), h = out.indexOf('<h2'), c = out.indexOf('l27-card');
+  if (!(f < h && h < c)) throw new Error('heading not between filters and cards');
+});

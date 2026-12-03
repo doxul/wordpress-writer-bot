@@ -6,7 +6,7 @@ import { ECONOMY_CHUNK, ECONOMY_PROSE, economyModel, economyTokenLimit, economyP
 import { spreadParagraphs, stepLinesHtml, wordCount, flattenSteps } from './recipe-spacing.ts';
 import { needsListicleRepair, LISTICLE_LLAMA, isListicleLlamaOnly, isListicleMistralOnly, isListicleLlamaQwen, LISTICLE_QWEN, isListicleDeepSeekOnly, resolveListicleModel, listicleRepairModel } from './listicle-models.ts';
 import { pickTop3ByReviews, pickTop3ByReviewOrder, top3AmazonQuery, top3BroaderQueries, pickTop3ByAmazonOrder, audienceGender, productConflictsAudience, audienceAge, productConflictsAge, nameFromAmazonTitle, acceptProductName, acceptLooseProductName, productNameKey, buildTop3Section, buildTop3ProductBlock, amazonButtonStyle, top3FontStyle, buildExtrasPrompt, parseExtras, stripIntroPreamble, isRefusalDescription, chunkIndexes, TOP3_DESC_CHUNK, productFactSheet, itemTypeWord, descriptionDrifts, isFillerOnlyName, isVagueProductName, properCaseName, nameMatchesDescription, factFallbackName, copiesAmazonWording, moreHeading, listOrderTopLast } from './listicle-top3.ts';
-import { brandPalette, build2027Card, toBlocks2027, pickDealItems, renderDealsBox, renderCriteriaBox, buildCriteriaPrompt, cleanCriteria, fallbackCriteria, build2027FilterBar, build2027Styles, build2027Script, buildCategoryPrompt, parseCategories, normalizeCategory, l27ItemCount, PRICE_BANDS, priceBandOf, pickByPriceBands } from './listicle-2027.ts';
+import { brandPalette, build2027Card, toBlocks2027, pickDealItems, renderDealsBox, renderCriteriaBox, buildCriteriaPrompt, cleanCriteria, fallbackCriteria, build2027FilterBar, build2027Styles, build2027Script, buildCategoryPrompt, parseCategories, normalizeCategory, l27ItemCount, PRICE_BANDS, priceBandOf, pickByPriceBands, giftIdeasHeading } from './listicle-2027.ts';
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { scoreResearch, groundingReport } from "../_shared/grounding.ts";
 import { creatorsConfigured, creatorsSearch } from "../_shared/amazon-creators.ts";
@@ -15829,7 +15829,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       if (!isListicle2027) top3Html = amazonButtonStyle((request as any).themeColor) + buildTop3Section(topic, top3Idx.map((i) => cards[i]));
     }
     const top3Font = isListicleTop3 && !isListicle2027 ? top3FontStyle((request as any).fontFamily) : '';
-    const content = isListicle2027 ? toBlocks2027({ head: `${mobileStyles}${l27Head}`, intro: cleanIntro, deals: l27Deals, filters: top3Html, cards: l27Cards, criteria: l27Criteria, script: build2027Script() }) : `${mobileStyles}${top3Font}
+    const content = isListicle2027 ? toBlocks2027({ head: `${mobileStyles}${l27Head}`, intro: cleanIntro, deals: l27Deals, filters: top3Html, heading: giftIdeasHeading(topic), cards: l27Cards, criteria: l27Criteria, script: build2027Script() }) : `${mobileStyles}${top3Font}
 ${top3Font ? '<div class="top3-post">' : ''}
 <div style="margin-bottom: 30px;">
 ${cleanIntro}

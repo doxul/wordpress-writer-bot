@@ -70,6 +70,8 @@ function singular(w: string): string {
 
 // "teacher gifts for teacher appreciation" / "man gifts for men": the recipient is said twice.
 export function dropRepeatedRecipient(s: string): string {
+  s = s.replace(/^(men|women|boy|girl|kid)'?s ((?:[a-z]+ )*?)(gifts?) for (men|women|boys?|girls?|kids?)\b/, (m, a: string, mid: string, g: string, b: string) =>
+    singular(a) === singular(b.replace(/'s$/, '')) ? `${mid}${g} for ${b}` : m);
   return s.replace(/\b([a-z]+) (gifts?|presents?) for ([a-z]+)\b/g, (m, a: string, g: string, b: string) =>
     singular(a) === singular(b) ? `${g} for ${b}` : m);
 }
@@ -133,14 +135,23 @@ export function normalizeKey(s: string): string {
   return s.toLowerCase().normalize('NFKC').replace(/[‘’]/g, "'").replace(/[^\p{L}\p{N}']+/gu, ' ').replace(/\s+/g, ' ').trim();
 }
 
+// Search-platform tags are not part of a post title: "gifts for mom reddit" -> "gifts for mom".
+export function stripPlatformTags(s: string): string {
+  return s.replace(/\s+(?:on\s+)?(reddit|tiktok|pinterest|youtube|quora|forums?|amazon prime|amazon)\s*$/g, '').trim();
+}
+// "Gifts" as spiritual talents, not products to buy.
+export function spiritualGiftReason(s: string): string | null {
+  return /\b(scripture|bible verses?|verses? about|spiritual gifts?|gifts? (?:of|from) (?:the )?(?:holy )?(?:god|spirit)|gifts? for god)\b/.test(s) ? 'spiritual gifts, not products' : null;
+}
 export function applyRules(lines: string[], niche = ''): RuleResult[] {
   const seen = new Set<string>();
   return lines.map((original) => {
     let cleaned = stripSymbols(stripDates(stripSymbols(original.toLowerCase())));
     cleaned = cleaned.replace(/\b(for|in|of|and|with|the)\s*$/g, '').trim();
+    cleaned = stripPlatformTags(cleaned);
     cleaned = fixTypos(cleaned, niche).replace(/\s+/g, ' ').trim();
     cleaned = dropRepeatedRecipient(cleaned.split(' ').filter((w, i, ws) => i === 0 || w !== ws[i - 1]).join(' '));
-    const junk = junkReason(cleaned) ?? questionReason(cleaned) ?? informationalReason(cleaned) ?? giftAfterForReason(cleaned) ?? nonUsCurrencyReason(cleaned) ?? bareNumberGiftRecipientReason(cleaned);
+    const junk = junkReason(cleaned) ?? questionReason(cleaned) ?? informationalReason(cleaned) ?? giftAfterForReason(cleaned) ?? nonUsCurrencyReason(cleaned) ?? bareNumberGiftRecipientReason(cleaned) ?? spiritualGiftReason(cleaned);
     if (junk) return { original, cleaned, verdict: 'removed' as const, reason: junk };
     const key = fuzzyKey(cleaned);
     if (seen.has(key)) return { original, cleaned, verdict: 'removed' as const, reason: 'duplicate after fixing' };
@@ -236,6 +247,21 @@ export function safeAiRewrite(before: string, after: string): boolean {
         unmatched.slice(start, start + word.length).map((w) => w[0]).join('') === word)
       : -1;
     if (phraseExpansion >= 0) { unmatched.splice(phraseExpansion, word.length); abbreviationUsed = true; continue; }
+    // Hyphenated expansions keep their small words in the initials: sahm -> stay-at-home mom.
+    const acro = word.replace(/s$/, '');
+    const hyphen = !abbreviationUsed && acro.length >= 3 && acro.length <= 5 && !RELATIONSHIP_WORDS.has(word)
+      ? (after.toLowerCase().match(/[a-z]+(?:-[a-z]+)+\s+[a-z]+/g) ?? []).find((ph) => ph.split(/[\s-]+/).map((x) => x[0]).join('') === acro)
+      : undefined;
+    if (hyphen) {
+      for (const part of meaningTokens(hyphen)) { const k = unmatched.indexOf(part); if (k >= 0) unmatched.splice(k, 1); }
+      abbreviationUsed = true; continue;
+    }
+    // Decades read as ages: 70s -> 70 year olds.
+    const decade = word.match(/^(\d{2})s$/);
+    if (decade) {
+      const k = unmatched.indexOf(decade[1]);
+      if (k >= 0 && /\b\d{2}\s+years?(\s+olds?)?\b|\b\d{2}s\b/.test(after)) { unmatched.splice(k, 1); continue; }
+    }
 
     // Permit one recognizable short-form expansion, such as qbs -> quarterbacks.
     const expansion = !abbreviationUsed && word.length <= 4 && !RELATIONSHIP_WORDS.has(word)

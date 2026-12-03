@@ -195,7 +195,13 @@ export function Topics() {
       await saveNiche();
       setQualityProgress(`Checking 0 / ${toAdd.length.toLocaleString()}`);
       const { rows, aiErrors } = await checkTopicQuality(bulkSiteId, toAdd.map((t) => ({ name: t.name })), niche.trim(), nicheNotes.trim(),
-        (d, t) => setQualityProgress(`Checking ${d.toLocaleString()} / ${t.toLocaleString()}`));
+        (d, t, retrying) => setQualityProgress(retrying ? `Re-checking ${retrying.toLocaleString()} keywords` : `Checking ${d.toLocaleString()} / ${t.toLocaleString()}`));
+      if (aiErrors > 0) {
+        setQualityProgress(null);
+        setIsBulkAdding(false);
+        toast({ title: 'AI check unavailable — try again', description: `${aiErrors.toLocaleString()} keywords could not be checked by the AI after several tries. Nothing was added; your list is still in the box.`, variant: 'destructive' });
+        return;
+      }
       // A fixed name can collide with a live post or another fixed line.
       const seen = new Set<string>();
       const final = rows.map((r) => {
@@ -213,7 +219,6 @@ export function Topics() {
       setHistoryTick((t) => t + 1);
       setReviewMode('add');
       setIsBulkAdding(false);
-      if (aiErrors > 0) toast({ title: 'Some topics were only rule-checked', description: 'The AI check failed for part of the list; those lines are marked "not AI-checked".' });
       return;
     }
 
@@ -289,13 +294,16 @@ export function Topics() {
       }
       setQualityProgress(`Checking 0 / ${all.length.toLocaleString()}`);
       const { rows, aiErrors } = await checkTopicQuality(siteId, all, useNiche, notes,
-        (d, t) => setQualityProgress(`Checking ${d.toLocaleString()} / ${t.toLocaleString()}`));
+        (d, t, retrying) => setQualityProgress(retrying ? `Re-checking ${retrying.toLocaleString()} keywords` : `Checking ${d.toLocaleString()} / ${t.toLocaleString()}`));
+      if (aiErrors > 0) {
+        toast({ title: 'AI check unavailable — try again', description: `${aiErrors.toLocaleString()} keywords could not be checked by the AI after several tries. Nothing was changed.`, variant: 'destructive' });
+        return;
+      }
       setReviewRows(rows);
       setReviewSiteId(siteId);
       setReviewRecordId(await saveReview(siteId, 'cleanup', rows, aiErrors));
       setHistoryTick((t) => t + 1);
       setReviewMode('cleanup');
-      if (aiErrors > 0) toast({ title: 'Some topics were only rule-checked', description: 'The AI check failed for part of the list.' });
     } catch {
       toast({ title: 'Clean up failed', variant: 'destructive' });
     } finally {

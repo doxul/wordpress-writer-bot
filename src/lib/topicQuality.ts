@@ -13,48 +13,63 @@ export interface TopicReviewRow {
 // Llama 3.3 70B needs ~3s per topic; 8-topic chunks stay well inside the 40-second AI deadline.
 const CHUNK = 8;
 const PARALLEL = 4;
+// Failed keywords are re-sent in smaller groups after a pause; every keyword must get an AI verdict.
+const RETRY_SIZES = [8, 4, 1];
+const RETRY_DELAYS_MS = [2000, 5000, 10000];
 
-// Runs pasted or existing topics through the topic-quality function in chunks.
-export async function checkTopicQuality(
-  siteId: string,
-  lines: { name: string; id?: string }[],
-  niche: string,
-  nicheNotes: string,
-  onProgress?: (done: number, total: number) => void,
-): Promise<{ rows: TopicReviewRow[]; aiErrors: number }> {
-  const chunks: { name: string; id?: string }[][] = [];
-  for (let i = 0; i < lines.length; i += CHUNK) chunks.push(lines.slice(i, i + CHUNK));
-  const out: TopicReviewRow[][] = new Array(chunks.length);
-  let done = 0;
-  let aiErrors = 0;
+type Line = { name: string; id?: string };
+type Result = { cleaned?: string; verdict?: TopicVerdict; reason?: string };
+
+async function runChunks(siteId: string, niche: string, nicheNotes: string, items: Line[], size: number,
+  onChecked: (line: Line, r: Result) => void, onFailed: (line: Line) => void) {
+  const chunks: Line[][] = [];
+  for (let i = 0; i < items.length; i += size) chunks.push(items.slice(i, i + size));
   let next = 0;
   const worker = async () => {
     while (next < chunks.length) {
-      const idx = next++;
-      const chunk = chunks[idx];
-      const { data, error } = await supabase.functions.invoke('topic-quality', {
-        body: { siteId, niche, nicheNotes, lines: chunk.map((c) => c.name) },
-      });
-      const results = (!error && Array.isArray(data?.results)) ? data.results : null;
-      if (!results || data?.aiError) aiErrors++;
-      out[idx] = chunk.map((c, i) => {
+      const chunk = chunks[next++];
+      let results: Result[] | null = null;
+      try {
+        const { data, error } = await supabase.functions.invoke('topic-quality', {
+          body: { siteId, niche, nicheNotes, lines: chunk.map((c) => c.name) },
+        });
+        results = !error && Array.isArray(data?.results) && data.results.length === chunk.length ? data.results : null;
+      } catch { results = null; }
+      chunk.forEach((c, i) => {
         const r = results?.[i];
-        const verdict: TopicVerdict = r?.verdict ?? 'keep';
-        return {
-          original: c.name,
-          cleaned: r?.cleaned || c.name,
-          verdict,
-          reason: r?.reason || (results ? '' : 'not checked'),
-          include: verdict !== 'removed',
-          id: c.id,
-        };
+        if (!r || r.reason === 'retry' || r.reason?.startsWith('not AI-checked')) onFailed(c); else onChecked(c, r);
       });
-      done += chunk.length;
-      onProgress?.(done, lines.length);
     }
   };
   await Promise.all(Array.from({ length: Math.min(PARALLEL, chunks.length) }, worker));
-  return { rows: out.flat(), aiErrors };
+}
+
+// Runs pasted or existing topics through the AI keyword check; `aiErrors` counts keywords that never got a verdict.
+export async function checkTopicQuality(
+  siteId: string,
+  lines: Line[],
+  niche: string,
+  nicheNotes: string,
+  onProgress?: (done: number, total: number, retrying?: number) => void,
+  sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)),
+): Promise<{ rows: TopicReviewRow[]; aiErrors: number }> {
+  const checked = new Map<Line, Result>();
+  let failed: Line[] = [];
+  const onChecked = (line: Line, r: Result) => { checked.set(line, r); onProgress?.(checked.size, lines.length); };
+  const onFailed = (line: Line) => { failed.push(line); };
+  await runChunks(siteId, niche, nicheNotes, lines, CHUNK, onChecked, onFailed);
+  for (let round = 0; round < RETRY_SIZES.length && failed.length; round++) {
+    const again = failed; failed = [];
+    onProgress?.(checked.size, lines.length, again.length);
+    await sleep(RETRY_DELAYS_MS[round]);
+    await runChunks(siteId, niche, nicheNotes, again, RETRY_SIZES[round], onChecked, onFailed);
+  }
+  const rows = lines.filter((l) => checked.has(l)).map((c) => {
+    const r = checked.get(c)!;
+    const verdict: TopicVerdict = r.verdict ?? 'keep';
+    return { original: c.name, cleaned: r.cleaned || c.name, verdict, reason: r.reason || '', include: verdict !== 'removed', id: c.id };
+  });
+  return { rows, aiErrors: failed.length };
 }
 
 export async function suggestNiche(siteId: string): Promise<string> {

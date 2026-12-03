@@ -32,7 +32,6 @@ export function TopicReviewHistory({ siteId, siteName, refreshKey }: { siteId: s
                   <div className="font-medium">{new Date(r.created_at).toLocaleString()} · {r.mode === 'cleanup' ? 'Clean up' : 'Add'}</div>
                   <div className="text-muted-foreground">
                     <span className="text-green-700">{r.kept_count} kept</span> · <span className="text-blue-700">{r.fixed_count} fixed</span> · <span className="text-red-700">{r.rejected_count} rejected</span>
-                    {r.ai_unchecked > 0 && <span> · part not AI-checked</span>}
                   </div>
                 </div>
                 <Badge variant="outline">{STATUS[r.status] ?? r.status}</Badge>

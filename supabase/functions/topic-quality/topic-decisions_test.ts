@@ -68,10 +68,29 @@ Deno.test('repairable grammar is fixed before a false nonsense verdict', () => {
   assertEquals(r.cleaned, 'best office white elephant gifts');
 });
 
-Deno.test('uncertain on-niche search fragments survive a possible nonsense classification', () => {
-  for (const name of ['gifts for guys hard to buy', 'gifts for baptism girl', 'best gifts for tech']) {
-    assertEquals(review(name, { sense: false, reason: 'nonsense', confidence: 'uncertain', explanation: 'Incomplete sentence' }).verdict, 'keep');
+Deno.test('keywords the AI is unsure about are removed', () => {
+  for (const name of ['gifts for guys hard to buy', 'gifts for everyone fitness and sports']) {
+    const r = review(name, { sense: false, reason: 'nonsense', confidence: 'uncertain', explanation: 'Incomplete sentence' });
+    assertEquals(r.verdict, 'removed');
+    assertEquals(r.reason.startsWith('removed: AI unsure'), true);
   }
+  assertEquals(review('gifts for apple', { confidence: 'uncertain' }).verdict, 'removed');
+});
+
+Deno.test('a flawed original whose only AI fix is unsafe is removed', () => {
+  const r = review('gifts for 13 year old fitness boy', { sense: false, reason: 'nonsense', fix: 'gifts for 14 year old athletes', explanation: 'muddled' });
+  assertEquals(r.verdict, 'removed');
+});
+
+Deno.test('an AI nonsense verdict on an odd theme + gender mix removes it', () => {
+  assertEquals(review('boston terrier gifts for men', { sense: false, reason: 'nonsense', explanation: 'odd breed + gender mix' }).verdict, 'removed');
+  assertEquals(review('golf gifts for men').verdict, 'keep');
+});
+
+Deno.test('a failed AI reply marks keywords for retry, never as checked', () => {
+  const r = applyAiReviews(applyRules(['gifts for step dads'], 'gifts'), null, 'gifts');
+  assertEquals(r.incomplete, true);
+  assertEquals(r.results[0].reason, 'retry');
 });
 
 Deno.test('confident AI nonsense verdicts are not overridden as grammar-only', () => {
@@ -116,9 +135,6 @@ Deno.test('clear irrelevant topics still get excluded with a specific reason', (
   }
 });
 
-Deno.test('uncertain exclusions stay selected for review', () => {
-  assertEquals(review('gifts for apple', { niche: false, sense: false, reason: 'nonsense', confidence: 'uncertain', explanation: 'May refer to Apple accessories' }).verdict, 'keep');
-});
 
 Deno.test('missing malformed or duplicated numbered decisions never remove a keyword', () => {
   const base = { n: 1, niche: false, sense: false, fix: '', reason: 'nonsense', confidence: 'high', explanation: 'Bad' };

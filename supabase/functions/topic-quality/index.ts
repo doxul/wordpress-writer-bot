@@ -68,14 +68,13 @@ Deno.serve(async (req) => {
     if (niche && pending.length) {
       const prompt = qualityPrompt(niche, nicheNotes ?? '', pending.map(({ r }) => r.cleaned));
       const reviewed = applyAiReviews(ruled, parseJson(await ask(prompt, true)), niche);
-      return json({ results: reviewed.results, ...(reviewed.incomplete ? { aiError: 'Some AI decisions were incomplete; originals kept' } : {}) });
+      return json({ results: reviewed.results, ...(reviewed.incomplete ? { aiError: 'Some AI decisions were incomplete; will retry' } : {}) });
     }
-    for (const { r } of pending) r.reason = 'not AI-checked: site niche missing';
-    return json({ results: ruled });
+    return json({ error: 'Set the site niche first' }, 400);
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     console.error('topic-quality failed', msg);
     // Rules-only fallback so nothing is silently removed by a failed AI call.
-    return json({ results: applyRules(lines, parsed.data.niche).map((r) => r.verdict === 'removed' ? r : { ...r, reason: 'not AI-checked' }), aiError: msg });
+    return json({ results: applyRules(lines, parsed.data.niche).map((r) => r.verdict === 'removed' ? r : { ...r, reason: 'retry' }), aiError: msg });
   }
 });

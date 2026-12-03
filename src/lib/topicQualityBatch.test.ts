@@ -32,3 +32,32 @@ it('reviews a 2,476-topic upload in ordered batches of at most 8 without losing 
   expect(result.aiErrors).toBe(0);
   expect(progress.at(-1)).toBe(2476);
 });
+it('re-checks keywords from a failed group in smaller groups until each has an AI verdict', async () => {
+  const { supabase } = await import('@/integrations/supabase/client');
+  const original = supabase.functions.invoke;
+  const sizes: number[] = [];
+  let calls = 0;
+  (supabase.functions as any).invoke = async (_n: string, o: { body: { lines: string[] } }) => {
+    sizes.push(o.body.lines.length);
+    calls++;
+    if (calls === 1) return { error: new Error('timeout'), data: null };
+    return { error: null, data: { results: o.body.lines.map((name, i) => ({ cleaned: name, verdict: 'keep', reason: calls === 2 && i === 0 ? 'retry' : '' })) } };
+  };
+  const lines = Array.from({ length: 8 }, (_, i) => ({ name: `gifts for nurse ${i}` }));
+  const result = await checkTopicQuality('site', lines, 'gifts', '', undefined, async () => {});
+  (supabase.functions as any).invoke = original;
+  expect(sizes).toEqual([8, 8, 1]);
+  expect(result.aiErrors).toBe(0);
+  expect(result.rows).toHaveLength(8);
+  expect(result.rows.every((r) => !/not ai-checked|retry/i.test(r.reason))).toBe(true);
+});
+
+it('reports unchecked keywords when the AI stays down after every retry', async () => {
+  const { supabase } = await import('@/integrations/supabase/client');
+  const original = supabase.functions.invoke;
+  (supabase.functions as any).invoke = async () => ({ error: new Error('down'), data: null });
+  const result = await checkTopicQuality('site', [{ name: 'gifts for mom' }, { name: 'gifts for dad' }], 'gifts', '', undefined, async () => {});
+  (supabase.functions as any).invoke = original;
+  expect(result.aiErrors).toBe(2);
+  expect(result.rows).toHaveLength(0);
+});

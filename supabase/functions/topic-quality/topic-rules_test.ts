@@ -146,3 +146,19 @@ Deno.test('names, vague audiences, occasion materials, slang, short acronym expa
   if (!sar2('gifts for pmhnp', 'gifts for nurse practitioners')) throw new Error('short expansion rejected');
   if (sar2('gifts for pmhnp', 'gifts for psychiatric mental health nurse practitioners')) throw new Error('long expansion accepted');
 });
+
+Deno.test('spreadsheet v2 examples are fixed locally', () => {
+  const c = (x: string) => applyRules([x], 'gifts')[0];
+  assertEquals(c('gifts for top hat hello kitty').verdict, 'removed');
+  assertEquals(c('gifts for friends hello kitty island adventure').verdict, 'removed');
+  assertEquals(c('gifts for srna').cleaned, 'gifts for nurse anesthetist');
+  assertEquals(c('gifts for him 40').cleaned, '40th birthday gifts for him');
+  assertEquals(c('gifts for him accessories').cleaned, 'accessory gifts for him');
+  assertEquals(c('gifts for quinces').cleaned, 'gifts for quinceanera');
+  assertEquals(c('ldr valentine\'s day gifts for him').cleaned, "long distance valentine's day gifts for him");
+  assertEquals(c("running gifts for father's day").cleaned, "father's day gifts for runners");
+  assertEquals(c('wood wedding anniversary gifts for her').cleaned, 'wooden wedding anniversary gifts for her');
+  assertEquals(c('canvas gifts for him').cleaned, 'canvas art gifts for him');
+  assertEquals(c('gifts for closings').cleaned, 'real estate closing gifts');
+  assertEquals(safeAiRewrite('texas gifts for him', 'gifts for him in texas'), false);
+});

@@ -17,6 +17,9 @@ export const TYPOS: Record<string, string> = {
   womens: "women's", mens: "men's", childrens: "children's",
   glama: 'grandma', glamma: 'grandma', glammas: 'grandmas', glamas: 'grandmas',
   kidult: 'adult collector', kidults: 'adult collectors',
+  quince: 'quinceanera', quinces: 'quinceanera', quinceaneras: 'quinceanera',
+  srna: 'nurse anesthetist', srnas: 'nurse anesthetists', crna: 'nurse anesthetist', crnas: 'nurse anesthetists',
+  ldr: 'long distance',
   // US-English site: common Spanish recipient words become their English search term.
   madres: 'mothers', madre: 'mother', padres: 'fathers', abuela: 'grandma', abuelas: 'grandmas', abuelo: 'grandpa', abuelos: 'grandparents',
   retiros: 'retirees', retirados: 'retirees', hermana: 'sister', hermano: 'brother', esposa: 'wife', esposo: 'husband',
@@ -193,6 +196,28 @@ export function dropOccasionMaterial(s: string): string {
   return n ? n[1] : s;
 }
 
+// Video-game NPC gift guides are not physical products: "gifts for top hat hello kitty".
+const GAME_GUIDES = /\b(hello kitty island(?: adventure)?|top ?hat hello kitty|stardew(?: valley)?|animal crossing|genshin|honkai|skyrim|baldur'?s gate|fire emblem|disney dreamlight|dreamlight valley|palia|coral island|fields of mistria)\b/;
+export function gameGuideReason(s: string): string | null {
+  return GAME_GUIDES.test(s) ? 'in-game gift guide, not real products' : null;
+}
+// Raw search syntax to natural titles: "gifts for him 40" -> "40th birthday gifts for him",
+// "gifts for him accessories" -> "accessory gifts for him", "running gifts for father's day" -> "father's day gifts for runners".
+const ORD = (n: number) => n % 100 >= 11 && n % 100 <= 13 ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' } as Record<number, string>)[n % 10] ?? 'th';
+const PERSONAS: Record<string, string> = { running: 'runners', golf: 'golfers', golfing: 'golfers', fishing: 'fishermen', hiking: 'hikers', cycling: 'cyclists', biking: 'cyclists', camping: 'campers', gardening: 'gardeners', cooking: 'cooks', baking: 'bakers', yoga: 'yoga lovers', coffee: 'coffee lovers', hunting: 'hunters', reading: 'readers', gaming: 'gamers', music: 'music lovers', travel: 'travelers', tennis: 'tennis players', soccer: 'soccer fans', football: 'football fans', baseball: 'baseball fans', basketball: 'basketball fans' };
+const CATS: Record<string, string> = { accessories: 'accessory', accessory: 'accessory', jewelry: 'jewelry', clothes: 'clothing', clothing: 'clothing', gadgets: 'gadget', gadget: 'gadget', tech: 'tech', tools: 'tool', shoes: 'shoe', watches: 'watch' };
+export function naturalOrder(s: string): string {
+  let m = s.match(/^gifts? for (him|her|men|women|dad|mom|husband|wife|boyfriend|girlfriend) (\d{2})$/);
+  if (m) { const n = +m[2]; return n >= 13 ? `${n}${ORD(n)} birthday gifts for ${m[1]}` : s; }
+  m = s.match(/^gifts? for (him|her|men|women|dad|mom|husband|wife|boyfriend|girlfriend|kids|teens) ([a-z]+)$/);
+  if (m && CATS[m[2]]) return `${CATS[m[2]]} gifts for ${m[1]}`;
+  m = s.match(/^([a-z]+) gifts? for ((?:valentine'?s|mother'?s|father'?s|christmas|easter|graduation|retirement)(?: day)?)$/);
+  if (m && PERSONAS[m[1]]) return `${m[2]} gifts for ${PERSONAS[m[1]]}`;
+  return s.replace(/^wood ((?:wedding )?anniversary|\d+(?:st|nd|rd|th) anniversary|gifts?)\b/, 'wooden $1')
+    .replace(/^canvas (gifts?)\b/, 'canvas art $1')
+    .replace(/^gifts? for (?:real estate )?closings?$/, 'real estate closing gifts');
+}
+
 export function applyRules(lines: string[], niche = ''): RuleResult[] {
   const seen = new Set<string>();
   return lines.map((original) => {
@@ -201,8 +226,8 @@ export function applyRules(lines: string[], niche = ''): RuleResult[] {
     cleaned = stripPlatformTags(cleaned);
     cleaned = fixTypos(cleaned, niche).replace(/\s+/g, ' ').trim();
     cleaned = dropOccasionMaterial(dropRepeatedRecipient(cleaned.split(' ').filter((w, i, ws) => i === 0 || w !== ws[i - 1]).join(' ')));
-    if (/gift/i.test(niche)) cleaned = gamingAudience(stripShoppingClutter(cleaned));
-    const junk = junkReason(cleaned) ?? questionReason(cleaned) ?? informationalReason(cleaned) ?? giftAfterForReason(cleaned) ?? nonUsCurrencyReason(cleaned) ?? bareNumberGiftRecipientReason(cleaned) ?? spiritualGiftReason(cleaned) ?? personalNameReason(cleaned) ?? vagueAudienceReason(cleaned) ?? (/gift/i.test(niche) ? nonUsOccasionReason(cleaned) : null);
+    if (/gift/i.test(niche)) cleaned = naturalOrder(gamingAudience(stripShoppingClutter(cleaned)));
+    const junk = junkReason(cleaned) ?? questionReason(cleaned) ?? informationalReason(cleaned) ?? giftAfterForReason(cleaned) ?? nonUsCurrencyReason(cleaned) ?? bareNumberGiftRecipientReason(cleaned) ?? spiritualGiftReason(cleaned) ?? personalNameReason(cleaned) ?? vagueAudienceReason(cleaned) ?? (/gift/i.test(niche) ? nonUsOccasionReason(cleaned) ?? gameGuideReason(cleaned) : null);
     if (junk) return { original, cleaned, verdict: 'removed' as const, reason: junk };
     const key = fuzzyKey(cleaned);
     if (seen.has(key)) return { original, cleaned, verdict: 'removed' as const, reason: 'duplicate after fixing' };
@@ -279,6 +304,8 @@ export function criticalGuards(before: string, after: string): boolean {
 
 // AI may expand shorthand or add a clarifier, but may not discard the original idea.
 export function safeAiRewrite(before: string, after: string): boolean {
+  // Themed gifts must not become store locations: "texas gifts for him" -> "gifts for him in texas".
+  if (/\bin\s+[a-z]+$/.test(after.trim().toLowerCase()) && !/\bin\s+[a-z]+$/.test(before.trim().toLowerCase())) return false;
   if (safeAiRewriteCore(before, after)) return true;
   // Single-theme simplification: one modifier word before "gift(s)" may be dropped
   // when the rest still names who/what it is for (stacked recipients, mashups).

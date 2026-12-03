@@ -32,6 +32,7 @@ A store/website name glued to the front ("carakitonline surgery recovery luxe gi
 If a recipient is repeated ("teacher gifts for teacher appreciation", "man gifts for men") fix it to the shorter phrase ("gifts for teacher appreciation", "gifts for men"). Write in-law with hyphens (mother-in-law).
 Keep ONLY commercial, buyer-intent keywords suitable for an Amazon affiliate product list ("gifts for men", "gift baskets for mom", "best gifts for teachers"). Long sentences, news statements, tips or idea/how-to phrasing ("fun ways to give cash gifts for christmas", "aldi is releasing new grocery items and gifts for december") are niche=false, reason=informational, confidence=high. Words that were in brackets need a natural title fix ("gifts for best friend woman" -> "gifts for female best friend"). "gift"/"gifts" must come before "for".
 Mark sense=false only for genuinely uninterpretable wording, not awkward but understandable keywords. If a safe fix exists, sense=true.
+Non-US currency budgets ("under 50 rupees", "gifts under ₹500") are niche=false, reason=local/store-only, confidence=high. A bare number after "gifts for" ("gifts for 86") is nonsense unless age/birthday context or an ordinal makes the meaning clear.
 ${/gift/i.test(niche) ? `Gift niche includes physical gifts for pets, relatives, hobbies, gamers, fandoms, branded products, supplies, DIY gifts and gift etiquette. Amazon-specific gift queries are valid. Board games, Dungeons and Dragons, Disney, Harry Potter, and game merchandise for FANS/PLAYERS are valid. In-game NPC gifting/codes/virtual items are not physical gift ideas. Mere mention of a game or product brand does NOT prove irrelevance. Exclude a different-store-exclusive shopping query and explicitly location-bound delivery services: "coffee baskets for gifts delivery toronto ontario canada" seeks local delivery, so niche=false, reason=local/store-only, confidence=high. Conversely "food gifts to ship for christmas" and "delivered gifts for him" are generic shippable-product topics and valid. Religious gift products fit; spiritual-gift definitions/tests, song lyrics and news headlines do not.` : ''}
 For each n give niche (fits site), sense (interpretable), fix (safe correction or empty), reason (empty for valid; off-niche, nonsense, local/store-only, news headline, game/in-game item, brand store, other), confidence (high ONLY when unambiguous, otherwise uncertain), explanation (specific reason for an exclusion/uncertainty).
 When unsure, keep niche=true, sense=true, confidence=uncertain. Do not exclude merely because Amazon might return few products. Return JSON with reviews, exactly one object per n.
@@ -56,8 +57,8 @@ export function applyAiReviews(rows: RuleResult[], input: unknown, niche: string
     if (!parsed?.success) { r.reason = 'not AI-checked'; incomplete = true; return; }
     const item = parsed.data;
     const fix = item.fix.trim().toLowerCase();
-    // Use the AI's useful rewrite even when its classifier marked the original sense=false.
-    if (fix && fix !== r.cleaned) {
+    // A rewrite may repair sense=false, but must never rescue an off-niche topic.
+    if (item.niche && fix && fix !== r.cleaned) {
       const candidate = applyRules([fix], niche)[0];
       // A glued shop name ("carakitonline ...") may be dropped; every other word must survive.
       const base = r.reason === 'review: brackets' ? r.cleaned + ' female male' : r.reason === 'review: brand prefix' ? r.cleaned.split(' ').slice(1).join(' ') : r.cleaned;
@@ -74,8 +75,8 @@ export function applyAiReviews(rows: RuleResult[], input: unknown, niche: string
     const gift = /gift/i.test(niche);
     const amazon = gift && /\bamazon\b/.test(r.cleaned) && /\bgifts?\b/.test(r.cleaned);
     const fandom = gift && /\b(fans?|lovers?|gamers?|players?)\b/.test(r.cleaned);
-    // An on-niche, identifiable idea is not nonsense just because it is terse.
-    const grammarOnly = item.niche && !item.sense;
+    // Terse fragments may survive uncertainty, but a confident nonsense verdict is not grammar-only.
+    const grammarOnly = item.niche && !item.sense && !(item.confidence === 'high' && item.reason === 'nonsense');
     if (item.confidence === 'uncertain' || grammarOnly || amazon || (fandom && item.reason === 'game/in-game item')) {
       r.reason = item.confidence === 'high' && item.niche && item.sense ? r.reason : 'review: original kept'; return;
     }

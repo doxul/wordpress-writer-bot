@@ -80,6 +80,27 @@ export function giftAfterForReason(s: string): string | null {
   return f >= 0 && g > f ? 'gift after "for"' : null;
 }
 
+// US affiliate lists do not use budgets denominated in another country's currency.
+const NON_US_CURRENCY_NAMES = /\b(?:rupees?|inr|pesos?|yen|yuan|rmb|euros?|naira|taka|dirhams?|riyals?)\b/i;
+const NON_US_CURRENCY_CODES = 'pkr|mxn|php|jpy|cny|krw|eur|gbp|ngn|zar|aed|sar|bdt|try|vnd|cad|aud';
+const CONTEXTUAL_CURRENCIES = 'won|rand|lira|pounds?';
+export function nonUsCurrencyReason(s: string): string | null {
+  const codeBesideAmount = new RegExp(`\\b(?:\\d+(?:\\.\\d+)?\\s*(?:${NON_US_CURRENCY_CODES}|${CONTEXTUAL_CURRENCIES})|(?:${NON_US_CURRENCY_CODES}|${CONTEXTUAL_CURRENCIES})\\s*\\d+(?:\\.\\d+)?)\\b`, 'i');
+  if (/[₹€£¥₩₱₦₨]/.test(s) || NON_US_CURRENCY_NAMES.test(s) || codeBesideAmount.test(s) || /\brs\.?\s*\d/i.test(s) || /\b\d+(?:\.\d+)?\s*rs\.?\b/i.test(s)) {
+    return 'non-US currency / non-US budget';
+  }
+  return null;
+}
+
+// "gifts for 86" has no recipient; explicit ages and ordinal occasions remain valid.
+export function bareNumberGiftRecipientReason(s: string): string | null {
+  const match = s.match(/\bgifts?\s+for\s+\d+(st|nd|rd|th)?\b(.*)$/);
+  if (!match || match[1]) return null;
+  const rest = match[2];
+  if (/^\s*(?:-\s*)?(?:years?|yrs?|months?)(?:\s+old)?\b/.test(rest) || /^\s+birthday\b/.test(rest)) return null;
+  return 'bare number has no clear recipient, age or occasion';
+}
+
 // News statements and idea/tip sentences are informational, not commercial keywords.
 const INFO = /\b(is|are|was|were|will be)\s+(releasing|launching|announcing|coming|selling|recalling|opening|closing|offering)\b|\b(releases|announces|launches|unveils|recalls)\b|^(fun|creative|easy|simple|cute|clever|unique|cool|best)?\s*(ways?|tips|things|ideas on how|steps)\s+(to|for giving|on)\b|\bways to\b/;
 export function informationalReason(s: string): string | null {
@@ -119,7 +140,7 @@ export function applyRules(lines: string[], niche = ''): RuleResult[] {
     cleaned = cleaned.replace(/\b(for|in|of|and|with|the)\s*$/g, '').trim();
     cleaned = fixTypos(cleaned, niche).replace(/\s+/g, ' ').trim();
     cleaned = dropRepeatedRecipient(cleaned.split(' ').filter((w, i, ws) => i === 0 || w !== ws[i - 1]).join(' '));
-    const junk = junkReason(cleaned) ?? questionReason(cleaned) ?? informationalReason(cleaned) ?? giftAfterForReason(cleaned);
+    const junk = junkReason(cleaned) ?? questionReason(cleaned) ?? informationalReason(cleaned) ?? giftAfterForReason(cleaned) ?? nonUsCurrencyReason(cleaned) ?? bareNumberGiftRecipientReason(cleaned);
     if (junk) return { original, cleaned, verdict: 'removed' as const, reason: junk };
     const key = fuzzyKey(cleaned);
     if (seen.has(key)) return { original, cleaned, verdict: 'removed' as const, reason: 'duplicate after fixing' };
@@ -199,6 +220,14 @@ export function safeAiRewrite(before: string, after: string): boolean {
       if (unmatched[i] + unmatched[i + 1] === word) { compound = i; break; }
     }
     if (compound >= 0) { unmatched.splice(compound, 2); continue; }
+
+    // Professional acronyms may expand when every initial lines up: pmhnp ->
+    // psychiatric mental health nurse practitioners. This avoids arbitrary long guesses.
+    const phraseExpansion = !abbreviationUsed && word.length >= 4 && word.length <= 6 && !RELATIONSHIP_WORDS.has(word)
+      ? unmatched.findIndex((_, start) => start + word.length <= unmatched.length &&
+        unmatched.slice(start, start + word.length).map((w) => w[0]).join('') === word)
+      : -1;
+    if (phraseExpansion >= 0) { unmatched.splice(phraseExpansion, word.length); abbreviationUsed = true; continue; }
 
     // Permit one recognizable short-form expansion, such as qbs -> quarterbacks.
     const expansion = !abbreviationUsed && word.length <= 4 && !RELATIONSHIP_WORDS.has(word)

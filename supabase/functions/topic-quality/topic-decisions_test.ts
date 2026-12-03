@@ -68,10 +68,32 @@ Deno.test('repairable grammar is fixed before a false nonsense verdict', () => {
   assertEquals(r.cleaned, 'best office white elephant gifts');
 });
 
-Deno.test('on-niche search fragments survive even when AI calls them nonsense', () => {
+Deno.test('uncertain on-niche search fragments survive a possible nonsense classification', () => {
   for (const name of ['gifts for guys hard to buy', 'gifts for baptism girl', 'best gifts for tech']) {
-    assertEquals(review(name, { sense: false, reason: 'nonsense', explanation: 'Incomplete sentence' }).verdict, 'keep');
+    assertEquals(review(name, { sense: false, reason: 'nonsense', confidence: 'uncertain', explanation: 'Incomplete sentence' }).verdict, 'keep');
   }
+});
+
+Deno.test('confident AI nonsense verdicts are not overridden as grammar-only', () => {
+  const r = review('gifts for qma', { sense: false, reason: 'nonsense', explanation: 'qma is not a recognizable recipient or relationship' });
+  assertEquals(r.verdict, 'removed');
+  assertEquals(r.reason.startsWith('nonsense:'), true);
+});
+
+Deno.test('an off-niche verdict cannot be rescued by its grammar rewrite', () => {
+  const r = review('gifts for coffee shop employees', {
+    niche: false, fix: 'coffee shop employee gifts', reason: 'off-niche', explanation: 'Outside this site niche',
+  });
+  assertEquals(r.verdict, 'removed');
+  assertEquals(r.cleaned, 'gifts for coffee shop employees');
+  assertEquals(r.reason.startsWith('off-niche:'), true);
+});
+
+Deno.test('professional acronyms expand only when all initials line up', () => {
+  const fixed = review('gifts for pmhnp', { fix: 'gifts for psychiatric mental health nurse practitioners' });
+  assertEquals(fixed.verdict, 'fixed');
+  assertEquals(fixed.cleaned, 'gifts for psychiatric mental health nurse practitioners');
+  assertEquals(review('gifts for bsf', { fix: 'gifts for best friends' }).cleaned, 'gifts for best friends');
 });
 
 Deno.test('Amazon gift topics are not store-exclusive rejects', () => {

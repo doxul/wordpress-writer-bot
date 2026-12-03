@@ -97,3 +97,24 @@ Deno.test('commercial-only rules from user examples', () => {
   assertEquals(r[3].verdict === 'removed', false);
   assertEquals(r.slice(4).map((x) => x.verdict === 'removed'), [false, false, false]);
 });
+
+Deno.test('non-US currency budgets are removed before the AI review', () => {
+  for (const name of ['under 50 rupees gifts for friends', 'gifts under ₹500', 'gifts under rs 50 for friends', 'gifts for friends under 2000 yen', 'gifts under 50 euros']) {
+    const r = applyRules([name], 'gifts')[0];
+    assertEquals(r.verdict, 'removed', name);
+    assertEquals(r.reason, 'non-US currency / non-US budget', name);
+  }
+  assertEquals(applyRules(['gifts for php developers'], 'gifts')[0].verdict, 'keep');
+  assertEquals(applyRules(['gifts under $50 for friends'], 'gifts')[0].verdict, 'keep');
+});
+
+Deno.test('bare numeric gift recipients require age or birthday context', () => {
+  for (const name of ['gifts for 86', 'gifts for 12']) {
+    const r = applyRules([name], 'gifts')[0];
+    assertEquals(r.verdict, 'removed', name);
+    assertEquals(r.reason, 'bare number has no clear recipient, age or occasion', name);
+  }
+  for (const name of ['gifts for 13 year old boy', 'gifts for 5-year-olds', 'gifts for 50th anniversary', 'birthday gifts for 50th woman']) {
+    assertEquals(applyRules([name], 'gifts')[0].verdict === 'removed', false, name);
+  }
+});

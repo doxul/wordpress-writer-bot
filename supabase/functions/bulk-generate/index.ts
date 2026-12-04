@@ -1230,7 +1230,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           let wpPostStatus = 'publish';
           const isSkipTopic = !!(topic as any).is_skip;
 
-          if (isSkipTopic) {
+          if (isSkipTopic || (job as any).publish_private) {
             wpPostStatus = 'private';
             console.log(`Skip topic "${topic.name}" — publishing as PRIVATE on WordPress.`);
           } else if (shouldSchedule) {

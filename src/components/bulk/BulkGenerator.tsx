@@ -151,6 +151,7 @@ export function BulkGenerator() {
   const [factsModel, setFactsModel] = useState<string>('mistral-large-2512');
   const [autoPublish, setAutoPublish] = useState(true);
   const [skipDuplicateCheck, setSkipDuplicateCheck] = useState(false);
+  const [publishPrivate, setPublishPrivate] = useState(false);
   const [useResearch, setUseResearch] = useState(false);
   const [useBatch, setUseBatch] = useState(false);
   const [styleColor, setStyleColor] = useState('');
@@ -410,6 +411,7 @@ export function BulkGenerator() {
           ai_model: selectedModel,
           facts_model: factsModel,
           skip_duplicate_check: skipDuplicateCheck,
+          publish_private: publishPrivate,
           use_research: useResearch,
           use_batch: useBatch,
           style_color: isTop3Like && /^#[0-9a-fA-F]{6}$/.test(styleColor) ? styleColor : null,
@@ -1023,6 +1025,19 @@ export function BulkGenerator() {
                 <Switch
                   checked={skipDuplicateCheck}
                   onCheckedChange={setSkipDuplicateCheck}
+                />
+              </div>
+
+              <div className="flex items-center justify-between">
+                <div>
+                  <Label>Publish as Private</Label>
+                  <p className="text-xs text-muted-foreground mt-1">
+                    Posts go to WordPress as private (only logged-in admins can see them). Overrides scheduling.
+                  </p>
+                </div>
+                <Switch
+                  checked={publishPrivate}
+                  onCheckedChange={setPublishPrivate}
                 />
               </div>
 

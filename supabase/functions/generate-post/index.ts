@@ -5,6 +5,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { ECONOMY_CHUNK, ECONOMY_PROSE, economyModel, economyTokenLimit, economyPrompts, economyRows, economyCriteria, copiedPhrases, economyProseFor, ECONOMY_PROSE_TURBO, l27BatchPrompt, l27RepairLabel, type L27BatchPrompt, isL27Lite, liteCombinedPrompt, LITE_FACTS_MAX, LITE_CHUNK, L27_MIN_PRODUCTS, extrasShort, BRIEF_FACTS_MAX, needsBatchRepair, descriptionLengthOk } from './listicle-economy.ts';
 import { spreadParagraphs, stepLinesHtml, wordCount, flattenSteps } from './recipe-spacing.ts';
 import { needsListicleRepair, LISTICLE_LLAMA, isListicleLlamaOnly, isListicleMistralOnly, isListicleLlamaQwen, LISTICLE_QWEN, isListicleDeepSeekOnly, resolveListicleModel, listicleRepairModel } from './listicle-models.ts';
+import { l27FallbackQueries, l27KeepProduct, L27_POOL_GOAL } from './l27-search.ts';
 import { pickTop3ByReviews, pickTop3ByReviewOrder, top3AmazonQuery, top3BroaderQueries, pickTop3ByAmazonOrder, audienceGender, productConflictsAudience, audienceAge, productConflictsAge, nameFromAmazonTitle, acceptProductName, acceptLooseProductName, productNameKey, buildTop3Section, buildTop3ProductBlock, amazonButtonStyle, top3FontStyle, buildExtrasPrompt, parseExtras, stripIntroPreamble, isRefusalDescription, chunkIndexes, TOP3_DESC_CHUNK, productFactSheet, itemTypeWord, descriptionDrifts, isFillerOnlyName, isVagueProductName, properCaseName, nameMatchesDescription, factFallbackName, copiesAmazonWording, moreHeading, listOrderTopLast } from './listicle-top3.ts';
 import { brandPalette, build2027Card, toBlocks2027, pickDealItems, renderDealsBox, renderCriteriaBox, buildCriteriaPrompt, cleanCriteria, fallbackCriteria, build2027FilterBar, build2027Styles, build2027Script, buildCategoryPrompt, parseCategories, normalizeCategory, l27ItemCount, PRICE_BANDS, priceBandOf, pickByPriceBands, giftIdeasHeading } from './listicle-2027.ts';
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
@@ -15315,10 +15316,10 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
     console.log(`Amazon primary keyword (cleaned): "${title}" → "${cleanedKeyword}"`);
 
     // listicle_top3: one exact phrase, all departments, Amazon's own order.
-    const refinedQuery = isListicleTop3 ? '' : await refineAmazonSearchQuery(title);
+    const refinedQuery = (isListicleTop3 || isListicle2027) ? '' : await refineAmazonSearchQuery(title);
     console.log(`Amazon search refined (secondary): "${title}" → "${refinedQuery}"`);
 
-    const searchIndex = isListicleTop3 ? 'All' : pickSearchIndex(`${topic} ${title} ${cleanedKeyword}`);
+    const searchIndex = (isListicleTop3 || isListicle2027) ? 'All' : pickSearchIndex(`${topic} ${title} ${cleanedKeyword}`);
     console.log(`Amazon SearchIndex selected: ${searchIndex}`);
 
     // Build candidate pool from multiple query variations until we have enough
@@ -15327,7 +15328,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
 
     // Primary: cleaned exact keyword. Secondary: AI-refined. Tertiary: stripped topic words.
     let queryVariants: string[] = [isListicleTop3 ? top3AmazonQuery(title || topic) : cleanedKeyword];
-    if (!isListicleTop3) {
+    if (!isListicleTop3 && !isListicle2027) {
     if (refinedQuery && refinedQuery !== cleanedKeyword) queryVariants.push(refinedQuery);
     if (topicQuery && !queryVariants.includes(topicQuery)) queryVariants.push(topicQuery);
     try {
@@ -15380,7 +15381,11 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
     // Each variant pulls 3 pages (30 results) — two parallel variants yield
     // ~60 raw products, plenty for the AI selection step.
     const waveSize = 2;
-    const fetchPages = isListicleTop3 ? 50 : 30;
+    const fetchPages = (isListicleTop3 || isListicle2027) ? 50 : 30;
+    // listicle_2027: trust Amazon's ranking — light safety check only, no topic-word filter.
+    const l27Gender = isListicle2027 ? audienceGender(`${topic} ${title}`) : null;
+    const l27Age = isListicle2027 ? audienceAge(`${topic} ${title}`) : null;
+    const keepFor = (batch: AmazonProduct[], t: string) => isListicle2027 ? batch.filter((p) => l27KeepProduct(p, l27Gender, l27Age)) : filterRelevantProducts(batch, t, searchIndex);
     for (let w = 0; w < queryVariants.length; w += waveSize) {
       const wave = queryVariants.slice(w, w + waveSize);
       const waveBatches = await Promise.all(
@@ -15389,7 +15394,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       for (let i = 0; i < wave.length; i++) {
         usedQueries++;
         const q = wave[i];
-        pool = deduplicateProducts([...pool, ...filterRelevantProducts(waveBatches[i], `${topic} ${title}`, searchIndex)]);
+        pool = deduplicateProducts([...pool, ...keepFor(waveBatches[i], `${topic} ${title}`)]);
         console.log(`Pool after query "${q}": ${pool.length} unique relevant candidates`);
       }
       if (pool.length >= targetPool) break;
@@ -15412,7 +15417,17 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
     // appended after the exact-phrase results so Amazon order is preserved.
     // listicle_2027 keeps searching related phrases until it has a comfortable surplus.
     const broaderGoal = isListicle2027 ? itemCount * 2 : itemCount;
-    if (isListicleTop3 && !useExisting && pool.length < broaderGoal) {
+    const l27Goal = Math.max(L27_POOL_GOAL, broaderGoal);
+    if (isListicle2027 && !useExisting && pool.length < l27Goal) {
+      for (const q of l27FallbackQueries(queryVariants[0])) {
+        const extra = await searchAmazonTopResults(q, 30, amazonAffiliateTag, 'All');
+        usedQueries++;
+        pool = deduplicateProducts([...pool, ...keepFor(extra, q)]);
+        console.log(`L27 fallback query "${q}": pool ${pool.length}`);
+        if (pool.length >= l27Goal) break;
+      }
+    }
+    if (isListicleTop3 && !isListicle2027 && !useExisting && pool.length < broaderGoal) {
       for (const q of top3BroaderQueries(queryVariants[0])) {
         const extra = await searchAmazonTopResults(q, fetchPages, amazonAffiliateTag, searchIndex);
         usedQueries++;
@@ -15426,14 +15441,14 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
 
     // listicle_2027: add Amazon price-limited searches so Moderate/Expensive/Luxury picks exist.
     if (isListicle2027 && !useExisting) {
-      const bandQueries = [queryVariants[0], ...top3BroaderQueries(queryVariants[0]).slice(0, 1)].filter(Boolean);
+      const bandQueries = [queryVariants[0], ...l27FallbackQueries(queryVariants[0]).slice(0, 1)].filter(Boolean);
       const jobs = PRICE_BANDS.filter((b) => b.minPrice).flatMap((b) => bandQueries.map((q) => ({ b, q })));
       const batches = await Promise.all(jobs.map(({ b, q }) =>
         searchAmazonTopResults(q, 20, amazonAffiliateTag, searchIndex, { minPrice: b.minPrice, maxPrice: b.maxPrice }).catch(() => [] as AmazonProduct[])));
       batches.forEach((batch, i) => {
         usedQueries++;
         const { b, q } = jobs[i];
-        pool = deduplicateProducts([...pool, ...filterRelevantProducts(batch, `${topic} ${title} ${q}`, searchIndex)
+        pool = deduplicateProducts([...pool, ...keepFor(batch, `${topic} ${title} ${q}`)
           .filter((p) => priceBandOf(p.price) === b.index)
           .filter((p) => !productConflictsAudience(p.title, top3Gender))
           .filter((p) => top3Age !== 'adult' || !productConflictsAge(p.title, top3Age))]);

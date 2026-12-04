@@ -1,1 +1,2 @@
 - Reviews persist per site in `topic_quality_reviews`; CSV is sectioned Kept/Fixed/Rejected via tested `reviewRowsCsv` (unticked = rejected) — auditable history.
+- Bulk topic add duplicate check also covers keywords already saved in the app's topics table for the site — repeated uploads must not create duplicates.

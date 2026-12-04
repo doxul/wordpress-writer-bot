@@ -46,6 +46,23 @@ export async function loadAllSiteSlugs(siteId: string): Promise<Set<string>> {
   return found;
 }
 
+// Adds every keyword already saved for the site in the app, so a second
+// upload of the same list is caught even before any post exists.
+export async function addSavedTopicSlugs(siteId: string, into: Set<string>, niche: string): Promise<void> {
+  const PAGE = 1000;
+  for (let from = 0; ; from += PAGE) {
+    const { data, error } = await supabase
+      .from('topics')
+      .select('id,name')
+      .eq('site_id', siteId)
+      .order('id')
+      .range(from, from + PAGE - 1);
+    if (error) throw new Error(`Couldn't read saved topics: ${error.message}`);
+    (data ?? []).forEach((r) => { for (const v of topicDuplicateVariants(String(r.name), niche).slice(0, 2)) into.add(v); });
+    if (!data || data.length < PAGE) break;
+  }
+}
+
 // Runs a fresh WordPress slug sync for the site and waits for it, so the
 // duplicate check never relies on posts that were trashed since the last sync.
 export async function freshSyncSiteSlugs(siteId: string, onProgress?: (msg: string) => void): Promise<{ ok: boolean; error?: string }> {
@@ -172,6 +189,15 @@ export function Topics() {
     const existingSlugs = markAsSkip
       ? new Set<string>()
       : await loadAllSiteSlugs(bulkSiteId);
+    if (!markAsSkip) {
+      try {
+        await addSavedTopicSlugs(bulkSiteId, existingSlugs, niche);
+      } catch (e) {
+        setIsBulkAdding(false);
+        toast({ title: 'Duplicate check failed', description: (e as Error).message, variant: 'destructive' });
+        return;
+      }
+    }
 
     const toAdd: { name: string; keywords: string[]; postsCount: number; siteId: string; isSkip?: boolean }[] = [];
     const skipped: SkippedTopic[] = [];

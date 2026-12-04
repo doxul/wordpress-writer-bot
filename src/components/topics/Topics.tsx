@@ -84,6 +84,7 @@ export function Topics() {
   const [bulkSiteId, setBulkSiteId] = useState<string>('');
   const [isBulkAdding, setIsBulkAdding] = useState(false);
   const [markAsSkip, setMarkAsSkip] = useState(false);
+  const [skipAiCheck, setSkipAiCheck] = useState(false);
   const [selectedTopicIds, setSelectedTopicIds] = useState<Set<string>>(new Set());
   const [isDeleting, setIsDeleting] = useState(false);
   const [skippedTopics, setSkippedTopics] = useState<SkippedTopic[]>([]);
@@ -186,7 +187,7 @@ export function Topics() {
       toAdd.push({ name: line, keywords: [], postsCount: 0, siteId: bulkSiteId, isSkip: markAsSkip });
     });
 
-    if (!markAsSkip && toAdd.length > 0) {
+    if (!markAsSkip && !skipAiCheck && toAdd.length > 0) {
       if (!niche.trim()) {
         setIsBulkAdding(false);
         toast({ title: 'Set the site niche first', description: 'Type the niche (for example "gifts") so off-topic keywords can be removed.', variant: 'destructive' });
@@ -236,7 +237,7 @@ export function Topics() {
     const liveSkipped = skipped.filter((s) => s.reason === 'live').length;
     const listSkipped = skipped.length - liveSkipped;
     toast({
-      title: markAsSkip ? 'Skip topics added' : 'Bulk topics processed',
+      title: markAsSkip ? 'Skip topics added' : skipAiCheck ? 'Topics added (no AI check)' : 'Bulk topics processed',
       description: markAsSkip
         ? `Added ${toAdd.length.toLocaleString()} skip topics (dup check bypassed). Toggle "Skip Duplicate Check" in Bulk Generate to publish with -2 slugs.`
         : `Added ${toAdd.length.toLocaleString()} of ${uniqueLines.length.toLocaleString()}. Skipped: ${liveSkipped.toLocaleString()} already live on WordPress, ${listSkipped.toLocaleString()} repeated or a spelling variant within your list.`,
@@ -621,6 +622,16 @@ export function Topics() {
             <Switch checked={markAsSkip} onCheckedChange={setMarkAsSkip} />
           </div>
 
+          <div className={`flex items-center justify-between p-3 rounded-lg border border-border bg-secondary/20 ${markAsSkip ? 'opacity-50' : ''}`}>
+            <div>
+              <Label className="text-sm">Skip AI quality check (duplicates only)</Label>
+              <p className="text-xs text-muted-foreground mt-0.5">
+                Add keywords exactly as typed. Only checks WordPress and this app for duplicates.
+              </p>
+            </div>
+            <Switch checked={skipAiCheck && !markAsSkip} onCheckedChange={setSkipAiCheck} disabled={markAsSkip} />
+          </div>
+
           <Button
             variant="gradient"
             className="w-full"
@@ -635,7 +646,7 @@ export function Topics() {
             ) : (
               <>
                 {markAsSkip ? <FlaskConical className="w-4 h-4 mr-2" /> : <Plus className="w-4 h-4 mr-2" />}
-                {markAsSkip ? 'Add Skip Topics' : 'Add Remaining Topics'}
+                {markAsSkip ? 'Add Skip Topics' : skipAiCheck ? 'Add Topics (duplicate check only)' : 'Add Remaining Topics'}
               </>
             )}
           </Button>

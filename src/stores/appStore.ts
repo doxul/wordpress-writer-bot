@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { supabase } from '@/integrations/supabase/client';
 import type { GeneratedPost, WordPressConfig, WordPressSite, AISettings, ContentTemplate, Topic } from '@/types';
 import { toast } from '@/hooks/use-toast';
+import { applyTopicDisplayOrder } from '@/lib/topicOrder';
 
 export interface PostCounts {
   total: number;
@@ -640,13 +641,12 @@ export const useAppStore = create<AppState>()((set, get) => ({
   loadTopicsForSite: async (siteId, page = 0, pageSize = 100) => {
     const from = page * pageSize;
     const to = from + pageSize - 1;
-    const { data, error } = await supabase
-      .from('topics')
-      .select('*')
-      .eq('site_id', siteId)
-      .order('sort_order', { ascending: false, nullsFirst: false })
-      .order('created_at', { ascending: false })
-      .range(from, to);
+    const { data, error } = await applyTopicDisplayOrder(
+      supabase
+        .from('topics')
+        .select('*')
+        .eq('site_id', siteId),
+    ).range(from, to);
     if (error || !data) return 0;
     const mapped: Topic[] = data.map((t) => ({
       id: t.id,

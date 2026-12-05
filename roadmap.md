@@ -1,4 +1,5 @@
 # Roadmap
+- [x] Topics page shows keywords in paste order (#1 first) via tested `src/lib/topicOrder.ts`; 15 tests passed and the live Topics tab verified #1–#4 top-to-bottom.
 - [x] Automatically refresh shared app data and active views every 30 seconds and on return/reconnection without page reloads; preserve drafts and loaded keyword pages; 28 tests passed and signed-in test-user check verified a simulated keyword update with unsaved input intact.
 - [x] Every keyword AI-checked with retries (no "not AI-checked"); unsure/nonsense keywords removed; tested, deployed, live-checked.
 - [x] Smart topic-rewrite fallback, US-English/festival filters, shopping-clutter cleanup, gaming-audience rewrites and obscure-acronym rejection; 42 tests passed, topic-quality deployed and live-checked.

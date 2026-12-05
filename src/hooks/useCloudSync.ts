@@ -5,6 +5,7 @@ import type { User } from '@supabase/supabase-js';
 import type { GeneratedPost, WordPressSite, ContentTemplate, AISettings, Topic } from '@/types';
 import { useQueryClient } from '@tanstack/react-query';
 import { reconcileRefresh, startAutoRefresh } from '@/lib/autoRefresh';
+import { applyTopicDisplayOrder } from '@/lib/topicOrder';
 
 export function useCloudSync(user: User | null) {
   const queryClient = useQueryClient();
@@ -118,12 +119,11 @@ export function useCloudSync(user: User | null) {
         const loadCounts = useAppStore.getState().loadTopicCounts;
 
         const [topicsSliceRes] = await Promise.all([
-          supabase
-            .from('topics')
-            .select('*')
-            .order('sort_order', { ascending: false, nullsFirst: false })
-            .order('created_at', { ascending: false })
-            .limit(TOPICS_PREVIEW_LIMIT),
+          applyTopicDisplayOrder(
+            supabase
+              .from('topics')
+              .select('*'),
+          ).limit(TOPICS_PREVIEW_LIMIT),
           loadCounts(),
         ]);
 

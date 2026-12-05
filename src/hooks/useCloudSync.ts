@@ -3,8 +3,11 @@ import { supabase } from '@/integrations/supabase/client';
 import { useAppStore } from '@/stores/appStore';
 import type { User } from '@supabase/supabase-js';
 import type { GeneratedPost, WordPressSite, ContentTemplate, AISettings, Topic } from '@/types';
+import { useQueryClient } from '@tanstack/react-query';
+import { reconcileRefresh, startAutoRefresh } from '@/lib/autoRefresh';
 
 export function useCloudSync(user: User | null) {
+  const queryClient = useQueryClient();
   const {
     wordpressConfig,
     setPosts,
@@ -16,11 +19,14 @@ export function useCloudSync(user: User | null) {
     setDefaultSiteId,
   } = useAppStore();
 
-  // Load data from cloud on user change
+  // Refresh shared data without remounting screens or clearing form drafts.
   useEffect(() => {
     if (!user) return;
+    let cancelled = false;
 
     const loadFromCloud = async () => {
+      const baselineTopics = useAppStore.getState().topics;
+      const baselinePosts = useAppStore.getState().posts;
       try {
         // Load WordPress sites
         const { data: sites } = await supabase
@@ -28,7 +34,8 @@ export function useCloudSync(user: User | null) {
           .select('*')
           .order('created_at', { ascending: true });
 
-        if (sites && sites.length > 0) {
+        if (cancelled) return;
+        if (sites) {
           const mappedSites: WordPressSite[] = sites.map((s) => ({
             id: s.id,
             name: s.name,
@@ -51,7 +58,8 @@ export function useCloudSync(user: User | null) {
           .select('*')
           .order('created_at', { ascending: true });
 
-        if (cloudTemplates && cloudTemplates.length > 0) {
+        if (cancelled) return;
+        if (cloudTemplates) {
           // Joke-only override: a row of type='joke' with is_default=true is merged onto the local default-joke seed
           const jokeOverride = cloudTemplates.find(
             (t) => t.type === 'joke' && (t as any).is_default === true
@@ -120,8 +128,21 @@ export function useCloudSync(user: User | null) {
         ]);
 
         const cloudTopics = topicsSliceRes.data;
-        if (cloudTopics && cloudTopics.length > 0) {
-          const mappedTopics: Topic[] = cloudTopics.map((t) => ({
+        if (cancelled) return;
+        if (cloudTopics) {
+          // Verify older loaded pages too: a preview alone cannot tell whether
+          // those topics were published/deleted. Never prune on a failed read.
+          const latestIds = new Set(cloudTopics.map(t => t.id));
+          const olderIds = baselineTopics.filter(t => !latestIds.has(t.id)).map(t => t.id);
+          const olderRows: typeof cloudTopics = [];
+          for (let offset = 0; offset < olderIds.length; offset += 200) {
+            const { data, error } = await supabase.from('topics').select('*')
+              .in('id', olderIds.slice(offset, offset + 200)).order('id');
+            if (error) throw error;
+            olderRows.push(...(data ?? []));
+          }
+          if (cancelled) return;
+          const mappedTopics: Topic[] = [...cloudTopics, ...olderRows].map((t) => ({
             id: t.id,
             name: t.name,
             keywords: t.keywords ?? [],
@@ -129,7 +150,7 @@ export function useCloudSync(user: User | null) {
             siteId: t.site_id ?? undefined,
             isSkip: (t as any).is_skip ?? false,
           }));
-          setTopics(mappedTopics);
+          setTopics(reconcileRefresh(useAppStore.getState().topics, baselineTopics, mappedTopics));
         }
 
         // Load only the 500 most recent posts (single request) +
@@ -156,7 +177,8 @@ export function useCloudSync(user: User | null) {
         ]);
 
         const cloudPosts = recentRes.data;
-        if (cloudPosts && cloudPosts.length > 0) {
+        if (cancelled) return;
+        if (cloudPosts) {
           const mappedPosts: GeneratedPost[] = cloudPosts.map((p) => ({
             id: p.id,
             title: p.title,
@@ -174,10 +196,10 @@ export function useCloudSync(user: User | null) {
             searloCalls: (p as any).searlo_calls ?? 0,
             tokenUsage: (p as any).token_usage ?? null,
           }));
-          setPosts(mappedPosts);
+          setPosts(reconcileRefresh(useAppStore.getState().posts, baselinePosts, mappedPosts));
         }
 
-        setPostCounts({
+        if ([totalRes, publishedRes, scheduledRes, readyRes, draftRes].every(result => !result.error)) setPostCounts({
           total: totalRes.count ?? 0,
           published: publishedRes.count ?? 0,
           scheduled: scheduledRes.count ?? 0,
@@ -191,6 +213,7 @@ export function useCloudSync(user: User | null) {
           .select('*')
           .maybeSingle();
 
+        if (cancelled) return;
         if (cloudSettings) {
           setAISettingsFromCloud({
             mistralApiKey: cloudSettings.mistral_api_key ?? '',
@@ -209,8 +232,14 @@ export function useCloudSync(user: User | null) {
       }
     };
 
-    loadFromCloud();
-  }, [user?.id]);
+    const stop = startAutoRefresh(async () => {
+      await Promise.all([
+        loadFromCloud(),
+        queryClient.invalidateQueries({ refetchType: 'active' }),
+      ]);
+    });
+    return () => { cancelled = true; stop(); };
+  }, [user?.id, queryClient]);
 
   return { user };
 }

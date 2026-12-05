@@ -184,8 +184,8 @@ async function mistralDownloadFile(fileId: string): Promise<string> {
 // ===== DeepInfra batch (OpenAI-compatible, Mistral Small 24B, batch pricing) =====
 const DEEPINFRA_API = 'https://api.deepinfra.com/v1/openai';
 const DEEPINFRA_MODEL = DEEPINFRA_DEFAULT_MODEL;
-// Max topics submitted in one DeepInfra batch (all remaining job topics, capped).
-const DEEPINFRA_MAX_PER_BATCH = 2000;
+// Max topics per DeepInfra batch window: 100 so each group publishes in keyword order soon after it is prepared.
+const DEEPINFRA_MAX_PER_BATCH = 100;
 function deepinfraHeaders(): Record<string, string> {
   const key = Deno.env.get('DEEPINFRA_API_KEY');
   if (!key) throw new Error('DEEPINFRA_API_KEY is not configured');

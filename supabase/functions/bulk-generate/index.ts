@@ -1,3 +1,4 @@
+import { byTopicIndex, orderedPublishDate } from './publish-order.ts';
 import { isGoneFromWp } from './wp-gone.ts';
 import { isWpAccessBlocked, wpBlockedMessage } from './wp-access.ts';
 import { transientAction, MAX_TRANSIENT_RETRIES } from './transient-errors.ts';
@@ -1297,6 +1298,10 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           if (scheduledDate && wpPostStatus === 'future') {
             wpPostData.date_gmt = scheduledDate.toISOString().replace(/\.\d{3}Z$/, '');
           }
+          else {
+            const orderedDate = orderedPublishDate((job as any).created_at, topicIndex);
+            if (orderedDate) wpPostData.date_gmt = orderedDate;
+          }
           
           console.log(`Sending to WordPress API: ${wpApiUrl}`);
 
@@ -2323,7 +2328,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       };
 
       const all = await loadTopicRowsCols(LIGHT_COLS, ['returned', 'failed']);
-      const todo = all.filter((r: any) => wanted.has(r.topic_name) && (r.status === 'returned' || r.status === 'failed'));
+      const todo = byTopicIndex(all.filter((r: any) => wanted.has(r.topic_name) && (r.status === 'returned' || r.status === 'failed')));
       if (await assembleRows(todo) === 'continue') return { kind: 'continue' };
 
       // ---------- PHASE E: Mistral repair batch (preserve already-submitted repairs) ----------

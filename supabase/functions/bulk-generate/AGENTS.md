@@ -1,2 +1,3 @@
 - Batch-window phase reads select only the columns they need (`loadTopicRowsCols`) and filter by status in the query — loading full prepared/prompts JSONB for thousands of topics exceeded worker memory.
 - Repair batches submit in fixed slices of `REPAIR_SLICE` topics in stable id order, clearing the repair slot between slices — one 24k-prompt repair file exceeded worker memory.
+- WordPress order follows keyword numbers: non-scheduled posts get date_gmt = job start + topic_index seconds and assembly runs lowest topic_index first (tested `publish-order.ts`) — repaired posts publish later but must not jump ahead of lower numbers.

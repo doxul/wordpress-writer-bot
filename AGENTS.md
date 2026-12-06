@@ -34,3 +34,5 @@
 - Topics use tested `topic-quality` + confirm; unsafe edits keep originals; `topicDuplicates` limits name variants to bio niches — preserves gift recipients.
 - Slug sync prunes rows older than a fully successful pass; Topics Add syncs first; bulk re-confirms cache hits (`wp-gone.ts`) — stale slugs skipped fresh topics.
 - Bulk Add may skip AI review (duplicates-only); dup check is skipped only in Skip Topics mode.
+
+- See `supabase/functions/creator-insert/AGENTS.md`.

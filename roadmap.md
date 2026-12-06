@@ -27,3 +27,6 @@
 - [x] Report test cost + quality vs DeepSeek (reported in preceding conversation)
 - [x] Replace DeepInfra default, recipe-card default and repairs with Mistral Small 24B, preserving Llama prose and paid batches
 - [x] Run model and repair regression checks and deploy worker (46 checks passed; Bulk selector verified; new Mistral repair output not yet observed)
+
+- [x] Uploaded traffic URLs only: preview, approval, one featured pick, backups/restore and appearances; service deployed, 29 tests passed, real owner-scope rejection and desktop/mobile fixture flow verified; no live WordPress posts changed.
+- [ ] Verify first live featured-pick insertion and restore; awaits the user’s traffic URL upload and approval.

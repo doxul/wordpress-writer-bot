@@ -758,6 +758,83 @@ export type Database = {
         }
         Relationships: []
       }
+      creator_post_insertions: {
+        Row: {
+          created_at: string
+          error: string | null
+          id: string
+          original_content: string
+          original_meta: NonNullable<Json>
+          post_id: string | null
+          post_url: string
+          product_id: string | null
+          site_id: string
+          status: string
+          title: string
+          updated_at: string
+          updated_content: string | null
+          user_id: string
+          wp_post_id: number
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          error?: string | null
+          id?: string
+          original_content: string
+          original_meta: NonNullable<Json>
+          post_id?: string | null
+          post_url: string
+          product_id?: string | null
+          site_id: string
+          status?: string
+          title: string
+          updated_at?: string
+          updated_content?: string | null
+          user_id: string
+          wp_post_id: number
+        }
+        Update: {
+          created_at?: string
+          error?: string | null
+          id?: string
+          original_content?: string
+          original_meta?: NonNullable<Json>
+          post_id?: string | null
+          post_url?: string
+          product_id?: string | null
+          site_id?: string
+          status?: string
+          title?: string
+          updated_at?: string
+          updated_content?: string | null
+          user_id?: string
+          wp_post_id?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "creator_post_insertions_post_id_fkey"
+            columns: ["post_id"]
+            isOneToOne: false
+            referencedRelation: "posts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "creator_post_insertions_product_id_fkey"
+            columns: ["product_id"]
+            isOneToOne: false
+            referencedRelation: "creator_campaign_products"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "creator_post_insertions_site_id_fkey"
+            columns: ["site_id"]
+            isOneToOne: false
+            referencedRelation: "wordpress_sites"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       creator_product_uses: {
         Row: {
           created_at: string

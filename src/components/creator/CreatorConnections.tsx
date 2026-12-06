@@ -15,6 +15,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { parseCreatorCsv, type CreatorImport } from '@/lib/creatorCsv';
 import type { Tables } from '@/integrations/supabase/types';
 import { CreatorPostAppearances } from './CreatorPostAppearances';
+import { CreatorTrafficInsertions } from './CreatorTrafficInsertions';
 
 type Campaign = Tables<'creator_campaigns'>;
 type Product = Tables<'creator_campaign_products'>;
@@ -42,6 +43,7 @@ export function CreatorConnections() {
   const [progress, setProgress] = useState('');
   const [productEdit, setProductEdit] = useState<Product | null>(null);
   const [appearanceProduct, setAppearanceProduct] = useState<Product | null>(null);
+  const [trafficOpen, setTrafficOpen] = useState(false);
   const [productForm, setProductForm] = useState({ commission: '', audience: '', keywords: '', ends: '' });
   const campaignsQuery = useQuery({ queryKey: ['creator-campaigns'], refetchInterval: 30000, queryFn: async () => {
     const { data, error } = await supabase.from('creator_campaigns').select('*').order('created_at', { ascending: false });
@@ -141,7 +143,7 @@ export function CreatorConnections() {
   return <div className="max-w-7xl mx-auto space-y-6">
     <header className="flex flex-wrap items-center justify-between gap-3">
       <h1 className="text-2xl font-bold flex items-center gap-3"><Handshake className="h-7 w-7 text-primary" />Creator Connections</h1>
-      <div className="flex gap-2"><Button variant="outline" size="icon" title="Refresh campaigns" aria-label="Refresh campaigns" onClick={refresh}><RefreshCw className="h-4 w-4" /></Button><Button onClick={() => editCampaign()}><Plus className="h-4 w-4 mr-2" />Add campaign</Button></div>
+      <div className="flex flex-wrap gap-2"><Button variant="outline" onClick={() => setTrafficOpen(true)}><Upload className="h-4 w-4 mr-2" />Top-performing posts</Button><Button variant="outline" size="icon" title="Refresh campaigns" aria-label="Refresh campaigns" onClick={refresh}><RefreshCw className="h-4 w-4" /></Button><Button onClick={() => editCampaign()}><Plus className="h-4 w-4 mr-2" />Add campaign</Button></div>
     </header>
     {(campaignsQuery.error || productsQuery.error) && <p role="alert" className="text-destructive">Could not load campaigns. Refresh to retry.</p>}
     <div className="grid lg:grid-cols-[300px_minmax(0,1fr)] gap-6">
@@ -162,6 +164,7 @@ export function CreatorConnections() {
         </article>)}</div>}</> : <p className="text-muted-foreground py-8">Select a campaign.</p>}
       </section>
     </div>
+    {trafficOpen && <CreatorTrafficInsertions onClose={() => setTrafficOpen(false)} />}
     {appearanceProduct && <CreatorPostAppearances key={appearanceProduct.id} productId={appearanceProduct.id} asin={appearanceProduct.asin} onClose={() => setAppearanceProduct(null)} />}
     <Dialog open={campaignOpen} onOpenChange={setCampaignOpen}><DialogContent className="max-h-[90vh] overflow-y-auto"><DialogHeader><DialogTitle>{editing ? 'Edit campaign' : 'Add accepted campaign'}</DialogTitle></DialogHeader><form className="space-y-4" onSubmit={(e) => { e.preventDefault(); void saveCampaign(); }}>
       <div><Label htmlFor="campaign-name">Campaign name</Label><Input id="campaign-name" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></div>

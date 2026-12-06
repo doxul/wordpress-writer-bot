@@ -1,0 +1,3 @@
+- Only uploaded, owner-authorized post URLs enter insertion backups; content-only writes are lease-claimed, stale-checked and read-back verified so existing articles and metadata stay intact.
+- Keep the campaign matching snapshot isolated here: modifying insertion must never change locked generation templates.
+- Use exact-ASIN live inventory, destination affiliate tags, unique usage records and durable intended content so retries do not duplicate picks or rebill writing.

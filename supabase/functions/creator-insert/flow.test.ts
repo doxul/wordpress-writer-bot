@@ -1,0 +1,61 @@
+import { test, expect, mock } from 'bun:test';
+const userId = '00000000-0000-4000-8000-000000000010';
+const siteId = '00000000-0000-4000-8000-000000000011';
+const productId = '00000000-0000-4000-8000-000000000012';
+const original = '<p>Keep intro</p><div class="product-block-flex">Keep existing product</div><p>Keep conclusion</p>';
+const wpPost: any = { id: 321, title: { raw: 'Gifts for men' }, slug: 'gifts-for-men', link: 'https://browensgifts.com/gifts-for-men/', date: '2026-01-01T00:00:00', date_gmt: '2026-01-01T00:00:00', featured_media: 80, author: 5, status: 'publish', content: { raw: original } };
+const campaign = { user_id: userId, commission_pct: 50, starts_at: '2026-01-01', ends_at: '2099-01-01', archived: false, site_ids: [siteId] };
+const product = { id: productId, asin: 'B0DRV8Q9NF', title: 'OLEVS Men Watch', image_url: 'https://m.media-amazon.com/watch.jpg', affiliate_url: 'https://www.amazon.com/dp/B0DRV8Q9NF?tag=old-20&campaignId=accepted', audience_tags: ['men'], keywords: ['watch'], active: true, commission_pct: null, ends_at: null, use_count: 0, features: ['Stainless steel case'], campaign };
+const db: Record<string, any[]> = { wordpress_sites: [{ id: siteId, user_id: userId, site_url: 'https://browensgifts.com/', name: 'Browens', username: 'test-only', application_password: 'not-a-real-password', amazon_affiliate_tag: 'sologifts0f-20' }], creator_campaign_products: [product], creator_post_insertions: [], posts: [], creator_product_uses: [] };
+let nextId = 100;
+function query(table: string) {
+ let action = 'select', values: any, one = false; const filters: ((r: any) => boolean)[] = [];
+ const q: any = {
+  select() { return q; }, eq(k: string, v: any) { filters.push(r => k === 'campaign.user_id' ? r.campaign.user_id === v : r[k] === v); return q; }, in(k: string, v: any[]) { filters.push(r => v.includes(r[k])); return q; }, order() { return q; }, limit() { return q; },
+  single() { one = true; return q; }, maybeSingle() { one = true; return q; },
+  insert(v: any) { action = 'insert'; values = v; return q; }, update(v: any) { action = 'update'; values = v; return q; }, upsert(v: any) { action = 'upsert'; values = v; return q; }, delete() { action = 'delete'; return q; },
+  then(resolve: any, reject: any) { return Promise.resolve().then(() => {
+   let found = db[table].filter(r => filters.every(f => f(r)));
+   if (action === 'insert') { const row = { id: `00000000-0000-4000-8000-${String(nextId++).padStart(12,'0')}`, status: 'ready', created_at: new Date().toISOString(), updated_at: new Date().toISOString(), ...values }; db[table].push(row); found = [row]; }
+   if (action === 'update') for (const r of found) Object.assign(r, values);
+   if (action === 'upsert' && !db[table].some(r => r.product_id === values.product_id && r.post_id === values.post_id)) { db[table].push(values); found = [values]; }
+   if (action === 'delete') db[table] = db[table].filter(r => !found.includes(r));
+   return { data: one ? found[0] || null : found, error: null };
+  }).then(resolve, reject); }
+ }; return q;
+}
+mock.module('npm:@supabase/supabase-js@2', () => ({ createClient: () => ({ auth: { getUser: async (token: string) => ({ data: { user: token === 'test-session' ? { id: userId } : null }, error: null }) }, from: query }) }));
+mock.module('npm:@supabase/supabase-js@2/cors', () => ({ corsHeaders: { 'Access-Control-Allow-Origin': '*' } }));
+mock.module('npm:zod@3', () => ({ z: require('zod').z }));
+let liveAvailable = true;
+mock.module('../_shared/amazon-creators.ts', () => ({ creatorsGetItems: async () => liveAvailable ? [{ asin: product.asin, title: product.title, imageUrl: product.image_url, detailPageUrl: product.affiliate_url, features: product.features, available: true }] : [] }));
+let handler: (r: Request) => Promise<Response>;
+(globalThis as any).Deno = { env: { get: () => 'test-only' }, serve: (h: any) => { handler = h; } };
+const wpWrites: any[] = [];
+(globalThis as any).fetch = async (url: string, init: any) => {
+ expect(url.startsWith('https://browensgifts.com/wp-json/wp/v2/posts')).toBe(true);
+ if (init.method === 'POST') { const body = JSON.parse(init.body); wpWrites.push(body); wpPost.content.raw = body.content; }
+ return Response.json(url.includes('posts?') ? [wpPost] : wpPost);
+};
+await import('./index.ts');
+async function call(body: any, token = 'test-session') { const r = await handler(new Request('https://local.test', { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) })); return { status: r.status, body: await r.json() }; }
+test('complete scan, approved prepend, retry and restore preserve originals and record one appearance', async () => {
+ const scan = await call({ action: 'scan', url: wpPost.link }); expect(scan.status).toBe(200); expect(wpWrites).toHaveLength(0); expect(scan.body.product.commission).toBe(50);
+ const applied = await call({ action: 'apply', id: scan.body.id }); expect(applied.body.status).toBe('applied'); expect(wpWrites).toHaveLength(1); expect(Object.keys(wpWrites[0])).toEqual(['content']); expect(wpPost.content.raw).toContain('Keep existing product'); expect(db.creator_product_uses).toHaveLength(1);
+ const repeat = await call({ action: 'apply', id: scan.body.id }); expect(repeat.body.status).toBe('applied'); expect(wpWrites).toHaveLength(1); expect(db.creator_product_uses).toHaveLength(1);
+ const restored = await call({ action: 'restore', id: scan.body.id }); expect(restored.body.status).toBe('restored'); expect(wpPost.content.raw).toBe(original); expect(db.creator_product_uses).toHaveLength(0); expect(wpPost.slug).toBe('gifts-for-men'); expect(wpPost.featured_media).toBe(80); expect(wpPost.author).toBe(5);
+});
+test('an unuploaded ID and an invalid session cannot write posts', async () => { const before = wpWrites.length; expect((await call({ action: 'apply', id: '00000000-0000-4000-8000-000000000099' }, 'wrong')).status).toBe(401); expect(wpWrites).toHaveLength(before); });
+test('an unavailable ASIN never updates the approved post', async () => {
+ const scan = await call({ action: 'scan', url: wpPost.link }); liveAvailable = false; const before = wpWrites.length; const applied = await call({ action: 'apply', id: scan.body.id }); expect(applied.status).toBe(400); expect(applied.body.error).toContain('no longer available'); expect(wpWrites).toHaveLength(before); liveAvailable = true;
+});
+test('changed post metadata cancels an approved update before any WordPress write', async () => {
+ const row = db.creator_post_insertions.find(r => r.status === 'failed'); const before = wpWrites.length;
+ wpPost.slug = 'changed-slug'; const result = await call({ action: 'apply', id: row.id }); expect(result.status).toBe(400); expect(result.body.error).toContain('details changed'); expect(wpWrites).toHaveLength(before); wpPost.slug = 'gifts-for-men';
+});
+test('restoring never overwrites manual edits made after the featured-pick update', async () => {
+ const row = db.creator_post_insertions.find(r => r.status === 'failed'); expect((await call({ action: 'apply', id: row.id })).body.status).toBe('applied');
+ const inserted = wpPost.content.raw; wpPost.content.raw += '<p>New manual content</p>'; const edited = wpPost.content.raw; const before = wpWrites.length;
+ const result = await call({ action: 'restore', id: row.id }); expect(result.status).toBe(400); expect(result.body.error).toContain('changed since insertion'); expect(wpWrites).toHaveLength(before); expect(wpPost.content.raw).toBe(edited);
+ wpPost.content.raw = inserted; expect((await call({ action: 'restore', id: row.id })).body.status).toBe('restored');
+});

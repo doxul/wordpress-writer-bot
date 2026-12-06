@@ -6,6 +6,14 @@ export class WordPressResponseError extends Error {
   }
 }
 
+export class WordPressTimeoutError extends Error {
+  constructor(write: boolean) {
+    super(write ? 'WordPress took too long to confirm the update. Backup retained; Retry update will check the post before writing again.' : 'WordPress took too long to respond after a safe retry. Please scan this URL again.');
+  }
+}
+
+const transient = (error: unknown) => error instanceof Error && ['TimeoutError', 'AbortError', 'TypeError'].includes(error.name);
+
 /** Only canonical host aliases / HTTPS upgrades of the exact same REST endpoint may receive credentials. */
 export function canonicalRestRedirect(current: URL, location: string): URL {
   const next = publicUrl(new URL(location, current).href);
@@ -14,18 +22,32 @@ export function canonicalRestRedirect(current: URL, location: string): URL {
   return next;
 }
 
-export async function wordpressRequest(base: URL, auth: string, path: string, body?: unknown) {
+export async function wordpressRequest(base: URL, auth: string, path: string, body?: unknown, operationDeadline = Infinity) {
   let url = new URL(`${base.href.replace(/\/$/, '')}/wp-json/wp/v2/${path}`);
-  const signal = AbortSignal.timeout(10000);
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const response = await fetch(url.href, { method: body ? 'POST' : 'GET', redirect: 'manual', signal, headers: { Authorization: auth, 'Content-Type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) });
+  const write = body !== undefined;
+  const deadline = Math.min(operationDeadline, Date.now() + (write ? 10000 : 18000));
+  let retries = 0;
+  for (let redirects = 0; redirects < 3;) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) throw new WordPressTimeoutError(write);
+    try {
+    const signal = AbortSignal.timeout(Math.min(10000, remaining));
+    const response = await fetch(url.href, { method: write ? 'POST' : 'GET', redirect: 'manual', signal, headers: { Authorization: auth, 'Content-Type': 'application/json' }, ...(write ? { body: JSON.stringify(body) } : {}) });
     if ([301,302,303,307,308].includes(response.status)) {
       const location = response.headers.get('Location'); await response.body?.cancel();
-      if (!location || attempt === 2) throw new Error('WordPress redirect could not be resolved safely');
-      url = canonicalRestRedirect(url, location); continue;
+      if (!location || redirects === 2) throw new Error('WordPress redirect could not be resolved safely');
+      url = canonicalRestRedirect(url, location); redirects++; continue;
+    }
+    if (!write && [502,503,504].includes(response.status) && retries < 1 && Date.now() < deadline) {
+      await response.body?.cancel(); retries++; continue;
     }
     if (!response.ok) { await response.body?.cancel(); throw new WordPressResponseError(response.status); }
-    return response.json();
+    return await response.json();
+    } catch (error) {
+      if (!transient(error)) throw error;
+      if (!write && retries < 1 && Date.now() < deadline) { retries++; continue; }
+      throw new WordPressTimeoutError(write);
+    }
   }
   throw new Error('WordPress redirect limit exceeded');
 }

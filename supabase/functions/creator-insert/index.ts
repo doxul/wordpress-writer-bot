@@ -4,7 +4,7 @@ import { z } from 'npm:zod@3';
 import { matchCreatorProducts } from './matching.ts';
 import { publicUrl, siteBase, sameSite, snapshot, metadataUnchanged, alreadyHasProduct, prependPick } from './content.ts';
 import { creatorsGetItems } from '../_shared/amazon-creators.ts';
-import { wordpressRequest as wp, WordPressResponseError } from './wordpress.ts';
+import { wordpressRequest, WordPressResponseError, WordPressTimeoutError } from './wordpress.ts';
 const schema = z.discriminatedUnion('action', [z.object({ action: z.literal('scan'), url: z.string().url().max(2048) }), z.object({ action: z.literal('apply'), id: z.string().uuid() }), z.object({ action: z.literal('restore'), id: z.string().uuid() })]);
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
 const check = (r: { error: any }) => { if (r.error) throw new Error(r.error.message); };
@@ -12,6 +12,8 @@ Deno.serve(async req => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
   if (req.method !== 'POST') return json({ error: 'POST required' }, 405);
   try {
+    const operationDeadline = Date.now() + 45000;
+    const wp = (base: URL, auth: string, path: string, body?: unknown) => wordpressRequest(base, auth, path, body, operationDeadline);
     const url = Deno.env.get('SUPABASE_URL'), anon = Deno.env.get('SUPABASE_ANON_KEY'), key = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
     if (!url || !anon || !key) throw new Error('Service configuration unavailable');
     const token = req.headers.get('Authorization')?.replace(/^Bearer\s+/i, '');
@@ -95,7 +97,10 @@ Deno.serve(async req => {
         const pr = await userClient.from('creator_campaign_products').select('*,campaign:creator_campaigns!inner(*)').eq('id', item.product_id).single(); check(pr);
         const p = pr.data;
         if (!p || !matchCreatorProducts(current.title.raw.replace(/<[^>]*>/g, ''), [p], Date.now(), site.id).length) throw new Error('Campaign expired or product no longer matches');
-        const inventory = await creatorsGetItems([p.asin], site.amazon_affiliate_tag || '');
+        const inventory = await creatorsGetItems([p.asin], site.amazon_affiliate_tag || '').catch(error => {
+          if (error instanceof Error && ['TimeoutError', 'AbortError'].includes(error.name)) throw new Error('Amazon took too long to check this product. Nothing new was written in this attempt; use Retry update.');
+          throw error;
+        });
         const live = inventory.find(x => x.asin === p.asin && x.available !== false && x.imageUrl && x.detailPageUrl);
         if (!live) throw new Error('Product is no longer available from Amazon');
         content = item.updated_content || prependPick(item.original_content, { ...p, title: live.title, image_url: live.imageUrl, features: live.features }, site.amazon_affiliate_tag || '');
@@ -121,5 +126,5 @@ Deno.serve(async req => {
       await sb.from('creator_post_insertions').update({ status: 'failed', error: (wrote ? 'Remote write attempted; retry verifies before writing. ' : '') + String((e as Error).message), updated_at: new Date().toISOString() }).eq('id', item.id);
       throw e;
     }
-  } catch(e) { return json({ error: (e as Error).message }, 400); }
+  } catch(e) { return json({ error: (e as Error).message }, e instanceof WordPressTimeoutError ? 504 : 400); }
 });

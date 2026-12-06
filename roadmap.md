@@ -31,3 +31,4 @@
 - [x] Uploaded traffic URLs only: preview, approval, one featured pick, backups/restore and appearances; service deployed, 29 tests passed, real owner-scope rejection and desktop/mobile fixture flow verified; no live WordPress posts changed.
 - [ ] Verify first live featured-pick insertion and restore; awaits the user’s traffic URL upload and approval.
 - [x] Add site-first traffic CSV upload with slug expansion, preserving upload order and existing insertion safeguards; 33 tests passed and signed-in desktop/mobile CSV upload verified without scanning or modifying live posts.
+- [x] Correct traffic scans for shared connected sites and safe www redirects; 24 regression tests passed, deployed service returned 200 for the rejected Browens URL and its live title appeared in the signed-in UI; no insertion or live post changes.

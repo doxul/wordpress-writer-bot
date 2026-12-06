@@ -4,14 +4,10 @@ import { z } from 'npm:zod@3';
 import { matchCreatorProducts } from './matching.ts';
 import { publicUrl, siteBase, sameSite, snapshot, metadataUnchanged, alreadyHasProduct, prependPick } from './content.ts';
 import { creatorsGetItems } from '../_shared/amazon-creators.ts';
+import { wordpressRequest as wp } from './wordpress.ts';
 const schema = z.discriminatedUnion('action', [z.object({ action: z.literal('scan'), url: z.string().url().max(2048) }), z.object({ action: z.literal('apply'), id: z.string().uuid() }), z.object({ action: z.literal('restore'), id: z.string().uuid() })]);
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
 const check = (r: { error: any }) => { if (r.error) throw new Error(r.error.message); };
-async function wp(base: URL, auth: string, path: string, body?: unknown) {
-  const r = await fetch(`${base.href.replace(/\/$/, '')}/wp-json/wp/v2/${path}`, { method: body ? 'POST' : 'GET', redirect: 'error', signal: AbortSignal.timeout(10000), headers: { Authorization: auth, 'Content-Type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) });
-  if (!r.ok) { await r.body?.cancel(); throw new Error(`WordPress refused request (${r.status}); nothing will be treated as a missing post`); }
-  return r.json();
-}
 Deno.serve(async req => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
   if (req.method !== 'POST') return json({ error: 'POST required' }, 405);
@@ -20,7 +16,7 @@ Deno.serve(async req => {
     if (!url || !anon || !key) throw new Error('Service configuration unavailable');
     const token = req.headers.get('Authorization')?.replace(/^Bearer\s+/i, '');
     if (!token) return json({ error: 'Sign in required' }, 401);
-    const userClient = createClient(url, anon);
+    const userClient = createClient(url, anon, { global: { headers: { Authorization: `Bearer ${token}` } } });
     const { data: auth, error: ae } = await userClient.auth.getUser(token);
     if (ae || !auth.user) return json({ error: 'Sign in required' }, 401);
     const userId = auth.user.id;
@@ -31,7 +27,9 @@ Deno.serve(async req => {
     if (body.action !== 'scan') {
       const r = await sb.from('creator_post_insertions').select('*').eq('id', body.id).eq('user_id', userId).single(); check(r); item = r.data;
     }
-    const sr = await sb.from('wordpress_sites').select('id,user_id,site_url,name,username,application_password,amazon_affiliate_tag').eq('user_id', userId); check(sr);
+    // Connected websites are shared by the app's authenticated RLS policies, not scoped to their original creator.
+    // Use the caller's JWT so database access rules, rather than a service-role ownership guess, authorize the site.
+    const sr = await userClient.from('wordpress_sites').select('id,user_id,site_url,name,username,application_password,amazon_affiliate_tag'); check(sr);
     const sites = sr.data || [];
     const site = body.action === 'scan' ? sites.find(s => sameSite(body.url, s.site_url)) : sites.find(s => s.id === item.site_id);
     if (!site) throw new Error('URL must belong to one of your connected websites');

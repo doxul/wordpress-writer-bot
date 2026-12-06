@@ -8,14 +8,15 @@ const campaign = { user_id: userId, commission_pct: 50, starts_at: '2026-01-01',
 const product = { id: productId, asin: 'B0DRV8Q9NF', title: 'OLEVS Men Watch', image_url: 'https://m.media-amazon.com/watch.jpg', affiliate_url: 'https://www.amazon.com/dp/B0DRV8Q9NF?tag=old-20&campaignId=accepted', audience_tags: ['men'], keywords: ['watch'], active: true, commission_pct: null, ends_at: null, use_count: 0, features: ['Stainless steel case'], campaign };
 const db: Record<string, any[]> = { wordpress_sites: [{ id: siteId, user_id: userId, site_url: 'https://browensgifts.com/', name: 'Browens', username: 'test-only', application_password: 'not-a-real-password', amazon_affiliate_tag: 'sologifts0f-20' }], creator_campaign_products: [product], creator_post_insertions: [], posts: [], creator_product_uses: [] };
 let nextId = 100;
-function query(table: string) {
+let siteVisible = true;
+function query(table: string, callerScoped = false) {
  let action = 'select', values: any, one = false; const filters: ((r: any) => boolean)[] = [];
  const q: any = {
   select() { return q; }, eq(k: string, v: any) { filters.push(r => k === 'campaign.user_id' ? r.campaign.user_id === v : r[k] === v); return q; }, in(k: string, v: any[]) { filters.push(r => v.includes(r[k])); return q; }, order() { return q; }, limit() { return q; },
   single() { one = true; return q; }, maybeSingle() { one = true; return q; },
   insert(v: any) { action = 'insert'; values = v; return q; }, update(v: any) { action = 'update'; values = v; return q; }, upsert(v: any) { action = 'upsert'; values = v; return q; }, delete() { action = 'delete'; return q; },
   then(resolve: any, reject: any) { return Promise.resolve().then(() => {
-   let found = db[table].filter(r => filters.every(f => f(r)));
+   let found = db[table].filter(r => (!callerScoped || table !== 'wordpress_sites' || siteVisible) && filters.every(f => f(r)));
    if (action === 'insert') { const row = { id: `00000000-0000-4000-8000-${String(nextId++).padStart(12,'0')}`, status: 'ready', created_at: new Date().toISOString(), updated_at: new Date().toISOString(), ...values }; db[table].push(row); found = [row]; }
    if (action === 'update') for (const r of found) Object.assign(r, values);
    if (action === 'upsert' && !db[table].some(r => r.product_id === values.product_id && r.post_id === values.post_id)) { db[table].push(values); found = [values]; }
@@ -24,7 +25,11 @@ function query(table: string) {
   }).then(resolve, reject); }
  }; return q;
 }
-mock.module('npm:@supabase/supabase-js@2', () => ({ createClient: () => ({ auth: { getUser: async (token: string) => ({ data: { user: token === 'test-session' ? { id: userId } : null }, error: null }) }, from: query }) }));
+mock.module('npm:@supabase/supabase-js@2', () => ({ createClient: (_url: string, _key: string, options?: any) => ({ auth: { getUser: async (token: string) => ({ data: { user: token === 'test-session' ? { id: userId } : null }, error: null }) }, from: (table: string) => {
+ const scoped = !!options;
+ if (scoped) expect(options.global.headers.Authorization).toBe('Bearer test-session');
+ return query(table, scoped);
+} }) }));
 mock.module('npm:@supabase/supabase-js@2/cors', () => ({ corsHeaders: { 'Access-Control-Allow-Origin': '*' } }));
 mock.module('npm:zod@3', () => ({ z: require('zod').z }));
 let liveAvailable = true;
@@ -46,6 +51,26 @@ test('complete scan, approved prepend, retry and restore preserve originals and 
  const restored = await call({ action: 'restore', id: scan.body.id }); expect(restored.body.status).toBe('restored'); expect(wpPost.content.raw).toBe(original); expect(db.creator_product_uses).toHaveLength(0); expect(wpPost.slug).toBe('gifts-for-men'); expect(wpPost.featured_media).toBe(80); expect(wpPost.author).toBe(5);
 });
 test('an unuploaded ID and an invalid session cannot write posts', async () => { const before = wpWrites.length; expect((await call({ action: 'apply', id: '00000000-0000-4000-8000-000000000099' }, 'wrong')).status).toBe(401); expect(wpWrites).toHaveLength(before); });
+test('an authenticated shared-site scan works even when another user originally connected Browens', async () => {
+ const owner = db.wordpress_sites[0].user_id; const before = wpWrites.length;
+ db.wordpress_sites[0].user_id = '00000000-0000-4000-8000-000000000020';
+ try {
+  const result = await call({ action: 'scan', url: wpPost.link });
+  expect(result.status).toBe(200); expect(result.body.site).toBe('Browens'); expect(wpWrites).toHaveLength(before);
+ } finally { db.wordpress_sites[0].user_id = owner; }
+});
+test('a site hidden by caller database policies cannot be scanned or used for apply or restore', async () => {
+ const before = wpWrites.length; siteVisible = false;
+ try {
+  const scan = await call({ action: 'scan', url: wpPost.link });
+  expect(scan.status).toBe(400); expect(scan.body.error).toContain('connected websites');
+  for (const action of ['apply','restore']) {
+   const result = await call({ action, id: db.creator_post_insertions[0].id });
+   expect(result.status).toBe(400); expect(result.body.error).toContain('connected websites');
+  }
+  expect(wpWrites).toHaveLength(before);
+ } finally { siteVisible = true; }
+});
 test('an unavailable ASIN never updates the approved post', async () => {
  const scan = await call({ action: 'scan', url: wpPost.link }); liveAvailable = false; const before = wpWrites.length; const applied = await call({ action: 'apply', id: scan.body.id }); expect(applied.status).toBe(400); expect(applied.body.error).toContain('no longer available'); expect(wpWrites).toHaveLength(before); liveAvailable = true;
 });

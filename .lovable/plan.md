@@ -9,6 +9,7 @@ A new **Creator Connections** tab where you save the campaigns you accepted on A
 - **Add campaign:** a form for name, brand, commission %, start and end date, websites and notes.
 - **Products inside a campaign:** ASIN, product name (optional), commission % (if blank, the campaign's rate is used), target keywords or audiences (for example "men, father, dad, uncle, husband, boyfriend, grandpa"), and an on/off switch.
 - **Bulk upload:** paste rows or upload a CSV with the columns `asin, commission, end_date, campaign, keywords`. You see a preview with invalid ASINs, duplicates and past end dates flagged before saving.
+- **Paste links (one per line):** paste a list of anything Amazon gives you: raw ASINs, full product links (`amazon.com/dp/B0...`) or short links (`amzn.to/...`). Optionally add the commission %, end date and keywords once for the whole list. The app reads the ASIN from each line, opens short links to find the product, then fetches its title, photo, price and category automatically. A preview shows each line as Ready, Duplicate, Not found or Invalid link before you save, and you can edit commission or keywords per row.
 - **Fetch details:** for each ASIN the app pulls the title, photo, price and category from Amazon once and saves them. You don't need to type product names.
 - **Usage stats:** how many posts each product appeared in, and when it was last used.
 - **Expired campaigns** turn grey on their own and are never used again. You can delete or archive them.
@@ -30,6 +31,7 @@ Matching runs for every gift post, and it is a two-step check.
 - Posts that are already published are not changed.
 
 ## 4. Checks
+- Tests for link parsing (raw ASIN, full link, short link, junk lines, duplicates).
 - Small tests for the audience matching (men / father / uncles → male adult; women items never in men posts), for commission ranking, for dropping expired campaigns, for placing campaign products first with no limit (including a post that is all campaign products), and for no duplicates.
 - One private test post for "gifts for men" with a sample watch ASIN, checked in WordPress.
 
@@ -37,6 +39,7 @@ Matching runs for every gift post, and it is a two-step check.
 - New tables `creator_campaigns` (name, brand, commission_pct, starts_at, ends_at, site_ids uuid[], notes, archived) and `creator_campaign_products` (campaign_id, asin unique per campaign, commission_pct nullable, audience_tags text[], keywords text[], active, title, image_url, price, category, last_fetched_at, use_count, last_used_at). Each table gets grants, row-level security and policies that match the app's existing anonymous-access setup.
 - New tested helper `supabase/functions/generate-post/creator-picks.ts`: `matchCreatorProducts(keyword, products, now)` and `mergeCreatorFirst(creatorCards, amazonCards, maxCount)`.
 - It hooks in where the Listicle 2027 pool is built (around `l27FallbackQueries` in `generate-post/index.ts`) and around `pickTop3ByAmazonOrder`, so campaign cards come first and the pool's goal shrinks by how many campaign cards there are. The prepare step in `bulk-generate` stores them in `prepared` so batch output keeps them.
+- New edge function `creator-resolve`: takes up to 200 lines, extracts ASINs with `/(?:dp|gp/product|product)/([A-Z0-9]{10})/` or a bare 10-character ASIN, follows `amzn.to` redirects (manual redirect, max 5 hops, only amazon/amzn hosts allowed), then calls GetItems in groups of 10. Parsing lives in a tested helper `creator-links.ts`.
 - The ASIN detail fetch uses the existing Amazon GetItems path.
 - A new `src/components/creator/CreatorConnections.tsx` tab with a CSV parser in `src/lib/creatorCsv.ts` (tested).
 - A `prioritize_creator boolean default true` column on `bulk_generation_jobs`.

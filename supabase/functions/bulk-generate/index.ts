@@ -1,4 +1,5 @@
 import { byTopicIndex, orderedPublishDate } from './publish-order.ts';
+import { nicheDuplicateVariants } from './duplicate-niche.ts';
 import { isGoneFromWp } from './wp-gone.ts';
 import { isWpAccessBlocked, wpBlockedMessage } from './wp-access.ts';
 import { transientAction, MAX_TRANSIENT_RETRIES } from './transient-errors.ts';
@@ -620,7 +621,7 @@ async function processJob(jobId: string, supabaseUrl: string, serviceRoleKey: st
   }
   
   // Get site info for publishing
-  let siteInfo: { site_url: string; username: string; application_password: string; amazon_affiliate_tag: string | null } | null = null;
+  let siteInfo: { site_url: string; username: string; application_password: string; amazon_affiliate_tag: string | null; niche?: string | null } | null = null;
   let editorIds: number[] = [];
   
   if (job.site_id) {
@@ -1766,7 +1767,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
     };
 
     // Bounded set of slugs that would all be "the same article" for this topic.
-    const slugVariants = (name: string): string[] => {
+    const personSlugVariants = (name: string): string[] => {
       const tokens = personTokens(name);
       const out = new Set<string>([slugify(name)]);
       if (!tokens.length) return [...out];
@@ -1791,6 +1792,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       return [...out];
     };
 
+    const slugVariants = (name: string) => nicheDuplicateVariants(name, siteInfo?.niche, slugify, personSlugVariants);
     return { wpUrl, wpCredentials, normalize, slugify, personTokens, slugVariants };
   };
 

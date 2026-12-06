@@ -1,5 +1,9 @@
 import { assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
-import { decideBatchWindow, shouldPauseForWaste } from './batch-window.ts';
+import { decideBatchWindow, DEEPINFRA_MAX_PER_BATCH, shouldPauseForWaste } from './batch-window.ts';
+
+Deno.test('new DeepInfra windows contain 200 topics', () => {
+  assertEquals(DEEPINFRA_MAX_PER_BATCH, 200);
+});
 
 const batch = new Set(Array.from({ length: 1000 }, (_, i) => `t${i}`));
 

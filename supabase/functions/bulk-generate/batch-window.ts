@@ -1,3 +1,7 @@
+// New DeepInfra windows use 200 topics so the fixed batch-queue wait is shared
+// by twice as many posts. Existing paid windows keep their original size.
+export const DEEPINFRA_MAX_PER_BATCH = 200;
+
 // Decides whether an open batch can serve the current window. DeepInfra batches
 // are paid once submitted, so any overlap means reuse — never resubmit them.
 export type WindowDecision =

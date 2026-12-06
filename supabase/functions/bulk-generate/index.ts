@@ -5,11 +5,10 @@ import { isWpAccessBlocked, wpBlockedMessage } from './wp-access.ts';
 import { transientAction, MAX_TRANSIENT_RETRIES } from './transient-errors.ts';
 import { returnedWindowFirst, shouldRunRecovery } from './worker-priority.ts';
 import { DEEPINFRA_DEFAULT_MODEL, resolveRecipeCardModel, resolveDeepinfraWriterModel, resolveDeepinfraRepairModel, usesHybridRecipe } from './recipe-card-model.ts';
-import { decideBatchWindow, shouldPauseForWaste } from './batch-window.ts';
+import { canCloseOpenWindow, decideBatchWindow, DEEPINFRA_MAX_PER_BATCH, shouldPauseForWaste } from './batch-window.ts';
 import { loadAllBatchRows } from './batch-pagination.ts';
 import { shouldImportBatchOutput } from './batch-recovery.ts';
 import { firstUnhandledTopicIndex, shouldSettleBatchTopic } from './batch-progress.ts';
-import { canCloseOpenWindow } from './batch-window.ts';
 const PAID_SUPERSEDED = 'Superseded by a new window (paid batch discarded)';
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
@@ -185,8 +184,6 @@ async function mistralDownloadFile(fileId: string): Promise<string> {
 // ===== DeepInfra batch (OpenAI-compatible, Mistral Small 24B, batch pricing) =====
 const DEEPINFRA_API = 'https://api.deepinfra.com/v1/openai';
 const DEEPINFRA_MODEL = DEEPINFRA_DEFAULT_MODEL;
-// Max topics per DeepInfra batch window: 100 so each group publishes in keyword order soon after it is prepared.
-const DEEPINFRA_MAX_PER_BATCH = 100;
 function deepinfraHeaders(): Record<string, string> {
   const key = Deno.env.get('DEEPINFRA_API_KEY');
   if (!key) throw new Error('DEEPINFRA_API_KEY is not configured');

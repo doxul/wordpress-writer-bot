@@ -8,6 +8,8 @@ import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Input } from '@/components/ui/input';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { useAppStore } from '@/stores/appStore';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Badge } from '@/components/ui/badge';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -24,6 +26,9 @@ async function invoke(body: Record<string, unknown>) {
 }
 export function CreatorTrafficInsertions({ onClose }: { onClose: () => void }) {
   const { toast } = useToast(); const cache = useQueryClient();
+  const sites = useAppStore(s => s.wordpressConfig?.sites || []);
+  const [siteId, setSiteId] = useState('full-urls');
+  const siteUrl = sites.find(site => site.id === siteId)?.siteUrl;
   const [text, setText] = useState(''); const [rows, setRows] = useState<Preview[]>([]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false); const [progress, setProgress] = useState('');
@@ -35,7 +40,7 @@ export function CreatorTrafficInsertions({ onClose }: { onClose: () => void }) {
   const fail = (e: unknown) => toast({ title: 'Could not complete action', description: e instanceof Error ? e.message : String(e), variant: 'destructive' });
   const refresh = async () => { await cache.invalidateQueries({ queryKey: ['creator-insertion-history'] }); await cache.invalidateQueries({ queryKey: ['creator-appearances'] }); await cache.invalidateQueries({ queryKey: ['creator-products'] }); };
   async function scan() {
-    let urls: string[]; try { urls = trafficUrls(text); } catch(e) { fail(e); return; }
+    let urls: string[]; try { urls = trafficUrls(text, siteUrl); } catch(e) { fail(e); return; }
     setBusy(true); stop.current = false; setRows([]); setSelected(new Set());
     try { for (let i = 0; i < urls.length && !stop.current; i++) {
       setProgress(`Scanning ${i + 1} / ${urls.length}`);
@@ -68,8 +73,9 @@ export function CreatorTrafficInsertions({ onClose }: { onClose: () => void }) {
   const links = (url?: string) => url && <div className="flex items-center gap-2 min-w-0"><a href={url} target="_blank" rel="noopener noreferrer" className="text-primary underline break-all text-sm min-w-0 flex-1">{url}</a><Button variant="ghost" size="icon" title="Open post" aria-label="Open post" asChild><a href={url} target="_blank" rel="noopener noreferrer"><ExternalLink className="h-4 w-4" /></a></Button><Button variant="outline" size="icon" title="Copy post URL" aria-label="Copy post URL" className="shrink-0" onClick={() => void copy(url)}><Copy className="h-4 w-4" /></Button></div>;
   return <Dialog open onOpenChange={open => { if (!open && !busy) onClose(); }}><DialogContent className="max-w-5xl max-h-[90vh] overflow-y-auto"><DialogHeader><DialogTitle>Top-performing posts · Featured picks</DialogTitle></DialogHeader>
     <div className="space-y-3">
-      <Label htmlFor="traffic-urls">Post URLs (one per line)</Label><Textarea id="traffic-urls" className="min-h-32" value={text} disabled={busy} onChange={e => { setText(e.target.value); setRows([]); setSelected(new Set()); }} placeholder={'https://www.browensgifts.com/gifts-for-men/\nhttps://www.diannsgifts.com/gifts-for-dad/'} />
-      <Label htmlFor="traffic-file">Traffic report CSV or URL list</Label><Input id="traffic-file" type="file" accept=".csv,.txt,text/csv,text/plain" disabled={busy} onChange={async e => { const file = e.target.files?.[0]; if (!file) return; try { const input = await file.text(); const urls = trafficUrls(input); setText(urls.join('\n')); setRows([]); setSelected(new Set()); toast({ title: `${urls.length} unique post URLs loaded` }); } catch(err) { fail(err); } }} />
+      <Label htmlFor="traffic-site">Website</Label><Select value={siteId} disabled={busy} onValueChange={value => { setSiteId(value); setText(''); setRows([]); setSelected(new Set()); }}><SelectTrigger id="traffic-site" className="w-full"><SelectValue placeholder="Choose website" /></SelectTrigger><SelectContent><SelectItem value="full-urls">Full URLs · multiple sites</SelectItem>{sites.map(site => <SelectItem key={site.id} value={site.id}>{site.name} · {site.siteUrl}</SelectItem>)}</SelectContent></Select>
+      <Label htmlFor="traffic-urls">{siteUrl ? 'Post slugs or URLs (one per line)' : 'Post URLs (one per line)'}</Label><Textarea id="traffic-urls" className="min-h-32" value={text} disabled={busy} onChange={e => { setText(e.target.value); setRows([]); setSelected(new Set()); }} placeholder={siteUrl ? '/gifts-for-men/\ngifts-for-dad' : 'https://www.browensgifts.com/gifts-for-men/\nhttps://www.diannsgifts.com/gifts-for-dad/'} />
+      <Label htmlFor="traffic-file">Traffic report CSV or URL list</Label><Input key={siteId} id="traffic-file" type="file" accept=".csv,.txt,text/csv,text/plain" disabled={busy} onChange={async e => { const file = e.target.files?.[0]; if (!file) return; try { const input = await file.text(); const urls = trafficUrls(input, siteUrl); setText(urls.join('\n')); setRows([]); setSelected(new Set()); toast({ title: `${urls.length} unique post URLs loaded` }); } catch(err) { fail(err); } }} />
       <div className="flex flex-wrap gap-2 items-center"><Button onClick={() => void scan()} disabled={busy || !text.trim()}><Search className="h-4 w-4 mr-2" />Scan uploaded posts</Button><Button onClick={() => void apply()} disabled={busy || !selected.size}><Upload className="h-4 w-4 mr-2" />Add featured pick · {selected.size}</Button>{busy && <><Loader2 className="h-4 w-4 animate-spin" /><span role="status" className="text-sm">{progress}</span><Button variant="outline" size="icon" title="Stop after current post" aria-label="Stop after current post" onClick={() => { stop.current = true; }}><Square className="h-4 w-4" /></Button></>}</div>
     </div>
     {!!rows.length && <section className="space-y-3"><h2 className="font-semibold">Matching preview</h2><div className="divide-y divide-border">{rows.map((r, i) => <article key={r.id || `${r.url}-${i}`} className="py-3 space-y-2"><div className="flex gap-3 items-start">{r.id && ['ready','failed'].includes(r.status) && <Checkbox aria-label={`Select ${r.title}`} disabled={busy} checked={selected.has(r.id)} onCheckedChange={checked => { const id = r.id; if (!id) return; setSelected(prev => { const next = new Set(prev); if (checked) next.add(id); else next.delete(id); return next; }); }} />}<div className="min-w-0 flex-1"><p className="font-medium break-words">{r.title || r.url}</p><p className="text-sm text-muted-foreground">{r.site}</p>{r.product && <p className="text-sm break-words">{r.product.title} · {r.product.commission}% commission</p>}</div><Badge variant="outline" className="shrink-0">{r.status}</Badge></div>{links(r.post_url || r.url)}{(r.error || r.message) && <p role={r.error ? 'alert' : undefined} className={r.error ? 'text-sm text-destructive' : 'text-sm text-muted-foreground'}>{r.error || r.message}</p>}</article>)}</div></section>}

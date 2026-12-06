@@ -9,6 +9,20 @@ test('traffic CSV scans only uploaded full URLs in supplied order and deduplicat
  expect(trafficUrls('Page,Views\n"https://www.browensgifts.com/gifts-for-men/?utm_source=ga",900\nhttps://diannsgifts.com/gifts-for-dad/,700\nhttps://browensgifts.com/gifts-for-men/,1')).toEqual(['https://www.browensgifts.com/gifts-for-men/', 'https://diannsgifts.com/gifts-for-dad/']);
 });
 test('relative analytics paths cannot silently scan another site', () => { expect(() => trafficUrls('Landing page,Views\n/gifts-for-men/,20')).toThrow('full post URLs'); });
+test('selected Browens site prefixes CSV slugs in supplied traffic order', () => {
+ expect(trafficUrls('Slug,Views\ngifts-for-men,900\n/gifts-for-dad/,700', 'https://browensgifts.com')).toEqual(['https://browensgifts.com/gifts-for-men', 'https://browensgifts.com/gifts-for-dad/']);
+});
+test('analytics path column ignores other report fields and deduplicates tracking', () => {
+ expect(trafficUrls('Title,Landing page + query string,Views\nGifts-for-women,/gifts-for-men/?utm_source=ga,900\nDad,/gifts-for-dad/,700\nRepeat,/gifts-for-men/,3', 'https://www.browensgifts.com/')).toEqual(['https://www.browensgifts.com/gifts-for-men/', 'https://www.browensgifts.com/gifts-for-dad/']);
+});
+test('selected site prevents cross-site URLs and protocol-relative redirects', () => {
+ expect(() => trafficUrls('https://diannsgifts.com/gifts-for-men/', 'https://browensgifts.com')).toThrow('another website');
+ expect(() => trafficUrls('Slug\n//evil.test/post\njavascript:alert(1)', 'https://browensgifts.com')).toThrow('No post slugs');
+});
+test('pasted slug lists and one-word CSV slugs use the selected website', () => {
+ expect(trafficUrls('/gifts-for-men/\ngifts-for-dad', 'browensgifts.com')).toEqual(['https://browensgifts.com/gifts-for-men/', 'https://browensgifts.com/gifts-for-dad']);
+ expect(trafficUrls('Slug,Views\nwatches,42', 'https://browensgifts.com')).toEqual(['https://browensgifts.com/watches']);
+});
 test('each requested gift site accepts its own URLs but rejects lookalike domains', () => {
  for (const domain of ['browensgifts.com','diannsgifts.com','meyersgifts.com','peppergifts.com','mygiftsandsouvenirs.com']) { expect(sameSite(`https://www.${domain}/gifts-for-men/`, domain)).toBe(true); expect(sameSite(`https://${domain}.evil.test/gifts-for-men/`, domain)).toBe(false); }
 });

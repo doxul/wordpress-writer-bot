@@ -152,6 +152,7 @@ export function BulkGenerator() {
   const [autoPublish, setAutoPublish] = useState(true);
   const [skipDuplicateCheck, setSkipDuplicateCheck] = useState(false);
   const [publishPrivate, setPublishPrivate] = useState(false);
+  const [prioritizeCreator, setPrioritizeCreator] = useState(true);
   const [useResearch, setUseResearch] = useState(false);
   const [useBatch, setUseBatch] = useState(false);
   const [styleColor, setStyleColor] = useState('');
@@ -412,6 +413,7 @@ export function BulkGenerator() {
           facts_model: factsModel,
           skip_duplicate_check: skipDuplicateCheck,
           publish_private: publishPrivate,
+          prioritize_creator: prioritizeCreator,
           use_research: useResearch,
           use_batch: useBatch,
           style_color: isTop3Like && /^#[0-9a-fA-F]{6}$/.test(styleColor) ? styleColor : null,
@@ -1027,6 +1029,11 @@ export function BulkGenerator() {
                   onCheckedChange={setSkipDuplicateCheck}
                 />
               </div>
+
+              {isTop3Like && <div className="flex items-center justify-between gap-3">
+                <Label htmlFor="prioritize-creator">Prioritize Creator Connections products</Label>
+                <Switch id="prioritize-creator" checked={prioritizeCreator} onCheckedChange={setPrioritizeCreator} />
+              </div>}
 
               <div className="flex items-center justify-between">
                 <div>

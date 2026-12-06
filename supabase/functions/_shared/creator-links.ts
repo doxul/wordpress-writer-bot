@@ -15,7 +15,7 @@ export function parseCreatorLine(input: string): { asin?: string; url?: string; 
   } catch { return { error: 'Invalid link or ASIN' }; }
 }
 
-export async function resolveCreatorLine(input: string, fetcher: typeof fetch = fetch) {
+export async function resolveCreatorLine(input: string, fetcher: (url: string, init?: RequestInit) => Promise<Response> = fetch) {
   let parsed = parseCreatorLine(input);
   for (let hop = 0; hop < 5 && !parsed.asin && parsed.url && !parsed.error; hop++) {
     const response = await fetcher(parsed.url, { method: 'GET', redirect: 'manual', signal: AbortSignal.timeout(6000) });

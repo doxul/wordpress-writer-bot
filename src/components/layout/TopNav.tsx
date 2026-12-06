@@ -9,6 +9,7 @@ import {
   Settings,
   Bell,
   LogOut,
+  Handshake,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
@@ -23,6 +24,7 @@ const navItems = [
   { id: 'new-post', label: 'New Post', icon: PenSquare },
   { id: 'bulk-create', label: 'Bulk Create', icon: Copy },
   { id: 'topics', label: 'Topics', icon: Tags },
+  { id: 'creator-connections', label: 'Creator Connections', icon: Handshake },
   { id: 'templates', label: 'Templates', icon: LayoutTemplate },
   { id: 'history', label: 'History', icon: History },
   { id: 'settings', label: 'Settings', icon: Settings },

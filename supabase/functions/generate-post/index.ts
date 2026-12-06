@@ -11,6 +11,8 @@ import { brandPalette, build2027Card, toBlocks2027, pickDealItems, renderDealsBo
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { scoreResearch, groundingReport } from "../_shared/grounding.ts";
 import { creatorsConfigured, creatorsSearch } from "../_shared/amazon-creators.ts";
+import { creatorInventoryForJob, fetchCampaignPicks, stillActiveCreatorIds } from './creator-inventory.ts';
+import { mergeCreatorFirst } from './creator-picks.ts';
 
 const BUILD_TAG = 'v2026-09-09-grounding-gate';
 
@@ -532,6 +534,8 @@ interface AmazonProduct {
   size?: string;
   unitCount?: number;
   deal?: { badge?: string; endTime?: string; savingsPct?: number };
+  creatorProductId?: string;
+  creatorCommission?: number;
 }
 
 interface GenerateRequest {
@@ -565,6 +569,7 @@ interface GenerateRequest {
   batchTexts?: Record<string, string>; // Writer texts returned by the Mistral batch job
   precomputed?: { blogIntro?: string; recipe?: any; faq?: string; conclusion?: string }; // DeepInfra batch output (recipe template)
   jobId?: string; // Optional bulk_generation_jobs.id — when present, real-time progress lines are written back to current_activity.
+  prioritizeCreator?: boolean;
 }
 
 function normalizeProductTitle(title: string): string {
@@ -7128,6 +7133,7 @@ async function handleRequest(req: Request): Promise<Response> {
       { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
   }
+  let creatorCallerUserId: string | null = null;
   {
     const token = authHeader.slice(7).trim();
     const serviceKeyEnv = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
@@ -7143,6 +7149,7 @@ async function handleRequest(req: Request): Promise<Response> {
           { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
         );
       }
+      creatorCallerUserId = data.user.id;
     }
   }
 
@@ -15353,11 +15360,24 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
     const existingIn = isListicleTop3 && Array.isArray(request.existingProducts) ? request.existingProducts.filter((p) => p && /^[A-Z0-9]{10}$/.test(String(p.asin)) && p.title && p.imageUrl) : [];
     const l27Saved = isL27BatchAssemble() && Array.isArray(l27Ctx().prepared.l27?.products) ? l27Ctx().prepared.l27!.products as AmazonProduct[] : null;
     const useExisting = existingIn.length >= 4 || !!l27Saved;
+    let campaignPicks: AmazonProduct[] = [];
+    let activeCampaignIds: Set<string> | null = null;
+    if ((isListicleTop3 || isListicle2027) && request.jobId && request.prioritizeCreator !== false && !existingIn.length) {
+      const dbUrl = Deno.env.get('SUPABASE_URL');
+      const dbKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+      if (!dbUrl || !dbKey) throw new Error('Campaign service unavailable');
+      const campaignDb = createAuthClient(dbUrl, dbKey);
+      const inventory = await creatorInventoryForJob(campaignDb, request.jobId, creatorCallerUserId);
+      activeCampaignIds = stillActiveCreatorIds(inventory.candidates, inventory.siteId);
+      if (!l27Saved) campaignPicks = await fetchCampaignPicks(inventory.candidates, topic, inventory.siteId, itemCount, amazonAffiliateTag || Deno.env.get('AMAZON_PARTNER_TAG') || '');
+    }
+    const campaignFull = campaignPicks.length >= itemCount;
     if (useExisting) queryVariants = [];
+    if (campaignFull) queryVariants = [];
     console.log(`Search query variants (${queryVariants.length}): ${JSON.stringify(queryVariants)}`);
 
     const targetPool = itemCount * 4;
-    let pool: AmazonProduct[] = [];
+    let pool: AmazonProduct[] = campaignPicks.slice();
     let usedQueries = 0;
     if (l27Saved) {
       pool = l27Saved;
@@ -15418,7 +15438,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
     // listicle_2027 keeps searching related phrases until it has a comfortable surplus.
     const broaderGoal = isListicle2027 ? itemCount * 2 : itemCount;
     const l27Goal = Math.max(L27_POOL_GOAL, broaderGoal);
-    if (isListicle2027 && !useExisting && pool.length < l27Goal) {
+    if (isListicle2027 && !useExisting && !campaignFull && pool.length < l27Goal) {
       for (const q of l27FallbackQueries(queryVariants[0])) {
         const extra = await searchAmazonTopResults(q, 30, amazonAffiliateTag, 'All');
         usedQueries++;
@@ -15427,7 +15447,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
         if (pool.length >= l27Goal) break;
       }
     }
-    if (isListicleTop3 && !isListicle2027 && !useExisting && pool.length < broaderGoal) {
+    if (isListicleTop3 && !isListicle2027 && !useExisting && !campaignFull && pool.length < broaderGoal) {
       for (const q of top3BroaderQueries(queryVariants[0])) {
         const extra = await searchAmazonTopResults(q, fetchPages, amazonAffiliateTag, searchIndex);
         usedQueries++;
@@ -15440,7 +15460,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
     }
 
     // listicle_2027: add Amazon price-limited searches so Moderate/Expensive/Luxury picks exist.
-    if (isListicle2027 && !useExisting) {
+    if (isListicle2027 && !useExisting && !campaignFull) {
       const bandQueries = [queryVariants[0], ...l27FallbackQueries(queryVariants[0]).slice(0, 1)].filter(Boolean);
       const jobs = PRICE_BANDS.filter((b) => b.minPrice).flatMap((b) => bandQueries.map((q) => ({ b, q })));
       const batches = await Promise.all(jobs.map(({ b, q }) =>
@@ -15460,6 +15480,7 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
     console.log(`Final candidate pool: ${uniqueCandidates.length} unique relevant products from ${usedQueries} query/queries`);
 
     let finalProducts = l27Saved ? l27Saved.slice() : isListicle2027 ? pickByPriceBands(uniqueCandidates, itemCount) : isListicleTop3 ? uniqueCandidates.slice(0, itemCount) : await selectUniqueProductsWithAI(topic, uniqueCandidates, itemCount);
+    if (campaignPicks.length) finalProducts = mergeCreatorFirst(campaignPicks, finalProducts.concat(uniqueCandidates), itemCount);
 
     // Safety fallback: fill from remaining unique candidates if AI returned too few
     if (finalProducts.length < itemCount) {
@@ -15644,7 +15665,8 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
       console.warn(`LISTICLE-SAFETY-V2: deterministic fill slot ${i} → "${displayTitle}"`);
     }
 
-    const keptResults = sortedResults.filter((r): r is Required<BatchedProductResult> & { skipped: false } => !r.skipped && !!r.product && !!r.productDescription && !!r.displayTitle);
+    const keptResults = sortedResults.filter((r): r is Required<BatchedProductResult> & { skipped: false } => !r.skipped && !!r.product && !!r.productDescription && !!r.displayTitle
+      && (!r.product.creatorProductId || !activeCampaignIds || activeCampaignIds.has(r.product.creatorProductId)));
     const skippedCount = sortedResults.length - keptResults.length;
     if (skippedCount > 0) {
       console.warn(`Dropped ${skippedCount} product(s) with no valid Amazon candidate; rendering ${keptResults.length}.`);
@@ -15871,6 +15893,7 @@ ${listBody}${top3Font ? '\n</div>' : ''}`;
         excerpt,
         featuredImageUrl: null,
         products: finalProducts.map(p => ({ title: p.title, asin: p.asin })),
+        creatorProductIds: keptResults.flatMap((r) => r.product.creatorProductId ? [r.product.creatorProductId] : []),
         tags: [],
         keywords: keywords || [],
         usage: tokenUsage,

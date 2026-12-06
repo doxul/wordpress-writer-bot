@@ -8,6 +8,7 @@ import { Topics } from '@/components/topics/Topics';
 import { Templates } from '@/components/templates/Templates';
 import { BulkJobHistory } from '@/components/history/BulkJobHistory';
 import { SettingsPage } from '@/components/settings/SettingsPage';
+import { CreatorConnections } from '@/components/creator/CreatorConnections';
 import { useAppStore } from '@/stores/appStore';
 
 export default function Index() {
@@ -30,6 +31,8 @@ export default function Index() {
         return <BulkGenerator />;
       case 'topics':
         return <Topics />;
+      case 'creator-connections':
+        return <CreatorConnections />;
       case 'templates':
         return <Templates />;
       case 'history':

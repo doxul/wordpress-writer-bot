@@ -939,6 +939,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
                 openaiApiKeys,
                 useResearch: (job as any).use_research === true,
                 jobId: jobId,
+                prioritizeCreator: (job as any).prioritize_creator !== false,
                 ...extraBody,
               }),
               signal: controller.signal,
@@ -1194,6 +1195,17 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       if (saveError || !savedPost) {
         console.error(`Insert failed for "${generateResult.title}":`, saveError);
         throw new Error(`Failed to save post: ${fmtErr(saveError) || 'no row returned'}`);
+      }
+
+      // Usage is an idempotent product/post appearance, including saved drafts.
+      const creatorIds = Array.isArray(generateResult.creatorProductIds)
+        ? [...new Set(generateResult.creatorProductIds.filter((id: unknown) => typeof id === 'string' && /^[0-9a-f-]{36}$/i.test(id)))] : [];
+      if (creatorIds.length) {
+        const { error: usageError } = await supabase.from('creator_product_uses').upsert(
+          creatorIds.map((productId) => ({ product_id: productId, post_id: savedPost.id })),
+          { onConflict: 'product_id,post_id', ignoreDuplicates: true },
+        );
+        if (usageError) console.warn('Campaign appearance tracking failed:', usageError.message);
       }
 
       // Accumulate per-job token usage (fire-and-forget; never block the post on metrics).

@@ -1,4 +1,5 @@
 # generate-post rules
+- Creator campaigns are owner-scoped to the bulk job, exact-ASIN stock checked and commission-ranked by tested `creator-picks.ts`; batch prepare retains IDs/order, assembly excludes expired inventory and keeps affiliate tags — campaign priority must not alter locked prompts or rebill paid writing.
 - Listicle 2027 validates description length via tested `descriptionLengthOk` (40-word minimum, one or more paragraphs); grounding, refusal, copying and uniqueness guards remain independent — paragraph count alone must not cause paid repairs.
 - Listicle 2027 (`listicle_2027`) shares Amazon selection and final assembly with listicle_top3, but default DeepInfra writing uses tested `listicle-economy.ts` six-item 8B prose/1B structured groups with targeted 8B repairs — keeps listicle_top3 output untouched.
 - Listicle 2027 stars use Amazon's rating when present, else tested `estimateRating` (stable 4.3–4.8 per ASIN/title) — PA-API rarely returns ratings and the user chose always-visible stars.

@@ -17,8 +17,11 @@ export function parseCreatorLine(input: string): { asin?: string; url?: string; 
 
 export async function resolveCreatorLine(input: string, fetcher: (url: string, init?: RequestInit) => Promise<Response> = fetch) {
   let parsed = parseCreatorLine(input);
+  const deadline = Date.now() + 12000;
   for (let hop = 0; hop < 5 && !parsed.asin && parsed.url && !parsed.error; hop++) {
-    const response = await fetcher(parsed.url, { method: 'GET', redirect: 'manual', signal: AbortSignal.timeout(6000) });
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) return { error: 'Short link timed out; use the full product link' };
+    const response = await fetcher(parsed.url, { method: 'GET', redirect: 'manual', signal: AbortSignal.timeout(Math.min(6000, remaining)) });
     await response.body?.cancel();
     const location = response.headers.get('location');
     if (!location || response.status < 300 || response.status >= 400) return { error: 'Short link did not resolve to a product' };

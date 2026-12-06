@@ -1,7 +1,7 @@
 # Roadmap
-- [ ] Creator Connections dashboard: campaign CRUD, CSV/link uploads and automatic Amazon details.
-- [ ] Commission-first relevant product selection in live/batch bulk generation, usage tracking, tests and deployment.
-- [ ] Verify campaign upload and one private WordPress campaign post end-to-end.
+- [x] Creator Connections dashboard: campaign CRUD, CSV/link uploads and automatic Amazon details; real Amazon watch upload saved and read back through the UI.
+- [x] Commission-first relevant product selection in live/batch bulk generation, usage tracking, tests and deployment; 80 bulk/Amazon/campaign tests, 4 link/CSV tests and 70 listicle regressions passed.
+- [x] Verified campaign watch first in 30-product batch prepare and private WordPress post #6593, retained affiliate tag and one usage appearance; temporary campaign/site/jobs removed.
 - [x] Increase new DeepInfra bulk windows to 200 topics; active QTPie job keeps its already-submitted 100-topic paid window and adopts 200 at the next new window (70 tests passed, worker deployed).
 - [x] Restrict bulk duplicate variants to biography niches (69 tests passed); deployed, restored 51 false skips in the same active QTPie job, and verified it resumed draining saved paid output before revisiting recovered keywords.
 - [x] Topics page shows keywords in paste order (#1 first) via tested `src/lib/topicOrder.ts`; 15 tests passed and the live Topics tab verified #1–#4 top-to-bottom.

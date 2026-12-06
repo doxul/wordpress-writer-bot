@@ -60,11 +60,11 @@ Deno.serve(async req => {
       const existing = await sb.from('creator_post_insertions').select('id,user_id,title,post_url,status,product_id').eq('site_id', site.id).eq('wp_post_id', post.id).in('status', ['ready','applying','applied','restoring','failed']).order('created_at', { ascending: false }).limit(1).maybeSingle(); check(existing);
       if (existing.data) {
         if (existing.data.user_id && existing.data.user_id !== userId) throw new Error('Post has an update in progress');
-        const pr = await sb.from('creator_campaign_products').select('title,asin,commission_pct,campaign:creator_campaigns(commission_pct)').eq('id', existing.data.product_id).single(); check(pr);
+        const pr = await userClient.from('creator_campaign_products').select('title,asin,commission_pct,campaign:creator_campaigns(commission_pct)').eq('id', existing.data.product_id).single(); check(pr);
         const p = pr.data;
         return json({ id: existing.data.id, title: existing.data.title, post_url: existing.data.post_url, status: existing.data.status, site: site.name, product: p ? { title: p.title, asin: p.asin, commission: p.commission_pct ?? p.campaign.commission_pct } : undefined, message: 'Already scanned or updated' });
       }
-      const cr = await sb.from('creator_campaign_products').select('*,campaign:creator_campaigns!inner(*)').eq('campaign.user_id', userId).eq('active', true).order('id'); check(cr);
+      const cr = await userClient.from('creator_campaign_products').select('*,campaign:creator_campaigns!inner(*)').eq('active', true).order('id'); check(cr);
       // Inventory reads are bounded explicitly rather than silently treating truncated data as complete.
       if ((cr.data || []).length >= 1000) throw new Error('Campaign inventory is too large for one scan; narrow active campaigns first');
       const matched = matchCreatorProducts(post.title.raw.replace(/<[^>]*>/g, ''), cr.data || [], Date.now(), site.id).filter(p => !alreadyHasProduct(original, p.asin));
@@ -92,7 +92,7 @@ Deno.serve(async req => {
         if (!item.updated_content || (current.content.raw !== item.updated_content && current.content.raw !== item.original_content)) throw new Error('Post content changed since insertion; automatic restore cancelled');
         content = item.original_content;
       } else {
-        const pr = await sb.from('creator_campaign_products').select('*,campaign:creator_campaigns!inner(*)').eq('id', item.product_id).eq('campaign.user_id', userId).single(); check(pr);
+        const pr = await userClient.from('creator_campaign_products').select('*,campaign:creator_campaigns!inner(*)').eq('id', item.product_id).single(); check(pr);
         const p = pr.data;
         if (!p || !matchCreatorProducts(current.title.raw.replace(/<[^>]*>/g, ''), [p], Date.now(), site.id).length) throw new Error('Campaign expired or product no longer matches');
         const inventory = await creatorsGetItems([p.asin], site.amazon_affiliate_tag || '');

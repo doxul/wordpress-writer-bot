@@ -9,6 +9,7 @@ const product = { id: productId, asin: 'B0DRV8Q9NF', title: 'OLEVS Men Watch', i
 const db: Record<string, any[]> = { wordpress_sites: [{ id: siteId, user_id: userId, site_url: 'https://browensgifts.com/', name: 'Browens', username: 'test-only', application_password: 'not-a-real-password', amazon_affiliate_tag: 'sologifts0f-20' }], creator_campaign_products: [product], creator_post_insertions: [], posts: [], creator_product_uses: [] };
 let nextId = 100;
 let siteVisible = true;
+let campaignVisible = true;
 function query(table: string, callerScoped = false) {
  let action = 'select', values: any, one = false; const filters: ((r: any) => boolean)[] = [];
  const q: any = {
@@ -16,7 +17,7 @@ function query(table: string, callerScoped = false) {
   single() { one = true; return q; }, maybeSingle() { one = true; return q; },
   insert(v: any) { action = 'insert'; values = v; return q; }, update(v: any) { action = 'update'; values = v; return q; }, upsert(v: any) { action = 'upsert'; values = v; return q; }, delete() { action = 'delete'; return q; },
   then(resolve: any, reject: any) { return Promise.resolve().then(() => {
-   let found = db[table].filter(r => (!callerScoped || table !== 'wordpress_sites' || siteVisible) && filters.every(f => f(r)));
+   let found = db[table].filter(r => (!callerScoped || table !== 'wordpress_sites' || siteVisible) && (!callerScoped || table !== 'creator_campaign_products' || campaignVisible) && filters.every(f => f(r)));
    if (action === 'insert') { const row = { id: `00000000-0000-4000-8000-${String(nextId++).padStart(12,'0')}`, status: 'ready', created_at: new Date().toISOString(), updated_at: new Date().toISOString(), ...values }; db[table].push(row); found = [row]; }
    if (action === 'update') for (const r of found) Object.assign(r, values);
    if (action === 'upsert' && !db[table].some(r => r.product_id === values.product_id && r.post_id === values.post_id)) { db[table].push(values); found = [values]; }
@@ -54,6 +55,26 @@ test('complete scan, approved prepend, retry and restore preserve originals and 
  const restored = await call({ action: 'restore', id: scan.body.id }); expect(restored.body.status).toBe('restored'); expect(wpPost.content.raw).toBe(original); expect(db.creator_product_uses).toHaveLength(0); expect(wpPost.slug).toBe('gifts-for-men'); expect(wpPost.featured_media).toBe(80); expect(wpPost.author).toBe(5);
 });
 test('an unuploaded ID and an invalid session cannot write posts', async () => { const before = wpWrites.length; expect((await call({ action: 'apply', id: '00000000-0000-4000-8000-000000000099' }, 'wrong')).status).toBe(401); expect(wpWrites).toHaveLength(before); });
+test('watch saved by another session matches the 50-year-old man post and applies only after approval', async () => {
+ const title = wpPost.title.raw, link = wpPost.link, owner = campaign.user_id;
+ wpPost.title.raw = 'Gift Ideas For 50 Year Old Man'; wpPost.link = 'https://browensgifts.com/gift-ideas-for-50-year-old-man/';
+ campaign.user_id = '00000000-0000-4000-8000-000000000020';
+ const before = wpWrites.length;
+ try {
+  const scanned = await call({ action: 'scan', url: wpPost.link });
+  expect(scanned.body.status).toBe('ready'); expect(scanned.body.product.asin).toBe('B0DRV8Q9NF'); expect(scanned.body.product.commission).toBe(50);
+  expect(wpWrites).toHaveLength(before);
+  expect((await call({ action: 'apply', id: scanned.body.id })).body.status).toBe('applied');
+  expect((await call({ action: 'restore', id: scanned.body.id })).body.status).toBe('restored');
+ } finally { wpPost.title.raw = title; wpPost.link = link; campaign.user_id = owner; }
+});
+test('campaign hidden by caller policies is never matched', async () => {
+ const before = wpWrites.length; campaignVisible = false;
+ try {
+  const result = await call({ action: 'scan', url: wpPost.link });
+  expect(result.body.status).toBe('skipped'); expect(wpWrites).toHaveLength(before);
+ } finally { campaignVisible = true; }
+});
 test('uploaded Browens homepage skips without an empty-slug lookup or backup', async () => {
  const reads = wpReads; const backups = db.creator_post_insertions.length;
  const result = await call({ action: 'scan', url: 'https://browensgifts.com/' });

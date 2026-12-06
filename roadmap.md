@@ -1,4 +1,5 @@
 # Roadmap
+- [x] Restore watch campaign visibility and shared-site matching; 18 tests passed, services deployed, six saved watches visible under a different test session, and the reported Browens post matched a 50% watch in the live scan UI. Temporary preview removed; no WordPress writes.
 - [x] Fix safe Amazon short-link resolution, including supplied link.amazon/B0awZFNh9; live upload resolved B0DRV8Q9NF and correctly flagged the existing watch as duplicate.
 - [x] Apply destination website tags to campaign links, including saved batch assembly; QTPie/Cody tag and campaign-identifier tests passed, generate-post deployed.
 - [x] Add paginated WordPress appearance links and copy controls; 13 frontend/helper tests + 77 campaign/listicle regressions passed; saved test-account history copied the exact URL on desktop/mobile, temporary records removed.

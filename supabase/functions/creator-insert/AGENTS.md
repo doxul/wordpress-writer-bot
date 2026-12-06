@@ -2,5 +2,6 @@
 - Keep the campaign matching snapshot isolated here: modifying insertion must never change locked generation templates.
 - Use exact-ASIN live inventory, destination affiliate tags, unique usage records and durable intended content so retries do not duplicate picks or rebill writing.
 - Authorize connected sites with the caller's authenticated database policies, not creator IDs; shared sites may have been connected under an earlier account.
+- Read campaign products with the caller's RLS client, never an original-owner filter; shared-site campaign visibility must survive session changes while insertion backups and restores stay uploader-scoped.
 - Keep WordPress requests in wordpress.ts and permit bounded HTTPS canonical-host redirects only for an unchanged REST path and query, preventing credential forwarding to other endpoints.
 - Treat uploaded homepages, absent published posts and permalink mismatches as explicit scan skips before backups; never use an empty slug or relax exact-permalink validation to match unrelated posts.

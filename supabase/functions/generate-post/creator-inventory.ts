@@ -5,10 +5,10 @@ import { creatorAffiliateUrl } from '../_shared/creator-links.ts';
 export type CampaignAmazonProduct = CreatorsProduct & { creatorProductId?: string; creatorCommission?: number };
 type SavedCandidate = CreatorCandidate & { affiliate_url: string };
 /** Stable pagination; errors stop selection rather than silently losing campaign inventory. */
-async function inventory(sb: any, userId: string, siteId: string): Promise<SavedCandidate[]> {
+async function inventory(sb: any, siteId: string): Promise<SavedCandidate[]> {
   const campaigns: any[] = [];
   for (let offset = 0; ; offset += 1000) {
-    const { data, error } = await sb.from('creator_campaigns').select('*').eq('user_id', userId).eq('archived', false).gt('ends_at', new Date().toISOString()).order('id').range(offset, offset + 999);
+    const { data, error } = await sb.from('creator_campaigns').select('*').eq('archived', false).gt('ends_at', new Date().toISOString()).order('id').range(offset, offset + 999);
     if (error) throw error; campaigns.push(...(data || [])); if ((data || []).length < 1000) break;
   }
   const scoped = campaigns.filter((c) => !c.site_ids.length || c.site_ids.includes(siteId));
@@ -29,7 +29,7 @@ export async function creatorInventoryForJob(sb: any, jobId: string, callerUserI
   if (error) throw error;
   if (callerUserId && job.user_id !== callerUserId) throw new Error('Campaign access denied');
   if (!job.site_id || job.prioritize_creator === false) return { candidates: [], siteId: job.site_id || '' };
-  return { candidates: await inventory(sb, job.user_id, job.site_id), siteId: job.site_id };
+  return { candidates: await inventory(sb, job.site_id), siteId: job.site_id };
 }
 export async function fetchCampaignPicks(candidates: SavedCandidate[], topic: string, siteId: string, maxCount: number, tag: string): Promise<CampaignAmazonProduct[]> {
   const ranked = matchCreatorProducts(topic, candidates, Date.now(), siteId);

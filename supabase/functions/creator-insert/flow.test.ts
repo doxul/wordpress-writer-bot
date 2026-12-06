@@ -37,10 +37,13 @@ mock.module('../_shared/amazon-creators.ts', () => ({ creatorsGetItems: async ()
 let handler: (r: Request) => Promise<Response>;
 (globalThis as any).Deno = { env: { get: () => 'test-only' }, serve: (h: any) => { handler = h; } };
 const wpWrites: any[] = [];
+let lookupEmpty = false; let wpReads = 0; let lookupStatus = 200;
 (globalThis as any).fetch = async (url: string, init: any) => {
+ wpReads++;
  expect(url.startsWith('https://browensgifts.com/wp-json/wp/v2/posts')).toBe(true);
+ if (lookupStatus !== 200) return Response.json({ error: 'test response' }, { status: lookupStatus });
  if (init.method === 'POST') { const body = JSON.parse(init.body); wpWrites.push(body); wpPost.content.raw = body.content; }
- return Response.json(url.includes('posts?') ? [wpPost] : wpPost);
+ return Response.json(url.includes('posts?') ? (lookupEmpty ? [] : [wpPost]) : wpPost);
 };
 await import('./index.ts');
 async function call(body: any, token = 'test-session') { const r = await handler(new Request('https://local.test', { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) })); return { status: r.status, body: await r.json() }; }
@@ -51,6 +54,27 @@ test('complete scan, approved prepend, retry and restore preserve originals and 
  const restored = await call({ action: 'restore', id: scan.body.id }); expect(restored.body.status).toBe('restored'); expect(wpPost.content.raw).toBe(original); expect(db.creator_product_uses).toHaveLength(0); expect(wpPost.slug).toBe('gifts-for-men'); expect(wpPost.featured_media).toBe(80); expect(wpPost.author).toBe(5);
 });
 test('an unuploaded ID and an invalid session cannot write posts', async () => { const before = wpWrites.length; expect((await call({ action: 'apply', id: '00000000-0000-4000-8000-000000000099' }, 'wrong')).status).toBe(401); expect(wpWrites).toHaveLength(before); });
+test('uploaded Browens homepage skips without an empty-slug lookup or backup', async () => {
+ const reads = wpReads; const backups = db.creator_post_insertions.length;
+ const result = await call({ action: 'scan', url: 'https://browensgifts.com/' });
+ expect(result.status).toBe(200); expect(result.body.status).toBe('skipped'); expect(result.body.message).toContain('Homepage');
+ expect(wpReads).toBe(reads); expect(db.creator_post_insertions).toHaveLength(backups);
+});
+test('Browens blog archive or missing post skips without creating an insertion', async () => {
+ const backups = db.creator_post_insertions.length; const writes = wpWrites.length; lookupEmpty = true;
+ try {
+  const result = await call({ action: 'scan', url: 'https://browensgifts.com/browens-gifts-blog/' });
+  expect(result.status).toBe(200); expect(result.body.status).toBe('skipped'); expect(result.body.message).toContain('No published post');
+  expect(db.creator_post_insertions).toHaveLength(backups); expect(wpWrites).toHaveLength(writes);
+ } finally { lookupEmpty = false; }
+});
+test('a mismatched permalink never authorizes a different post and the next valid scan still works', async () => {
+ const backups = db.creator_post_insertions.length; const writes = wpWrites.length;
+ const result = await call({ action: 'scan', url: 'https://browensgifts.com/old-path/gifts-for-men/' });
+ expect(result.status).toBe(200); expect(result.body.status).toBe('skipped'); expect(result.body.message).toContain('current post permalink');
+ expect(db.creator_post_insertions).toHaveLength(backups); expect(wpWrites).toHaveLength(writes);
+ const valid = await call({ action: 'scan', url: wpPost.link }); expect(valid.status).toBe(200); expect(valid.body.status).toBe('ready');
+});
 test('an authenticated shared-site scan works even when another user originally connected Browens', async () => {
  const owner = db.wordpress_sites[0].user_id; const before = wpWrites.length;
  db.wordpress_sites[0].user_id = '00000000-0000-4000-8000-000000000020';
@@ -58,6 +82,20 @@ test('an authenticated shared-site scan works even when another user originally 
   const result = await call({ action: 'scan', url: wpPost.link });
   expect(result.status).toBe(200); expect(result.body.site).toBe('Browens'); expect(wpWrites).toHaveLength(before);
  } finally { db.wordpress_sites[0].user_id = owner; }
+});
+test('missing uploaded post IDs skip but refused access remains a visible failure', async () => {
+ const backups = db.creator_post_insertions.length; const writes = wpWrites.length;
+ try {
+  lookupStatus = 404;
+  const missing = await call({ action: 'scan', url: 'https://browensgifts.com/?p=999' });
+  expect(missing.status).toBe(200); expect(missing.body.status).toBe('skipped');
+  for (const status of [401,403,429,500]) {
+   lookupStatus = status;
+   const refused = await call({ action: 'scan', url: 'https://browensgifts.com/?p=999' });
+   expect(refused.status).toBe(400); expect(refused.body.error).toContain(`(${status})`);
+  }
+  expect(db.creator_post_insertions).toHaveLength(backups); expect(wpWrites).toHaveLength(writes);
+ } finally { lookupStatus = 200; }
 });
 test('a site hidden by caller database policies cannot be scanned or used for apply or restore', async () => {
  const before = wpWrites.length; siteVisible = false;

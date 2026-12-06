@@ -1,5 +1,11 @@
 import { publicUrl } from './content.ts';
 
+export class WordPressResponseError extends Error {
+  constructor(public readonly status: number) {
+    super(`WordPress refused request (${status}); nothing will be treated as a missing post`);
+  }
+}
+
 /** Only canonical host aliases / HTTPS upgrades of the exact same REST endpoint may receive credentials. */
 export function canonicalRestRedirect(current: URL, location: string): URL {
   const next = publicUrl(new URL(location, current).href);
@@ -18,7 +24,7 @@ export async function wordpressRequest(base: URL, auth: string, path: string, bo
       if (!location || attempt === 2) throw new Error('WordPress redirect could not be resolved safely');
       url = canonicalRestRedirect(url, location); continue;
     }
-    if (!response.ok) { await response.body?.cancel(); throw new Error(`WordPress refused request (${response.status}); nothing will be treated as a missing post`); }
+    if (!response.ok) { await response.body?.cancel(); throw new WordPressResponseError(response.status); }
     return response.json();
   }
   throw new Error('WordPress redirect limit exceeded');

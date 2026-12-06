@@ -4,7 +4,7 @@ import { z } from 'npm:zod@3';
 import { matchCreatorProducts } from './matching.ts';
 import { publicUrl, siteBase, sameSite, snapshot, metadataUnchanged, alreadyHasProduct, prependPick } from './content.ts';
 import { creatorsGetItems } from '../_shared/amazon-creators.ts';
-import { wordpressRequest as wp } from './wordpress.ts';
+import { wordpressRequest as wp, WordPressResponseError } from './wordpress.ts';
 const schema = z.discriminatedUnion('action', [z.object({ action: z.literal('scan'), url: z.string().url().max(2048) }), z.object({ action: z.literal('apply'), id: z.string().uuid() }), z.object({ action: z.literal('restore'), id: z.string().uuid() })]);
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
 const check = (r: { error: any }) => { if (r.error) throw new Error(r.error.message); };
@@ -38,12 +38,24 @@ Deno.serve(async req => {
     if (body.action === 'scan') {
       const supplied = publicUrl(body.url); const postId = supplied.searchParams.get('p');
       const slug = decodeURIComponent(supplied.pathname.replace(/\/$/, '').split('/').pop() || '');
-      const found = postId && /^\d+$/.test(postId) ? [await wp(base, wpAuth, `posts/${postId}?context=edit&_fields=${fields}`)] : await wp(base, wpAuth, `posts?context=edit&slug=${encodeURIComponent(slug)}&status=publish&_fields=${fields}`);
+      const skip = (message: string) => json({ url: body.url, site: site.name, status: 'skipped', message });
+      // Analytics reports include the homepage. Never send an empty slug (WP returns unrelated posts).
+      if (!postId && supplied.pathname.replace(/\/$/, '') === base.pathname.replace(/\/$/, '')) return skip('Homepage skipped — featured picks are added to published posts only');
+      if (postId && !/^\d+$/.test(postId)) return skip('Invalid WordPress post ID');
+      let found: unknown;
+      try {
+        found = postId ? [await wp(base, wpAuth, `posts/${postId}?context=edit&_fields=${fields}`)] : await wp(base, wpAuth, `posts?context=edit&slug=${encodeURIComponent(slug)}&status=publish&_fields=${fields}`);
+      } catch (error) {
+        if (postId && error instanceof WordPressResponseError && error.status === 404) return skip('No published post at this WordPress ID');
+        throw error;
+      }
+      if (!Array.isArray(found)) throw new Error('WordPress returned an invalid post lookup response');
       const post = Array.isArray(found) ? found[0] : null;
-      if (!post || post.status !== 'publish' || !sameSite(post.link, site.site_url)) throw new Error('No published post found at this URL');
+      if (!post || post.status !== 'publish') return skip('No published post at this URL — it may be a page, archive, removed post or unpublished post');
+      if (!sameSite(post.link, site.site_url)) throw new Error('WordPress returned a post outside the connected website');
       // Slug lookup must resolve to the uploaded path, not an unrelated same-slug post.
       const canonical = publicUrl(post.link);
-      if (!postId && canonical.pathname.replace(/\/$/, '') !== supplied.pathname.replace(/\/$/, '')) throw new Error('Uploaded URL does not match the WordPress permalink');
+      if (!postId && canonical.pathname.replace(/\/$/, '') !== supplied.pathname.replace(/\/$/, '')) return skip('URL does not match the current post permalink — upload the current post URL');
       const original = post.content?.raw; if (typeof original !== 'string') throw new Error('WordPress did not return editable content');
       const existing = await sb.from('creator_post_insertions').select('id,user_id,title,post_url,status,product_id').eq('site_id', site.id).eq('wp_post_id', post.id).in('status', ['ready','applying','applied','restoring','failed']).order('created_at', { ascending: false }).limit(1).maybeSingle(); check(existing);
       if (existing.data) {

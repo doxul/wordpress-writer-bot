@@ -1,4 +1,7 @@
 # Roadmap
+- [x] Fix safe Amazon short-link resolution, including supplied link.amazon/B0awZFNh9; live upload resolved B0DRV8Q9NF and correctly flagged the existing watch as duplicate.
+- [x] Apply destination website tags to campaign links, including saved batch assembly; QTPie/Cody tag and campaign-identifier tests passed, generate-post deployed.
+- [x] Add paginated WordPress appearance links and copy controls; 13 frontend/helper tests + 77 campaign/listicle regressions passed; saved test-account history copied the exact URL on desktop/mobile, temporary records removed.
 - [x] Creator Connections dashboard: campaign CRUD, CSV/link uploads and automatic Amazon details; real Amazon watch upload saved and read back through the UI.
 - [x] Commission-first relevant product selection in live/batch bulk generation, usage tracking, tests and deployment; 80 bulk/Amazon/campaign tests, 4 link/CSV tests and 70 listicle regressions passed.
 - [x] Verified campaign watch first in 30-product batch prepare and private WordPress post #6593, retained affiliate tag and one usage appearance; temporary campaign/site/jobs removed.

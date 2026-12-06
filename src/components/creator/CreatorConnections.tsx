@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus, Upload, RefreshCw, Pencil, Trash2, Archive, ExternalLink, Loader2, Handshake } from 'lucide-react';
+import { Plus, Upload, RefreshCw, Pencil, Trash2, Archive, ExternalLink, Loader2, Handshake, History } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
 import { useAppStore } from '@/stores/appStore';
 import { useToast } from '@/hooks/use-toast';
@@ -14,6 +14,7 @@ import { Badge } from '@/components/ui/badge';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { parseCreatorCsv, type CreatorImport } from '@/lib/creatorCsv';
 import type { Tables } from '@/integrations/supabase/types';
+import { CreatorPostAppearances } from './CreatorPostAppearances';
 
 type Campaign = Tables<'creator_campaigns'>;
 type Product = Tables<'creator_campaign_products'>;
@@ -40,6 +41,7 @@ export function CreatorConnections() {
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState('');
   const [productEdit, setProductEdit] = useState<Product | null>(null);
+  const [appearanceProduct, setAppearanceProduct] = useState<Product | null>(null);
   const [productForm, setProductForm] = useState({ commission: '', audience: '', keywords: '', ends: '' });
   const campaignsQuery = useQuery({ queryKey: ['creator-campaigns'], refetchInterval: 30000, queryFn: async () => {
     const { data, error } = await supabase.from('creator_campaigns').select('*').order('created_at', { ascending: false });
@@ -147,10 +149,12 @@ export function CreatorConnections() {
         {productsQuery.isLoading ? <Loader2 className="animate-spin mt-6" /> : !products.length ? <p className="text-muted-foreground py-8">No products in this campaign.</p> : <div className="divide-y divide-border">{products.map((p) => <article key={p.id} className="flex gap-4 py-5">
           {p.image_url && <img src={p.image_url} alt={p.title} className="w-20 h-20 object-contain shrink-0" />}
           <div className="min-w-0 flex-1"><h3 className="font-medium break-words">{p.title || p.asin}</h3><p className="text-xs text-muted-foreground mt-1">{p.asin} · {p.category} · {p.price}</p><p className="text-sm mt-2">{p.commission_pct ?? campaign.commission_pct}% commission · Ends {day(p.ends_at || campaign.ends_at)}</p><p className="text-xs text-muted-foreground mt-1">{p.audience_tags.join(', ')}{p.keywords.length ? ` · ${p.keywords.join(', ')}` : ''}</p><p className="text-xs text-muted-foreground mt-2">{p.use_count} post appearances{p.last_used_at ? ` · Last used ${day(p.last_used_at)}` : ''}</p>
+          <Button variant="link" className="px-0 h-auto mt-2" aria-label={`View posts for ${p.asin}`} onClick={() => setAppearanceProduct(p)}><History className="h-4 w-4 mr-2" />View posts</Button>
           <div className="flex items-center gap-2 mt-2"><Switch aria-label={`Enable ${p.asin}`} checked={p.active} disabled={busy} onCheckedChange={(active) => updateProduct(p, { active })} /><Button variant="ghost" size="icon" title="Edit product" aria-label={`Edit ${p.asin}`} onClick={() => { setProductEdit(p); setProductForm({ commission: p.commission_pct === null ? '' : String(p.commission_pct), audience: p.audience_tags.join(', '), keywords: p.keywords.join(', '), ends: p.ends_at ? day(p.ends_at) : '' }); }}><Pencil className="h-4 w-4" /></Button><Button variant="ghost" size="icon" title="Open Amazon" asChild><a href={p.affiliate_url || `https://www.amazon.com/dp/${p.asin}`} target="_blank" rel="noopener noreferrer" aria-label={`Open ${p.asin} on Amazon`}><ExternalLink className="h-4 w-4" /></a></Button><Button variant="ghost" size="icon" title="Delete product" aria-label={`Delete ${p.asin}`} onClick={() => run(async () => { if (!window.confirm(`Delete ${p.asin}?`)) return; const { error } = await supabase.from('creator_campaign_products').delete().eq('id', p.id); if (error) throw error; })}><Trash2 className="h-4 w-4" /></Button></div></div>
         </article>)}</div>}</> : <p className="text-muted-foreground py-8">Select a campaign.</p>}
       </section>
     </div>
+    {appearanceProduct && <CreatorPostAppearances key={appearanceProduct.id} productId={appearanceProduct.id} asin={appearanceProduct.asin} onClose={() => setAppearanceProduct(null)} />}
     <Dialog open={campaignOpen} onOpenChange={setCampaignOpen}><DialogContent className="max-h-[90vh] overflow-y-auto"><DialogHeader><DialogTitle>{editing ? 'Edit campaign' : 'Add accepted campaign'}</DialogTitle></DialogHeader><form className="space-y-4" onSubmit={(e) => { e.preventDefault(); void saveCampaign(); }}>
       <div><Label htmlFor="campaign-name">Campaign name</Label><Input id="campaign-name" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></div>
       <div><Label htmlFor="campaign-brand">Brand</Label><Input id="campaign-brand" value={form.brand} onChange={(e) => setForm({ ...form, brand: e.target.value })} /></div>

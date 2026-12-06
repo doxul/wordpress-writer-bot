@@ -13,6 +13,7 @@ import { scoreResearch, groundingReport } from "../_shared/grounding.ts";
 import { creatorsConfigured, creatorsSearch } from "../_shared/amazon-creators.ts";
 import { creatorInventoryForJob, fetchCampaignPicks, stillActiveCreatorIds } from './creator-inventory.ts';
 import { mergeCreatorFirst } from './creator-picks.ts';
+import { creatorAffiliateUrl } from '../_shared/creator-links.ts';
 
 const BUILD_TAG = 'v2026-09-09-grounding-gate';
 
@@ -15668,6 +15669,12 @@ CRITICAL: Prefer ANY partial truthful value over "Unknown".`;
     const keptResults = sortedResults.filter((r): r is Required<BatchedProductResult> & { skipped: false } => !r.skipped && !!r.product && !!r.productDescription && !!r.displayTitle
       && (!r.product.creatorProductId || !activeCampaignIds || activeCampaignIds.has(r.product.creatorProductId)));
     const skippedCount = sortedResults.length - keptResults.length;
+    // Retag saved paid campaign output at assembly too; never regenerate its writing.
+    for (const result of keptResults) {
+      if (result.product.creatorProductId) result.product.detailPageUrl = creatorAffiliateUrl(
+        result.product.detailPageUrl, result.product.asin, amazonAffiliateTag || Deno.env.get('AMAZON_PARTNER_TAG') || '',
+      );
+    }
     if (skippedCount > 0) {
       console.warn(`Dropped ${skippedCount} product(s) with no valid Amazon candidate; rendering ${keptResults.length}.`);
     }

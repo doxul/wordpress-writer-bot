@@ -1,6 +1,6 @@
 import { creatorsGetItems, type CreatorsProduct } from '../_shared/amazon-creators.ts';
 import { creatorActive, matchCreatorProducts, type CreatorCandidate } from './creator-picks.ts';
-import { parseCreatorLine } from '../_shared/creator-links.ts';
+import { creatorAffiliateUrl } from '../_shared/creator-links.ts';
 
 export type CampaignAmazonProduct = CreatorsProduct & { creatorProductId?: string; creatorCommission?: number };
 type SavedCandidate = CreatorCandidate & { affiliate_url: string };
@@ -42,8 +42,7 @@ export async function fetchCampaignPicks(candidates: SavedCandidate[], topic: st
       const hit = fresh.find((f) => f.asin === p.asin);
       if (!hit?.available || !hit.imageUrl || !hit.title || !/\d/.test(hit.price)) continue;
       const saved = candidates.find((c) => c.id === p.id);
-      const affiliate = saved ? parseCreatorLine(saved.affiliate_url) : {};
-      products.push({ ...hit, detailPageUrl: affiliate.asin === p.asin && affiliate.url ? affiliate.url : hit.detailPageUrl,
+      products.push({ ...hit, detailPageUrl: creatorAffiliateUrl(saved?.affiliate_url || hit.detailPageUrl, p.asin, tag),
         creatorProductId: p.id, creatorCommission: p.commission_pct ?? p.campaign.commission_pct });
     }
   }

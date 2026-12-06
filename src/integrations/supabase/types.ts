@@ -187,6 +187,7 @@ export type Database = {
           heartbeat_at: string | null
           id: string
           lease_expires_at: string | null
+          prioritize_creator: boolean
           prompt_tokens: number
           publish_private: boolean
           recipe_card_model: string | null
@@ -230,6 +231,7 @@ export type Database = {
           heartbeat_at?: string | null
           id?: string
           lease_expires_at?: string | null
+          prioritize_creator?: boolean
           prompt_tokens?: number
           publish_private?: boolean
           recipe_card_model?: string | null
@@ -272,6 +274,7 @@ export type Database = {
           heartbeat_at?: string | null
           id?: string
           lease_expires_at?: string | null
+          prioritize_creator?: boolean
           prompt_tokens?: number
           publish_private?: boolean
           recipe_card_model?: string | null
@@ -630,6 +633,158 @@ export type Database = {
           user_id?: string
         }
         Relationships: []
+      }
+      creator_campaign_products: {
+        Row: {
+          active: boolean
+          affiliate_url: string
+          asin: string
+          audience_tags: string[]
+          campaign_id: string
+          category: string
+          commission_pct: number | null
+          created_at: string
+          ends_at: string | null
+          features: string[]
+          id: string
+          image_url: string
+          keywords: string[]
+          last_fetched_at: string | null
+          last_used_at: string | null
+          price: string
+          title: string
+          use_count: number
+        }
+        ComputedFields: never
+        Insert: {
+          active?: boolean
+          affiliate_url?: string
+          asin: string
+          audience_tags?: string[]
+          campaign_id: string
+          category?: string
+          commission_pct?: number | null
+          created_at?: string
+          ends_at?: string | null
+          features?: string[]
+          id?: string
+          image_url?: string
+          keywords?: string[]
+          last_fetched_at?: string | null
+          last_used_at?: string | null
+          price?: string
+          title?: string
+          use_count?: number
+        }
+        Update: {
+          active?: boolean
+          affiliate_url?: string
+          asin?: string
+          audience_tags?: string[]
+          campaign_id?: string
+          category?: string
+          commission_pct?: number | null
+          created_at?: string
+          ends_at?: string | null
+          features?: string[]
+          id?: string
+          image_url?: string
+          keywords?: string[]
+          last_fetched_at?: string | null
+          last_used_at?: string | null
+          price?: string
+          title?: string
+          use_count?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "creator_campaign_products_campaign_id_fkey"
+            columns: ["campaign_id"]
+            isOneToOne: false
+            referencedRelation: "creator_campaigns"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      creator_campaigns: {
+        Row: {
+          archived: boolean
+          brand: string
+          commission_pct: number
+          created_at: string
+          ends_at: string
+          id: string
+          name: string
+          notes: string
+          site_ids: string[]
+          starts_at: string
+          updated_at: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          archived?: boolean
+          brand?: string
+          commission_pct?: number
+          created_at?: string
+          ends_at: string
+          id?: string
+          name: string
+          notes?: string
+          site_ids?: string[]
+          starts_at?: string
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          archived?: boolean
+          brand?: string
+          commission_pct?: number
+          created_at?: string
+          ends_at?: string
+          id?: string
+          name?: string
+          notes?: string
+          site_ids?: string[]
+          starts_at?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
+      creator_product_uses: {
+        Row: {
+          created_at: string
+          post_id: string
+          product_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          post_id: string
+          product_id: string
+        }
+        Update: {
+          created_at?: string
+          post_id?: string
+          product_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "creator_product_uses_post_id_fkey"
+            columns: ["post_id"]
+            isOneToOne: false
+            referencedRelation: "posts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "creator_product_uses_product_id_fkey"
+            columns: ["product_id"]
+            isOneToOne: false
+            referencedRelation: "creator_campaign_products"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       image_vision_verdicts: {
         Row: {
@@ -1847,6 +2002,7 @@ export type Database = {
           heartbeat_at: string | null
           id: string
           lease_expires_at: string | null
+          prioritize_creator: boolean
           prompt_tokens: number
           publish_private: boolean
           recipe_card_model: string | null

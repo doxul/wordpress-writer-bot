@@ -11,6 +11,8 @@ export interface CreatorsProduct {
   isPrime: boolean;
   /** Live Amazon deal on this listing (badge such as "Cyber Monday Deal", end time, % off). */
   deal?: { badge?: string; endTime?: string; savingsPct?: number };
+  productGroup?: string;
+  available?: boolean;
 }
 
 /** Set once Amazon rejects the deal resource, so later searches skip it. */
@@ -38,8 +40,9 @@ function version(): string {
 }
 
 async function getToken(): Promise<string> {
-  const id = Deno.env.get('AMAZON_CREATORS_CREDENTIAL_ID')!.trim();
-  const secret = Deno.env.get('AMAZON_CREATORS_CREDENTIAL_SECRET')!.trim();
+  const id = Deno.env.get('AMAZON_CREATORS_CREDENTIAL_ID')?.trim();
+  const secret = Deno.env.get('AMAZON_CREATORS_CREDENTIAL_SECRET')?.trim();
+  if (!id || !secret) throw new Error('Amazon credentials are not configured');
   const v = version();
   const key = `${id}|${v}`;
   if (cached && cached.key === key && cached.exp > Date.now() + 60_000) return cached.token;
@@ -80,6 +83,8 @@ export function mapCreatorsItems(data: any): CreatorsProduct[] {
       features: item.itemInfo?.features?.displayValues || [],
       isPrime: !!(listing?.deliveryInfo?.isPrimeEligible),
       deal: mapDeal(listing),
+      productGroup: item.itemInfo?.classifications?.productGroup?.displayValue || '',
+      available: listing?.availability?.type === 'NOW' || /in stock|available now/i.test(listing?.availability?.message || ''),
     };
   });
 }
@@ -126,4 +131,19 @@ export async function creatorsSearch(opts: {
   }
   const data = await res.json().catch(() => ({}));
   return { ok: res.ok, status: res.status, data, products: res.ok ? mapCreatorsItems(data) : [] };
+}
+
+/** Exact ASIN lookup; do not substitute search results for an accepted campaign item. */
+export async function creatorsGetItems(asins: string[], partnerTag: string): Promise<CreatorsProduct[]> {
+  if (!asins.length) return [];
+  if (asins.length > 10 || asins.some((a) => !/^[A-Z0-9]{10}$/.test(a))) throw new Error('GetItems accepts 1–10 valid ASINs');
+  const token = await getToken();
+  const v = version();
+  const response = await fetch('https://creatorsapi.amazon/catalog/v1/getItems', {
+    method: 'POST', signal: AbortSignal.timeout(10000),
+    headers: { Authorization: v.startsWith('2.') ? `Bearer ${token}, Version ${v}` : `Bearer ${token}`, 'Content-Type': 'application/json', 'x-marketplace': 'www.amazon.com' },
+    body: JSON.stringify({ itemIds: asins, partnerTag, marketplace: 'www.amazon.com', resources: ['images.primary.large', 'itemInfo.title', 'itemInfo.features', 'itemInfo.classifications', 'offersV2.listings.price', 'offersV2.listings.availability'] }),
+  });
+  if (!response.ok) throw new Error(`Amazon product lookup failed (${response.status}); retry later`);
+  return mapCreatorsItems(await response.json());
 }

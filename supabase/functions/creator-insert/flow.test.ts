@@ -39,12 +39,13 @@ let handler: (r: Request) => Promise<Response>;
 (globalThis as any).Deno = { env: { get: () => 'test-only' }, serve: (h: any) => { handler = h; } };
 const wpWrites: any[] = [];
 let lookupEmpty = false; let wpReads = 0; let lookupStatus = 200;
-let readTimeouts = 0; let writeTimeoutAfterSave = false;
+let readTimeouts = 0; let writeTimeoutAfterSave = false; let writeTimeoutBeforeSave = false;
 (globalThis as any).fetch = async (url: string, init: any) => {
  wpReads++;
  expect(url.startsWith('https://browensgifts.com/wp-json/wp/v2/posts')).toBe(true);
  if (init.method !== 'POST' && readTimeouts > 0) { readTimeouts--; throw new DOMException('Signal timed out.', 'TimeoutError'); }
  if (lookupStatus !== 200) return Response.json({ error: 'test response' }, { status: lookupStatus });
+ if (init.method === 'POST' && writeTimeoutBeforeSave) { wpWrites.push(JSON.parse(init.body)); throw new DOMException('Signal timed out.', 'TimeoutError'); }
  if (init.method === 'POST') { const body = JSON.parse(init.body); wpWrites.push(body); wpPost.content.raw = body.content; if (writeTimeoutAfterSave) throw new DOMException('Signal timed out.', 'TimeoutError'); }
  return Response.json(url.includes('posts?') ? (lookupEmpty ? [] : [wpPost]) : wpPost);
 };
@@ -66,16 +67,27 @@ test('scan recovers a temporary read timeout and an exhausted timeout creates no
  const failed = await call({ action: 'scan', url: wpPost.link });
  expect(failed.status).toBe(504); expect(db.creator_post_insertions).toHaveLength(backups); expect(wpWrites).toHaveLength(before);
 });
-test('an update saved by WordPress before timeout recovers without a second insertion', async () => {
+test('an update WordPress saved but confirmed late completes in the same request without a second insertion', async () => {
  const scan = await call({ action: 'scan', url: wpPost.link }); const before = wpWrites.length;
  writeTimeoutAfterSave = true;
  try {
   const result = await call({ action: 'apply', id: scan.body.id });
-  expect(result.status).toBe(504); expect(wpWrites).toHaveLength(before + 1);
-  expect(db.creator_post_insertions.find(r => r.id === scan.body.id).updated_content).toBe(wpPost.content.raw);
+  expect(result.status).toBe(200); expect(result.body.status).toBe('applied'); expect(wpWrites).toHaveLength(before + 1);
  } finally { writeTimeoutAfterSave = false; }
  expect((await call({ action: 'apply', id: scan.body.id })).body.status).toBe('applied');
  expect(wpWrites).toHaveLength(before + 1); expect(db.creator_product_uses).toHaveLength(1);
+ expect((await call({ action: 'restore', id: scan.body.id })).body.status).toBe('restored');
+});
+test('an update WordPress never saved stays retryable and retry adds exactly one pick', async () => {
+ const scan = await call({ action: 'scan', url: wpPost.link }); const before = wpWrites.length;
+ writeTimeoutBeforeSave = true;
+ try {
+  const result = await call({ action: 'apply', id: scan.body.id });
+  expect(result.status).toBe(504); expect(wpPost.content.raw).toBe(original);
+  expect(db.creator_post_insertions.find(r => r.id === scan.body.id).status).toBe('failed');
+ } finally { writeTimeoutBeforeSave = false; }
+ expect((await call({ action: 'apply', id: scan.body.id })).body.status).toBe('applied');
+ expect(wpWrites).toHaveLength(before + 2); expect(wpPost.content.raw.split('creator-featured:').length).toBe(2);
  expect((await call({ action: 'restore', id: scan.body.id })).body.status).toBe('restored');
 });
 test('watch saved by another session matches the 50-year-old man post and applies only after approval', async () => {

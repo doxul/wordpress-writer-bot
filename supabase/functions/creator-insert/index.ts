@@ -107,8 +107,15 @@ Deno.serve(async req => {
         if (current.content.raw !== item.original_content && current.content.raw !== content) throw new Error('Post content changed after preview; update cancelled');
         check(await sb.from('creator_post_insertions').update({ updated_content: content }).eq('id', item.id));
       }
-      if (current.content.raw !== content) { wrote = true; await wp(base, wpAuth, `posts/${item.wp_post_id}`, { content }); }
+      let writeTimedOut = false;
+      if (current.content.raw !== content) {
+        wrote = true;
+        // Slow sites often save the post but answer late. Reserve time for a read-back so a late save still completes here.
+        try { await wordpressRequest(base, wpAuth, `posts/${item.wp_post_id}`, { content }, operationDeadline - 15000, 25000); }
+        catch (error) { if (!(error instanceof WordPressTimeoutError)) throw error; writeTimedOut = true; }
+      }
       const verified = await wp(base, wpAuth, `posts/${item.wp_post_id}?context=edit&_fields=${fields}`);
+      if (writeTimedOut && verified.content.raw !== content) throw new WordPressTimeoutError(true);
       if (!metadataUnchanged(item.original_meta, snapshot(verified)) || verified.content.raw !== content) throw new Error('WordPress verification failed; backup retained for review');
       let localId = item.post_id;
       if (!localId) {

@@ -4,5 +4,5 @@
 - Authorize connected sites with the caller's authenticated database policies, not creator IDs; shared sites may have been connected under an earlier account.
 - Read campaign products with the caller's RLS client, never an original-owner filter; shared-site campaign visibility must survive session changes while insertion backups and restores stay uploader-scoped.
 - Keep WordPress requests in wordpress.ts and permit bounded HTTPS canonical-host redirects only for an unchanged REST path and query, preventing credential forwarding to other endpoints.
-- Retry transient WordPress reads once within an 18-second total budget with fresh signals; never retry content writes automatically — an uncertain write must recover through the saved-content/read-back flow.
+- Retry transient WordPress reads once within an 18-second total budget with fresh signals; never retry content writes automatically. A content write gets one longer attempt with 15 seconds reserved for an immediate read-back, so slow sites that save late still finish in the same request; only an unconfirmed save fails as retryable.
 - Treat uploaded homepages, absent published posts and permalink mismatches as explicit scan skips before backups; never use an empty slug or relax exact-permalink validation to match unrelated posts.

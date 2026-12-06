@@ -22,16 +22,17 @@ export function canonicalRestRedirect(current: URL, location: string): URL {
   return next;
 }
 
-export async function wordpressRequest(base: URL, auth: string, path: string, body?: unknown, operationDeadline = Infinity) {
+/** Writes get a longer single attempt (large posts with cache/SEO plugins save slowly) but are never retried here. */
+export async function wordpressRequest(base: URL, auth: string, path: string, body?: unknown, operationDeadline = Infinity, writeBudgetMs = 10000) {
   let url = new URL(`${base.href.replace(/\/$/, '')}/wp-json/wp/v2/${path}`);
   const write = body !== undefined;
-  const deadline = Math.min(operationDeadline, Date.now() + (write ? 10000 : 18000));
+  const deadline = Math.min(operationDeadline, Date.now() + (write ? writeBudgetMs : 18000));
   let retries = 0;
   for (let redirects = 0; redirects < 3;) {
     const remaining = deadline - Date.now();
     if (remaining <= 0) throw new WordPressTimeoutError(write);
     try {
-    const signal = AbortSignal.timeout(Math.min(10000, remaining));
+    const signal = AbortSignal.timeout(write ? remaining : Math.min(10000, remaining));
     const response = await fetch(url.href, { method: write ? 'POST' : 'GET', redirect: 'manual', signal, headers: { Authorization: auth, 'Content-Type': 'application/json' }, ...(write ? { body: JSON.stringify(body) } : {}) });
     if ([301,302,303,307,308].includes(response.status)) {
       const location = response.headers.get('Location'); await response.body?.cancel();

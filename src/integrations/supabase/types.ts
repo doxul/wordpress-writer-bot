@@ -652,6 +652,8 @@ export type Database = {
           last_fetched_at: string | null
           last_used_at: string | null
           price: string
+          tagged_at: string | null
+          tags_source: string
           title: string
           use_count: number
         }
@@ -673,6 +675,8 @@ export type Database = {
           last_fetched_at?: string | null
           last_used_at?: string | null
           price?: string
+          tagged_at?: string | null
+          tags_source?: string
           title?: string
           use_count?: number
         }
@@ -693,6 +697,8 @@ export type Database = {
           last_fetched_at?: string | null
           last_used_at?: string | null
           price?: string
+          tagged_at?: string | null
+          tags_source?: string
           title?: string
           use_count?: number
         }

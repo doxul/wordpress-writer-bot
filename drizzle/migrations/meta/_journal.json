@@ -407,6 +407,13 @@
       "when": 1796556916062,
       "tag": "0057_creator_connections",
       "breakpoints": true
+    },
+    {
+      "idx": 58,
+      "version": "7",
+      "when": 1796561918663,
+      "tag": "0058_creator_product_tag_source",
+      "breakpoints": true
     }
   ]
 }

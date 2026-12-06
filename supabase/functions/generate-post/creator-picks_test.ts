@@ -26,4 +26,8 @@ Deno.test('campaign products can fill all 30 slots, not just the top three', () 
 });
 Deno.test('campaign products are placed first and never repeated in Amazon fill', () => {
   assertEquals(mergeCreatorFirst([{ asin: 'B000000001' }, { asin: 'B000000002' }], [{ asin: 'B000000001' }, { asin: 'B000000003' }], 3).map((p) => p.asin), ['B000000001', 'B000000002', 'B000000003']);
+});Deno.test('auto-tagged men watch reaches dad/uncle posts and watch-lover posts, never women or golf', () => {
+  const olevs = { ...watch, title: 'OLEVS Watch Men Luxury Stainless Steel', audience_tags: ['men', 'adult'], keywords: ['watch', 'luxury'] };
+  for (const t of ['gifts for dad', 'gifts for uncles', 'gifts for men who love watches']) assertEquals(matchCreatorProducts(t, [olevs], now, 'site').length, 1, t);
+  for (const t of ['gifts for women', 'gifts for golfers']) assertEquals(matchCreatorProducts(t, [olevs], now, 'site').length, 0, t);
 });

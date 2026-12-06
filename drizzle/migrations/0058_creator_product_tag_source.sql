@@ -1,0 +1,2 @@
+ALTER TABLE public.creator_campaign_products ADD COLUMN IF NOT EXISTS tags_source text NOT NULL DEFAULT 'none' CHECK (tags_source IN ('none','rules','ai','manual')), ADD COLUMN IF NOT EXISTS tagged_at timestamptz;
+UPDATE public.creator_campaign_products SET tags_source='manual', tagged_at=now() WHERE cardinality(audience_tags) > 0 OR cardinality(keywords) > 0;

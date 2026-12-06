@@ -6,8 +6,8 @@ export interface CreatorCandidate {
   use_count: number; last_used_at?: string | null;
   campaign: { commission_pct: number; starts_at: string; ends_at: string; archived: boolean; site_ids: string[] };
 }
-const normalize = (text: string) => text.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter(Boolean).map((w) => w === 'golfers' || w === 'golfer' ? 'golf' : w.endsWith('ies') ? w.slice(0, -3) + 'y' : w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w).join(' ');
-const AUDIENCE = new Set(('gift idea best luxury unique cool birthday christmas anniversary wedding retirement present for a an the and of to adult male female unisex year old men man woman women father dad mother mom uncle aunt grandfather grandpa grandmother grandma husband wife boyfriend girlfriend brother sister him her son daughter nephew niece boy girl kid child teen teenager friend coworker boss teacher recipient').split(' '));
+const normalize = (text: string) => text.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter(Boolean).map((w) => w === 'golfers' || w === 'golfer' ? 'golf' : w.endsWith('ies') ? w.slice(0, -3) + 'y' : /(ch|sh|x)es$/.test(w) ? w.slice(0, -2) : w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w).join(' ');
+const AUDIENCE = new Set(('gift idea best luxury unique cool birthday christmas anniversary wedding retirement present for a an the and of to adult male female unisex year old men man woman women father dad mother mom uncle aunt grandfather grandpa grandmother grandma husband wife boyfriend girlfriend brother sister him her son daughter nephew niece boy girl kid child teen teenager friend coworker boss teacher recipient who love lover loving like enthusiast fan').split(' '));
 function demographics(text: string) {
   const normalized = normalize(text);
   const gender = audienceGender(normalized) || (/\bmale\b/.test(normalized) ? 'male' : /\bfemale\b/.test(normalized) ? 'female' : null);
@@ -32,7 +32,7 @@ export function matchCreatorProducts(topic: string, products: CreatorCandidate[]
     if (productConflictsAudience(p.title, who.gender) || productConflictsAge(p.title, who.age)) return false;
     if (who.age === 'kid' && demographics(p.title).age === 'adult') return false;
     if (!specific.length) return p.audience_tags.length > 0 && (!!who.gender || !!who.age) && (productWho.gender === who.gender || /\bunisex\b/.test(normalize(p.audience_tags.join(' '))) || productWho.age === who.age);
-    const tagged = new Set(normalize(p.keywords.join(' ')).split(' '));
+    const tagged = new Set(normalize(`${p.keywords.join(' ')} ${p.title}`).split(' '));
     return specific.every((word) => tagged.has(word));
   });
   matched.sort((a, b) => (b.commission_pct ?? b.campaign.commission_pct) - (a.commission_pct ?? a.campaign.commission_pct)

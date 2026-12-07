@@ -6,6 +6,8 @@ import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
 import { useCloudSync } from "@/hooks/useCloudSync";
 import Index from "./pages/Index";
+import CreatorWebsites from "./pages/CreatorWebsites";
+import CreatorWebsite from "./pages/CreatorWebsite";
 
 const queryClient = new QueryClient();
 
@@ -20,6 +22,8 @@ function AppContent() {
     <AppWrapper>
       <Routes>
         <Route path="/" element={<Index />} />
+        <Route path="/creator/websites" element={<CreatorWebsites />} />
+        <Route path="/creator/websites/:siteId" element={<CreatorWebsite />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </AppWrapper>

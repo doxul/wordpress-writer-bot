@@ -7,3 +7,4 @@
 - Retry transient WordPress reads once within an 18-second total budget with fresh signals; never retry content writes automatically. A content write gets one longer attempt with 15 seconds reserved for an immediate read-back, so slow sites that save late still finish in the same request; only an unconfirmed save fails as retryable.
 - Treat uploaded homepages, absent published posts and permalink mismatches as explicit scan skips before backups; never use an empty slug or relax exact-permalink validation to match unrelated posts.
 - Picks go into the middle `.top3-card` of a Top 3 box (badge kept), else before the first listed product (`placePick`, tested); `reposition` rebuilds applied posts from the backup so a pick is never doubled.
+- Featured-pick names are shortened by Llama 3.1 8B in `product-name.ts` (tested rules, trimmed-Amazon fallback); keyword-stuffed Amazon titles looked bad in Top 3 cards.

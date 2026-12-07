@@ -2,6 +2,7 @@ import { createClient } from 'npm:@supabase/supabase-js@2';
 import { corsHeaders } from 'npm:@supabase/supabase-js@2/cors';
 import { z } from 'npm:zod@3';
 import { matchCreatorProducts } from './matching.ts';
+import { shortProductName } from './product-name.ts';
 import { publicUrl, siteBase, sameSite, snapshot, metadataUnchanged, alreadyHasProduct, prependPick } from './content.ts';
 import { creatorsGetItems } from '../_shared/amazon-creators.ts';
 import { wordpressRequest, WordPressResponseError, WordPressTimeoutError } from './wordpress.ts';
@@ -104,7 +105,7 @@ Deno.serve(async req => {
         });
         const live = inventory.find(x => x.asin === p.asin && x.available !== false && x.imageUrl && x.detailPageUrl);
         if (!live) throw new Error('Product is no longer available from Amazon');
-        content = (body.action === 'apply' && item.updated_content) || prependPick(item.original_content, { ...p, title: live.title, image_url: live.imageUrl, features: live.features }, site.amazon_affiliate_tag || '');
+        content = (body.action === 'apply' && item.updated_content) || prependPick(item.original_content, { ...p, title: await shortProductName(live.title, current.title.raw.replace(/<[^>]*>/g, '')), image_url: live.imageUrl, features: live.features }, site.amazon_affiliate_tag || '');
         if (current.content.raw !== item.original_content && current.content.raw !== content && !(previous && current.content.raw === previous)) throw new Error('Post content changed after preview; update cancelled');
         check(await sb.from('creator_post_insertions').update({ updated_content: content }).eq('id', item.id));
       }

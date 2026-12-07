@@ -428,6 +428,13 @@
       "when": 1796564659286,
       "tag": "0060_share_creator_campaigns_with_connected_sites",
       "breakpoints": true
+    },
+    {
+      "idx": 61,
+      "version": "7",
+      "when": 1796636817224,
+      "tag": "0061_shared_insertion_history",
+      "breakpoints": true
     }
   ]
 }

@@ -1,0 +1,2 @@
+DROP POLICY IF EXISTS "Uploader views insertion backups" ON public.creator_post_insertions;
+CREATE POLICY "Signed-in sessions view insertion history for connected sites" ON public.creator_post_insertions FOR SELECT TO authenticated USING (EXISTS (SELECT 1 FROM public.wordpress_sites s WHERE s.id = site_id));

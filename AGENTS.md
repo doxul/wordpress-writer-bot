@@ -36,3 +36,4 @@
 - Bulk Add may skip AI review (duplicates-only); dup check is skipped only in Skip Topics mode.
 
 - See `supabase/functions/creator-insert/AGENTS.md`.
+- Creator featured picks live on per-site pages (/creator/websites/:siteId); every insertion read filters by site_id and history is readable by any signed-in session — anonymous sessions rotate, so uploader-only reads hid history.

@@ -5,7 +5,7 @@ import { matchCreatorProducts } from './matching.ts';
 import { publicUrl, siteBase, sameSite, snapshot, metadataUnchanged, alreadyHasProduct, prependPick } from './content.ts';
 import { creatorsGetItems } from '../_shared/amazon-creators.ts';
 import { wordpressRequest, WordPressResponseError, WordPressTimeoutError } from './wordpress.ts';
-const schema = z.discriminatedUnion('action', [z.object({ action: z.literal('scan'), url: z.string().url().max(2048) }), z.object({ action: z.literal('apply'), id: z.string().uuid() }), z.object({ action: z.literal('restore'), id: z.string().uuid() })]);
+const schema = z.discriminatedUnion('action', [z.object({ action: z.literal('scan'), url: z.string().url().max(2048) }), z.object({ action: z.literal('apply'), id: z.string().uuid() }), z.object({ action: z.literal('restore'), id: z.string().uuid() }), z.object({ action: z.literal('reposition'), id: z.string().uuid() })]);
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
 const check = (r: { error: any }) => { if (r.error) throw new Error(r.error.message); };
 Deno.serve(async req => {
@@ -79,8 +79,9 @@ Deno.serve(async req => {
     }
     if (body.action === 'apply' && item.status === 'applied') return json({ id: item.id, status: 'applied', post_url: item.post_url });
     if (body.action === 'restore' && item.status === 'restored') return json({ id: item.id, status: 'restored', post_url: item.post_url });
-    const allowed = body.action === 'apply' ? ['ready','failed','applying'] : ['applied','failed','restoring'];
-    const phase = body.action === 'apply' ? 'applying' : 'restoring';
+    const allowed = body.action === 'apply' ? ['ready','failed','applying'] : body.action === 'reposition' ? ['applied'] : ['applied','failed','restoring'];
+    const phase = body.action === 'restore' ? 'restoring' : 'applying';
+    const previous = body.action === 'reposition' ? item.updated_content : null;
     if (!allowed.includes(item.status)) throw new Error('Post is not eligible');
     if (item.status === phase && Date.parse(item.updated_at) > Date.now() - 180000) throw new Error('Post is still being processed; retry after three minutes');
     const claim = await sb.from('creator_post_insertions').update({ status: phase, error: null, updated_at: new Date().toISOString() }).eq('id', item.id).eq('user_id', userId).eq('status', item.status).eq('updated_at', item.updated_at).select('id').maybeSingle(); check(claim);
@@ -103,8 +104,8 @@ Deno.serve(async req => {
         });
         const live = inventory.find(x => x.asin === p.asin && x.available !== false && x.imageUrl && x.detailPageUrl);
         if (!live) throw new Error('Product is no longer available from Amazon');
-        content = item.updated_content || prependPick(item.original_content, { ...p, title: live.title, image_url: live.imageUrl, features: live.features }, site.amazon_affiliate_tag || '');
-        if (current.content.raw !== item.original_content && current.content.raw !== content) throw new Error('Post content changed after preview; update cancelled');
+        content = (body.action === 'apply' && item.updated_content) || prependPick(item.original_content, { ...p, title: live.title, image_url: live.imageUrl, features: live.features }, site.amazon_affiliate_tag || '');
+        if (current.content.raw !== item.original_content && current.content.raw !== content && !(previous && current.content.raw === previous)) throw new Error('Post content changed after preview; update cancelled');
         check(await sb.from('creator_post_insertions').update({ updated_content: content }).eq('id', item.id));
       }
       let writeTimedOut = false;
@@ -123,9 +124,9 @@ Deno.serve(async req => {
         if (!localId) { const r = await sb.from('posts').insert({ user_id: userId, site_id: site.id, title: item.title, content, status: 'published', ai_provider: 'lovable-ai', ai_model: 'creator-insertion', wordpress_post_id: item.wp_post_id, published_at: item.original_meta.date_gmt + 'Z' }).select('id').single(); check(r); localId = r.data.id; }
       }
       check(await sb.from('posts').update({ content }).eq('id', localId).eq('user_id', userId));
-      if (body.action === 'apply') check(await sb.from('creator_product_uses').upsert({ product_id: item.product_id, post_id: localId }, { onConflict: 'product_id,post_id', ignoreDuplicates: true }));
+      if (body.action !== 'restore') check(await sb.from('creator_product_uses').upsert({ product_id: item.product_id, post_id: localId }, { onConflict: 'product_id,post_id', ignoreDuplicates: true }));
       else check(await sb.from('creator_product_uses').delete().eq('product_id', item.product_id).eq('post_id', localId));
-      const status = body.action === 'apply' ? 'applied' : 'restored';
+      const status = body.action === 'restore' ? 'restored' : 'applied';
       check(await sb.from('creator_post_insertions').update({ status, post_id: localId, updated_at: new Date().toISOString() }).eq('id', item.id));
       return json({ id: item.id, status, post_url: item.post_url });
     } catch(e) {

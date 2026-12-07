@@ -16,7 +16,7 @@ export function metadataUnchanged(before: Record<string, unknown>, after: Record
 export function alreadyHasProduct(content: string, asin: string) {
   return new RegExp(`(?:/dp/|/gp/product/|data-asin=["'])${asin}(?:[/?"'&#]|$)`, 'i').test(content);
 }
-export function prependPick(content: string, p: { id: string; asin: string; title: string; image_url: string; affiliate_url: string; features: string[] }, tag: string): string {
+function legacyPrepend(content: string, p: { id: string; asin: string; title: string; image_url: string; affiliate_url: string; features: string[] }, tag: string): string {
   if (!tag.trim()) throw new Error('Save this website’s Amazon affiliate tag first');
   if (!/^[a-z0-9]{10}$/i.test(p.asin)) throw new Error('Invalid ASIN');
   if (alreadyHasProduct(content, p.asin) || content.includes('<!-- creator-featured:')) throw new Error('This post already contains the product or a featured creator pick');
@@ -32,3 +32,29 @@ export function prependPick(content: string, p: { id: string; asin: string; titl
   if (opening > closing) at = opening;
   return content.slice(0, at) + card + content.slice(at);
 }
+
+/** End index (exclusive) of the <div> element opening at `start`, by tag depth. */
+function divEnd(html: string, start: number): number {
+  const re = /<\/?div\b[^>]*>/gi; re.lastIndex = start; let depth = 0, m: RegExpExecArray | null;
+  while ((m = re.exec(html))) { depth += m[0][1] === '/' ? -1 : 1; if (!depth) return re.lastIndex; }
+  return -1;
+}
+type Pick = { id: string; asin: string; title: string; image_url: string; affiliate_url: string; features: string[] };
+/** Puts the pick in the middle card of a "Top 3" box; without one, as the first product in the list. */
+export function placePick(content: string, p: Pick, tag: string): string {
+  const fallback = legacyPrepend(content, p, tag); // validates tag/ASIN/duplicates and covers posts without a top-3 box
+  const row = content.search(/<div\b[^>]*class=["'][^"']*\btop3-row\b/i);
+  if (row < 0) return fallback;
+  const rowEnd = divEnd(content, row); if (rowEnd < 0) return fallback;
+  const cards: number[] = []; const re = /<div\b[^>]*class=["'][^"']*\btop3-card\b[^"']*["'][^>]*>/gi; re.lastIndex = row;
+  let m: RegExpExecArray | null; while ((m = re.exec(content)) && m.index < rowEnd) cards.push(m.index);
+  if (cards.length < 2) return fallback;
+  const start = cards[1], end = divEnd(content, start); if (end < 0) return fallback;
+  const card = content.slice(start, end), open = card.match(/^<div\b[^>]*>/)![0];
+  const inner = card.slice(open.length), badgeEnd = /^\s*<div\b/i.test(inner) ? divEnd(inner, inner.search(/<div\b/i)) : -1;
+  const badge = badgeEnd > 0 ? inner.slice(0, badgeEnd) : '';
+  const image = publicUrl(p.image_url), href = escape(creatorAffiliateUrl(p.affiliate_url, p.asin, tag));
+  const body = `<!-- creator-featured:${p.id} --><img src="${escape(image.href)}" alt="${escape(p.title)}" data-asin="${p.asin}" style="max-width:100%;height:170px;object-fit:contain;box-shadow:none !important;" width="500" height="500" /><p style="font-weight:700;font-size:1rem;margin:12px 0 6px 0;line-height:1.35;color:#1a202c;">${escape(p.title)}</p>\n<a href="${href}" target="_blank" rel="nofollow sponsored noopener" class="amzbutton" style="text-decoration:none !important;">Buy on Amazon</a>`;
+  return content.slice(0, start) + open.replace(/class=(["'])/, 'class=$1creator-featured-pick ') + badge + body + '</div>' + content.slice(end);
+}
+export const prependPick = placePick;

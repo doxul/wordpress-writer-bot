@@ -48,3 +48,17 @@ test('all protected WordPress metadata must read back unchanged', () => {
  expect(metadataUnchanged(meta, { ...meta })).toBe(true);
  for (const key of Object.keys(meta)) expect(metadataUnchanged(meta, { ...meta, [key]: 'changed' })).toBe(false);
 });
+test('pick replaces the middle card of a Top 3 box and keeps its badge', () => {
+  const card = (n: string, b: string) => `<div class="top3-card" style="x"><div style="b">${b}</div><img src="https://m.media-amazon.com/${n}.jpg" alt="${n}"><p>${n}</p><a href="https://www.amazon.com/dp/B0000000${n}">Buy on Amazon</a></div>`;
+  const post = `<p>Intro</p><div class="top3-row">${card('A1','Editor’s Pick')}${card('B2','Best Overall')}${card('C3','Budget')}</div><div class="product-card">list</div>`;
+  const out = prependPick(post, pick, 'sologifts0f-20');
+  expect(out.startsWith('<p>Intro</p><div class="top3-row">')).toBe(true);
+  const row = out.slice(out.indexOf('top3-row'), out.indexOf('product-card'));
+  expect(row.indexOf('A1')).toBeLessThan(row.indexOf(pick.asin)); expect(row.indexOf(pick.asin)).toBeLessThan(row.indexOf('C3'));
+  expect(row).toContain('Best Overall'); expect(row).not.toContain('B2');
+  expect((out.match(/top3-card/g) || []).length).toBe(3);
+});
+test('without a Top 3 box the pick goes before the first listed product', () => {
+  const out = prependPick('<p>Intro</p><div class="product-card">first</div>', pick, 'sologifts0f-20');
+  expect(out.indexOf('Intro')).toBeLessThan(out.indexOf(pick.asin)); expect(out.indexOf(pick.asin)).toBeLessThan(out.indexOf('first'));
+});

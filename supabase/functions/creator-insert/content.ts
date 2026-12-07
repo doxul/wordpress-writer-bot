@@ -1,4 +1,6 @@
 import { creatorAffiliateUrl } from '../_shared/creator-links.ts';
+export const FEATURED_PICK_RATING = '9.5';
+const featuredRating = () => `<p style="font-size:1.1rem;font-weight:700;color:#FA5FAA;margin:0 0 12px 0;">${FEATURED_PICK_RATING}/10</p>`;
 const escape = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 export function publicUrl(input: string): URL {
   const u = new URL(input);
@@ -24,7 +26,7 @@ function legacyPrepend(content: string, p: { id: string; asin: string; title: st
   const href = escape(creatorAffiliateUrl(p.affiliate_url, p.asin, tag));
   const facts = p.features.slice(0, 3).map(x => `<li>${escape(x)}</li>`).join('');
   // Add a standalone block before the first product, leaving every original byte in place.
-  const card = `<!-- wp:html -->\n<!-- creator-featured:${p.id} -->\n<section class="creator-featured-pick" data-asin="${p.asin}" aria-label="Featured pick"><p><strong>Featured Pick</strong></p><h2>${escape(p.title)}</h2><a href="${href}" target="_blank" rel="nofollow sponsored noopener"><img src="${escape(image.href)}" alt="${escape(p.title)}" width="360" height="360" style="max-width:100%;height:auto" loading="lazy"></a>${facts ? `<ul>${facts}</ul>` : ''}<p><a href="${href}" target="_blank" rel="nofollow sponsored noopener">Buy on Amazon</a></p></section>\n<!-- /wp:html -->\n`;
+  const card = `<!-- wp:html -->\n<!-- creator-featured:${p.id} -->\n<section class="creator-featured-pick" data-asin="${p.asin}" aria-label="Featured pick"><p><strong>Featured Pick</strong></p><h2>${escape(p.title)}</h2><a href="${href}" target="_blank" rel="nofollow sponsored noopener"><img src="${escape(image.href)}" alt="${escape(p.title)}" width="360" height="360" style="max-width:100%;height:auto" loading="lazy"></a>${facts ? `<ul>${facts}</ul>` : ''}${featuredRating()}<p><a href="${href}" target="_blank" rel="nofollow sponsored noopener">Buy on Amazon</a></p></section>\n<!-- /wp:html -->\n`;
   const positions = [content.search(/<!-- wp:html -->\s*(?:<[^>]+>\s*)*<[^>]+class=["'][^"']*(?:product-block-flex|product-card|l27-card)/i), content.search(/<(?:div|article|section)\b[^>]*class=["'][^"']*(?:product-block-flex|product-card|l27-card)/i)].filter(n => n >= 0);
   let at = positions.length ? Math.min(...positions) : 0;
   // Never insert into the middle of a Gutenberg block. For classic HTML, use the containing opening tag.
@@ -54,7 +56,7 @@ export function placePick(content: string, p: Pick, tag: string): string {
   const inner = card.slice(open.length), badgeEnd = /^\s*<div\b/i.test(inner) ? divEnd(inner, inner.search(/<div\b/i)) : -1;
   const badge = badgeEnd > 0 ? inner.slice(0, badgeEnd) : '';
   const image = publicUrl(p.image_url), href = escape(creatorAffiliateUrl(p.affiliate_url, p.asin, tag));
-  const body = `<!-- creator-featured:${p.id} --><img src="${escape(image.href)}" alt="${escape(p.title)}" data-asin="${p.asin}" style="max-width:100%;height:170px;object-fit:contain;box-shadow:none !important;" width="500" height="500" /><p style="font-weight:700;font-size:1rem;margin:12px 0 6px 0;line-height:1.35;color:#1a202c;">${escape(p.title)}</p>\n<a href="${href}" target="_blank" rel="nofollow sponsored noopener" class="amzbutton" style="text-decoration:none !important;">Buy on Amazon</a>`;
+  const body = `<!-- creator-featured:${p.id} --><img src="${escape(image.href)}" alt="${escape(p.title)}" data-asin="${p.asin}" style="max-width:100%;height:170px;object-fit:contain;box-shadow:none !important;" width="500" height="500" /><p style="font-weight:700;font-size:1rem;margin:12px 0 6px 0;line-height:1.35;color:#1a202c;">${escape(p.title)}</p>\n${featuredRating()}\n<a href="${href}" target="_blank" rel="nofollow sponsored noopener" class="amzbutton" style="text-decoration:none !important;">Buy on Amazon</a>`;
   return content.slice(0, start) + open.replace(/class=(["'])/, 'class=$1creator-featured-pick ') + badge + body + '</div>' + content.slice(end);
 }
 export const prependPick = placePick;

@@ -57,8 +57,14 @@ test('pick replaces the middle card of a Top 3 box and keeps its badge', () => {
   expect(row.indexOf('A1')).toBeLessThan(row.indexOf(pick.asin)); expect(row.indexOf(pick.asin)).toBeLessThan(row.indexOf('C3'));
   expect(row).toContain('Best Overall'); expect(row).not.toContain('B2');
   expect((out.match(/top3-card/g) || []).length).toBe(3);
+  const featured = out.slice(out.indexOf('creator-featured-pick'), out.indexOf('C3'));
+  expect(featured.match(/9\.5\/10/g)).toHaveLength(1);
+  expect(featured.indexOf('9.5/10')).toBeLessThan(featured.indexOf('Buy on Amazon'));
+  expect(featured).toContain('font-size:1.1rem;font-weight:700;color:#FA5FAA');
 });
-test('without a Top 3 box the pick goes before the first listed product', () => {
+test('without a Top 3 box the pick goes before the first listed product with the same rating', () => {
   const out = prependPick('<p>Intro</p><div class="product-card">first</div>', pick, 'sologifts0f-20');
   expect(out.indexOf('Intro')).toBeLessThan(out.indexOf(pick.asin)); expect(out.indexOf(pick.asin)).toBeLessThan(out.indexOf('first'));
+  expect(out.match(/9\.5\/10/g)).toHaveLength(1);
+  expect(out.indexOf('9.5/10')).toBeLessThan(out.indexOf('Buy on Amazon'));
 });

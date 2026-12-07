@@ -1,4 +1,4 @@
-import { findDuplicateSlug, slugifyTopic, slugVariants } from './slugify';
+import { findDuplicateSlug, slugVariants } from './slugify';
 import { pluralTopicVariants, preferredPluralSlug } from '../../supabase/functions/_shared/plural-topics';
 
 // Person-name variants belong to biography sites, not recipient/product keywords.

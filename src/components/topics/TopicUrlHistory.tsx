@@ -14,7 +14,7 @@ export function TopicUrlHistory({ siteId, refreshKey }: { siteId: string; refres
     queryKey: ['topic-url-history', siteId, page, search, refreshKey],
     refetchInterval: 30000,
     queryFn: async () => {
-      let query = supabase.from('topic_url_changes').select('*', { count: 'exact' }).eq('site_id', siteId).order('created_at', { ascending: false }).order('id').range(page * 25, page * 25 + 24);
+      let query = supabase.from('topic_url_changes').select('id,topic_name,status,created_at,source,old_url,new_url,error,redirect_verified', { count: 'exact' }).eq('site_id', siteId).order('created_at', { ascending: false }).order('id').range(page * 25, page * 25 + 24);
       if (search.trim()) query = query.ilike('topic_name', `%${search.trim().replace(/[%_]/g, '')}%`);
       const result = await query;
       if (result.error) throw result.error;

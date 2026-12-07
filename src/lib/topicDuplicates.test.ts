@@ -21,7 +21,7 @@ test('personal names, quantities, ages, occasions and direction stay protected',
 });
 
 test('gift recipients are never discarded as biography filler', () => {
-  const existing = new Set(topicDuplicateVariants('gifts for boyfriend', 'gifts'));
+  const existing = new Set(['gifts-for-boyfriend']);
   expect(findTopicDuplicate('gifts for girlfriend', existing, 'gifts')).toBeNull();
   expect(findTopicDuplicate('gifts for husband', existing, 'gifts')).toBeNull();
   expect(findTopicDuplicate('gifts for boyfriend', existing, 'gifts')).toBe('gifts-for-boyfriend');

@@ -219,7 +219,11 @@ export function Topics() {
           if (pluralRenameTarget(liveHit, line)) {
             if (wordpressSlugs.has(liveHit)) {
               setQualityProgress(`Updating plural URL: ${line}`);
-              await correctPluralUrl(bulkSiteId, liveHit, line);
+              const corrected = await correctPluralUrl(bulkSiteId, liveHit, line);
+              if (corrected?.changed && corrected.slug) {
+                existingSlugs.delete(liveHit); wordpressSlugs.delete(liveHit);
+                existingSlugs.add(corrected.slug); wordpressSlugs.add(corrected.slug);
+              }
               setHistoryTick(t => t + 1);
             } else {
               const saved = savedTopics.get(liveHit);

@@ -1,0 +1,2 @@
+- Share regular-s recipient matching through `plural-topics.ts`; never normalize personal names, ages or explicit quantities — protects recipient meaning.
+- URL corrections use `topic-url-correction.ts`, durable snapshots, collision guards and slug-only read-back verification; history reads exclude snapshots, and bulk bounds corrections per invocation — prevents article changes, lost retries and oversized reads.

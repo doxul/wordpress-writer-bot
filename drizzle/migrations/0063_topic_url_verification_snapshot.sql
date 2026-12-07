@@ -1,0 +1,1 @@
+ALTER TABLE public.topic_url_changes ADD COLUMN original_snapshot jsonb;

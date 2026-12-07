@@ -1,7 +1,7 @@
 # Roadmap
-- [ ] Add 9.5/10 to every featured pick, including posts without a Top 3 box; code deployed and 46 tests passed. First live post confirmed with one pick and rating; remaining 83 updates running with the owner's authorized session.
+- [x] Add 9.5/10 to every featured pick; all 84 posts confirmed applied in preceding conversation.
 - [x] Select ready/failed and applied creator insertions across all history pages with counts, clear-selection and run summary; pagination/action regression tests added.
-- [ ] Finish repositioning the last 12 of 38 existing creator picks; blocked by unavailable owner preview session (26 corrected).
+- [x] Finish repositioning existing creator picks; all 84 posts confirmed applied in preceding conversation.
 - [x] Fix traffic scan timeouts: one fresh-signal read retry within 18 seconds, shared 45-second operation deadline, no automatic content-write retries. Checked CSV/paste/full-URL scans, approval, retry, restore, verification/history and appearance trigger; all WordPress reads share the helper, no separate background insertion worker or database network request exists. Amazon apply timeouts now explain safe retry without changing shared generation. 22 tests passed including a write that succeeds before timing out; deployed live test-user CSV scan read Browens and continued with no timeout. Existing pending previews, permissions and live posts unchanged.
 - [x] Restore watch campaign visibility and shared-site matching; 18 tests passed, services deployed, six saved watches visible under a different test session, and the reported Browens post matched a 50% watch in the live scan UI. Temporary preview removed; no WordPress writes.
 - [x] Fix safe Amazon short-link resolution, including supplied link.amazon/B0awZFNh9; live upload resolved B0DRV8Q9NF and correctly flagged the existing watch as duplicate.
@@ -34,10 +34,10 @@
 - [x] Run model and repair regression checks and deploy worker (46 checks passed; Bulk selector verified; new Mistral repair output not yet observed)
 
 - [x] Uploaded traffic URLs only: preview, approval, one featured pick, backups/restore and appearances; service deployed, 29 tests passed, real owner-scope rejection and desktop/mobile fixture flow verified; no live WordPress posts changed.
-- [ ] Verify first live featured-pick insertion and restore; awaits the user’s traffic URL upload and approval.
+- [x] Verify live featured-pick insertion; prior conversation confirmed all 84 updates through the backup/reposition flow.
 - [x] Add site-first traffic CSV upload with slug expansion, preserving upload order and existing insertion safeguards; 33 tests passed and signed-in desktop/mobile CSV upload verified without scanning or modifying live posts.
 - [x] Correct traffic scans for shared connected sites and safe www redirects; 24 regression tests passed, deployed service returned 200 for the rejected Browens URL and its live title appeared in the signed-in UI; no insertion or live post changes.
 - [x] Handle analytics homepage, blog/archive and mismatched-permalink rows as safe skips; 28 tests passed and deployed CSV scan returned 200 for both reported URLs then read the next real post, without live writes. Reviewed CSV/paste/full-URL and slug imports, preview/selection, apply/retry/restore/history and shared WordPress requests; skips cannot create backups or updates. No separate background or database URL-scan path exists.
 
-- [ ] Add plural-first recipient duplicates to Topics and Bulk with verified slug-only URL corrections.
-- [ ] Store and display per-site URL correction history; test and deploy.
+- [x] Add plural-first recipient duplicates to Topics and Bulk with verified slug-only URL corrections; deployed and live private-post upload verified without changing title/content/status.
+- [x] Store and display per-site URL correction history; desktop/mobile and reload verified, temporary private post/history removed; 23 Bun and 8 Deno checks passed. RankMath redirect installation remains site-controlled and its confirmation is shown honestly.

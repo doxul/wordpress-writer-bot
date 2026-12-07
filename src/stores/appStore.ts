@@ -667,7 +667,10 @@ export const useAppStore = create<AppState>()((set, get) => ({
   dedupeAgainstSlugCache: async (siteId) => {
     // Variant-aware: same rules as bulk generation (plurals, filler, name order).
     const { loadAllSiteSlugs } = await import('@/components/topics/Topics');
-    const { findDuplicateSlug } = await import('@/lib/slugify');
+    const { findTopicDuplicate } = await import('@/lib/topicDuplicates');
+    const { correctPluralUrl } = await import('@/lib/topicUrlCorrection');
+    const { data: rules, error: rulesError } = await supabase.from('wordpress_sites').select('niche').eq('id', siteId).single();
+    if (rulesError) throw rulesError;
     const existing = await loadAllSiteSlugs(siteId);
     const dupIds: string[] = [];
     const PAGE = 1000;
@@ -680,7 +683,9 @@ export const useAppStore = create<AppState>()((set, get) => ({
         .range(from, from + PAGE - 1);
       if (error) throw error;
       for (const t of data ?? []) {
-        if (!t.is_skip && findDuplicateSlug(t.name, existing)) dupIds.push(t.id);
+        if (t.is_skip) continue;
+        const hit = findTopicDuplicate(t.name, existing, rules.niche || '');
+        if (hit) { await correctPluralUrl(siteId, hit, t.name); dupIds.push(t.id); }
       }
       if (!data || data.length < PAGE) break;
     }

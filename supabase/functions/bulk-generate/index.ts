@@ -1,5 +1,5 @@
 import { byTopicIndex, orderedPublishDate } from './publish-order.ts';
-import { preferredPluralSlug, pluralRenameTarget } from '../_shared/plural-topics.ts';
+import { preferredPluralSlug, pluralRenameTarget, pluralTopicVariants } from '../_shared/plural-topics.ts';
 import { correctTopicUrl } from '../_shared/topic-url-correction.ts';
 import { nicheDuplicateVariants } from './duplicate-niche.ts';
 import { isGoneFromWp } from './wp-gone.ts';
@@ -591,7 +591,7 @@ async function processJob(jobId: string, supabaseUrl: string, serviceRoleKey: st
         .from('topics')
         .delete()
         .eq('site_id', job.site_id)
-        .eq('name', name);
+        .in('name', job.skip_duplicate_check || /net\s*worth|biograph|celebrit/i.test(siteInfo?.niche || '') ? [name] : [name, ...pluralTopicVariants(name).map(slug => slug.replace(/-/g, ' '))]);
       if (error) console.warn(`Topic cleanup failed for "${name}":`, error.message);
       else console.log(`Topic cleanup: removed "${name}" from topics table`);
     } catch (e: any) {
@@ -1319,24 +1319,33 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
 
           // Compute the slug WordPress will assign so we can detect collisions BEFORE posting
           // (prevents the "-2" auto-suffix when an existing post has the same slug).
-          const expectedSlug = savedPost.title
+          let expectedSlug = savedPost.title
             .toLowerCase()
             .replace(/['\u2019\u2018\u02BC]/g, '')
             .replace(/[^a-z0-9]+/g, '-')
             .replace(/(^-|-$)/g, '');
 
+          if (!job.skip_duplicate_check && !/net\s*worth|biograph|celebrit/i.test(siteInfo?.niche || '')) {
+            expectedSlug = preferredPluralSlug(expectedSlug);
+            wpPostData.slug = expectedSlug;
+          }
+
           // Pre-publish slug guard: check if a post with this slug already exists on WP.
           // Bypassed when job.skip_duplicate_check = true (user explicitly opted out of dup checks).
           if (!job.skip_duplicate_check) {
           try {
-            const guardUrl = `${wpUrl}wp-json/wp/v2/posts?slug=${encodeURIComponent(expectedSlug)}&status=publish,future,draft,pending,private&_fields=id,slug,status&per_page=5`;
+            const guardUrl = `${wpUrl}wp-json/wp/v2/posts?slug=${encodeURIComponent(/net\s*worth|biograph|celebrit/i.test(siteInfo?.niche || '') ? expectedSlug : pluralTopicVariants(expectedSlug).join(','))}&status=publish,future,draft,pending,private&_fields=id,slug,status&per_page=100`;
             const guardResp = await fetch(guardUrl, {
               headers: { 'Authorization': `Basic ${credentials}` }
             });
             if (guardResp.ok) {
               const existing = await guardResp.json();
               if (Array.isArray(existing) && existing.length > 0) {
-                const existingPost = existing[0];
+                const existingPost = existing.find((p: any) => p.slug === preferredPluralSlug(expectedSlug)) || existing[0];
+                if (siteInfo && pluralRenameTarget(existingPost.slug, expectedSlug) && !/net\s*worth|biograph|celebrit/i.test(siteInfo.niche || '')) {
+                  try { await correctTopicUrl(supabase, { ...siteInfo, id: job.site_id }, existingPost.slug, expectedSlug, 'bulk'); }
+                  catch (error) { throw Object.assign(error instanceof Error ? error : new Error(String(error)), { wpBlocked: true }); }
+                }
                 console.log(`Pre-publish dup guard tripped: slug="${expectedSlug}" already exists on WP (id=${existingPost.id}, status=${existingPost.status}) — skipping publish for "${topic.name}"`);
                 await supabase
                   .from('posts')
@@ -2818,10 +2827,17 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       }
 
       const duplicates = dupCheckResults.filter(r => r.isDuplicate);
+      let correctionsThisPass = 0;
       for (const dup of duplicates) {
         const matched = (dup as any).matchedSlug;
         if (siteInfo && matched && pluralRenameTarget(matched, dup.topic.name) && !/net\s*worth|biograph|celebrit/i.test(siteInfo.niche || '')) {
+          if (correctionsThisPass > 0 || Date.now() - startTime > MAX_EXECUTION_TIME - 45000) {
+            await fencedJobUpdate({ completed_posts: completedPosts });
+            await handOffOrStop(firstUnhandledTopicIndex(topics, completedPosts, failedPosts), 'Continuing plural URL corrections');
+            return;
+          }
           try {
+            correctionsThisPass++;
             await setActivity(`Correcting plural URL: ${dup.topic.name}`);
             const corrected = await correctTopicUrl(supabase, { ...siteInfo, id: job.site_id }, matched, dup.topic.name, 'bulk');
             if (corrected.changed) (dup as any).matchedSlug = corrected.slug;

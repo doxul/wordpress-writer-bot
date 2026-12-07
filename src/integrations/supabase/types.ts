@@ -1901,6 +1901,7 @@ export type Database = {
           new_url: string
           old_slug: string
           old_url: string
+          original_snapshot: Json | null
           redirect_verified: boolean
           site_id: string
           source: string
@@ -1918,6 +1919,7 @@ export type Database = {
           new_url: string
           old_slug: string
           old_url: string
+          original_snapshot?: Json | null
           redirect_verified?: boolean
           site_id: string
           source: string
@@ -1934,6 +1936,7 @@ export type Database = {
           new_url?: string
           old_slug?: string
           old_url?: string
+          original_snapshot?: Json | null
           redirect_verified?: boolean
           site_id?: string
           source?: string

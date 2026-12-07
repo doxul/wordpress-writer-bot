@@ -14,6 +14,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Badge } from '@/components/ui/badge';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { trafficUrls } from '@/lib/creatorTrafficUrls';
+import { insertionAction, insertionSelection, loadInsertionStatuses } from '@/lib/creatorInsertionSelection';
 type Preview = { id?: string; title?: string; post_url?: string; url?: string; site?: string; status: string; product?: { title: string; asin: string; commission: number }; message?: string; error?: string };
 async function invoke(body: Record<string, unknown>) {
   const { data, error } = await supabase.functions.invoke('creator-insert', { body });
@@ -33,16 +34,13 @@ export function CreatorTrafficInsertions({ onClose }: { onClose: () => void }) {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false); const [progress, setProgress] = useState('');
   const [page, setPage] = useState(0); const stop = useRef(false);
-  const allStatuses = useQuery({ queryKey: ['creator-insertion-history', 'all-statuses'], queryFn: async () => {
-    const out: { id: string; status: string }[] = [];
-    for (let from = 0; ; from += 1000) {
-      const { data, error } = await supabase.from('creator_post_insertions').select('id,status').order('created_at').order('id').range(from, from + 999);
-      if (error) throw error; out.push(...(data || [])); if ((data || []).length < 1000) return out;
-    }
-  } });
+  const allStatuses = useQuery({ queryKey: ['creator-insertion-history', 'all-statuses'], refetchInterval: busy ? false : 30000, queryFn: () => loadInsertionStatuses(async (from, to) => {
+    const { data, error } = await supabase.from('creator_post_insertions').select('id,status').order('created_at').order('id').range(from, to);
+    if (error) throw error;
+    return data || [];
+  }) });
   const statusOf = new Map((allStatuses.data || []).map(r => [r.id, r.status]));
-  const pending = (allStatuses.data || []).filter(r => ['ready','failed'].includes(r.status)).map(r => r.id);
-  const appliedIds = (allStatuses.data || []).filter(r => r.status === 'applied').map(r => r.id);
+  const { pending, applied: appliedIds } = insertionSelection(allStatuses.data || []);
   const history = useQuery({ queryKey: ['creator-insertion-history', page], refetchInterval: 30000, queryFn: async () => {
     const { data, error, count } = await supabase.from('creator_post_insertions').select('id,title,post_url,status,error,created_at,product_id,creator_campaign_products(title,asin)', { count: 'exact' }).order('created_at', { ascending: false }).order('id').range(page * 25, page * 25 + 24);
     if (error) throw error; return { rows: data || [], count: count || 0 };
@@ -67,7 +65,7 @@ export function CreatorTrafficInsertions({ onClose }: { onClose: () => void }) {
       for (let i = 0; i < ids.length && !stop.current; i++) {
         setProgress(`Updating ${i + 1} / ${ids.length}`);
         const applied = statusOf.get(ids[i]) === 'applied';
-        try { const result = await invoke({ action: applied ? 'reposition' : 'apply', id: ids[i] }); setRows(prev => prev.map(r => r.id === ids[i] ? { ...r, ...result, error: undefined } : r)); setSelected(prev => { const next = new Set(prev); next.delete(ids[i]); return next; }); if (applied) fixed++; else added++; }
+        try { const result = await invoke({ action: insertionAction(statusOf.get(ids[i])), id: ids[i] }); setRows(prev => prev.map(r => r.id === ids[i] ? { ...r, ...result, error: undefined } : r)); setSelected(prev => { const next = new Set(prev); next.delete(ids[i]); return next; }); if (applied) fixed++; else added++; }
         catch(e) { failed++; setRows(prev => prev.map(r => r.id === ids[i] ? { ...r, status: 'failed', error: e instanceof Error ? e.message : String(e) } : r)); }
       }
       toast({ title: 'Update run finished', description: `${added} added, ${fixed} fixed, ${failed} failed${stop.current ? ' (stopped early)' : ''}` });

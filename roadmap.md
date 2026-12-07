@@ -38,3 +38,6 @@
 - [x] Add site-first traffic CSV upload with slug expansion, preserving upload order and existing insertion safeguards; 33 tests passed and signed-in desktop/mobile CSV upload verified without scanning or modifying live posts.
 - [x] Correct traffic scans for shared connected sites and safe www redirects; 24 regression tests passed, deployed service returned 200 for the rejected Browens URL and its live title appeared in the signed-in UI; no insertion or live post changes.
 - [x] Handle analytics homepage, blog/archive and mismatched-permalink rows as safe skips; 28 tests passed and deployed CSV scan returned 200 for both reported URLs then read the next real post, without live writes. Reviewed CSV/paste/full-URL and slug imports, preview/selection, apply/retry/restore/history and shared WordPress requests; skips cannot create backups or updates. No separate background or database URL-scan path exists.
+
+- [ ] Add plural-first recipient duplicates to Topics and Bulk with verified slug-only URL corrections.
+- [ ] Store and display per-site URL correction history; test and deploy.

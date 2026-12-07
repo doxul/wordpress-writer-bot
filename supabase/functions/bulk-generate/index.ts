@@ -1,4 +1,6 @@
 import { byTopicIndex, orderedPublishDate } from './publish-order.ts';
+import { preferredPluralSlug, pluralRenameTarget } from '../_shared/plural-topics.ts';
+import { correctTopicUrl } from '../_shared/topic-url-correction.ts';
 import { nicheDuplicateVariants } from './duplicate-niche.ts';
 import { isGoneFromWp } from './wp-gone.ts';
 import { isWpAccessBlocked, wpBlockedMessage } from './wp-access.ts';
@@ -2663,7 +2665,8 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       const seenInBatch = new Set<string>();
       const deduped: TopicItem[] = [];
       for (const t of scanBatch) {
-        if (seenInBatch.has(t.name)) {
+        const duplicateKey = job.skip_duplicate_check || /net\s*worth|biograph|celebrit/i.test(siteInfo?.niche || '') ? t.name : preferredPluralSlug(t.name);
+        if (seenInBatch.has(duplicateKey)) {
           const totalInTopics = topics.filter((x) => x.name === t.name).length;
           const recordedForName = completedPosts.filter((cp: any) => cp.topic === t.name).length
             + failedPosts.filter((fp: any) => fp.topic === t.name).length;
@@ -2671,7 +2674,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
             completedPosts.push({ topic: t.name, skipped: true, reason: 'Duplicate topic in scan window' });
           }
         } else {
-          seenInBatch.add(t.name);
+          seenInBatch.add(duplicateKey);
           deduped.push(t);
         }
       }
@@ -2732,7 +2735,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       const cacheHits = new Map<string, { slug: string; status: string; wpPostId: number | null }>();
       for (const t of scanBatch) {
         const exact = dupHelpers.slugify(t.name);
-        const ordered = [exact, ...(variantsByTopic.get(t.name) || [])];
+        const ordered = [preferredPluralSlug(exact), exact, ...(variantsByTopic.get(t.name) || [])];
         for (const v of ordered) {
           const row = cacheRows.get(v);
           if (row) {
@@ -2770,7 +2773,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         uncachedBatch.map(async (topic) => {
           const topicSlug = dupHelpers.slugify(topic.name);
           try {
-            const slugUrl = `${dupHelpers.wpUrl}wp-json/wp/v2/posts?slug=${encodeURIComponent(topicSlug)}&status=publish,future,draft,pending,private&_fields=id,slug,status&per_page=5`;
+            const slugUrl = `${dupHelpers.wpUrl}wp-json/wp/v2/posts?slug=${encodeURIComponent(dupHelpers.slugVariants(topic.name).join(','))}&status=publish,future,draft,pending,private&_fields=id,slug,status&per_page=100`;
             const wpResponse = await fetch(slugUrl, {
               headers: { 'Authorization': `Basic ${dupHelpers.wpCredentials}` }
             });
@@ -2778,15 +2781,15 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
             if (wpResponse.ok) {
               const wpPosts = await wpResponse.json();
               if (Array.isArray(wpPosts) && wpPosts.length > 0) {
-                const found = wpPosts[0];
+                const found = wpPosts.find((p: any) => p.slug === preferredPluralSlug(topicSlug)) || wpPosts[0];
                 const status = found.status || 'unknown';
                 console.log(`Dup-scan: slug="${topicSlug}" → found id=${found.id} status=${status} — skipping "${topic.name}"`);
                 // Backfill cache so the next run hits it locally
                 supabase.from('wp_slug_cache').upsert({
-                  site_id: job.site_id, slug: topicSlug, wp_post_id: found.id, status,
+                  site_id: job.site_id, slug: found.slug, wp_post_id: found.id, status,
                   synced_at: new Date().toISOString(),
                 }, { onConflict: 'site_id,slug' }).then(() => {}, () => {});
-                return { topic, isDuplicate: true, status };
+                return { topic, isDuplicate: true, status, matchedSlug: found.slug, existingWordpressPostId: found.id };
               }
             } else if (isWpAccessBlocked(wpResponse.status)) {
               return { topic, isDuplicate: false, blockedStatus: wpResponse.status };
@@ -2816,6 +2819,18 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
 
       const duplicates = dupCheckResults.filter(r => r.isDuplicate);
       for (const dup of duplicates) {
+        const matched = (dup as any).matchedSlug;
+        if (siteInfo && matched && pluralRenameTarget(matched, dup.topic.name) && !/net\s*worth|biograph|celebrit/i.test(siteInfo.niche || '')) {
+          try {
+            await setActivity(`Correcting plural URL: ${dup.topic.name}`);
+            const corrected = await correctTopicUrl(supabase, { ...siteInfo, id: job.site_id }, matched, dup.topic.name, 'bulk');
+            if (corrected.changed) (dup as any).matchedSlug = corrected.slug;
+          } catch (error) {
+            const msg = `Plural URL correction needs retry: ${error instanceof Error ? error.message : String(error)}`;
+            await fencedJobUpdate({ status: 'paused', error: msg, current_activity: msg, completed_posts: completedPosts, worker_token: null, lease_expires_at: null });
+            return;
+          }
+        }
         // Avoid double-counting if this topic was already recorded (e.g. from a previous run's re-scan)
         const alreadyRecorded = completedPosts.some((cp: any) => cp.topic === dup.topic.name && cp.skipped);
         if (!alreadyRecorded) {

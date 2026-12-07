@@ -1,0 +1,6 @@
+CREATE TABLE public.topic_url_changes (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), site_id uuid NOT NULL REFERENCES public.wordpress_sites(id), wp_post_id integer NOT NULL, old_slug text NOT NULL, new_slug text NOT NULL, old_url text NOT NULL, new_url text NOT NULL, topic_name text NOT NULL, source text NOT NULL CHECK(source IN ('topics','bulk')), status text NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','applied','failed')), error text, redirect_verified boolean NOT NULL DEFAULT false, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(), UNIQUE(site_id,wp_post_id,new_slug));
+GRANT SELECT ON public.topic_url_changes TO authenticated;
+GRANT ALL ON public.topic_url_changes TO service_role;
+ALTER TABLE public.topic_url_changes ENABLE ROW LEVEL SECURITY;
+CREATE POLICY "Signed in history reads" ON public.topic_url_changes FOR SELECT TO authenticated USING (EXISTS(SELECT 1 FROM public.wordpress_sites s WHERE s.id=site_id));
+CREATE INDEX topic_url_changes_site_date ON public.topic_url_changes(site_id,created_at DESC);

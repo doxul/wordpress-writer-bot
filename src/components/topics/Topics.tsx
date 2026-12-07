@@ -19,6 +19,9 @@ import { Input } from '@/components/ui/input';
 import { TopicQualityReview } from './TopicQualityReview';
 import { checkTopicQuality, suggestNiche, saveReview, updateReview, type TopicReviewRow } from '@/lib/topicQuality';
 import { TopicReviewHistory } from './TopicReviewHistory';
+import { TopicUrlHistory } from './TopicUrlHistory';
+import { correctPluralUrl } from '@/lib/topicUrlCorrection';
+import { preferredPluralTopic, pluralRenameTarget, topicSlug } from '../../../supabase/functions/_shared/plural-topics';
 import { createTopicsCsv, topicExportHeaders, topicExportValues, deliverTopicExport, type TopicExportRow } from '@/lib/topicExport';
 
 interface SkippedTopic {
@@ -48,7 +51,8 @@ export async function loadAllSiteSlugs(siteId: string): Promise<Set<string>> {
 
 // Adds every keyword already saved for the site in the app, so a second
 // upload of the same list is caught even before any post exists.
-export async function addSavedTopicSlugs(siteId: string, into: Set<string>, niche: string): Promise<void> {
+export async function addSavedTopicSlugs(siteId: string, into: Set<string>, niche: string): Promise<Map<string, { id: string; name: string }>> {
+  const saved = new Map<string, { id: string; name: string }>();
   const PAGE = 1000;
   for (let from = 0; ; from += PAGE) {
     const { data, error } = await supabase
@@ -58,9 +62,10 @@ export async function addSavedTopicSlugs(siteId: string, into: Set<string>, nich
       .order('id')
       .range(from, from + PAGE - 1);
     if (error) throw new Error(`Couldn't read saved topics: ${error.message}`);
-    (data ?? []).forEach((r) => { for (const v of topicDuplicateVariants(String(r.name), niche).slice(0, 2)) into.add(v); });
+    (data ?? []).forEach((r) => { into.add(topicSlug(r.name)); saved.set(topicSlug(r.name), r); });
     if (!data || data.length < PAGE) break;
   }
+  return saved;
 }
 
 // Runs a fresh WordPress slug sync for the site and waits for it, so the
@@ -189,9 +194,11 @@ export function Topics() {
     const existingSlugs = markAsSkip
       ? new Set<string>()
       : await loadAllSiteSlugs(bulkSiteId);
+    const wordpressSlugs = new Set(existingSlugs);
+    let savedTopics = new Map<string, { id: string; name: string }>();
     if (!markAsSkip) {
       try {
-        await addSavedTopicSlugs(bulkSiteId, existingSlugs, niche);
+        savedTopics = await addSavedTopicSlugs(bulkSiteId, existingSlugs, niche);
       } catch (e) {
         setIsBulkAdding(false);
         toast({ title: 'Duplicate check failed', description: (e as Error).message, variant: 'destructive' });
@@ -204,14 +211,37 @@ export function Topics() {
     // Slugs of topics already accepted from THIS upload, so variants within the
     // pasted list ("chicken & rice" vs "chicken rice") are caught too.
     const uploadSlugs = new Set<string>();
-    uniqueLines.forEach((line) => {
-      const liveHit = markAsSkip ? null : findTopicDuplicate(line, existingSlugs, niche);
-      if (liveHit) { skipped.push({ topicName: line, slug: liveHit, reason: 'live' }); return; }
-      const listHit = findTopicDuplicate(line, uploadSlugs, niche);
-      if (listHit) { skipped.push({ topicName: line, slug: listHit, reason: 'list' }); return; }
-      for (const v of topicDuplicateVariants(line, niche).slice(0, 2)) uploadSlugs.add(v);
-      toAdd.push({ name: line, keywords: [], postsCount: 0, siteId: bulkSiteId, isSkip: markAsSkip });
-    });
+    try {
+      for (const original of uniqueLines) {
+        const line = markAsSkip || /net\s*worth|biograph|celebrit/i.test(niche) ? original : preferredPluralTopic(original);
+        const liveHit = markAsSkip ? null : findTopicDuplicate(line, existingSlugs, niche);
+        if (liveHit) {
+          if (pluralRenameTarget(liveHit, line)) {
+            if (wordpressSlugs.has(liveHit)) {
+              setQualityProgress(`Updating plural URL: ${line}`);
+              await correctPluralUrl(bulkSiteId, liveHit, line);
+              setHistoryTick(t => t + 1);
+            } else {
+              const saved = savedTopics.get(liveHit);
+              if (saved) {
+                const { error } = await supabase.from('topics').update({ name: preferredPluralTopic(saved.name) }).eq('id', saved.id).eq('name', saved.name);
+                if (error) throw error;
+              }
+            }
+          }
+          skipped.push({ topicName: original, slug: liveHit, reason: 'live' }); continue;
+        }
+        const listHit = findTopicDuplicate(line, uploadSlugs, niche);
+        if (listHit) { skipped.push({ topicName: original, slug: listHit, reason: 'list' }); continue; }
+        uploadSlugs.add(topicSlug(line));
+        toAdd.push({ name: line, keywords: [], postsCount: 0, siteId: bulkSiteId, isSkip: markAsSkip });
+      }
+    } catch (error) {
+      setIsBulkAdding(false); setQualityProgress(null); setHistoryTick(t => t + 1);
+      toast({ title: 'URL correction needs attention', description: error instanceof Error ? error.message : 'Please retry. No new topics were added.', variant: 'destructive' });
+      return;
+    }
+    setQualityProgress(null);
 
     if (!markAsSkip && !skipAiCheck && toAdd.length > 0) {
       if (!niche.trim()) {
@@ -652,7 +682,7 @@ export function Topics() {
             <div>
               <Label className="text-sm">Skip AI quality check (duplicates only)</Label>
               <p className="text-xs text-muted-foreground mt-0.5">
-                Add keywords exactly as typed. Only checks WordPress and this app for duplicates.
+                No AI review. Checks WordPress and saved topics for duplicates, keeping plural recipients.
               </p>
             </div>
             <Switch checked={skipAiCheck && !markAsSkip} onCheckedChange={setSkipAiCheck} disabled={markAsSkip} />
@@ -730,6 +760,7 @@ export function Topics() {
         </CardContent>
       </Card>
 
+      {bulkSiteId && <TopicUrlHistory siteId={bulkSiteId} refreshKey={historyTick} />}
       {bulkSiteId && <TopicReviewHistory siteId={bulkSiteId} siteName={sites.find((x) => x.id === bulkSiteId)?.name ?? 'site'} refreshKey={historyTick} />}
 
       {/* Topics List */}

@@ -1892,6 +1892,66 @@ export type Database = {
           },
         ]
       }
+      topic_url_changes: {
+        Row: {
+          created_at: string
+          error: string | null
+          id: string
+          new_slug: string
+          new_url: string
+          old_slug: string
+          old_url: string
+          redirect_verified: boolean
+          site_id: string
+          source: string
+          status: string
+          topic_name: string
+          updated_at: string
+          wp_post_id: number
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          error?: string | null
+          id?: string
+          new_slug: string
+          new_url: string
+          old_slug: string
+          old_url: string
+          redirect_verified?: boolean
+          site_id: string
+          source: string
+          status?: string
+          topic_name: string
+          updated_at?: string
+          wp_post_id: number
+        }
+        Update: {
+          created_at?: string
+          error?: string | null
+          id?: string
+          new_slug?: string
+          new_url?: string
+          old_slug?: string
+          old_url?: string
+          redirect_verified?: boolean
+          site_id?: string
+          source?: string
+          status?: string
+          topic_name?: string
+          updated_at?: string
+          wp_post_id?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "topic_url_changes_site_id_fkey"
+            columns: ["site_id"]
+            isOneToOne: false
+            referencedRelation: "wordpress_sites"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       topics: {
         Row: {
           created_at: string

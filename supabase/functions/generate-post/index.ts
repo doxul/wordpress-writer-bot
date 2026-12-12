@@ -4,6 +4,8 @@ import { recipeImageQueries } from './recipe-image-queries.ts';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { ECONOMY_CHUNK, ECONOMY_PROSE, economyModel, economyTokenLimit, economyPrompts, economyRows, economyCriteria, copiedPhrases, economyProseFor, ECONOMY_PROSE_TURBO, l27BatchPrompt, l27RepairLabel, type L27BatchPrompt, isL27Lite, liteCombinedPrompt, LITE_FACTS_MAX, LITE_CHUNK, L27_MIN_PRODUCTS, extrasShort, BRIEF_FACTS_MAX, needsBatchRepair, descriptionLengthOk } from './listicle-economy.ts';
 import { spreadParagraphs, stepLinesHtml, wordCount, flattenSteps } from './recipe-spacing.ts';
+import { resolveDeepinfraLiveModel, deepinfraLiveError } from './deepinfra-live.ts';
+import { infolistNamesPrompt, parseInfolistNames, splitInfolistNames, infolistChunkPrompt, mergeInfolistChunks } from './infolist-chunks.ts';
 import { needsListicleRepair, LISTICLE_LLAMA, isListicleLlamaOnly, isListicleMistralOnly, isListicleLlamaQwen, LISTICLE_QWEN, isListicleDeepSeekOnly, resolveListicleModel, listicleRepairModel } from './listicle-models.ts';
 import { l27FallbackQueries, l27KeepProduct, L27_POOL_GOAL } from './l27-search.ts';
 import { pickTop3ByReviews, pickTop3ByReviewOrder, top3AmazonQuery, top3BroaderQueries, pickTop3ByAmazonOrder, audienceGender, productConflictsAudience, audienceAge, productConflictsAge, nameFromAmazonTitle, acceptProductName, acceptLooseProductName, productNameKey, buildTop3Section, buildTop3ProductBlock, amazonButtonStyle, top3FontStyle, buildExtrasPrompt, parseExtras, stripIntroPreamble, isRefusalDescription, chunkIndexes, TOP3_DESC_CHUNK, productFactSheet, itemTypeWord, descriptionDrifts, isFillerOnlyName, isVagueProductName, properCaseName, nameMatchesDescription, factFallbackName, copiesAmazonWording, moreHeading, listOrderTopLast } from './listicle-top3.ts';
@@ -4953,10 +4955,12 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
   progress(`Calling ${currentProvider} API (${effectiveModel || 'default'}${jsonMode ? ', JSON mode' : ''})`);
 
 
+  // A full Info List on live DeepInfra takes ~40s; bulk allows 85s per post.
+  const callTimeoutMs = currentProvider === "deepinfra" && !listicleDeepinfra ? 75000 : AI_CALL_TIMEOUT_MS;
   const ctrl = new AbortController();
   const timer = currentProvider === "deepseek" || currentProvider === "zai"
     ? undefined
-    : setTimeout(() => ctrl.abort(), AI_CALL_TIMEOUT_MS);
+    : setTimeout(() => ctrl.abort(), callTimeoutMs);
   const requestSignal = currentProvider === "deepseek" || currentProvider === "zai" ? undefined : ctrl.signal;
 
   try {
@@ -4997,6 +5001,10 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
         try { out = await callDI(repairModel); } catch (e) { if (!listicleLlamaOnly && !listicleLlamaQwen) throw e; out = ''; }
       }
       return out;
+    }
+
+    if (currentProvider === "deepinfra") {
+      return await callDeepinfraLive(resolveDeepinfraLiveModel(modelOverride, currentModel), messages, temperature, requestSignal, jsonMode, label);
     }
 
     if (currentProvider === "lovable-ai") {
@@ -5242,11 +5250,37 @@ async function generateWithAI(prompt: string, strictUserPrompt: boolean = false,
     throw new Error(`Mistral AI generation failed: ${lastError}`);
   } catch (err: any) {
     if (err?.name === 'AbortError') {
-      throw new Error(`AI_TIMEOUT: provider=${currentProvider} model=${effectiveModel || '(default)'} exceeded ${AI_CALL_TIMEOUT_MS}ms`);
+      throw new Error(`AI_TIMEOUT: provider=${currentProvider} model=${effectiveModel || '(default)'} exceeded ${callTimeoutMs}ms`);
     }
     throw err;
   } finally {
     clearTimeout(timer);
+  }
+}
+
+// Live DeepInfra call for templates without a batch format (Info List, Article, Joke, Listicle).
+// Stays on DeepInfra for every retry: no other vendor is ever called from here.
+async function callDeepinfraLive(model: string, messages: any[], temperature: number, signal: AbortSignal | undefined, jsonMode: boolean, label: string): Promise<string> {
+  const apiKey = Deno.env.get("DEEPINFRA_API_KEY");
+  if (!apiKey) throw new Error("DEEPINFRA_API_KEY is not configured");
+  const backoffs = [800, 2000];
+  for (let attempt = 0; ; attempt++) {
+    const r = await fetch('https://api.deepinfra.com/v1/openai/chat/completions', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+      // DeepInfra's default output cap is tiny; long-form sections need an explicit limit.
+      body: JSON.stringify({ model, messages, temperature, max_tokens: 8000, ...(jsonMode ? { response_format: { type: 'json_object' } } : {}) }),
+      signal,
+    });
+    if (r.ok) {
+      const data = await r.json();
+      recordUsage(data, 'openai-like', label, model);
+      return data.choices?.[0]?.message?.content || '';
+    }
+    const err = deepinfraLiveError(r.status, await r.text());
+    if (!err.retry || attempt >= backoffs.length) throw new Error(err.message);
+    console.warn(`DeepInfra live [${label}] ${r.status}, retry ${attempt + 1}/${backoffs.length}`);
+    await new Promise((res) => setTimeout(res, backoffs[attempt]));
   }
 }
 
@@ -5271,6 +5305,9 @@ async function generateWithAIMessages(messages: Array<{ role: string; content: s
   });
 
   try {
+    if (currentProvider === "deepinfra") {
+      return await callDeepinfraLive(resolveDeepinfraLiveModel(undefined, currentModel), messages, temperature, requestSignal, false, label);
+    }
     if (currentProvider === "lovable-ai") {
       const apiKey = Deno.env.get("LOVABLE_API_KEY");
       if (!apiKey) throw new Error("LOVABLE_API_KEY is not configured");
@@ -8035,12 +8072,29 @@ Requirements:
 - Make it more comprehensive and detailed than competing articles
 - Include real, accurate information based on your knowledge`;
 
+      // Live DeepInfra: name the items, then write them in small parallel groups so a post
+      // finishes well inside the bulk per-post limit. Falls back to the single call.
+      const infolistChunked = async (): Promise<string> => {
+        let names: string[] = [];
+        try { names = parseInfolistNames(await generateWithAI(infolistNamesPrompt(topic, listItemCount), true, undefined, undefined, true, 'article-names'), listItemCount); } catch (e) { console.warn('infolist names step failed:', e instanceof Error ? e.message : e); }
+        if (names.length < Math.ceil(listItemCount / 2)) return await generateWithAI(mainPrompt, true, undefined, undefined, true, 'article');
+        const groups = splitInfolistNames(names);
+        const settled = await Promise.allSettled(groups.map((g, i) => generateWithAI(infolistChunkPrompt(mainPrompt, listItemCount, g, i === groups.length - 1), true, undefined, undefined, true, 'article')));
+        const chunks = settled.map((r, i) => {
+          if (r.status !== 'fulfilled') { console.warn(`infolist group ${i + 1} failed:`, r.reason instanceof Error ? r.reason.message : r.reason); return null; }
+          try { return robustJsonParse(r.value); } catch { console.warn(`infolist group ${i + 1} unreadable`); return null; }
+        });
+        const merged = mergeInfolistChunks(chunks);
+        console.log(`infolist live groups: ${groups.length} groups, items=${merged.items.length}/${listItemCount}, faqs=${merged.faqs.length}`);
+        return JSON.stringify(merged);
+      };
+
       // Run AI content generation + intro + featured image in parallel
       const customTopImageUrl = request.customTopImageUrl?.trim() || '';
       console.log(`infolist items: requested=${listItemCount} model=${currentModel || '(default)'} provider=${currentProvider}`);
       const infolistStartedAt = Date.now();
       const [mainResult, introContent, featuredImageUrl] = await Promise.all([
-        generateWithAI(mainPrompt, true, undefined, undefined, true, 'article'),
+        currentProvider === 'deepinfra' ? infolistChunked() : generateWithAI(mainPrompt, true, undefined, undefined, true, 'article'),
         generateWithAI(introPromptFilled, false, undefined, undefined, false, 'intro'),
         customTopImageUrl ? overlayTitleOnImage(customTopImageUrl, topic) : generateFeaturedImage(topic),
       ]);

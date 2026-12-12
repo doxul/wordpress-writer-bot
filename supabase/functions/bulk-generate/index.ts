@@ -17,6 +17,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { corsHeaders } from 'npm:@supabase/supabase-js@2/cors';
 import { classifyBatchFailure, shouldCarry, orderNextBatch } from './batch-carry.ts';
 import { deepinfraRecipeBody, mergeHybridHits, repairKindFor, applyRepair } from './deepinfra-recipe.ts';
+import { deepinfraRoute } from './deepinfra-route.ts';
 import { isL27BatchJob, l27Line, l27MergeRepairs, l27Texts, l27Usage, uniqueLines } from './deepinfra-listicle.ts';
 
 declare const EdgeRuntime: {
@@ -1828,7 +1829,9 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
   // with the Mistral/Llama split inside generate-post instead of the batch path.
   // Listicle 2027 Economy is the exception: Amazon runs live in a prepare step, then writing is batched.
   const l27Batch = isL27BatchJob(job.ai_provider, (template as any)?.type, job.ai_model);
-  const isDI = job.ai_provider === 'deepinfra' && (l27Batch || !['listicle_top3', 'listicle_2027'].includes((template as any)?.type));
+  // Only Recipe and Listicle 2027 Economy have a DeepInfra batch format; Info List, Article,
+  // Joke and the other listicles write live on DeepInfra inside generate-post.
+  const isDI = deepinfraRoute(job.ai_provider, (template as any)?.type, l27Batch) === 'batch';
   const useBatch = isDI || ((job as any).use_batch === true && (job.ai_provider || 'mistral') === 'mistral');
   const diModel = resolveDeepinfraWriterModel(job.ai_model);
   // Llama keeps its prose split; the default Mistral model writes combined output.

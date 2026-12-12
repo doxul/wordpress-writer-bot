@@ -44,7 +44,7 @@ const zaiModels = [
 ];
 
 const deepinfraModels = [
-  { value: DEEPINFRA_DEFAULT_MODEL, label: 'Mistral Small 24B (batch rate, results within 24h)' },
+  { value: DEEPINFRA_DEFAULT_MODEL, label: 'Mistral Small 24B' },
   { value: DEEPINFRA_RECIPE_HYBRID_MODEL, label: 'Llama 3.1 8B' },
   { value: 'meta-llama/Meta-Llama-3.1-70B-Instruct', label: 'Llama 3.1 70B' },
   { value: 'deepseek-ai/DeepSeek-V4-Flash-0731', label: 'DeepSeek V4 Flash' },

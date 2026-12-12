@@ -5,6 +5,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { ECONOMY_CHUNK, ECONOMY_PROSE, economyModel, economyTokenLimit, economyPrompts, economyRows, economyCriteria, copiedPhrases, economyProseFor, ECONOMY_PROSE_TURBO, l27BatchPrompt, l27RepairLabel, type L27BatchPrompt, isL27Lite, liteCombinedPrompt, LITE_FACTS_MAX, LITE_CHUNK, L27_MIN_PRODUCTS, extrasShort, BRIEF_FACTS_MAX, needsBatchRepair, descriptionLengthOk } from './listicle-economy.ts';
 import { spreadParagraphs, stepLinesHtml, wordCount, flattenSteps } from './recipe-spacing.ts';
 import { resolveDeepinfraLiveModel, deepinfraLiveError } from './deepinfra-live.ts';
+import { infolistImageQueries, hostMatchesItem, ogImageFromHtml, rankItemCandidates, itemVisionPrompt, bannerFileName, ITEM_TRUSTED_SCORE, type ItemImageCandidate } from './infolist-images.ts';
 import { infolistNamesPrompt, parseInfolistNames, splitInfolistNames, infolistChunkPrompt, mergeInfolistChunks } from './infolist-chunks.ts';
 import { needsListicleRepair, LISTICLE_LLAMA, isListicleLlamaOnly, isListicleMistralOnly, isListicleLlamaQwen, LISTICLE_QWEN, isListicleDeepSeekOnly, resolveListicleModel, listicleRepairModel } from './listicle-models.ts';
 import { l27FallbackQueries, l27KeepProduct, L27_POOL_GOAL } from './l27-search.ts';
@@ -2349,16 +2350,48 @@ async function overlayTitleOnImage(imageUrl: string, topic: string): Promise<str
 
     image.composite(textImage, x, y);
 
-    // Encode to PNG and return as data URL
-    const encoded = await image.encode();
-    const base64 = btoa(String.fromCharCode(...new Uint8Array(encoded)));
-    const dataUrl = `data:image/png;base64,${base64}`;
-
-    console.log('Title overlay applied successfully');
-    return dataUrl;
+    // Save the titled banner as a public file. A data: URL cannot pass through the
+    // image proxy, so publishing stripped it and the post went out with no banner.
+    const encoded = await image.encodeJPEG(88);
+    const saved = await saveTitleBanner(encoded, titleCased, imageUrl);
+    if (saved) {
+      console.log('Title overlay applied and saved:', saved);
+      return saved;
+    }
+    console.warn('Title banner could not be saved — using the banner without the title');
+    return imageUrl;
   } catch (error) {
     console.error('Error overlaying title on image:', error);
     return imageUrl; // Return raw URL as fallback
+  }
+}
+
+async function saveTitleBanner(bytes: Uint8Array, title: string, sourceUrl: string): Promise<string> {
+  const supabaseUrl = Deno.env.get('SUPABASE_URL');
+  const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+  if (!supabaseUrl || !serviceKey) return '';
+  try {
+    const digest = await crypto.subtle.digest('SHA-1', new TextEncoder().encode(`${sourceUrl}|${title}`));
+    const hash = Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, '0')).join('');
+    const path = bannerFileName(title, hash);
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 15000);
+    const r = await fetch(`${supabaseUrl}/storage/v1/object/featured-templates/${path}`, {
+      method: 'POST',
+      signal: ctl.signal,
+      headers: { Authorization: `Bearer ${serviceKey}`, apikey: serviceKey, 'Content-Type': 'image/jpeg', 'x-upsert': 'true', 'cache-control': 'max-age=31536000' },
+      body: bytes as unknown as BodyInit,
+    });
+    clearTimeout(timer);
+    if (!r.ok) {
+      console.error(`Title banner upload failed: ${r.status} ${(await r.text().catch(() => '')).slice(0, 160)}`);
+      return '';
+    }
+    await r.body?.cancel().catch(() => {});
+    return `${supabaseUrl}/storage/v1/object/public/featured-templates/${path}`;
+  } catch (e) {
+    console.error('Title banner upload error:', e instanceof Error ? e.message : e);
+    return '';
   }
 }
 
@@ -2684,7 +2717,7 @@ function toProxiedImageUrl(src: string): string {
   return `https://images.weserv.nl/?url=${encodeURIComponent(stripped)}&w=1600&we&output=jpg&q=88`;
 }
 
-async function fetchIsImage(url: string, timeoutMs = 12000): Promise<boolean> {
+async function fetchIsImage(url: string, timeoutMs = 12000, minBytes = 5000): Promise<boolean> {
   try {
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), timeoutMs);
@@ -2699,7 +2732,7 @@ async function fetchIsImage(url: string, timeoutMs = 12000): Promise<boolean> {
     if (!buf) return false;
     // weserv answers refused hosts with a small JSON error body and HTTP 404/200,
     // so content-type + plausible size is the reliable signal.
-    return ct.startsWith('image/') && buf.byteLength > 5000;
+    return ct.startsWith('image/') && buf.byteLength > minBytes;
   } catch {
     return false;
   }
@@ -2980,6 +3013,94 @@ async function validateImageWithVision(imageUrl: string, subjectName: string): P
 }
 
 
+
+// ===== Info List item pictures (logos, product shots, screenshots) =====
+// Photo check with the item rules: DeepInfra Gemma 12B → 4B, Lovable AI last.
+// An unreadable answer is "unavailable", never a pass.
+async function itemVisionCheck(imageUrl: string, name: string, topic: string): Promise<VisionVerdict> {
+  const diKey = Deno.env.get('DEEPINFRA_API_KEY');
+  const apiKey = Deno.env.get('LOVABLE_API_KEY');
+  if (!diKey && !apiKey) return { ok: false, reason: 'vision-unavailable: no vision key', unavailable: true };
+  const dataUrl = await fetchImageAsDataUrl(imageUrl);
+  if (!dataUrl) return { ok: false, reason: 'vision-unavailable: image fetch failed', unavailable: true };
+  const p = itemVisionPrompt(name, topic);
+  const messages = [
+    { role: 'system', content: p.system },
+    { role: 'user', content: [{ type: 'text', text: p.user }, { type: 'image_url', image_url: { url: dataUrl } }] },
+  ];
+  const ask = async (url: string, headers: Record<string, string>, body: Record<string, unknown>) => {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 12000);
+    try {
+      const r = await fetch(url, { method: 'POST', signal: ctl.signal, headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      if (!r.ok) { await r.body?.cancel().catch(() => {}); return null; }
+      const j = await r.json();
+      return parseVisionJson(j?.choices?.[0]?.message?.content);
+    } catch { return null; } finally { clearTimeout(timer); }
+  };
+  let parsed: { ok: boolean; person?: string; reason?: string } | null = null;
+  if (diKey) {
+    for (const model of DI_VISION_CHAIN) {
+      parsed = await ask('https://api.deepinfra.com/v1/openai/chat/completions', { Authorization: `Bearer ${diKey}` }, { model, messages, temperature: 0, max_tokens: 200 });
+      if (parsed) break;
+    }
+  }
+  if (!parsed && apiKey) {
+    parsed = await ask('https://ai.gateway.lovable.dev/v1/chat/completions', { 'Lovable-API-Key': apiKey, 'X-Lovable-AIG-SDK': 'edge-function-fetch' }, { model: VISION_MODEL_CHEAP, messages, response_format: { type: 'json_object' } });
+  }
+  if (!parsed) return { ok: false, reason: 'vision-unavailable: no readable answer', unavailable: true };
+  return { ok: parsed.ok === true, reason: String(parsed.reason || parsed.person || (parsed.ok ? 'pass' : 'rejected')).slice(0, 120) };
+}
+
+// The official site's share picture — only when the address really carries the item's name.
+async function fetchOfficialItemImage(websiteUrl: string, name: string): Promise<ItemImageCandidate | null> {
+  if (!/^https?:\/\//i.test(websiteUrl || '') || !hostMatchesItem(websiteUrl, name)) return null;
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 6000);
+  try {
+    const r = await fetch(websiteUrl, { signal: ctl.signal, headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36', Accept: 'text/html' } });
+    if (!r.ok || !/html/i.test(r.headers.get('content-type') || '')) { await r.body?.cancel().catch(() => {}); return null; }
+    if (!hostMatchesItem(r.url || websiteUrl, name)) { await r.body?.cancel().catch(() => {}); return null; }
+    const url = ogImageFromHtml((await r.text()).slice(0, 200000), r.url || websiteUrl);
+    return url && !/\.svg(?:[?#]|$)/i.test(url) ? { url, pageUrl: r.url || websiteUrl, official: true } : null;
+  } catch { return null; } finally { clearTimeout(timer); }
+}
+
+function itemDisplayUrl(src: string): string {
+  return `https://images.weserv.nl/?url=${encodeURIComponent(src.replace(/^https?:\/\//i, ''))}&w=900&we&output=jpg&q=85&bg=ffffff`;
+}
+
+async function searchInfolistItemImage(name: string, topic: string, websiteUrl: string, budgetMs = 20000): Promise<string> {
+  const deadline = Date.now() + budgetMs;
+  const itemName = String(name || '').trim();
+  if (!itemName) return '';
+  try {
+    const queries = infolistImageQueries(itemName, topic);
+    const [official, ...lists] = await Promise.all([
+      fetchOfficialItemImage(websiteUrl, itemName),
+      ...queries.map((q) => searchBingImageCandidates(q).catch(() => [] as ImageCandidate[])),
+    ]);
+    let found: ItemImageCandidate[] = lists.flat();
+    if (!found.length && Date.now() < deadline - 8000) found = await searchDuckDuckGoImageCandidates(queries[0]).catch(() => [] as ImageCandidate[]);
+    const ranked = rankItemCandidates([...(official ? [official] : []), ...found], itemName, websiteUrl, 3);
+    for (const c of ranked) {
+      if (Date.now() > deadline - 4000) break;
+      const proxied = itemDisplayUrl(c.url);
+      const shown = (await fetchIsImage(proxied, 8000, 1500)) ? proxied : (await fetchIsImage(c.url, 8000, 1500)) ? c.url : '';
+      if (!shown) continue;
+      const verdict = await itemVisionCheck(c.url, itemName, topic);
+      if (verdict.ok || (verdict.unavailable && c.score >= ITEM_TRUSTED_SCORE)) {
+        console.log(`Item image for "${itemName}": ${verdict.ok ? 'checked' : 'trusted by name'} (${c.official ? 'official site' : 'search'}) ${c.url.slice(0, 100)}`);
+        return shown;
+      }
+      console.log(`Item image rejected for "${itemName}": ${verdict.reason} — ${c.url.slice(0, 100)}`);
+    }
+    console.log(`Item image for "${itemName}": none usable (${ranked.length} candidates)`);
+  } catch (e) {
+    console.warn(`Item image search failed for "${itemName}":`, e instanceof Error ? e.message : e);
+  }
+  return '';
+}
 
 // Combined image search: Google → Bing → DDG, with on-subject preference and
 // a soft fallback so we always return a URL if any source produced one.
@@ -8231,7 +8352,7 @@ Requirements:
       for (let i = 0; i < items.length; i += batchSize) {
         const batch = items.slice(i, i + batchSize);
         const batchImages = await Promise.all(
-          batch.map((item: any) => searchFeaturedImage(item.imageSearchQuery || item.name))
+          batch.map((item: any) => searchInfolistItemImage(String(item?.name || ''), topic, String(item?.websiteUrl || '')))
         );
         imageResults.push(...batchImages);
         if (i + batchSize < items.length) {

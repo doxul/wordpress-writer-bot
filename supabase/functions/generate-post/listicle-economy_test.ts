@@ -241,9 +241,14 @@ Deno.test('parser: a final item followed by ===END=== without terminal punctuati
   assertEquals(rows.get(8)?.description, 'Other item.');
 });
 Deno.test('parser: a broken end marker after a finished description is removed, not treated as a cut-off', () => {
-  for (const tail of ['\n\n ===END', '\n===END==', '\n\n===END ===', '\n### END ###', '\n\n---']) {
+  for (const tail of ['\n\n ===END', '\n===END==', '\n\n===END ===', '\n### END ###', '\n\n---', '\n\n ===END!==']) {
     assertEquals(one(`${P1}\n\n${P2}.`, tail), `${P1}\n\n${P2}.`);
   }
   assertEquals(one(`${P1}\n\n${P2}.\n ===END==`, '\n===ITEM 4===\nNext.\n===END==='), `${P1}\n\n${P2}.`);
   assertEquals(completeProse('===END'), '');
+});
+Deno.test('parser: a rambling over-length reply without a final full stop is not recovered', () => {
+  const ramble = `${P1}\n\n${'it keeps going on about gifts and more gifts '.repeat(20)}for the day`;
+  assertEquals(one(ramble), undefined);
+  assertEquals(one(`${ramble}.`), `${ramble}.`);
 });

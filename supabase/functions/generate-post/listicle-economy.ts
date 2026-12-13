@@ -136,8 +136,10 @@ export function parseLooseJson(raw: string): any {
 
 /** A reply this long may have hit the output limit, so an ending without a full stop counts as cut off. */
 export const PROSE_CUTOFF_CHARS = 8000;
+/** Recovery only applies to descriptions of normal length; the template asks for about 100 words. */
+export const PROSE_RECOVER_MAX_WORDS = 150;
 const PROSE_CLOSERS = `"'”’)\\]`;
-const PROSE_END_RESIDUE = /\s*(?:[=#*_~-]{2,}\s*END\s*[=#*_~-]*|[=#*_~-]{3,})\s*$/i;
+const PROSE_END_RESIDUE = /\s*(?:[=#*_~-]{2,}\s*END\s*[=#*_~!-]*|[=#*_~-]{3,})\s*$/i;
 const PROSE_DANGLING = /(?:^|[^\p{L}\p{N}'’])(?:and|or|but|nor|so|yet|the|a|an|to|of|for|with|in|on|at|by|from|as|is|are|was|were|be|been|being|it's|its|this|that|these|those|their|his|your|our|my|will|would|can|could|may|might|should|must|has|have|had|not|no|very|most|such|than|if|when|while|because|which|who|whose|into|about|like|also|both|every|any|some|including)$/iu;
 /**
  * One prose item body. Punctuated endings pass unchanged. A finished description missing only its
@@ -149,7 +151,8 @@ export function completeProse(body: string, mayBeCutOff = false): string {
   let cutOff = mayBeCutOff;
   // A broken end marker (===END, ===END ==, ### END ###, ---) shows the writer had finished this item.
   for (let s = t.replace(PROSE_END_RESIDUE, '').trim(); s !== t; s = t.replace(PROSE_END_RESIDUE, '').trim()) { t = s; cutOff = false; }
-  if (!t || /={3,}|#{3,}/.test(t)) return '';
+  // Rambling replies far past the requested length stay with the repair, as before.
+  if (!t || /={3,}|#{3,}/.test(t) || t.split(/\s+/).length > PROSE_RECOVER_MAX_WORDS) return '';
   if (new RegExp(`[.!?][${PROSE_CLOSERS}]*$`).test(t)) return t;
   const core = t.replace(new RegExp(`[${PROSE_CLOSERS}]+$`), '');
   if (cutOff || !/[\p{L}\p{N}%]$/u.test(core) || PROSE_DANGLING.test(core)) return '';

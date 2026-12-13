@@ -294,3 +294,71 @@ Deno.test('drift: never stricter than the old last-word rule', () => {
   assertEquals(_types({ title: 'Wooden Jewelry Box for Girls' }).accepted, ['box']);
   assertEquals(_type({ title: 'Book Lovers Canvas Tote Bag' }), 'bag');
 });
+
+// ---- Copy guard (refined): product name and plain specs pass, distinctive copied wording does not ----
+import { copiedRuns as _runs, productNameWords as _nameWords } from './listicle-top3.ts';
+const BLOCKS = {
+  title: 'Tiny Land Soft Foam Climbing Blocks for Toddlers, 6-Piece Foam Blocks | Indoor Playground Climbing Toys for 1-3 Year Old Boys Girls',
+  features: [
+    'Tiny Land Foam Climbing Blocks for Toddlers: Specially designed for babies and toddlers, this Montessori soft climbing set strikes the perfect balance between resilience and comfort for little explorers.',
+    "Easy Care: Removable covers are machine washable and made of high-density foam with a soft velvet cover, fits women's shoe sizes 6-12 storage bags.",
+  ],
+};
+const SHIRT = {
+  title: '24 Years Anniversary Married Couple 24th Wedding Anniversary T-Shirt',
+  features: ['Lightweight, Classic fit, Double-needle sleeve and bottom hem', 'This shirt retains its shape and dries quickly so you can wear it on every trip you take together'],
+};
+const KNIFE = {
+  title: 'Lanties 40 Years Anniversary Engraved Pocket Knife for Him | 40th Wedding Anniversary Presents for Men',
+  features: ['Premium Material: The folding knife is made of stainless steel and natural olive wood, engineered to feel smooth and steady in his hand for decades'],
+};
+Deno.test('copy 1: exact product name used naturally at the beginning passes', () => {
+  assertEquals(_nameWords(BLOCKS.title), ['tiny', 'land', 'soft', 'foam', 'climbing', 'blocks', 'for', 'toddlers']);
+  assertEquals(copiesAmazonWording('The Tiny Land Soft Foam Climbing Blocks for Toddlers give a one-year-old a safe place to crawl, climb and tumble at home.', BLOCKS), false);
+  assertEquals(_nameWords('Toys for 1 Year Old Girl Gifts: 3 in 1 Baby Music Mat Toddler Toys Age 1-2 | Piano Drum').includes('mat'), true);
+  assertEquals(copiesAmazonWording('This 3 in 1 Baby Music Mat lets her tap out sounds with her hands and feet.', { title: 'Toys for 1 Year Old Girl Gifts: 3 in 1 Baby Music Mat Toddler Toys Age 1-2 | Piano Drum' }), false);
+});
+Deno.test('copy 2: product name followed by copied marketing language is flagged', () => {
+  assertEquals(copiesAmazonWording('The Tiny Land Soft Foam Climbing Blocks for Toddlers strikes the perfect balance between resilience and comfort for her first steps.', BLOCKS), true);
+  // A pasted keyword-stuffed name is not natural use of the product name.
+  const stuffed = { title: '85th Birthday Gifts for Women Happy 85 Year Old Birthday Gifts for Women Unique 1941 Gift for 85 Year Old Woman Mug' };
+  assertEquals(copiesAmazonWording('The 85th Birthday Gifts for Women Happy 85 Year Old Birthday Gifts for Women Unique 1941 Gift is a nice mug for her morning tea.', stuffed), true);
+});
+Deno.test('copy 3: technical specifications used naturally pass', () => {
+  assertEquals(copiesAmazonWording('This anniversary shirt has a double-needle sleeve and bottom hem, so the seams hold up to regular wear.', SHIRT), false);
+  assertEquals(copiesAmazonWording('The pocket knife is made of stainless steel and natural olive wood, which gives it a warm look.', KNIFE), false);
+  assertEquals(_runs('The pocket knife is made of stainless steel and natural olive wood.', KNIFE)[0].distinctive, ['natural']);
+});
+Deno.test('copy 4: technical specifications surrounded by distinctive copied language are flagged', () => {
+  assertEquals(copiesAmazonWording('This knife is made of stainless steel and natural olive wood, engineered to feel smooth and steady in his hand.', KNIFE), true);
+  assertEquals(copiesAmazonWording('This shirt retains its shape and dries quickly after every wash.', SHIRT), true);
+});
+Deno.test('copy 5: six or more consecutive distinctive words copied from a bullet are flagged', () => {
+  assertEquals(copiesAmazonWording('These blocks help little ones because this Montessori soft climbing set strikes the right note.', BLOCKS), true);
+});
+Deno.test('copy 6: paraphrased factual information passes', () => {
+  assertEquals(copiesAmazonWording('These foam blocks were made with babies and toddlers in mind, so they are firm enough to climb yet gentle on a fall. The covers come off and can go in the washing machine.', BLOCKS), false);
+});
+Deno.test('copy 7: recipient-list stuffing is flagged, with or without commas', () => {
+  assertEquals(copiesAmazonWording('A fun pick for a son, grandson, nephew or friend.', { title: 'x' }), true);
+  const p = { title: 'Heated Jacket for Women Her Sister Mom Girlfriend Aunt Best Friend Grandma Wife Daughter Useful Gift' };
+  assertEquals(copiesAmazonWording('This jacket suits her sister mom girlfriend aunt best friend equally well on cold days.', p), true);
+});
+Deno.test('copy 8: punctuation, capitals and possessives are treated the same', () => {
+  assertEquals(copiesAmazonWording("These covers fit women's shoe sizes 6-12 without stretching.", BLOCKS), false);
+  assertEquals(copiesAmazonWording('SPECIALLY DESIGNED FOR BABIES AND TODDLERS -- this montessori soft climbing set works indoors.', BLOCKS), true);
+  const guitar = { title: "LEGO Editions Olivia Rodrigo's Dual Guitar 43031 | Collectible Building Toy" };
+  assertEquals(copiesAmazonWording('The LEGO Editions Olivia Rodrigo’s Dual Guitar is a display piece for a music fan.', guitar), false);
+  const bunny = { title: 'Rocking Horse', features: ["Featuring beautifully detailed floral print on the bunny's ears and fluffy tail"] };
+  assertEquals(copiesAmazonWording('It has a beautifully detailed floral print on the bunny’s ears.', bunny), true);
+});
+Deno.test('copy 9: genuine copying at the very beginning is flagged', () => {
+  assertEquals(copiesAmazonWording('Specially designed for babies and toddlers, this Montessori soft climbing set is a gift she can grow with.', BLOCKS), true);
+});
+Deno.test('copy 10: genuine copying later in the description is flagged', () => {
+  assertEquals(copiesAmazonWording('These blocks are a thoughtful first birthday gift. Parents will like that the set strikes the perfect balance between resilience and comfort for little explorers.', BLOCKS), true);
+});
+Deno.test('copy: no meaningful overlap passes, and the name exemption needs the product name itself', () => {
+  assertEquals(copiesAmazonWording('A soft play set that keeps a busy toddler moving on rainy afternoons.', BLOCKS), false);
+  assertEquals(copiesAmazonWording('', BLOCKS), false);
+});

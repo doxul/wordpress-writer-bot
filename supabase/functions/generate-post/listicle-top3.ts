@@ -580,6 +580,8 @@ const COPY_SPEC = new Set([
 const COPY_RECIPIENTS = new Set(['son','daughter','grandson','granddaughter','nephew','niece','brother','sister','husband','wife','dad','mom','father','mother','friend','boyfriend','girlfriend','uncle','aunt','grandpa','grandma','grandmother','grandfather','bestie','fiance','coworker','boss','teacher']);
 /** A copied run with this many distinctive words is treated as copying. */
 export const COPY_DISTINCT_MIN = 2;
+/** A verbatim run longer than this is copying whatever it is made of (a pasted keyword-stuffed name). */
+export const COPY_RUN_MAX = 12;
 
 /** Copy-guard words: case and punctuation ignored, possessive 's dropped so "women's" stays one word. */
 const copyTokens = (s: string) => (s || '').toLowerCase().replace(/[’‘`]/g, "'").replace(/'s\b/g, '')
@@ -589,19 +591,22 @@ const copyTokens = (s: string) => (s || '').toLowerCase().replace(/[’‘`]/g, 
  *  section that says what the item is, cut after eight real words. */
 export function productNameWords(title: string): string[] {
   const parts = (title || '').split(/\s+[-–—]\s+|[,|:;()\[\]【】]/).map((x) => x.trim()).filter(Boolean);
-  const part = parts.find((x) => specificTypes(x).length > 0) || parts.find((x) => !!lastItemWord({ title: x })) || parts[0] || '';
+  // Sellers lead with brand + name; when that section is only occasion words, the item is named in a later one.
+  const typed = parts.find((x) => specificTypes(x).length > 0) || parts.find((x) => !!lastItemWord({ title: x })) || '';
   const out: string[] = [];
-  let real = 0;
-  for (const w of copyTokens(part)) {
-    out.push(w);
-    if (!GENERIC_NAME_WORDS.has(w) && !COPY_STOP.has(w) && !/\d/.test(w) && ++real >= 8) break;
+  for (const part of new Set([parts[0] || '', typed])) {
+    let real = 0, used = 0;
+    for (const w of copyTokens(part)) {
+      out.push(w);
+      if (++used >= COPY_RUN_MAX || (!GENERIC_NAME_WORDS.has(w) && !COPY_STOP.has(w) && !/\d/.test(w) && ++real >= 8)) break;
+    }
   }
-  return out;
+  return [...new Set(out)];
 }
 
 /** Runs of n+ consecutive words the description shares with Amazon's name or bullets, each with the
  *  distinctive words that make it copying (empty when the run is only name, spec and joining words). */
-export function copiedRuns(desc: string, p: FactSource, n = 6): { run: string; distinctive: string[]; recipients: string[] }[] {
+export function copiedRuns(desc: string, p: FactSource, n = 6): { run: string; words: number; distinctive: string[]; recipients: string[] }[] {
   const d = copyTokens(desc);
   const src = new Set<string>();
   for (const t of [p.title, ...(p.features || [])]) {
@@ -610,7 +615,7 @@ export function copiedRuns(desc: string, p: FactSource, n = 6): { run: string; d
   }
   const name = new Set([...productNameWords(p.title), ...copyTokens(p.brand || '')]);
   const plain = (w: string) => COPY_STOP.has(w) || COPY_SPEC.has(w) || GENERIC_NAME_WORDS.has(w) || name.has(w) || /\d/.test(w) || w.length < 2;
-  const out: { run: string; distinctive: string[]; recipients: string[] }[] = [];
+  const out: { run: string; words: number; distinctive: string[]; recipients: string[] }[] = [];
   let start = -1;
   for (let i = 0; i <= d.length - n + 1; i++) {
     const hit = i + n <= d.length && src.has(d.slice(i, i + n).join(' '));
@@ -618,7 +623,7 @@ export function copiedRuns(desc: string, p: FactSource, n = 6): { run: string; d
     if (start < 0) continue;
     const words = d.slice(start, i - 1 + n);
     out.push({
-      run: words.join(' '),
+      run: words.join(' '), words: words.length,
       distinctive: [...new Set(words.filter((w) => !plain(w) && !COPY_RECIPIENTS.has(w)))],
       recipients: [...new Set(words.filter((w) => COPY_RECIPIENTS.has(w)))],
     });
@@ -631,7 +636,7 @@ export function copiedRuns(desc: string, p: FactSource, n = 6): { run: string; d
 export function copiesAmazonWording(desc: string, p: FactSource, n = 6, minDistinct = COPY_DISTINCT_MIN): boolean {
   if (!desc) return false;
   if (RECIPIENT_LIST_RE.test(desc)) return true;
-  return copiedRuns(desc, p, n).some((r) => r.distinctive.length >= minDistinct || r.recipients.length >= 3);
+  return copiedRuns(desc, p, n).some((r) => r.distinctive.length >= minDistinct || r.recipients.length >= 3 || r.words > COPY_RUN_MAX);
 }
 
 /** Looser Amazon searches for listicle_top3, tried only when the exact title

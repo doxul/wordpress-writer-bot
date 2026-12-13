@@ -464,8 +464,9 @@ function specificTypes(text: string): string[] {
 /** Product types a correct description may name: `primary` for prompts/names, `accepted` for the drift guard. */
 export function itemTypes(p: FactSource): { primary: string | null; accepted: string[] } {
   const last = lastItemWord(p);
-  let specific = specificTypes(p.title);
-  if (!specific.length && !last) specific = specificTypes((p.features || []).slice(0, 2).join(' '));
+  // No type under the old rule means no check, exactly as before: this change only ever removes rejections.
+  if (!last) return { primary: null, accepted: [] };
+  const specific = specificTypes(p.title);
   const named = specific.filter((t) => t !== 'kit');
   const primary = named.length ? named[named.length - 1] : specific.includes('kit') ? 'kit' : last;
   const accepted = [...specific];
@@ -479,7 +480,7 @@ export function itemTypeWord(p: FactSource): string | null {
   return itemTypes(p).primary;
 }
 
-const esc = (w: string) => w.replace(/[.*+?^${}()|[\]\\\-]/g, '\\$&').replace(/\s+/g, '\\s+');
+const typeEsc = (w: string) => w.replace(/[.*+?^${}()|[\]\\\-]/g, '\\$&').replace(/\s+/g, '\\s+');
 
 /** True when the description names none of the product's own types (drifted to other gift talk). */
 export function descriptionDrifts(desc: string, p: FactSource): boolean {
@@ -487,9 +488,9 @@ export function descriptionDrifts(desc: string, p: FactSource): boolean {
   if (!accepted.length) return false;
   const text = desc || '';
   // Title words match as a prefix (mug → mugs), synonyms only as whole words (tee must not match teenager).
-  if (accepted.some((w) => new RegExp(`\\b${esc(w.replace(/(es|s)$/, ''))}`, 'i').test(text))) return false;
+  if (accepted.some((w) => new RegExp(`\\b${typeEsc(w.replace(/(es|s)$/, ''))}`, 'i').test(text))) return false;
   const synonyms = accepted.flatMap((w) => (w === lastItemWord(p) && WEAK_TYPES.has(w) ? [] : TYPE_SYNONYMS[w] || []));
-  return !synonyms.some((w) => new RegExp(`\\b${esc(w)}(?:e?s)?\\b`, 'i').test(text));
+  return !synonyms.some((w) => new RegExp(`\\b${typeEsc(w)}(?:e?s)?\\b`, 'i').test(text));
 }
 
 // ---- Name/description consistency and copy guard ----

@@ -562,15 +562,76 @@ export function properCaseName(name: string): string {
 
 const RECIPIENT_LIST_RE = /\b(?:son|daughter|grandson|granddaughter|nephew|niece|brother|sister|husband|wife|dad|mom|father|mother|friend|boyfriend|girlfriend|uncle|aunt|grandpa|grandma)s?\s*,\s*(?:\w+\s*,\s*){1,}(?:or\s+|and\s+)?\w+/i;
 
-/** True when the description copies a 6+ word run from Amazon's name/bullets or lists recipients. */
-export function copiesAmazonWording(desc: string, p: FactSource, n = 6): boolean {
+// ---- Copy guard ----
+// A copied run is 6+ consecutive words shared with Amazon's name or bullets. The run only counts as copying
+// when it carries distinctive wording: the product's own name, measurements, materials, standard spec terms
+// and joining words are unavoidable facts, so they never count on their own, wherever they sit in the text.
+
+/** Joining words that carry no wording of their own. */
+const COPY_STOP = new Set(['a','an','and','or','the','of','for','to','with','in','on','at','by','from','as','is','are','was','be','it','its','this','that','these','those','your','you','our','we','their','they','her','his','him','she','he','has','have','can','will','not','no','so','than','then','into','up','out','all','any','each','every','also','very','more','most','which','who','when','while','if','but','made','make','makes','comes','come','per']);
+/** Measurements, materials, colours and standard specification terms a factual description cannot avoid. */
+const COPY_SPEC = new Set([
+  'inch','inches','oz','ounce','ounces','lb','lbs','pound','pounds','cm','mm','ml','ft','feet','foot','pcs','pc','piece','pieces','pack','count','size','sizes','sized','x','hour','hours','hrs','mah','watt','watts','volt','volts','diameter','height','width','length','weight','capacity','dimensions','measures',
+  'stainless','steel','cotton','polyester','spandex','leather','wood','wooden','ebony','olive','oliver','bamboo','fleece','sherpa','flannel','ceramic','porcelain','glass','crystal','silicone','plastic','metal','gold','silver','sterling','brass','bronze','copper','aluminum','zinc','alloy','canvas','velvet','wool','linen','acrylic','nylon','resin','foam','plated','zirconia','cubic','abs','pvc','rubber','paper','titanium','tungsten','iron','marble','soy','wax','microfiber','plush','satin','silk','denim','suede','mahogany','walnut','oak','pine','rhinestone','pearl','pearls','fabric','material','materials','blend',
+  'black','white','red','blue','green','pink','purple','gray','grey','brown','yellow','orange','rose','beige','navy',
+  'machine','washable','wash','dishwasher','microwave','safe','bpa','free','rechargeable','battery','batteries','usb','bluetooth','led','waterproof','adjustable','included','double','needle','sleeve','sleeves','hem','collar','zipper','pocket','pockets','kangaroo',
+]);
+/** Recipients sellers stack into names; three or more copied together is keyword stuffing. */
+const COPY_RECIPIENTS = new Set(['son','daughter','grandson','granddaughter','nephew','niece','brother','sister','husband','wife','dad','mom','father','mother','friend','boyfriend','girlfriend','uncle','aunt','grandpa','grandma','grandmother','grandfather','bestie','fiance','coworker','boss','teacher']);
+/** A copied run with this many distinctive words is treated as copying. */
+export const COPY_DISTINCT_MIN = 2;
+
+/** Copy-guard words: case and punctuation ignored, possessive 's dropped so "women's" stays one word. */
+const copyTokens = (s: string) => (s || '').toLowerCase().replace(/[’‘`]/g, "'").replace(/'s\b/g, '')
+  .replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter(Boolean);
+
+/** The part of a keyword-stuffed Amazon name that actually names the product: the first comma/dash/bar
+ *  section that says what the item is, cut after eight real words. */
+export function productNameWords(title: string): string[] {
+  const parts = (title || '').split(/\s+[-–—]\s+|[,|:;()\[\]【】]/).map((x) => x.trim()).filter(Boolean);
+  const part = parts.find((x) => specificTypes(x).length > 0) || parts.find((x) => !!lastItemWord({ title: x })) || parts[0] || '';
+  const out: string[] = [];
+  let real = 0;
+  for (const w of copyTokens(part)) {
+    out.push(w);
+    if (!GENERIC_NAME_WORDS.has(w) && !COPY_STOP.has(w) && !/\d/.test(w) && ++real >= 8) break;
+  }
+  return out;
+}
+
+/** Runs of n+ consecutive words the description shares with Amazon's name or bullets, each with the
+ *  distinctive words that make it copying (empty when the run is only name, spec and joining words). */
+export function copiedRuns(desc: string, p: FactSource, n = 6): { run: string; distinctive: string[]; recipients: string[] }[] {
+  const d = copyTokens(desc);
+  const src = new Set<string>();
+  for (const t of [p.title, ...(p.features || [])]) {
+    const w = copyTokens(t || '');
+    for (let i = 0; i + n <= w.length; i++) src.add(w.slice(i, i + n).join(' '));
+  }
+  const name = new Set([...productNameWords(p.title), ...copyTokens(p.brand || '')]);
+  const plain = (w: string) => COPY_STOP.has(w) || COPY_SPEC.has(w) || GENERIC_NAME_WORDS.has(w) || name.has(w) || /\d/.test(w) || w.length < 2;
+  const out: { run: string; distinctive: string[]; recipients: string[] }[] = [];
+  let start = -1;
+  for (let i = 0; i <= d.length - n + 1; i++) {
+    const hit = i + n <= d.length && src.has(d.slice(i, i + n).join(' '));
+    if (hit) { if (start < 0) start = i; continue; }
+    if (start < 0) continue;
+    const words = d.slice(start, i - 1 + n);
+    out.push({
+      run: words.join(' '),
+      distinctive: [...new Set(words.filter((w) => !plain(w) && !COPY_RECIPIENTS.has(w)))],
+      recipients: [...new Set(words.filter((w) => COPY_RECIPIENTS.has(w)))],
+    });
+    start = -1;
+  }
+  return out;
+}
+
+/** True when the description copies distinctive wording (a 6+ word run) from Amazon's name/bullets or lists recipients. */
+export function copiesAmazonWording(desc: string, p: FactSource, n = 6, minDistinct = COPY_DISTINCT_MIN): boolean {
   if (!desc) return false;
   if (RECIPIENT_LIST_RE.test(desc)) return true;
-  const shingles = (t: string) => { const w = tokName(t); const s = new Set<string>(); for (let i = 0; i + n <= w.length; i++) s.add(w.slice(i, i + n).join(' ')); return s; };
-  const src = new Set<string>();
-  for (const t of [p.title, ...(p.features || [])]) for (const s of shingles(t || '')) src.add(s);
-  for (const s of shingles(desc)) if (src.has(s)) return true;
-  return false;
+  return copiedRuns(desc, p, n).some((r) => r.distinctive.length >= minDistinct || r.recipients.length >= 3);
 }
 
 /** Looser Amazon searches for listicle_top3, tried only when the exact title

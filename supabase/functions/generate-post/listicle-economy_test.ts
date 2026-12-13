@@ -184,3 +184,66 @@ Deno.test('one good pro left after cleanup triggers repair', () => {
   const pros = cleanPros(['Real rose', 'Soft fabric', 'It ships with a velvet gift box']);
   assertEquals(extrasShort({ pros, cons: ['It might wilt if left in direct sun', 'The box could arrive slightly dented'] }), true);
 });
+
+import { completeProse, PROSE_CUTOFF_CHARS } from './listicle-economy.ts';
+const P1 = 'This ceramic mug holds a generous serving of coffee for a relaxed morning at home. Its wide handle gives a comfortable grip.';
+const P2 = 'The glaze is dishwasher safe, so cleaning up takes very little effort. It suits a dad who enjoys a slow start to the day';
+const one = (body: string, tail = '\n===END===') => economyRows(`===ITEM 3===\n${body}${tail}`, [3]).get(3)?.description;
+Deno.test('parser: a complete two-paragraph description ending with a period is returned unchanged', () => {
+  assertEquals(one(`${P1}\n\n${P2}.`), `${P1}\n\n${P2}.`);
+});
+Deno.test('parser: a complete description missing only its last full stop is kept and gets a period', () => {
+  assertEquals(one(`${P1}\n\n${P2}`), `${P1}\n\n${P2}.`);
+  assertEquals(descriptionLengthOk(one(`${P1}\n\n${P2}`)!), true);
+});
+Deno.test('parser: closing quotation marks and brackets are preserved', () => {
+  assertEquals(one(`${P1}\n\nThe lid carries the engraved message "Best Dad Ever."`), `${P1}\n\nThe lid carries the engraved message "Best Dad Ever."`);
+  assertEquals(one(`${P1}\n\nThe lid carries the engraved message "Best Dad Ever"`), `${P1}\n\nThe lid carries the engraved message "Best Dad Ever".`);
+  assertEquals(one(`${P1}\n\nThe lid carries the engraved message “Best Dad Ever.”`), `${P1}\n\nThe lid carries the engraved message “Best Dad Ever.”`);
+  assertEquals(one(`${P1}\n\nIt arrives in a sturdy gift box (ribbon included)`), `${P1}\n\nIt arrives in a sturdy gift box (ribbon included).`);
+});
+Deno.test('parser: an exclamation or question mark ending is returned unchanged', () => {
+  assertEquals(one(`${P1}\n\nHe will reach for it every single morning!`), `${P1}\n\nHe will reach for it every single morning!`);
+  assertEquals(one(`${P1}\n\nWho would not enjoy that?`), `${P1}\n\nWho would not enjoy that?`);
+});
+Deno.test('parser: a genuinely truncated final sentence is still rejected', () => {
+  assertEquals(one(`${P1}\n\nThe glaze is dishwasher safe and it comes with a`), undefined);
+  assertEquals(one(`${P1}\n\nThe glaze is dishwasher safe,`), undefined);
+  assertEquals(one(`${P1}\n\nIt suits`), undefined);
+  assertEquals(economyRows('===ITEM 3===\nThis ceramic mug holds a generous serving of coffee for a relaxed morning', [3]).size, 0);
+  // Ending on a whole word is not enough when the reply is long enough to have hit the output limit.
+  const long = `===ITEM 2===\n${'Filler sentence for a very long reply. '.repeat(Math.ceil(PROSE_CUTOFF_CHARS / 39))}\n===END===\n===ITEM 3===\n${P1}\n\n${P2}`;
+  assertEquals(economyRows(long, [2, 3]).has(3), false);
+  assertEquals(economyRows(long, [2, 3]).has(2), true);
+});
+Deno.test('parser: a description below the minimum word count still fails the length check', () => {
+  const short = one('A nice mug for dad.\n\nIt holds his morning coffee');
+  assertEquals(short, 'A nice mug for dad.\n\nIt holds his morning coffee.');
+  assertEquals(descriptionLengthOk(short!), false);
+});
+Deno.test('parser: missing or malformed item markers are never accepted', () => {
+  assertEquals(economyRows(`${P1}\n\n${P2}.`, [3]).size, 0);
+  assertEquals(economyRows(`===ITEM three===\n${P1}\n\n${P2}.\n===END===`, [3]).size, 0);
+  assertEquals(economyRows(`== ITEM 3 ==\n${P1}\n\n${P2}.\n===END===`, [3]).size, 0);
+  assertEquals(economyRows(`===ITEM 8===\n${P1}\n\n${P2}\n===END===`, [3]).size, 0);
+  assertEquals(economyRows(`===ITEM 3===\n${P1}\n\n${P2}\n===END===\n===ITEM 3===\n${P1}\n===END===`, [3]).size, 0);
+  // Leftover marker text inside a body is not a description.
+  assertEquals(one(`${P1}\n\n===ITEM NOT USED HERE ===`, ''), undefined);
+});
+Deno.test('parser: multiple sentences and paragraphs keep their breaks, and each item keeps its own ID', () => {
+  const rows = economyRows(`===ITEM 3===\n${P1}\n\n${P2}\n===END===\n===ITEM 4===\nFirst. Second. Third.\n\nFourth. Fifth.\n===END===`, [3, 4]);
+  assertEquals(rows.get(3)?.description, `${P1}\n\n${P2}.`);
+  assertEquals(rows.get(4)?.description, 'First. Second. Third.\n\nFourth. Fifth.');
+});
+Deno.test('parser: a final item followed by ===END=== without terminal punctuation is recovered', () => {
+  const rows = economyRows(`===ITEM 8===\nOther item.\n===END===\n===ITEM 9===\n${P1}\n\n${P2}\n\n===END===`, [8, 9]);
+  assertEquals(rows.get(9)?.description, `${P1}\n\n${P2}.`);
+  assertEquals(rows.get(8)?.description, 'Other item.');
+});
+Deno.test('parser: a broken end marker after a finished description is removed, not treated as a cut-off', () => {
+  for (const tail of ['\n\n ===END', '\n===END==', '\n\n===END ===', '\n### END ###', '\n\n---']) {
+    assertEquals(one(`${P1}\n\n${P2}.`, tail), `${P1}\n\n${P2}.`);
+  }
+  assertEquals(one(`${P1}\n\n${P2}.\n ===END==`, '\n===ITEM 4===\nNext.\n===END==='), `${P1}\n\n${P2}.`);
+  assertEquals(completeProse('===END'), '');
+});

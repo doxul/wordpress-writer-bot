@@ -134,17 +134,45 @@ export function parseLooseJson(raw: string): any {
   return { items };
 }
 
+/** A reply this long may have hit the output limit, so an ending without a full stop counts as cut off. */
+export const PROSE_CUTOFF_CHARS = 8000;
+const PROSE_CLOSERS = `"'”’)\\]`;
+const PROSE_END_RESIDUE = /\s*(?:[=#*_~-]{2,}\s*END\s*[=#*_~-]*|[=#*_~-]{3,})\s*$/i;
+const PROSE_DANGLING = /(?:^|[^\p{L}\p{N}'’])(?:and|or|but|nor|so|yet|the|a|an|to|of|for|with|in|on|at|by|from|as|is|are|was|were|be|been|being|it's|its|this|that|these|those|their|his|your|our|my|will|would|can|could|may|might|should|must|has|have|had|not|no|very|most|such|than|if|when|while|because|which|who|whose|into|about|like|also|both|every|any|some|including)$/iu;
+/**
+ * One prose item body. Punctuated endings pass unchanged. A finished description missing only its
+ * last full stop (or followed by a broken end marker) is kept and gets a period; a cut-off one returns ''.
+ */
+export function completeProse(body: string, mayBeCutOff = false): string {
+  let t = String(body || '').trim();
+  if (/[.!?]["')\]]?$/.test(t)) return t;
+  let cutOff = mayBeCutOff;
+  // A broken end marker (===END, ===END ==, ### END ###, ---) shows the writer had finished this item.
+  for (let s = t.replace(PROSE_END_RESIDUE, '').trim(); s !== t; s = t.replace(PROSE_END_RESIDUE, '').trim()) { t = s; cutOff = false; }
+  if (!t || /={3,}|#{3,}/.test(t)) return '';
+  if (new RegExp(`[.!?][${PROSE_CLOSERS}]*$`).test(t)) return t;
+  const core = t.replace(new RegExp(`[${PROSE_CLOSERS}]+$`), '');
+  if (cutOff || !/[\p{L}\p{N}%]$/u.test(core) || PROSE_DANGLING.test(core)) return '';
+  // Only the last full stop may be missing: an earlier sentence or paragraph must exist, and the last one must read as a sentence.
+  const parts = core.split(new RegExp(`[.!?][${PROSE_CLOSERS}]*\\s+|\\n+`)).map((x) => x.trim()).filter(Boolean);
+  const lastWords = (parts[parts.length - 1] || '').split(/\s+/).filter(Boolean).length;
+  if (parts.length < 2 || lastWords < 4 || lastWords > 40) return '';
+  return `${t}.`;
+}
+
 // IDs, not position, bind responses to products; missing/duplicate rows need targeted repair.
 export function economyRows(raw: string, expected: number[]): Map<number, Partial<EconomyOutput>> {
   const rows = new Map<number, Partial<EconomyOutput>>();
   const duplicates = new Set<number>();
   if (/===ITEM\s+\d+===/.test(raw)) {
-    for (const match of raw.matchAll(/===ITEM\s+(\d+)===([\s\S]*?)(?====END===|===ITEM\s+\d+===|$)/g)) {
+    for (const match of raw.matchAll(/===ITEM\s+(\d+)===([\s\S]*?)(?=(===END===|===ITEM\s+\d+===|$))/g)) {
       const id = Number(match[1]);
       if (!expected.includes(id)) continue;
-      if (!/[.!?]["')\]]?\s*$/.test(match[2])) continue;
+      // Only a reply that simply stops (no marker after the item) can have been cut off by the output limit.
+      const description = completeProse(match[2], !match[3] && raw.length >= PROSE_CUTOFF_CHARS);
+      if (!description) continue;
       if (rows.has(id) || duplicates.has(id)) { rows.delete(id); duplicates.add(id); continue; }
-      rows.set(id, { id, description: match[2].trim() });
+      rows.set(id, { id, description });
     }
     return rows;
   }

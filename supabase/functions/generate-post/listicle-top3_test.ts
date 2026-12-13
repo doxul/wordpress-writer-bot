@@ -237,3 +237,60 @@ Deno.test('top picks become last 3 of the 10 list', () => {
   const o = _lotl(10, [1, 0, 2]).join(',');
   if (o !== '3,4,5,6,7,8,9,0,1,2') throw new Error(o);
 });
+
+// ---- Product type drift guard: keyword-stuffed Amazon names ----
+import { itemTypes as _types, itemTypeWord as _type, descriptionDrifts as _drifts } from './listicle-top3.ts';
+const KEYCHAIN = { title: 'Hair Stylist Gifts Comb Scissors Charm Keychain Hairdresser Beautician Cosmetology Jewelry for Women Men Birthday Christmas Day' };
+const WALL_ART = { title: 'Large Barber Shop Canvas Wall Art Barber Tools Vintage Hair Cut 5 Pieces Painting Hair Stylist Room Decor Salon Studio Decor' };
+const KIT = { title: 'Cosmetology Kit - Hairdresser Starter Kit with Hair Cutting Shears Rat Tail Combs Sectioning Clips Mannequin Head Stand Bag' };
+const TUMBLER = { title: 'Hair Stylist Gifts Insulated Tumbler 20oz with Lid Keychain Socks Scarf Set Hairdresser Cosmetologist Gift Basket' };
+Deno.test('drift: keychain description passes although the name also says jewelry', () => {
+  assertEquals(_type(KEYCHAIN), 'keychain');
+  assertEquals(_drifts('A comb scissors charm keychain is a thoughtful pick for any hair stylist. It is made of alloy and keeps keys together.', KEYCHAIN), false);
+});
+Deno.test('drift: wall art description passes although the name ends with decor', () => {
+  assertEquals(_type(WALL_ART), 'wall art');
+  assertEquals(_drifts('A large vintage barber shop wall art set with five pieces that can hang in any salon.', WALL_ART), false);
+});
+Deno.test('drift: kit description passes although the name ends with bag', () => {
+  assertEquals(_type(KIT), 'kit');
+  assertEquals(_drifts('A cosmetology kit includes combs, clips and shears for students who want to practice.', KIT), false);
+});
+Deno.test('drift: tumbler description passes although the name ends with gift basket', () => {
+  assertEquals(_type(TUMBLER), 'tumbler');
+  assertEquals(_drifts('This insulated tumbler keeps her coffee warm between clients.', TUMBLER), false);
+});
+Deno.test('drift: any of several real item types in the name is accepted', () => {
+  const p = { title: 'Stainless Steel Travel Tumbler Coffee Mug Cup 20oz for Women' };
+  assertEquals(_types(p).accepted, ['tumbler', 'mug', 'cup']);
+  assertEquals(_drifts('This steel tumbler fits most car holders.', p), false);
+  assertEquals(_drifts('This travel mug fits most car holders.', p), false);
+});
+Deno.test('drift: genuinely wrong descriptions still fail', () => {
+  assertEquals(_drifts('This scented candle fills the salon with a calm lavender smell.', KEYCHAIN), true);
+  assertEquals(_drifts('This soft blanket is great for cold evenings on the couch.', TUMBLER), true);
+  assertEquals(_drifts('This photo album lets her keep memories of family trips.', KIT), true);
+});
+Deno.test('drift: generic words and bundled extras do not bypass the check', () => {
+  assertEquals(_drifts('This accessory is a lovely gift item she will enjoy every day.', KEYCHAIN), true);
+  assertEquals(_drifts('These cozy socks are a nice extra for long days on her feet.', TUMBLER), true);
+  const p = { title: 'Barber Shop Decor Vintage Wall Art Poster for Salon' };
+  assertEquals(_drifts('This decor gift is a nice accessory for any room.', p), true);
+  assertEquals(_drifts('This makeup choice suits her daily routine at the salon.', { title: 'Funny Hair Stylist Makeup Bag for Women' }), true);
+});
+Deno.test('drift: a reasonable synonym for the product type passes, lookalike words do not', () => {
+  const necklace = { title: 'Sterling Silver Scissors Comb Pendant Necklace for Women Hairdresser' };
+  assertEquals(_drifts('This piece of jewelry has a small scissors charm on a silver chain.', necklace), false);
+  assertEquals(_drifts('This ceramic cup holds her morning coffee.', { title: 'Funny Hairdresser Coffee Mug 11oz' }), false);
+  assertEquals(_drifts('Any teenager would enjoy this fun pick for school.', { title: 'Funny Graphic Shirt for Boys' }), true);
+});
+Deno.test('drift: names with no identifiable product type are not checked', () => {
+  const p = { title: 'Hair Stylist Gifts for Women Funny Birthday Christmas' };
+  assertEquals(_type(p), null);
+  assertEquals(_drifts('A fun pick she will enjoy.', p), false);
+});
+Deno.test('drift: never stricter than the old last-word rule', () => {
+  assertEquals(_drifts('This jewelry piece is light enough to carry every day.', KEYCHAIN), false);
+  assertEquals(_types({ title: 'Wooden Jewelry Box for Girls' }).accepted, ['box']);
+  assertEquals(_type({ title: 'Book Lovers Canvas Tote Bag' }), 'bag');
+});

@@ -393,11 +393,37 @@ export function productFactSheet(p: FactSource, maxChars = 450): string {
 
 const ITEM_WORDS = ['mug','tumbler','cup','glass','glasses','blanket','throw','pillow','socks','shirt','t-shirt','sweatshirt','hoodie','hat','cap','bracelet','necklace','earrings','ring','watch','wallet','bag','tote','backpack','candle','frame','album','journal','notebook','book','puzzle','game','cards','lamp','light','speaker','headphones','earbuds','charger','knife','tool','kit','set','box','basket','plaque','sign','ornament','keychain','bottle','flask','robe','slippers','scarf','gloves','apron','planter','pot','plant','towel','jar','bowl','plate','coaster','coasters','decor','statue','figurine','print','poster','canvas','tray','organizer','stand','holder','opener','shaker','grill','camera','drone','umbrella','mat','chair','jewelry','perfume','lotion','spa','makeup','brush','mirror','pen','clock'];
 
-/** The plain item word (mug, blanket…) found in the Amazon name, else in bullets. */
-export function itemTypeWord(p: FactSource): string | null {
+// ---- Product type detection (drift guard) ----
+// Keyword-stuffed Amazon names carry several item words ("Charm Keychain … Cosmetology Jewelry").
+// The old rule demanded the LAST one, so correct descriptions were rejected and re-billed as repairs.
+
+/** Category words that name the product only when nothing more specific does. */
+const WEAK_TYPES = new Set(['decor', 'jewelry', 'tool']);
+/** Words that describe the next item word rather than name the product ("makeup bag", "jewelry box"). */
+const MODIFIER_TYPES = new Set(['makeup', 'canvas', 'glass', 'jewelry', 'tool', 'pen', 'watch', 'plant', 'spa', 'book', 'game', 'camera', 'knife', 'bottle']);
+/** Everything after these words is an accessory or bundled extra, not the product itself. */
+const ACCESSORY_MARKERS = new Set(['with', 'includes', 'including', 'plus']);
+/** Other names a writer may reasonably use for a product type (matched as whole words). */
+const TYPE_SYNONYMS: Record<string, string[]> = {
+  mug: ['cup'], cup: ['mug'], tumbler: ['cup', 'mug'],
+  necklace: ['jewelry', 'pendant'], bracelet: ['jewelry', 'bangle'], earrings: ['jewelry'], ring: ['jewelry'],
+  keychain: ['key chain', 'keyring', 'key ring'],
+  'wall art': ['artwork', 'painting', 'poster', 'art print', 'canvas print'],
+  poster: ['artwork', 'wall art', 'art print'], print: ['artwork', 'poster', 'wall art'],
+  tote: ['bag'], backpack: ['bag', 'rucksack'], bag: ['tote', 'pouch'],
+  throw: ['blanket'], journal: ['notebook', 'diary'], notebook: ['journal'],
+  earbuds: ['headphones', 'earphones'], headphones: ['earbuds', 'headset'],
+  flask: ['bottle'], bottle: ['flask'],
+  statue: ['figurine', 'sculpture'], figurine: ['statue', 'sculpture'],
+  plaque: ['sign'], sign: ['plaque'], planter: ['pot'], pot: ['planter'],
+  shirt: ['tee'], 't-shirt': ['shirt', 'tee', 'tshirt'], hoodie: ['sweatshirt'], sweatshirt: ['hoodie'],
+  robe: ['bathrobe'], perfume: ['fragrance', 'cologne'], hat: ['cap', 'beanie'], cap: ['hat'],
+};
+
+/** Previous rule, kept as the safe fallback: the last item word in the name, else in the first bullets. */
+function lastItemWord(p: FactSource): string | null {
   const scan = (t: string) => {
     const words = t.toLowerCase().replace(/[^a-z\- ]+/g, ' ').split(/\s+/);
-    // last item word in the name is usually the head noun
     let hit: string | null = null;
     for (const w of words) if (ITEM_WORDS.includes(w) && w !== 'set' && w !== 'kit') hit = w;
     return hit;
@@ -405,12 +431,65 @@ export function itemTypeWord(p: FactSource): string | null {
   return scan(p.title) || scan((p.features || []).slice(0, 2).join(' '));
 }
 
-/** True when the description never mentions the item (drifted to other gift talk). */
+const typeToken = (w: string): string | null => {
+  if (w === 'wall-art') return 'wall art';
+  if (ITEM_WORDS.includes(w)) return w;
+  if (w.length > 3 && w.endsWith('es') && ITEM_WORDS.includes(w.slice(0, -2))) return w.slice(0, -2);
+  if (w.length > 3 && w.endsWith('s') && ITEM_WORDS.includes(w.slice(0, -1))) return w.slice(0, -1);
+  return null;
+};
+
+/** Specific product types named in a text, in order; packaging, category, modifier and accessory words are left out. */
+function specificTypes(text: string): string[] {
+  const tokens = (text || '').toLowerCase().replace(/\bwall\s+art\b/g, 'wall-art').replace(/\bkey\s+(?:chain|ring)(s?)\b/g, 'keychain$1')
+    .replace(/[^a-z\- ]+/g, ' ').split(/\s+/).filter(Boolean);
+  const types = tokens.map(typeToken);
+  const pick = (from: number, to: number) => {
+    const out: string[] = [];
+    for (let i = from; i < to; i++) {
+      const t = types[i];
+      if (!t || t === 'set' || WEAK_TYPES.has(t)) continue;
+      if ((t === 'basket' || t === 'box') && tokens[i - 1] === 'gift') continue;
+      if (MODIFIER_TYPES.has(t) && types[i + 1] && types[i + 1] !== 'set') continue;
+      if (tokens[i - 1] === 'for') continue;
+      if (!out.includes(t)) out.push(t);
+    }
+    return out;
+  };
+  const cut = tokens.findIndex((w) => ACCESSORY_MARKERS.has(w));
+  const main = pick(0, cut < 0 ? tokens.length : cut);
+  return main.length || cut < 0 ? main : pick(cut + 1, tokens.length);
+}
+
+/** Product types a correct description may name: `primary` for prompts/names, `accepted` for the drift guard. */
+export function itemTypes(p: FactSource): { primary: string | null; accepted: string[] } {
+  const last = lastItemWord(p);
+  let specific = specificTypes(p.title);
+  if (!specific.length && !last) specific = specificTypes((p.features || []).slice(0, 2).join(' '));
+  const named = specific.filter((t) => t !== 'kit');
+  const primary = named.length ? named[named.length - 1] : specific.includes('kit') ? 'kit' : last;
+  const accepted = [...specific];
+  // The old required word always stays accepted, so this guard is never stricter than before.
+  if (last && !accepted.includes(last)) accepted.push(last);
+  return { primary, accepted };
+}
+
+/** The product's main item word (mug, keychain, wall art…) from the Amazon name, else from bullets. */
+export function itemTypeWord(p: FactSource): string | null {
+  return itemTypes(p).primary;
+}
+
+const esc = (w: string) => w.replace(/[.*+?^${}()|[\]\\\-]/g, '\\$&').replace(/\s+/g, '\\s+');
+
+/** True when the description names none of the product's own types (drifted to other gift talk). */
 export function descriptionDrifts(desc: string, p: FactSource): boolean {
-  const w = itemTypeWord(p);
-  if (!w) return false;
-  const stem = w.replace(/(es|s)$/, '');
-  return !new RegExp(`\\b${stem.replace('-', '\\-')}`, 'i').test(desc);
+  const { accepted } = itemTypes(p);
+  if (!accepted.length) return false;
+  const text = desc || '';
+  // Title words match as a prefix (mug → mugs), synonyms only as whole words (tee must not match teenager).
+  if (accepted.some((w) => new RegExp(`\\b${esc(w.replace(/(es|s)$/, ''))}`, 'i').test(text))) return false;
+  const synonyms = accepted.flatMap((w) => (w === lastItemWord(p) && WEAK_TYPES.has(w) ? [] : TYPE_SYNONYMS[w] || []));
+  return !synonyms.some((w) => new RegExp(`\\b${esc(w)}(?:e?s)?\\b`, 'i').test(text));
 }
 
 // ---- Name/description consistency and copy guard ----
@@ -435,12 +514,13 @@ export function factFallbackName(p: FactSource, taken: Set<string>): string | nu
   const item = itemTypeWord(p);
   if (!item) return null;
   const words = tokName(`${p.title} ${(p.features || []).slice(0, 1).join(' ')}`);
-  const idx = words.indexOf(item);
+  const idx = words.indexOf(item.split(' ')[0]);
   const descr = words.slice(0, idx >= 0 ? idx : words.length).reverse()
     .find((w) => !GENERIC_NAME_WORDS.has(w) && !/\d/.test(w) && w.length > 2 && !ITEM_WORDS.includes(w));
   const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
   const brand = p.brand && !/\d/.test(p.brand) && p.brand.length < 20 ? cap(p.brand.toLowerCase()) : '';
-  const opts = [descr && `${cap(descr)} ${cap(item)}`, brand && descr && `${brand} ${cap(descr)} ${cap(item)}`, brand && `${brand} ${cap(item)}`, cap(item)].filter(Boolean) as string[];
+  const itemName = item.split(' ').map(cap).join(' ');
+  const opts = [descr && `${cap(descr)} ${itemName}`, brand && descr && `${brand} ${cap(descr)} ${itemName}`, brand && `${brand} ${itemName}`, itemName].filter(Boolean) as string[];
   for (const o of opts) if (!taken.has(productNameKey(o)) && !isVagueProductName(o)) return o;
   return null;
 }

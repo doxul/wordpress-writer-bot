@@ -44,7 +44,7 @@
 
 ## Plural-first keywords (14 Dec 2026)
 - [x] Shared rule: "gift" → "gifts", recipient plural; Topics, Bulk form and bulk run use it; tests from the doctor examples; deploy
-- [ ] Put QTPie's singular-renamed URLs back to plural (loop check on the first)
+- [x] Put QTPie's singular-renamed URLs back to plural (loop check on the first)
 - [x] Saved keywords: nothing to rename, the Topics list is empty on every site
-- [ ] Several posts for one keyword: keep one, redirect + private the rest (test redirect on a private test post first), history + restore
-- [ ] Live check: upload the four doctor forms on QTPie
+- [x] Several posts for one keyword: keep one, redirect + private the rest (test redirect on a private test post first), history + restore
+- [x] Live check: upload the four doctor forms on QTPie

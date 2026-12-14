@@ -20,8 +20,8 @@ import { TopicQualityReview } from './TopicQualityReview';
 import { checkTopicQuality, suggestNiche, saveReview, updateReview, type TopicReviewRow } from '@/lib/topicQuality';
 import { TopicReviewHistory } from './TopicReviewHistory';
 import { TopicUrlHistory } from './TopicUrlHistory';
-import { requestUrlCorrection } from '@/lib/topicUrlCorrection';
-import { preferredTopic, renameTarget, topicSlug } from '../../../supabase/functions/_shared/plural-topics';
+import { consolidateUrls } from '@/lib/topicUrlCorrection';
+import { pluralTopicVariants, preferredTopic, preferredTopicSlug, renameTarget, topicSlug } from '../../../supabase/functions/_shared/plural-topics';
 import { createTopicsCsv, topicExportHeaders, topicExportValues, deliverTopicExport, type TopicExportRow } from '@/lib/topicExport';
 
 interface SkippedTopic {
@@ -219,14 +219,16 @@ export function Topics() {
         const line = markAsSkip || /net\s*worth|biograph|celebrit/i.test(niche) ? original : preferredTopic(original);
         const liveHit = markAsSkip ? null : findTopicDuplicate(line, existingSlugs, niche);
         if (liveHit) {
-          if (renameTarget(liveHit, line)) {
-            if (wordpressSlugs.has(liveHit)) {
+          // Every other spelling that is live on the site is renamed or redirected to the plural URL.
+          const others = pluralTopicVariants(line).filter(v => v !== preferredTopicSlug(line) && wordpressSlugs.has(v));
+          if (others.length || renameTarget(liveHit, line)) {
+            if (others.length) {
               setQualityProgress(`Updating URL to plural: ${line}`);
               try {
-                const corrected = await requestUrlCorrection(bulkSiteId, liveHit, line);
+                const corrected = await consolidateUrls(bulkSiteId, line);
                 if (corrected?.changed && corrected.slug) {
                   urlsChanged++;
-                  existingSlugs.delete(liveHit); wordpressSlugs.delete(liveHit);
+                  for (const v of others) { existingSlugs.delete(v); wordpressSlugs.delete(v); }
                   existingSlugs.add(corrected.slug); wordpressSlugs.add(corrected.slug);
                 }
               } catch (error) {

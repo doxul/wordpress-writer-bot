@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { toast } from '@/hooks/use-toast';
-import { retryUrlCorrection } from '@/lib/topicUrlCorrection';
+import { consolidateUrls, restoreMergedUrl, retryUrlCorrection } from '@/lib/topicUrlCorrection';
 
 export function TopicUrlHistory({ siteId, refreshKey }: { siteId: string; refreshKey: number }) {
   const [page, setPage] = useState(0);
@@ -17,20 +17,29 @@ export function TopicUrlHistory({ siteId, refreshKey }: { siteId: string; refres
     queryKey: ['topic-url-history', siteId, page, search, refreshKey],
     refetchInterval: 30000,
     queryFn: async () => {
-      let query = supabase.from('topic_url_changes').select('id,topic_name,old_slug,status,created_at,source,old_url,new_url,error,redirect_verified', { count: 'exact' }).eq('site_id', siteId).order('created_at', { ascending: false }).order('id').range(page * 25, page * 25 + 24);
+      let query = supabase.from('topic_url_changes').select('id,topic_name,old_slug,status,kind,created_at,source,old_url,new_url,error,redirect_verified', { count: 'exact' }).eq('site_id', siteId).order('created_at', { ascending: false }).order('id').range(page * 25, page * 25 + 24);
       if (search.trim()) query = query.ilike('topic_name', `%${search.trim().replace(/[%_]/g, '')}%`);
       const result = await query;
       if (result.error) throw result.error;
       return { rows: result.data ?? [], count: result.count ?? 0 };
     },
   });
-  const retry = async (row: { id: string; old_slug: string; topic_name: string }) => {
+  const retry = async (row: { id: string; old_slug: string; topic_name: string; kind: string }) => {
     setRetrying(row.id);
     try {
-      const result = await retryUrlCorrection(siteId, row.old_slug, row.topic_name);
+      const result = row.kind === 'merge' ? await consolidateUrls(siteId, row.topic_name) : await retryUrlCorrection(siteId, row.old_slug, row.topic_name);
       toast({ title: result?.changed ? 'URL updated' : 'No URL change needed', description: row.topic_name });
     } catch (e) {
       toast({ title: 'URL change failed again', description: e instanceof Error ? e.message : 'Please retry later.', variant: 'destructive' });
+    } finally { setRetrying(null); refetch(); }
+  };
+  const restore = async (row: { id: string; topic_name: string }) => {
+    setRetrying(row.id);
+    try {
+      await restoreMergedUrl(siteId, row.id);
+      toast({ title: 'Post restored', description: `${row.topic_name} is published again at its original URL.` });
+    } catch (e) {
+      toast({ title: 'Could not restore the post', description: e instanceof Error ? e.message : 'Please retry later.', variant: 'destructive' });
     } finally { setRetrying(null); refetch(); }
   };
   return <section className="space-y-3 border-t border-border pt-6">
@@ -47,6 +56,8 @@ export function TopicUrlHistory({ siteId, refreshKey }: { siteId: string; refres
         </div>
         {row.error && <p className="text-destructive break-words">{row.error}</p>}
         {row.status === 'failed' && <Button variant="outline" size="sm" disabled={retrying !== null} onClick={() => retry(row)}>{retrying === row.id ? 'Retrying…' : 'Retry'}</Button>}
+        {row.kind === 'merge' && row.status !== 'failed' && <p className="text-muted-foreground">{row.status === 'restored' ? 'Duplicate post restored and published again' : 'Duplicate post set to private; its URL now opens the kept post'}</p>}
+        {row.kind === 'merge' && row.status === 'applied' && <Button variant="outline" size="sm" disabled={retrying !== null} onClick={() => restore(row)}>{retrying === row.id ? 'Restoring…' : 'Restore post'}</Button>}
         {row.status === 'applied' && <p className="text-muted-foreground">{row.redirect_verified ? 'Permanent redirect verified' : 'URL updated; redirect not yet verified'}</p>}
       </div>)}
     </div>}

@@ -7,7 +7,19 @@ export async function requestUrlCorrection(siteId: string, oldSlug: string, topi
 }
 // Retries a recorded change as-is; the server decides whether a write is still needed.
 export async function retryUrlCorrection(siteId: string, oldSlug: string, topic: string) {
-  const { data, error } = await supabase.functions.invoke('topic-plural-url', { body: { site_id: siteId, old_slug: oldSlug, topic } });
+  return invoke({ site_id: siteId, old_slug: oldSlug, topic });
+}
+// Several live posts for one keyword: keeps one at the plural URL and redirects the others, one per call.
+export async function consolidateUrls(siteId: string, topic: string) {
+  let last: any;
+  for (let i = 0; i < 5; i++) { last = await invoke({ action: 'consolidate', site_id: siteId, topic }); if (!last?.more) break; }
+  return last;
+}
+export async function restoreMergedUrl(siteId: string, changeId: string) {
+  return invoke({ action: 'restore', site_id: siteId, change_id: changeId });
+}
+async function invoke(body: Record<string, unknown>) {
+  const { data, error } = await supabase.functions.invoke('topic-plural-url', { body });
   if (error) {
     let message = error.message;
     if (error instanceof FunctionsHttpError) {

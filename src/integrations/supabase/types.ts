@@ -1897,6 +1897,7 @@ export type Database = {
           created_at: string
           error: string | null
           id: string
+          kind: string
           new_slug: string
           new_url: string
           old_slug: string
@@ -1915,6 +1916,7 @@ export type Database = {
           created_at?: string
           error?: string | null
           id?: string
+          kind?: string
           new_slug: string
           new_url: string
           old_slug: string
@@ -1932,6 +1934,7 @@ export type Database = {
           created_at?: string
           error?: string | null
           id?: string
+          kind?: string
           new_slug?: string
           new_url?: string
           old_slug?: string

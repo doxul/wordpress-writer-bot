@@ -668,7 +668,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
     // Variant-aware: same rules as bulk generation (plurals, filler, name order).
     const { loadAllSiteSlugs } = await import('@/components/topics/Topics');
     const { findTopicDuplicate } = await import('@/lib/topicDuplicates');
-    const { correctPluralUrl } = await import('@/lib/topicUrlCorrection');
+    const { requestUrlCorrection } = await import('@/lib/topicUrlCorrection');
     const { data: rules, error: rulesError } = await supabase.from('wordpress_sites').select('niche').eq('id', siteId).single();
     if (rulesError) throw rulesError;
     const existing = await loadAllSiteSlugs(siteId);
@@ -685,7 +685,11 @@ export const useAppStore = create<AppState>()((set, get) => ({
       for (const t of data ?? []) {
         if (t.is_skip) continue;
         const hit = findTopicDuplicate(t.name, existing, rules.niche || '');
-        if (hit) { await correctPluralUrl(siteId, hit, t.name); dupIds.push(t.id); }
+        if (hit) {
+          // A failed URL change must not stop the cleanup; the topic is still a duplicate.
+          try { await requestUrlCorrection(siteId, hit, t.name); } catch (e) { console.warn('URL correction failed', t.name, e); }
+          dupIds.push(t.id);
+        }
       }
       if (!data || data.length < PAGE) break;
     }

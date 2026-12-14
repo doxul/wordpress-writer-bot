@@ -5,22 +5,34 @@ import { supabase } from '@/integrations/supabase/client';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
+import { toast } from '@/hooks/use-toast';
+import { retryUrlCorrection } from '@/lib/topicUrlCorrection';
 
 export function TopicUrlHistory({ siteId, refreshKey }: { siteId: string; refreshKey: number }) {
   const [page, setPage] = useState(0);
   const [search, setSearch] = useState('');
+  const [retrying, setRetrying] = useState<string | null>(null);
   useEffect(() => { setPage(0); setSearch(''); }, [siteId]);
   const { data, error, isFetching, refetch } = useQuery({
     queryKey: ['topic-url-history', siteId, page, search, refreshKey],
     refetchInterval: 30000,
     queryFn: async () => {
-      let query = supabase.from('topic_url_changes').select('id,topic_name,status,created_at,source,old_url,new_url,error,redirect_verified', { count: 'exact' }).eq('site_id', siteId).order('created_at', { ascending: false }).order('id').range(page * 25, page * 25 + 24);
+      let query = supabase.from('topic_url_changes').select('id,topic_name,old_slug,status,created_at,source,old_url,new_url,error,redirect_verified', { count: 'exact' }).eq('site_id', siteId).order('created_at', { ascending: false }).order('id').range(page * 25, page * 25 + 24);
       if (search.trim()) query = query.ilike('topic_name', `%${search.trim().replace(/[%_]/g, '')}%`);
       const result = await query;
       if (result.error) throw result.error;
       return { rows: result.data ?? [], count: result.count ?? 0 };
     },
   });
+  const retry = async (row: { id: string; old_slug: string; topic_name: string }) => {
+    setRetrying(row.id);
+    try {
+      const result = await retryUrlCorrection(siteId, row.old_slug, row.topic_name);
+      toast({ title: result?.changed ? 'URL updated' : 'No URL change needed', description: row.topic_name });
+    } catch (e) {
+      toast({ title: 'URL change failed again', description: e instanceof Error ? e.message : 'Please retry later.', variant: 'destructive' });
+    } finally { setRetrying(null); refetch(); }
+  };
   return <section className="space-y-3 border-t border-border pt-6">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <h2 className="font-semibold text-lg">URL Change History</h2>
@@ -34,6 +46,7 @@ export function TopicUrlHistory({ siteId, refreshKey }: { siteId: string; refres
           <a className="text-primary underline break-all" href={row.old_url} target="_blank" rel="noopener noreferrer">{row.old_url}</a><ArrowRight className="h-4 w-4 shrink-0" /><a className="text-primary underline break-all" href={row.new_url} target="_blank" rel="noopener noreferrer">{row.new_url}</a>
         </div>
         {row.error && <p className="text-destructive break-words">{row.error}</p>}
+        {row.status === 'failed' && <Button variant="outline" size="sm" disabled={retrying !== null} onClick={() => retry(row)}>{retrying === row.id ? 'Retrying…' : 'Retry'}</Button>}
         {row.status === 'applied' && <p className="text-muted-foreground">{row.redirect_verified ? 'Permanent redirect verified' : 'URL updated; redirect not yet verified'}</p>}
       </div>)}
     </div>}

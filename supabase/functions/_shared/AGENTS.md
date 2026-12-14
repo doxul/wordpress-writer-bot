@@ -1,2 +1,4 @@
+- Recipient keywords are canonicalized to the singular form and only an existing plural URL is renamed (`preferredTopicSlug`/`renameTarget`, tested) — the user reversed the plural-first rule.
 - Share regular-s recipient matching through `plural-topics.ts`; never normalize personal names, ages or explicit quantities — protects recipient meaning.
 - URL corrections use `topic-url-correction.ts`, durable snapshots, collision guards and slug-only read-back verification; history reads exclude snapshots, and bulk bounds corrections per invocation — prevents article changes, lost retries and oversized reads.
+- A failed URL correction never blocks a Topics upload or a bulk run; the keyword is still skipped as a duplicate — one slow WordPress reply used to discard a whole upload.

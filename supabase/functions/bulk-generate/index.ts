@@ -1,5 +1,5 @@
 import { byTopicIndex, orderedPublishDate } from './publish-order.ts';
-import { preferredPluralSlug, pluralRenameTarget, pluralTopicVariants } from '../_shared/plural-topics.ts';
+import { preferredTopicSlug, renameTarget, pluralTopicVariants } from '../_shared/plural-topics.ts';
 import { correctTopicUrl } from '../_shared/topic-url-correction.ts';
 import { nicheDuplicateVariants } from './duplicate-niche.ts';
 import { isGoneFromWp } from './wp-gone.ts';
@@ -1327,7 +1327,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
             .replace(/(^-|-$)/g, '');
 
           if (!job.skip_duplicate_check && !/net\s*worth|biograph|celebrit/i.test(siteInfo?.niche || '')) {
-            expectedSlug = preferredPluralSlug(expectedSlug);
+            expectedSlug = preferredTopicSlug(expectedSlug);
             wpPostData.slug = expectedSlug;
           }
 
@@ -1342,10 +1342,11 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
             if (guardResp.ok) {
               const existing = await guardResp.json();
               if (Array.isArray(existing) && existing.length > 0) {
-                const existingPost = existing.find((p: any) => p.slug === preferredPluralSlug(expectedSlug)) || existing[0];
-                if (siteInfo && pluralRenameTarget(existingPost.slug, expectedSlug) && !/net\s*worth|biograph|celebrit/i.test(siteInfo.niche || '')) {
+                const existingPost = existing.find((p: any) => p.slug === preferredTopicSlug(expectedSlug)) || existing[0];
+                if (siteInfo && renameTarget(existingPost.slug, expectedSlug) && !/net\s*worth|biograph|celebrit/i.test(siteInfo.niche || '')) {
                   try { await correctTopicUrl(supabase, { ...siteInfo, id: job.site_id }, existingPost.slug, expectedSlug, 'bulk'); }
-                  catch (error) { throw Object.assign(error instanceof Error ? error : new Error(String(error)), { wpBlocked: true }); }
+                  // The topic is a confirmed duplicate either way; a failed rename must not stop the run.
+                  catch (error) { console.warn(`URL correction failed for "${existingPost.slug}":`, error instanceof Error ? error.message : String(error)); }
                 }
                 console.log(`Pre-publish dup guard tripped: slug="${expectedSlug}" already exists on WP (id=${existingPost.id}, status=${existingPost.status}) — skipping publish for "${topic.name}"`);
                 await supabase
@@ -2677,7 +2678,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       const seenInBatch = new Set<string>();
       const deduped: TopicItem[] = [];
       for (const t of scanBatch) {
-        const duplicateKey = job.skip_duplicate_check || /net\s*worth|biograph|celebrit/i.test(siteInfo?.niche || '') ? t.name : preferredPluralSlug(t.name);
+        const duplicateKey = job.skip_duplicate_check || /net\s*worth|biograph|celebrit/i.test(siteInfo?.niche || '') ? t.name : preferredTopicSlug(t.name);
         if (seenInBatch.has(duplicateKey)) {
           const totalInTopics = topics.filter((x) => x.name === t.name).length;
           const recordedForName = completedPosts.filter((cp: any) => cp.topic === t.name).length
@@ -2747,7 +2748,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       const cacheHits = new Map<string, { slug: string; status: string; wpPostId: number | null }>();
       for (const t of scanBatch) {
         const exact = dupHelpers.slugify(t.name);
-        const ordered = [preferredPluralSlug(exact), exact, ...(variantsByTopic.get(t.name) || [])];
+        const ordered = [preferredTopicSlug(exact), exact, ...(variantsByTopic.get(t.name) || [])];
         for (const v of ordered) {
           const row = cacheRows.get(v);
           if (row) {
@@ -2793,7 +2794,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
             if (wpResponse.ok) {
               const wpPosts = await wpResponse.json();
               if (Array.isArray(wpPosts) && wpPosts.length > 0) {
-                const found = wpPosts.find((p: any) => p.slug === preferredPluralSlug(topicSlug)) || wpPosts[0];
+                const found = wpPosts.find((p: any) => p.slug === preferredTopicSlug(topicSlug)) || wpPosts[0];
                 const status = found.status || 'unknown';
                 console.log(`Dup-scan: slug="${topicSlug}" → found id=${found.id} status=${status} — skipping "${topic.name}"`);
                 // Backfill cache so the next run hits it locally
@@ -2833,21 +2834,20 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       let correctionsThisPass = 0;
       for (const dup of duplicates) {
         const matched = (dup as any).matchedSlug;
-        if (siteInfo && matched && pluralRenameTarget(matched, dup.topic.name) && !/net\s*worth|biograph|celebrit/i.test(siteInfo.niche || '')) {
+        if (siteInfo && matched && renameTarget(matched, dup.topic.name) && !/net\s*worth|biograph|celebrit/i.test(siteInfo.niche || '')) {
           if (correctionsThisPass > 0 || Date.now() - startTime > MAX_EXECUTION_TIME - 45000) {
             await fencedJobUpdate({ completed_posts: completedPosts });
-            await handOffOrStop(firstUnhandledTopicIndex(topics, completedPosts, failedPosts), 'Continuing plural URL corrections');
+            await handOffOrStop(firstUnhandledTopicIndex(topics, completedPosts, failedPosts), 'Continuing URL corrections');
             return;
           }
           try {
             correctionsThisPass++;
-            await setActivity(`Correcting plural URL: ${dup.topic.name}`);
+            await setActivity(`Correcting URL to singular: ${dup.topic.name}`);
             const corrected = await correctTopicUrl(supabase, { ...siteInfo, id: job.site_id }, matched, dup.topic.name, 'bulk');
             if (corrected.changed) (dup as any).matchedSlug = corrected.slug;
           } catch (error) {
-            const msg = `Plural URL correction needs retry: ${error instanceof Error ? error.message : String(error)}`;
-            await fencedJobUpdate({ status: 'paused', error: msg, current_activity: msg, completed_posts: completedPosts, worker_token: null, lease_expires_at: null });
-            return;
+            // Confirmed duplicate either way; failures stay in URL Change History for Retry.
+            console.warn(`URL correction failed for "${dup.topic.name}":`, error instanceof Error ? error.message : String(error));
           }
         }
         // Avoid double-counting if this topic was already recorded (e.g. from a previous run's re-scan)

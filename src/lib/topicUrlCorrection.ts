@@ -1,8 +1,12 @@
 import { FunctionsHttpError } from '@supabase/supabase-js';
 import { supabase } from '@/integrations/supabase/client';
-import { pluralRenameTarget } from '../../supabase/functions/_shared/plural-topics';
-export async function correctPluralUrl(siteId: string, oldSlug: string, topic: string) {
-  if (!pluralRenameTarget(oldSlug, topic)) return;
+import { renameTarget } from '../../supabase/functions/_shared/plural-topics';
+export async function requestUrlCorrection(siteId: string, oldSlug: string, topic: string) {
+  if (!renameTarget(oldSlug, topic)) return;
+  return retryUrlCorrection(siteId, oldSlug, topic);
+}
+// Retries a recorded change as-is; the server decides whether a write is still needed.
+export async function retryUrlCorrection(siteId: string, oldSlug: string, topic: string) {
   const { data, error } = await supabase.functions.invoke('topic-plural-url', { body: { site_id: siteId, old_slug: oldSlug, topic } });
   if (error) {
     let message = error.message;

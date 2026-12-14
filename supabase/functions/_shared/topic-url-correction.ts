@@ -1,4 +1,4 @@
-import { pluralRenameTarget } from './plural-topics.ts';
+import { renameTarget } from './plural-topics.ts';
 
 // Requests never forward credentials off the connected site's canonical REST path.
 export async function slugRequest(base: string, auth: string, path: string, body?: unknown, deadline = Infinity) {
@@ -21,7 +21,7 @@ export function assertSlugOnlyUpdate(before: any, after: any, desired: string) {
   if (typeof before?.title?.raw !== 'string' || typeof before?.content?.raw !== 'string' || after?.id !== before.id || after.slug !== desired || after.status !== before.status || after.title?.raw !== before.title?.raw || after.content?.raw !== before.content?.raw || after.featured_media !== before.featured_media) throw new Error('WordPress URL update could not be verified without article changes');
 }
 export async function correctTopicUrl(db: any, site: any, oldSlug: string, topic: string, source: 'topics' | 'bulk') {
-  const desired = pluralRenameTarget(oldSlug, topic);
+  const desired = renameTarget(oldSlug, topic);
   if (!desired) return { changed: false };
   const base = site.site_url.startsWith('http') ? site.site_url : `https://${site.site_url}`;
   if (new URL(base).protocol !== 'https:') throw new Error('URL corrections require a secure connected website');
@@ -30,18 +30,18 @@ export async function correctTopicUrl(db: any, site: any, oldSlug: string, topic
   const deadline = Date.now() + 43000;
   const request = (path: string, body?: unknown) => slugRequest(base, auth, path, body, deadline);
   const matches = await request(`posts?slug=${encodeURIComponent(oldSlug)}&status=publish,future,draft,pending,private&context=edit&_fields=${fields}&per_page=2`);
-  if (!Array.isArray(matches) || matches.length > 1) throw new Error('Existing singular post could not be uniquely confirmed; no URL changed');
+  if (!Array.isArray(matches) || matches.length > 1) throw new Error('The existing post could not be uniquely confirmed on WordPress; no URL changed');
   let before = matches[0];
   if (!before) {
     // A prior write may have succeeded before its response or cache update failed.
     const prior = await db.from('topic_url_changes').select('wp_post_id,original_snapshot').eq('site_id', site.id).eq('old_slug', oldSlug).eq('new_slug', desired).maybeSingle();
-    if (prior.error || !prior.data?.original_snapshot) throw new Error('Existing singular post was not found; refresh the duplicate check');
+    if (prior.error || !prior.data?.original_snapshot) throw new Error('The existing post was not found on WordPress; refresh the duplicate check');
     before = prior.data.original_snapshot;
     const current = await request(`posts/${prior.data.wp_post_id}?context=edit&_fields=${fields}`);
     assertSlugOnlyUpdate(before, current, desired);
   }
   const collisions = await request(`posts?slug=${encodeURIComponent(desired)}&status=publish,future,draft,pending,private&_fields=id,slug&per_page=2`);
-  if (!Array.isArray(collisions)) throw new Error('Plural URL availability could not be confirmed');
+  if (!Array.isArray(collisions)) throw new Error('New URL availability could not be confirmed');
   if (collisions.some((p: any) => p.id !== before.id)) return { changed: false, collision: true };
   // Derive the intended permalink from the actual WP link, preserving subdirectories.
   const intended = new URL(before.link); const parts = intended.pathname.split('/');

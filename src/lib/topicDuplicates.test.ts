@@ -1,22 +1,26 @@
 /// <reference types="bun" />
 import { expect, test } from 'bun:test';
 import { findTopicDuplicate, topicDuplicateVariants } from './topicDuplicates';
-import { preferredPluralTopic, pluralRenameTarget } from '../../supabase/functions/_shared/plural-topics';
+import { preferredTopic, renameTarget } from '../../supabase/functions/_shared/plural-topics';
 
-test('plumber/plumbers match in either direction and prefer an existing plural URL', () => {
+test('plumber/plumbers match in either direction and prefer an existing singular URL', () => {
   expect(findTopicDuplicate('gifts for plumbers', new Set(['gifts-for-plumber']), 'gifts')).toBe('gifts-for-plumber');
   expect(findTopicDuplicate('gifts for plumber', new Set(['gifts-for-plumbers']), 'gifts')).toBe('gifts-for-plumbers');
-  expect(findTopicDuplicate('gifts for plumber', new Set(['gifts-for-plumber', 'gifts-for-plumbers']), 'gifts')).toBe('gifts-for-plumbers');
+  expect(findTopicDuplicate('gifts for plumbers', new Set(['gifts-for-plumber', 'gifts-for-plumbers']), 'gifts')).toBe('gifts-for-plumber');
 });
-test('regular-s professions and family recipients use the plural keyword', () => {
-  for (const word of ['plumber', 'dad', 'mom', 'mother', 'engineer']) expect(preferredPluralTopic(`gifts for ${word}`)).toBe(`gifts for ${word}s`);
+test('regular-s professions and family recipients use the singular keyword', () => {
+  for (const word of ['plumber', 'dad', 'mom', 'mother', 'engineer']) {
+    expect(preferredTopic(`gifts for ${word}s`)).toBe(`gifts for ${word}`);
+    expect(preferredTopic(`gifts for ${word}`)).toBe(`gifts for ${word}`);
+  }
 });
-test('only singular URLs are eligible for plural correction', () => {
-  expect(pluralRenameTarget('gifts-for-plumber', 'gifts for plumbers')).toBe('gifts-for-plumbers');
-  expect(pluralRenameTarget('gifts-for-plumbers', 'gifts for plumber')).toBeNull();
+test('an existing singular URL is kept; only an existing plural URL is renamed to singular', () => {
+  expect(renameTarget('gifts-for-plumber', 'gifts for plumbers')).toBeNull();
+  expect(renameTarget('gifts-for-plumbers', 'gifts for plumber')).toBe('gifts-for-plumber');
+  expect(renameTarget('gifts-for-plumbers', 'gifts for plumbers')).toBe('gifts-for-plumber');
 });
 test('personal names, quantities, ages, occasions and direction stay protected', () => {
-  for (const keyword of ['gifts for James', 'gifts for a dad', 'gifts for 1 year old boy', 'gifts from mom', 'gifts for dad birthday']) expect(preferredPluralTopic(keyword)).toBe(keyword);
+  for (const keyword of ['gifts for James', 'gifts for Chris', 'gifts for boss', 'gifts for kids', 'gifts for a dad', 'gifts for 2 dads', 'gifts for 1 year old boy', 'gifts from mom', 'gifts for dad birthday']) expect(preferredTopic(keyword)).toBe(keyword);
   expect(findTopicDuplicate('gifts for engineer', new Set(['gifts-for-engineers-birthday']), 'gifts')).toBeNull();
 });
 

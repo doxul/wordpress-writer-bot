@@ -20,8 +20,8 @@ import { TopicQualityReview } from './TopicQualityReview';
 import { checkTopicQuality, suggestNiche, saveReview, updateReview, type TopicReviewRow } from '@/lib/topicQuality';
 import { TopicReviewHistory } from './TopicReviewHistory';
 import { TopicUrlHistory } from './TopicUrlHistory';
-import { correctPluralUrl } from '@/lib/topicUrlCorrection';
-import { preferredPluralTopic, pluralRenameTarget, topicSlug } from '../../../supabase/functions/_shared/plural-topics';
+import { requestUrlCorrection } from '@/lib/topicUrlCorrection';
+import { preferredTopic, renameTarget, topicSlug } from '../../../supabase/functions/_shared/plural-topics';
 import { createTopicsCsv, topicExportHeaders, topicExportValues, deliverTopicExport, type TopicExportRow } from '@/lib/topicExport';
 
 interface SkippedTopic {
@@ -211,24 +211,32 @@ export function Topics() {
     // Slugs of topics already accepted from THIS upload, so variants within the
     // pasted list ("chicken & rice" vs "chicken rice") are caught too.
     const uploadSlugs = new Set<string>();
+    // A failed URL change never blocks the upload: the keyword is still a duplicate.
+    let urlsChanged = 0;
+    const urlFailures: { topic: string; error: string }[] = [];
     try {
       for (const original of uniqueLines) {
-        const line = markAsSkip || /net\s*worth|biograph|celebrit/i.test(niche) ? original : preferredPluralTopic(original);
+        const line = markAsSkip || /net\s*worth|biograph|celebrit/i.test(niche) ? original : preferredTopic(original);
         const liveHit = markAsSkip ? null : findTopicDuplicate(line, existingSlugs, niche);
         if (liveHit) {
-          if (pluralRenameTarget(liveHit, line)) {
+          if (renameTarget(liveHit, line)) {
             if (wordpressSlugs.has(liveHit)) {
-              setQualityProgress(`Updating plural URL: ${line}`);
-              const corrected = await correctPluralUrl(bulkSiteId, liveHit, line);
-              if (corrected?.changed && corrected.slug) {
-                existingSlugs.delete(liveHit); wordpressSlugs.delete(liveHit);
-                existingSlugs.add(corrected.slug); wordpressSlugs.add(corrected.slug);
+              setQualityProgress(`Updating URL to singular: ${line}`);
+              try {
+                const corrected = await requestUrlCorrection(bulkSiteId, liveHit, line);
+                if (corrected?.changed && corrected.slug) {
+                  urlsChanged++;
+                  existingSlugs.delete(liveHit); wordpressSlugs.delete(liveHit);
+                  existingSlugs.add(corrected.slug); wordpressSlugs.add(corrected.slug);
+                }
+              } catch (error) {
+                urlFailures.push({ topic: line, error: error instanceof Error ? error.message : 'URL change failed' });
               }
               setHistoryTick(t => t + 1);
             } else {
               const saved = savedTopics.get(liveHit);
               if (saved) {
-                const { error } = await supabase.from('topics').update({ name: preferredPluralTopic(saved.name) }).eq('id', saved.id).eq('name', saved.name);
+                const { error } = await supabase.from('topics').update({ name: preferredTopic(saved.name) }).eq('id', saved.id).eq('name', saved.name);
                 if (error) throw error;
               }
             }
@@ -242,8 +250,16 @@ export function Topics() {
       }
     } catch (error) {
       setIsBulkAdding(false); setQualityProgress(null); setHistoryTick(t => t + 1);
-      toast({ title: 'URL correction needs attention', description: error instanceof Error ? error.message : 'Please retry. No new topics were added.', variant: 'destructive' });
+      toast({ title: 'Could not update a saved topic', description: error instanceof Error ? error.message : 'Please retry. No new topics were added.', variant: 'destructive' });
       return;
+    }
+    if (urlsChanged || urlFailures.length) {
+      const first = urlFailures[0];
+      toast({
+        title: urlFailures.length ? `${urlFailures.length.toLocaleString()} URL change${urlFailures.length === 1 ? '' : 's'} failed` : 'Existing URLs changed to singular',
+        description: `${urlsChanged.toLocaleString()} existing URL${urlsChanged === 1 ? '' : 's'} changed to singular.${first ? ` Failed: "${first.topic}" — ${first.error}${urlFailures.length > 1 ? ` (and ${urlFailures.length - 1} more)` : ''}. These keywords were still skipped as duplicates; your upload continued.` : ''}`,
+        variant: urlFailures.length ? 'destructive' : undefined,
+      });
     }
     setQualityProgress(null);
 
@@ -686,7 +702,7 @@ export function Topics() {
             <div>
               <Label className="text-sm">Skip AI quality check (duplicates only)</Label>
               <p className="text-xs text-muted-foreground mt-0.5">
-                No AI review. Checks WordPress and saved topics for duplicates, keeping plural recipients.
+                No AI review. Checks WordPress and saved topics for duplicates, keeping singular recipients.
               </p>
             </div>
             <Switch checked={skipAiCheck && !markAsSkip} onCheckedChange={setSkipAiCheck} disabled={markAsSkip} />

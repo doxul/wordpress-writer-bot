@@ -5,7 +5,7 @@ import { nicheDuplicateVariants } from '../../supabase/functions/bulk-generate/d
 const originalFetch = globalThis.fetch;
 afterEach(() => { globalThis.fetch = originalFetch; });
 const site = { id: 'site-1', site_url: 'https://example.org', username: 'test', application_password: 'test' };
-const original = { id: 42, slug: 'gifts-for-plumber', link: 'https://example.org/gifts-for-plumber/', status: 'publish', title: { raw: 'Gifts for Plumber' }, content: { raw: '<p>Keep this entire article.</p>' }, featured_media: 81 };
+const original = { id: 42, slug: 'gifts-for-plumbers', link: 'https://example.org/gifts-for-plumbers/', status: 'publish', title: { raw: 'Gifts for Plumbers' }, content: { raw: '<p>Keep this entire article.</p>' }, featured_media: 81 };
 function database() {
   const tables: Record<string, any[]> = { topic_url_changes: [], wp_slug_cache: [{ site_id: site.id, slug: original.slug, wp_post_id: 42 }] };
   return { tables, from(table: string) {
@@ -38,7 +38,7 @@ function wordpress({ collision = false, lostWriteResponse = false, badContent = 
   const writes: any[] = [];
   globalThis.fetch = (async (input: any, init: any = {}) => {
     const url = new URL(String(input));
-    if (!url.pathname.includes('/wp-json/')) return new Response(null, { status: 301, headers: { Location: 'https://example.org/gifts-for-plumbers/' } });
+    if (!url.pathname.includes('/wp-json/')) return new Response(null, { status: 301, headers: { Location: 'https://example.org/gifts-for-plumber/' } });
     if (init.method === 'POST') {
       const body = JSON.parse(init.body); writes.push(body); post.slug = body.slug; post.link = `https://example.org/${body.slug}/`;
       if (badContent) post.content.raw = 'changed';
@@ -47,59 +47,59 @@ function wordpress({ collision = false, lostWriteResponse = false, badContent = 
     }
     if (/\/posts\/42$/.test(url.pathname)) return Response.json(post);
     const slug = url.searchParams.get('slug');
-    if (collision && slug === 'gifts-for-plumbers') return Response.json([{ id: 99, slug }]);
+    if (collision && slug === 'gifts-for-plumber') return Response.json([{ id: 99, slug }]);
     return Response.json(post.slug === slug ? [post] : []);
   }) as typeof fetch;
   return { writes, post: () => post };
 }
 
-test('bulk duplicate variants match plumber and plumbers without biography stripping', () => {
-  expect(nicheDuplicateVariants('gifts for plumbers', 'gifts', s => s.replace(/ /g, '-'), () => ['wrong'])).toEqual(['gifts-for-plumbers', 'gifts-for-plumber']);
+test('bulk duplicate variants match plumbers and plumber without biography stripping', () => {
+  expect(nicheDuplicateVariants('gifts for plumber', 'gifts', s => s.replace(/ /g, '-'), () => ['wrong'])).toEqual(['gifts-for-plumber', 'gifts-for-plumbers']);
 });
-test('a singular live match gets only a slug write and permanent history', async () => {
+test('a plural live match gets only a singular slug write and permanent history', async () => {
   const db = database(), wp = wordpress();
-  const result = await correctTopicUrl(db, site, original.slug, 'gifts for plumbers', 'topics');
-  expect(wp.writes).toEqual([{ slug: 'gifts-for-plumbers' }]);
+  const result = await correctTopicUrl(db, site, original.slug, 'gifts for plumber', 'topics');
+  expect(wp.writes).toEqual([{ slug: 'gifts-for-plumber' }]);
   expect(wp.post().content.raw).toBe('<p>Keep this entire article.</p>');
-  expect(wp.post().title.raw).toBe('Gifts for Plumber');
+  expect(wp.post().title.raw).toBe('Gifts for Plumbers');
   expect(wp.post().featured_media).toBe(81);
   expect(result.redirectVerified).toBe(true);
   expect(db.tables.topic_url_changes[0].status).toBe('applied');
-  expect(db.tables.topic_url_changes[0].old_url).toBe('https://example.org/gifts-for-plumber/');
-  expect(db.tables.topic_url_changes[0].new_url).toBe('https://example.org/gifts-for-plumbers/');
-  expect(db.tables.wp_slug_cache.map(r => r.slug)).toEqual(['gifts-for-plumbers']);
+  expect(db.tables.topic_url_changes[0].old_url).toBe('https://example.org/gifts-for-plumbers/');
+  expect(db.tables.topic_url_changes[0].new_url).toBe('https://example.org/gifts-for-plumber/');
+  expect(db.tables.wp_slug_cache.map(r => r.slug)).toEqual(['gifts-for-plumber']);
 });
-test('existing plural is skipped with no WordPress write', async () => {
+test('existing singular is kept with no WordPress write', async () => {
   const db = database(), wp = wordpress();
-  expect(await correctTopicUrl(db, site, 'gifts-for-plumbers', 'gifts for plumber', 'bulk')).toEqual({ changed: false });
+  expect(await correctTopicUrl(db, site, 'gifts-for-plumber', 'gifts for plumbers', 'bulk')).toEqual({ changed: false });
   expect(wp.writes).toEqual([]);
 });
-test('an occupied plural URL is never renamed into a -2 slug', async () => {
+test('an occupied singular URL is never renamed into a -2 slug', async () => {
   const db = database(), wp = wordpress({ collision: true });
-  expect(await correctTopicUrl(db, site, original.slug, 'gifts for plumbers', 'bulk')).toEqual({ changed: false, collision: true });
+  expect(await correctTopicUrl(db, site, original.slug, 'gifts for plumber', 'bulk')).toEqual({ changed: false, collision: true });
   expect(wp.writes).toEqual([]);
 });
 test('lost write response is confirmed by read-back without writing twice', async () => {
   const db = database(), wp = wordpress({ lostWriteResponse: true });
-  expect((await correctTopicUrl(db, site, original.slug, 'gifts for plumbers', 'topics')).changed).toBe(true);
+  expect((await correctTopicUrl(db, site, original.slug, 'gifts for plumber', 'topics')).changed).toBe(true);
   expect(wp.writes.length).toBe(1);
   expect(db.tables.topic_url_changes[0].status).toBe('applied');
 });
 test('retry recovers a saved URL from the durable original snapshot without a second write', async () => {
   const db = database(), wp = wordpress();
-  await correctTopicUrl(db, site, original.slug, 'gifts for plumbers', 'topics');
+  await correctTopicUrl(db, site, original.slug, 'gifts for plumber', 'topics');
   db.tables.topic_url_changes[0].status = 'failed';
-  expect((await correctTopicUrl(db, site, original.slug, 'gifts for plumbers', 'topics')).changed).toBe(true);
+  expect((await correctTopicUrl(db, site, original.slug, 'gifts for plumber', 'topics')).changed).toBe(true);
   expect(wp.writes.length).toBe(1);
   expect(db.tables.topic_url_changes.length).toBe(1);
 });
 test('article mutation is a visible verification failure, not an applied correction', async () => {
   const db = database(); wordpress({ badContent: true });
-  await expect(correctTopicUrl(db, site, original.slug, 'gifts for plumbers', 'topics')).rejects.toThrow('without article changes');
+  await expect(correctTopicUrl(db, site, original.slug, 'gifts for plumber', 'topics')).rejects.toThrow('without article changes');
   expect(db.tables.topic_url_changes[0].status).toBe('failed');
 });
 test('verification protects status, title and featured image', () => {
-  for (const changed of [{ status: 'draft' }, { title: { raw: 'Other' } }, { featured_media: 0 }]) expect(() => assertSlugOnlyUpdate(original, { ...original, slug: 'gifts-for-plumbers', ...changed }, 'gifts-for-plumbers')).toThrow();
+  for (const changed of [{ status: 'draft' }, { title: { raw: 'Other' } }, { featured_media: 0 }]) expect(() => assertSlugOnlyUpdate(original, { ...original, slug: 'gifts-for-plumber', ...changed }, 'gifts-for-plumber')).toThrow();
 });
 test('canonical redirects may not forward credentials to another host', async () => {
   const visited: string[] = [];

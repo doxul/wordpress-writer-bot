@@ -18,16 +18,18 @@ export function pluralTopicVariants(input: string): string[] {
   });
   return [...out];
 }
-export function preferredPluralSlug(input: string): string {
-  const variants = pluralTopicVariants(input);
-  return variants.find(v => v.length > topicSlug(input).length) ?? topicSlug(input);
+// Singular wins: the user reversed the earlier plural-first rule.
+export function preferredTopicSlug(input: string): string {
+  const slug = topicSlug(input);
+  return pluralTopicVariants(input).find(v => v.length < slug.length) ?? slug;
 }
-export function preferredPluralTopic(input: string): string {
-  const slug = topicSlug(input), preferred = preferredPluralSlug(input);
+export function preferredTopic(input: string): string {
+  const slug = topicSlug(input), preferred = preferredTopicSlug(input);
   if (slug === preferred) return input;
-  return input.replace(/([a-z]+)(\s*)$/i, '$1s$2');
+  return input.replace(/([a-z]+)s(\s*)$/i, '$1$2');
 }
-export function pluralRenameTarget(oldSlug: string, topic: string): string | null {
-  const preferred = preferredPluralSlug(topic);
+// Non-null only when an existing plural URL should become the singular one.
+export function renameTarget(oldSlug: string, topic: string): string | null {
+  const preferred = preferredTopicSlug(topic);
   return oldSlug !== preferred && pluralTopicVariants(topic).includes(oldSlug) ? preferred : null;
 }

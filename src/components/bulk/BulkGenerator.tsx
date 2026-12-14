@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { preferredPluralTopic } from '../../../supabase/functions/_shared/plural-topics';
+import { preferredTopic } from '../../../supabase/functions/_shared/plural-topics';
 import { loadBulkTopicPages } from '@/lib/bulkTopics';
 import { FileStack, Play, Clock, Sparkles, Globe, LayoutTemplate, Check, X, Loader2, Pause, Trash2, Calendar, AlertTriangle, RotateCcw, ChevronLeft, ChevronRight } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -398,7 +398,7 @@ export function BulkGenerator() {
         const { data: siteRules, error } = await supabase.from('wordpress_sites').select('niche').eq('id', selectedSiteId).single();
         if (error) throw error;
         if (!/net\s*worth|biograph|celebrit/i.test(siteRules.niche || '')) {
-          topicsForJob = topicsForJob.map(t => t.is_skip ? t : { ...t, name: preferredPluralTopic(t.name) });
+          topicsForJob = topicsForJob.map(t => t.is_skip ? t : { ...t, name: preferredTopic(t.name) });
         }
       }
 

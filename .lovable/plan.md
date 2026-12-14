@@ -45,7 +45,18 @@
 ## Choices I made that you may want to change
 
 - "gift" is changed to "gifts" when it stands alone ("gift for dad", "birthday gift for mom"). It is left alone in fixed phrases where "gifts" would read wrong: "gift ideas", "gift basket", "gift card", "gift set", "gift box". Tell me if you want those changed too.
-- Recipients are only made plural where it is safe, as now: not names, ages ("1 year old"), quantities or "a/an" phrases. "gifts for wife" and words ending in y stay as they are.
+- The app only adds an "s" to the recipient when that cannot change the meaning. This is how it already works; I am not changing it.
+   - Made plural: a known person or profession word at the end of the keyword. "gifts for doctor" becomes "gifts for doctors", "gifts for dad" becomes "gifts for dads".
+   - Left exactly as typed, and not matched against a plural form:
+      - a person's name: "gifts for Emma"
+      - an age: "gifts for 1 year old boy"
+      - a number of people: "gifts for 2 sisters"
+      - "a" or "an" before the recipient: "gifts for a teacher"
+      - "gifts for wife", because the plural is "wives", not "wifes"
+      - words ending in y, because the plural is not a plain "s": "gifts for secretary" (secretaries)
+      - a recipient word that is not the last word: "gifts for doctor who loves golf"
+   - "gift" still becomes "gifts" in all of these.
+   - Tell me if you want any of these groups made plural too, for example wife to wives or secretary to secretaries.
 - Biography and net-worth sites are not affected.
 - Other sites: the rule applies to new uploads everywhere, but existing posts are only cleaned up on QTPie Gifts unless you ask for more sites.
 

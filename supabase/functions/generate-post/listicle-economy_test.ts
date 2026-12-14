@@ -23,8 +23,8 @@ Deno.test('Repairs retain 8B quality and other templates are not rerouted', () =
   assertEquals(economyModel('l27-repair'), 'meta-llama/Meta-Llama-3.1-8B-Instruct');
   assertEquals(economyModel('product'), undefined);
 });
-Deno.test('Step 1 uses ten product chunks and bounded generation', () => {
-  assertEquals(ECONOMY_CHUNK, 10);
+Deno.test('Step 1 uses six product chunks and bounded generation', () => {
+  assertEquals(ECONOMY_CHUNK, 6);
   assertEquals(economyTokenLimit('l27-prose'), 3000);
   assertEquals(economyTokenLimit('l27-structured'), 2600);
 });
@@ -252,3 +252,73 @@ Deno.test('parser: a rambling over-length reply without a final full stop is not
   assertEquals(one(ramble), undefined);
   assertEquals(one(`${ramble}.`), `${ramble}.`);
 });
+
+import { l27ChunkSize, LEGACY_ECONOMY_CHUNK, LITE_CHUNK as _LITE_CHUNK } from './listicle-economy.ts';
+import { chunkIndexes as _groups } from './listicle-top3.ts';
+const SENT = 'This ceramic mug holds a generous serving of coffee for a relaxed morning at home.';
+// A batch as the provider returns it: one prose text per group label, written for the groups of the given size.
+const batchTexts = (count: number, size: number) => Object.fromEntries(_groups(count, size).map((ids, g) =>
+  [`l27-prose-${g}`, ids.map((id) => `===ITEM ${id}===\nItem ${id} text. ${SENT}\n===END===`).join('\n')]));
+// What assembly does: regroup with the resolved size, then read each group's text by its label.
+const assemble = (count: number, texts: Record<string, string>, saved?: unknown) => {
+  const out = new Map<number, string>();
+  _groups(count, l27ChunkSize(false, true, saved)).forEach((ids, g) => {
+    for (const [id, row] of economyRows(texts[`l27-prose-${g}`] || '', ids)) out.set(id, row.description || '');
+  });
+  return out;
+};
+const allInOrder = (m: Map<number, string>, count: number) => {
+  assertEquals([...m.keys()].sort((a, b) => a - b), Array.from({ length: count }, (_, i) => i));
+  for (let id = 0; id < count; id++) assertEquals(m.get(id)?.startsWith(`Item ${id} text.`), true);
+};
+Deno.test('group size: new live and new batch work both use 6 (Lite stays 5)', () => {
+  assertEquals(l27ChunkSize(false), 6);
+  assertEquals(l27ChunkSize(false, false, 10), 6);
+  assertEquals(l27ChunkSize(true), _LITE_CHUNK);
+});
+Deno.test('group size: 30 products make five groups of six, each index exactly once and in order', () => {
+  const g = _groups(30, l27ChunkSize(false));
+  assertEquals(g.map((x) => x.length), [6, 6, 6, 6, 6]);
+  assertEquals(g.flat(), Array.from({ length: 30 }, (_, i) => i));
+});
+Deno.test('group size: non-divisible counts end in one partial group and lose nothing', () => {
+  assertEquals(_groups(23, l27ChunkSize(false)).map((x) => x.length), [6, 6, 6, 5]);
+  assertEquals(_groups(7, l27ChunkSize(false)).map((x) => x.length), [6, 1]);
+  assertEquals(_groups(5, l27ChunkSize(false)).map((x) => x.length), [5]);
+  for (const n of [1, 5, 6, 7, 11, 12, 13, 23, 29, 30]) assertEquals(_groups(n, l27ChunkSize(false)).flat(), Array.from({ length: n }, (_, i) => i));
+});
+Deno.test('group size: new batch labels are deterministic and unique', () => {
+  const labels = () => _groups(30, l27ChunkSize(false)).flatMap((_, g) => [`l27-prose-${g}`, `l27-structured-${g}`]);
+  assertEquals(labels(), labels());
+  assertEquals(new Set(labels()).size, 10);
+});
+Deno.test('group size: a batch prepared before the change (no saved size) still assembles with groups of 10', () => {
+  assertEquals(l27ChunkSize(false, true, undefined), LEGACY_ECONOMY_CHUNK);
+  assertEquals(LEGACY_ECONOMY_CHUNK, 10);
+  for (const n of [30, 24, 13, 8]) allInOrder(assemble(n, batchTexts(n, 10)), n);
+  // Lite batches were always 5 and stay 5.
+  assertEquals(l27ChunkSize(true, true, undefined), 5);
+});
+Deno.test('group size: regrouping an old batch by the new size would lose paid items, which is why assembly never does', () => {
+  const texts = batchTexts(30, 10);
+  const wrong = new Map<number, string>();
+  _groups(30, 6).forEach((ids, g) => { for (const [id, row] of economyRows(texts[`l27-prose-${g}`] || '', ids)) wrong.set(id, row.description || ''); });
+  assertEquals(wrong.size < 30, true);
+});
+Deno.test('group size: a newly prepared batch (saved size 6) assembles with groups of 6', () => {
+  for (const n of [30, 23, 7]) allInOrder(assemble(n, batchTexts(n, 6), 6), n);
+  // The saved size wins even if the current size changes again later.
+  allInOrder(assemble(30, batchTexts(30, 10), 10), 30);
+});
+Deno.test('group size: an unreadable saved size fails loudly instead of being guessed', () => {
+  for (const bad of [0, -1, 2.5, 'six', {}]) {
+    let threw = false;
+    try { l27ChunkSize(false, true, bad); } catch { threw = true; }
+    assertEquals(threw, true);
+  }
+});
+Deno.test('group size: repair labels stay bound to the absolute product index', () => {
+  assertEquals(l27RepairLabel(0, 17, 'd'), 'l27-repair-0-17-d');
+  assertEquals(l27RepairLabel(0, 29, 's'), 'l27-repair-0-29-s');
+});
+import { l27RepairLabel } from './listicle-economy.ts';

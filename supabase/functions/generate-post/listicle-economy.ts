@@ -3,7 +3,9 @@ import JSON5 from 'npm:json5@2.2.3';
 export const ECONOMY_PROSE = 'meta-llama/Meta-Llama-3.1-8B-Instruct';
 export const ECONOMY_STRUCTURED = 'meta-llama/Llama-3.2-1B-Instruct';
 export const ECONOMY_PROSE_TURBO = 'meta-llama/Meta-Llama-3.1-8B-Instruct-Turbo';
-export const ECONOMY_CHUNK = 10;
+export const ECONOMY_CHUNK = 6;
+/** Group size of every batch prepared before the size was saved with it. Never change: paid results are bound to it. */
+export const LEGACY_ECONOMY_CHUNK = 10;
 /** Job ai_model for Listicle 2027 Economy with Turbo 8B prose/repairs (cheaper output). */
 export const L27_TURBO = 'llama-turbo';
 export const isL27Turbo = (aiModel: unknown) => String(aiModel || '').trim().toLowerCase() === L27_TURBO;
@@ -14,6 +16,16 @@ export const economyProseFor = (aiModel: unknown) => isL27Turbo(aiModel) || isL2
 export const LITE_FACTS_MAX = 220, LITE_TITLE_MAX = 70;
 /** Lite groups are smaller: 8B Turbo JSON degraded after ~5 items in tests. */
 export const LITE_CHUNK = 5;
+/** Items per writing group. New work (live and batch prepare) uses the current size. Batch assembly reuses the size
+ *  saved at prepare, because l27-prose-N / l27-structured-N / l27-combined-N results belong to the groups they were
+ *  written for; a batch saved without a size was prepared before sizes were saved, when groups were 10 (Lite 5). */
+export function l27ChunkSize(lite: boolean, assembling = false, saved?: unknown): number {
+  if (!assembling) return lite ? LITE_CHUNK : ECONOMY_CHUNK;
+  if (saved == null) return lite ? LITE_CHUNK : LEGACY_ECONOMY_CHUNK;
+  const n = Number(saved);
+  if (!Number.isInteger(n) || n < 1 || n > 100) throw new Error(`Listicle 2027 batch has an unreadable group size: ${String(saved)}`);
+  return n;
+}
 
 export function economyModel(label: string, prose: string = ECONOMY_PROSE): string | undefined {
   if (label === 'l27-prose' || label === 'l27-repair' || label === 'l27-combined') return prose;

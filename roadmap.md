@@ -48,3 +48,5 @@
 - [x] Saved keywords: nothing to rename, the Topics list is empty on every site
 - [x] Several posts for one keyword: keep one, redirect + private the rest (test redirect on a private test post first), history + restore
 - [x] Live check: upload the four doctor forms on QTPie
+
+- [ ] QTPie Turbo vs Lite comparison report (tokens, cost, repairs, quality) — waits on bulk runs a1a1a1a1-0489-4a01-8a01-000000000001 (llama-turbo, 245) and b2b2b2b2-0489-4b02-8b02-000000000002 (llama-lite, 244, queued) finishing.

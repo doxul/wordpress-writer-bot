@@ -3,21 +3,28 @@ import { expect, test } from 'bun:test';
 import { findTopicDuplicate, topicDuplicateVariants } from './topicDuplicates';
 import { preferredTopic, renameTarget } from '../../supabase/functions/_shared/plural-topics';
 
-test('plumber/plumbers match in either direction and prefer an existing singular URL', () => {
-  expect(findTopicDuplicate('gifts for plumbers', new Set(['gifts-for-plumber']), 'gifts')).toBe('gifts-for-plumber');
-  expect(findTopicDuplicate('gifts for plumber', new Set(['gifts-for-plumbers']), 'gifts')).toBe('gifts-for-plumbers');
-  expect(findTopicDuplicate('gifts for plumbers', new Set(['gifts-for-plumber', 'gifts-for-plumbers']), 'gifts')).toBe('gifts-for-plumber');
+test('the four doctor forms are one keyword and only "gifts for doctors" is kept', () => {
+  const forms = ['gifts for doctors', 'gift for doctors', 'gifts for doctor', 'gift for doctor'];
+  for (const k of forms) {
+    expect(preferredTopic(k)).toBe('gifts for doctors');
+    for (const other of forms) expect(findTopicDuplicate(k, new Set([other.replace(/ /g, '-')]), 'gifts')).toBe(other.replace(/ /g, '-'));
+  }
+  expect(findTopicDuplicate('gift for doctor', new Set(['gifts-for-doctor', 'gifts-for-doctors']), 'gifts')).toBe('gifts-for-doctors');
 });
-test('regular-s professions and family recipients use the singular keyword', () => {
+test('regular-s professions and family recipients use the plural keyword', () => {
   for (const word of ['plumber', 'dad', 'mom', 'mother', 'engineer']) {
-    expect(preferredTopic(`gifts for ${word}s`)).toBe(`gifts for ${word}`);
-    expect(preferredTopic(`gifts for ${word}`)).toBe(`gifts for ${word}`);
+    expect(preferredTopic(`gifts for ${word}s`)).toBe(`gifts for ${word}s`);
+    expect(preferredTopic(`gifts for ${word}`)).toBe(`gifts for ${word}s`);
   }
 });
-test('an existing singular URL is kept; only an existing plural URL is renamed to singular', () => {
-  expect(renameTarget('gifts-for-plumber', 'gifts for plumbers')).toBeNull();
-  expect(renameTarget('gifts-for-plumbers', 'gifts for plumber')).toBe('gifts-for-plumber');
-  expect(renameTarget('gifts-for-plumbers', 'gifts for plumbers')).toBe('gifts-for-plumber');
+test('every non-plural URL is renamed to "gifts-for-doctors"; the plural URL is kept', () => {
+  for (const slug of ['gift-for-doctors', 'gifts-for-doctor', 'gift-for-doctor']) expect(renameTarget(slug, 'gifts for doctors')).toBe('gifts-for-doctors');
+  expect(renameTarget('gifts-for-doctors', 'gift for doctor')).toBeNull();
+});
+test('"gift" becomes "gifts" except in fixed phrases', () => {
+  expect(preferredTopic('birthday gift for mom')).toBe('birthday gifts for moms');
+  expect(preferredTopic('gift for 1 year old boy')).toBe('gifts for 1 year old boy');
+  for (const k of ['gift ideas for kids', 'gift basket for kids', 'gift card for kids', 'gift set for kids', 'gift box for kids']) expect(preferredTopic(k)).toBe(k);
 });
 test('personal names, quantities, ages, occasions and direction stay protected', () => {
   for (const keyword of ['gifts for James', 'gifts for Chris', 'gifts for boss', 'gifts for kids', 'gifts for a dad', 'gifts for 2 dads', 'gifts for 1 year old boy', 'gifts from mom', 'gifts for dad birthday']) expect(preferredTopic(keyword)).toBe(keyword);

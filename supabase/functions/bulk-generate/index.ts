@@ -2842,7 +2842,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           }
           try {
             correctionsThisPass++;
-            await setActivity(`Correcting URL to singular: ${dup.topic.name}`);
+            await setActivity(`Correcting URL to plural: ${dup.topic.name}`);
             const corrected = await correctTopicUrl(supabase, { ...siteInfo, id: job.site_id }, matched, dup.topic.name, 'bulk');
             if (corrected.changed) (dup as any).matchedSlug = corrected.slug;
           } catch (error) {

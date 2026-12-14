@@ -221,7 +221,7 @@ export function Topics() {
         if (liveHit) {
           if (renameTarget(liveHit, line)) {
             if (wordpressSlugs.has(liveHit)) {
-              setQualityProgress(`Updating URL to singular: ${line}`);
+              setQualityProgress(`Updating URL to plural: ${line}`);
               try {
                 const corrected = await requestUrlCorrection(bulkSiteId, liveHit, line);
                 if (corrected?.changed && corrected.slug) {
@@ -256,8 +256,8 @@ export function Topics() {
     if (urlsChanged || urlFailures.length) {
       const first = urlFailures[0];
       toast({
-        title: urlFailures.length ? `${urlFailures.length.toLocaleString()} URL change${urlFailures.length === 1 ? '' : 's'} failed` : 'Existing URLs changed to singular',
-        description: `${urlsChanged.toLocaleString()} existing URL${urlsChanged === 1 ? '' : 's'} changed to singular.${first ? ` Failed: "${first.topic}" — ${first.error}${urlFailures.length > 1 ? ` (and ${urlFailures.length - 1} more)` : ''}. These keywords were still skipped as duplicates; your upload continued.` : ''}`,
+        title: urlFailures.length ? `${urlFailures.length.toLocaleString()} URL change${urlFailures.length === 1 ? '' : 's'} failed` : 'Existing URLs changed to plural',
+        description: `${urlsChanged.toLocaleString()} existing URL${urlsChanged === 1 ? '' : 's'} changed to plural.${first ? ` Failed: "${first.topic}" — ${first.error}${urlFailures.length > 1 ? ` (and ${urlFailures.length - 1} more)` : ''}. These keywords were still skipped as duplicates; your upload continued.` : ''}`,
         variant: urlFailures.length ? 'destructive' : undefined,
       });
     }
@@ -702,7 +702,7 @@ export function Topics() {
             <div>
               <Label className="text-sm">Skip AI quality check (duplicates only)</Label>
               <p className="text-xs text-muted-foreground mt-0.5">
-                No AI review. Checks WordPress and saved topics for duplicates, keeping singular recipients.
+                No AI review. Checks WordPress and saved topics for duplicates, keeping plural recipients and "gifts".
               </p>
             </div>
             <Switch checked={skipAiCheck && !markAsSkip} onCheckedChange={setSkipAiCheck} disabled={markAsSkip} />

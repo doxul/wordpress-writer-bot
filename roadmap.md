@@ -41,3 +41,10 @@
 
 - [x] Add plural-first recipient duplicates to Topics and Bulk with verified slug-only URL corrections; deployed and live private-post upload verified without changing title/content/status.
 - [x] Store and display per-site URL correction history; desktop/mobile and reload verified, temporary private post/history removed; 23 Bun and 8 Deno checks passed. RankMath redirect installation remains site-controlled and its confirmation is shown honestly.
+
+## Plural-first keywords (14 Dec 2026)
+- [ ] Shared rule: "gift" → "gifts", recipient plural; Topics, Bulk form and bulk run use it; tests from the doctor examples; deploy
+- [ ] Put QTPie's singular-renamed URLs back to plural (loop check on the first)
+- [ ] Rename QTPie saved keywords back to plural / "gifts", remove collisions and list them
+- [ ] Several posts for one keyword: keep one, redirect + private the rest (test redirect on a private test post first), history + restore
+- [ ] Live check: upload the four doctor forms on QTPie

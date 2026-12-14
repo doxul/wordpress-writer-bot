@@ -2,3 +2,4 @@
 - Share regular-s recipient matching through `plural-topics.ts`; never normalize personal names, ages or explicit quantities — protects recipient meaning.
 - URL corrections use `topic-url-correction.ts`, durable snapshots, collision guards and slug-only read-back verification; history reads exclude snapshots, and bulk bounds corrections per invocation — prevents article changes, lost retries and oversized reads.
 - A failed URL correction never blocks a Topics upload or a bulk run; the keyword is still skipped as a duplicate — one slow WordPress reply used to discard a whole upload.
+- Several published posts for one keyword are merged by `topic-url-merge.ts` (tested): the loser goes private before its slug is parked, then the keeper hops through the old slug so WordPress's own old-slug redirect serves it — the SEO plugin's redirect API reports success without saving.

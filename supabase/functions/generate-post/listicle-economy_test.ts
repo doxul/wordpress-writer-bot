@@ -1,5 +1,5 @@
 import { assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
-import { ECONOMY_CHUNK, economyModel, economyTokenLimit, economyPrompts, economyRows, copiedPhrases, economyProseFor, l27BatchPrompt } from './listicle-economy.ts';
+import { ECONOMY_CHUNK, economyModel, economyTokenLimit, economyPrompts, economyRows, economyProseFor, l27BatchPrompt } from './listicle-economy.ts';
 import { normalizeCategory } from './listicle-2027.ts';
 import { descriptionLengthOk } from './listicle-economy.ts';
 
@@ -64,10 +64,6 @@ Deno.test('Truncated prose requires repair instead of accepting an incomplete it
   assertEquals(economyRows('===ITEM 7===\nTruncated response', [7]).size, 0);
 });
 
-Deno.test('Targeted repair identifies the exact six-word Amazon phrase to avoid', () => {
-  assertEquals(copiedPhrases('It covers every year since the day of birth.', ['Every year since the day of birth']), ['every year since the day of', 'year since the day of birth']);
-  assertEquals(copiedPhrases('A useful gift for everyday comfort.', ['Warm fleece blanket']), []);
-});
 import { l27MinOk as _l27MinOk } from "./listicle-economy.ts";
 Deno.test("l27MinOk: 5 or more products publishes", () => {
   if (!_l27MinOk(5) || !_l27MinOk(30) || _l27MinOk(4)) throw new Error("min rule broken");

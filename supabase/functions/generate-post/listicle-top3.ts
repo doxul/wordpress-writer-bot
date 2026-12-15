@@ -604,29 +604,43 @@ export function productNameWords(title: string): string[] {
   return [...new Set(out)];
 }
 
-/** Runs of n+ consecutive words the description shares with Amazon's name or bullets, each with the
- *  distinctive words that make it copying (empty when the run is only name, spec and joining words). */
-export function copiedRuns(desc: string, p: FactSource, n = 6): { run: string; words: number; distinctive: string[]; recipients: string[] }[] {
-  const d = copyTokens(desc);
+type CopiedRun = { run: string; words: number; distinctive: string[]; recipients: string[] };
+/** Every n-word sequence in Amazon's name and bullets. */
+function copySourceRuns(p: FactSource, n: number): Set<string> {
   const src = new Set<string>();
   for (const t of [p.title, ...(p.features || [])]) {
     const w = copyTokens(t || '');
     for (let i = 0; i + n <= w.length; i++) src.add(w.slice(i, i + n).join(' '));
   }
+  return src;
+}
+/** Words that never count as copied wording for this product: its name, brand, specs, numbers and joining words. */
+function copyPlainWord(p: FactSource): (w: string) => boolean {
   const name = new Set([...productNameWords(p.title), ...copyTokens(p.brand || '')]);
-  const plain = (w: string) => COPY_STOP.has(w) || COPY_SPEC.has(w) || GENERIC_NAME_WORDS.has(w) || name.has(w) || /\d/.test(w) || w.length < 2;
-  const out: { run: string; words: number; distinctive: string[]; recipients: string[] }[] = [];
+  return (w) => COPY_STOP.has(w) || COPY_SPEC.has(w) || GENERIC_NAME_WORDS.has(w) || name.has(w) || /\d/.test(w) || w.length < 2;
+}
+const describeRun = (words: string[], plain: (w: string) => boolean): CopiedRun => ({
+  run: words.join(' '), words: words.length,
+  distinctive: [...new Set(words.filter((w) => !plain(w) && !COPY_RECIPIENTS.has(w)))],
+  recipients: [...new Set(words.filter((w) => COPY_RECIPIENTS.has(w)))],
+});
+/** The one copy verdict for a shared run; the validator and the repair hints both use it. */
+const isCopiedRun = (r: CopiedRun, minDistinct = COPY_DISTINCT_MIN) =>
+  r.distinctive.length >= minDistinct || r.recipients.length >= 3 || r.words > COPY_RUN_MAX;
+
+/** Runs of n+ consecutive words the description shares with Amazon's name or bullets, each with the
+ *  distinctive words that make it copying (empty when the run is only name, spec and joining words). */
+export function copiedRuns(desc: string, p: FactSource, n = 6): CopiedRun[] {
+  const d = copyTokens(desc);
+  const src = copySourceRuns(p, n);
+  const plain = copyPlainWord(p);
+  const out: CopiedRun[] = [];
   let start = -1;
   for (let i = 0; i <= d.length - n + 1; i++) {
     const hit = i + n <= d.length && src.has(d.slice(i, i + n).join(' '));
     if (hit) { if (start < 0) start = i; continue; }
     if (start < 0) continue;
-    const words = d.slice(start, i - 1 + n);
-    out.push({
-      run: words.join(' '), words: words.length,
-      distinctive: [...new Set(words.filter((w) => !plain(w) && !COPY_RECIPIENTS.has(w)))],
-      recipients: [...new Set(words.filter((w) => COPY_RECIPIENTS.has(w)))],
-    });
+    out.push(describeRun(d.slice(start, i - 1 + n), plain));
     start = -1;
   }
   return out;
@@ -636,7 +650,28 @@ export function copiedRuns(desc: string, p: FactSource, n = 6): { run: string; w
 export function copiesAmazonWording(desc: string, p: FactSource, n = 6, minDistinct = COPY_DISTINCT_MIN): boolean {
   if (!desc) return false;
   if (RECIPIENT_LIST_RE.test(desc)) return true;
-  return copiedRuns(desc, p, n).some((r) => r.distinctive.length >= minDistinct || r.recipients.length >= 3 || r.words > COPY_RUN_MAX);
+  return copiedRuns(desc, p, n).some((r) => isCopiedRun(r, minDistinct));
+}
+
+/** Phrases a rewrite must avoid: only wording the validator itself rejects as copied for this product.
+ *  From each rejected run it takes the shortest stretches that are rejected on their own, so product names,
+ *  specs, measurements, materials and joining words are never banned by themselves. */
+export function copiedPhrases(desc: string, p: FactSource, max = 12, n = 6): string[] {
+  const plain = copyPlainWord(p);
+  const out: string[] = [];
+  for (const r of copiedRuns(desc, p, n)) {
+    if (!isCopiedRun(r)) continue;
+    const w = r.run.split(' ');
+    for (let len = n; len <= w.length; len++) {
+      const hits: string[] = [];
+      for (let i = 0; i + len <= w.length; i++) {
+        const part = w.slice(i, i + len);
+        if (isCopiedRun(describeRun(part, plain))) hits.push(part.join(' '));
+      }
+      if (hits.length) { out.push(...hits); break; }
+    }
+  }
+  return [...new Set(out)].slice(0, max);
 }
 
 /** Looser Amazon searches for listicle_top3, tried only when the exact title

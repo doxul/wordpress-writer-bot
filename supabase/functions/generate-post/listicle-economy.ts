@@ -94,13 +94,6 @@ const itemLines = (items: EconomyInput[], brief: boolean) => items
   .map((i) => `[#${i.id}] ${promptTitle(i.title)} | ${(brief && i.briefFacts) || i.facts}`.replace(/\s+/g, ' ').trim()).join('\n');
 export interface EconomyOutput { id: number; title: string; description: string; pros: string[]; cons: string[] }
 
-export function copiedPhrases(description: string, sources: string[]): string[] {
-  const words = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().split(/\s+/);
-  const runs = (s: string) => { const w = words(s); return w.slice(0, Math.max(0, w.length - 5)).map((_, i) => w.slice(i, i + 6).join(' ')); };
-  const sourceRuns = new Set(sources.flatMap(runs));
-  return [...new Set(runs(description).filter((s) => sourceRuns.has(s)))].slice(0, 12);
-}
-
 export function economyPrompts(topic: string, rules: string, items: EconomyInput[]) {
   const shared = rules.replace(/\{\{PRODUCT_TITLE\}\}|\{product_title\}|\{product_name\}/g, 'the corresponding Amazon item')
     .replace(/\{\{TOPIC\}\}|\{topic\}/g, topic);

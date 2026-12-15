@@ -2,14 +2,14 @@ import { DI_VISION_CHAIN, DI_VISION_PRIMARY, parseVisionJson } from './vision-ch
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { recipeImageQueries } from './recipe-image-queries.ts';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { l27ChunkSize, ECONOMY_PROSE, economyModel, economyTokenLimit, economyPrompts, economyRows, economyCriteria, copiedPhrases, economyProseFor, ECONOMY_PROSE_TURBO, l27BatchPrompt, l27RepairLabel, type L27BatchPrompt, isL27Lite, liteCombinedPrompt, LITE_FACTS_MAX, L27_MIN_PRODUCTS, extrasShort, BRIEF_FACTS_MAX, needsBatchRepair, descriptionLengthOk } from './listicle-economy.ts';
+import { l27ChunkSize, ECONOMY_PROSE, economyModel, economyTokenLimit, economyPrompts, economyRows, economyCriteria, economyProseFor, ECONOMY_PROSE_TURBO, l27BatchPrompt, l27RepairLabel, type L27BatchPrompt, isL27Lite, liteCombinedPrompt, LITE_FACTS_MAX, L27_MIN_PRODUCTS, extrasShort, BRIEF_FACTS_MAX, needsBatchRepair, descriptionLengthOk } from './listicle-economy.ts';
 import { spreadParagraphs, stepLinesHtml, wordCount, flattenSteps } from './recipe-spacing.ts';
 import { resolveDeepinfraLiveModel, deepinfraLiveError } from './deepinfra-live.ts';
 import { infolistImageQueries, hostMatchesItem, ogImageFromHtml, rankItemCandidates, itemVisionPrompt, bannerFileName, ITEM_TRUSTED_SCORE, type ItemImageCandidate } from './infolist-images.ts';
 import { infolistNamesPrompt, parseInfolistNames, splitInfolistNames, infolistChunkPrompt, mergeInfolistChunks } from './infolist-chunks.ts';
 import { needsListicleRepair, LISTICLE_LLAMA, isListicleLlamaOnly, isListicleMistralOnly, isListicleLlamaQwen, LISTICLE_QWEN, isListicleDeepSeekOnly, resolveListicleModel, listicleRepairModel } from './listicle-models.ts';
 import { l27FallbackQueries, l27KeepProduct, L27_POOL_GOAL } from './l27-search.ts';
-import { pickTop3ByReviews, pickTop3ByReviewOrder, top3AmazonQuery, top3BroaderQueries, pickTop3ByAmazonOrder, audienceGender, productConflictsAudience, audienceAge, productConflictsAge, nameFromAmazonTitle, acceptProductName, acceptLooseProductName, productNameKey, buildTop3Section, buildTop3ProductBlock, amazonButtonStyle, top3FontStyle, buildExtrasPrompt, parseExtras, stripIntroPreamble, isRefusalDescription, chunkIndexes, TOP3_DESC_CHUNK, productFactSheet, itemTypeWord, descriptionDrifts, isFillerOnlyName, isVagueProductName, properCaseName, nameMatchesDescription, factFallbackName, copiesAmazonWording, moreHeading, listOrderTopLast } from './listicle-top3.ts';
+import { pickTop3ByReviews, pickTop3ByReviewOrder, top3AmazonQuery, top3BroaderQueries, pickTop3ByAmazonOrder, audienceGender, productConflictsAudience, audienceAge, productConflictsAge, nameFromAmazonTitle, acceptProductName, acceptLooseProductName, productNameKey, buildTop3Section, buildTop3ProductBlock, amazonButtonStyle, top3FontStyle, buildExtrasPrompt, parseExtras, stripIntroPreamble, isRefusalDescription, chunkIndexes, TOP3_DESC_CHUNK, productFactSheet, itemTypeWord, descriptionDrifts, isFillerOnlyName, isVagueProductName, properCaseName, nameMatchesDescription, factFallbackName, copiesAmazonWording, copiedPhrases, moreHeading, listOrderTopLast } from './listicle-top3.ts';
 import { brandPalette, build2027Card, toBlocks2027, pickDealItems, renderDealsBox, renderCriteriaBox, buildCriteriaPrompt, cleanCriteria, fallbackCriteria, build2027FilterBar, build2027Styles, build2027Script, buildCategoryPrompt, parseCategories, normalizeCategory, l27ItemCount, PRICE_BANDS, priceBandOf, pickByPriceBands, giftIdeasHeading } from './listicle-2027.ts';
 import { createClient as createAuthClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { scoreResearch, groundingReport } from "../_shared/grounding.ts";
@@ -1537,7 +1537,7 @@ async function generateEconomyProducts(products: AmazonProduct[], topic: string,
       for (let repair = 0; repair < 2 && (!description || !detail?.title || !detail?.pros?.length || !detail?.cons?.length || (repair === 0 && (weakName() || extrasShort(detail)))); repair++) {
         // Only failed fields for this product are paid for again; successful prose is retained.
         const single = economyPrompts(topic, rules, [{ id, title: product.title, facts: productFactSheet(product), briefFacts: productFactSheet(product, BRIEF_FACTS_MAX) }]);
-        const forbidden = copiedPhrases(lastDescription, [product.title, ...(product.features || [])]);
+        const forbidden = copiedPhrases(lastDescription, product);
         const noun = itemTypeWord(product);
         const repairRules = rules.replace(/\{\{PRODUCT_TITLE\}\}|\{product_title\}|\{product_name\}/g, 'this item').replace(/\{\{TOPIC\}\}|\{topic\}/g, topic);
         const rewrite = lastDescription

@@ -362,3 +362,89 @@ Deno.test('copy: no meaningful overlap passes, and the name exemption needs the 
   assertEquals(copiesAmazonWording('A soft play set that keeps a busy toddler moving on rainy afternoons.', BLOCKS), false);
   assertEquals(copiesAmazonWording('', BLOCKS), false);
 });
+
+// ---- Repair hints: only wording the copy validator rejects may be banned in a rewrite ----
+import { copiedPhrases as _hints } from './listicle-top3.ts';
+const HINT_TUMBLER = {
+  title: 'Brumate Insulated Coffee Tumbler 20 oz, Stainless Steel Travel Mug | Leakproof Lid',
+  brand: 'Brumate',
+  features: [
+    'Keeps drinks hot for 6 hours and cold for 24 hours thanks to triple wall vacuum insulation',
+    'Made of stainless steel and bpa free plastic in black, white and navy blue',
+    'Our cheerful sunrise pattern brightens sleepy mornings before work every single day',
+  ],
+};
+/** Invariant: each hint, read on its own, is rejected by the production validator for that product. */
+const allRejected = (hints: string[], p: { title: string; features?: string[]; brand?: string }) =>
+  hints.forEach((h) => assertEquals(copiesAmazonWording(h, p), true, `validator allows hint: ${h}`));
+Deno.test('hints 1: product names are not forbidden', () => {
+  assertEquals(_hints('The Tiny Land Soft Foam Climbing Blocks for Toddlers give a one-year-old a safe place to climb.', BLOCKS), []);
+  assertEquals(_hints('The Brumate Insulated Coffee Tumbler 20 oz keeps her coffee warm on the commute.', HINT_TUMBLER), []);
+});
+Deno.test('hints 2: technical specifications and measurements are not forbidden', () => {
+  assertEquals(_hints('This anniversary shirt has a double-needle sleeve and bottom hem, so the seams hold up.', SHIRT), []);
+  assertEquals(_hints("These covers fit women's shoe sizes 6-12 without stretching.", BLOCKS), []);
+});
+Deno.test('hints 3: materials and colors are not forbidden', () => {
+  assertEquals(_hints('It is made of stainless steel and bpa free plastic that wipes clean.', HINT_TUMBLER), []);
+  assertEquals(_hints('You can pick this plastic in black, white and navy blue to match her kitchen.', HINT_TUMBLER), []);
+});
+Deno.test('hints 4: joining words alone are not forbidden', () => {
+  const p = { title: 'Desk Lamp', features: ['It is the one that you can have for all of your work'] };
+  assertEquals(_hints('It is the one that you can have for all of your late nights.', p), []);
+});
+Deno.test('hints 5: a six-word run with only one distinctive word is not forbidden', () => {
+  const d = 'The pocket knife is made of stainless steel and natural olive wood.';
+  assertEquals(_runs(d, KNIFE)[0].distinctive, ['natural']);
+  assertEquals(_hints(d, KNIFE), []);
+});
+Deno.test('hints 6: a six-word run with two or more distinctive words is forbidden', () => {
+  const hints = _hints('This shirt retains its shape and dries quickly after every wash.', SHIRT);
+  assertEquals(hints, ['this shirt retains its shape and', 'shirt retains its shape and dries', 'retains its shape and dries quickly']);
+  allRejected(hints, SHIRT);
+});
+Deno.test('hints 7: genuine copied wording is still forbidden, without the product name in front of it', () => {
+  const d = 'The Tiny Land Soft Foam Climbing Blocks for Toddlers strikes the perfect balance between resilience and comfort for her first steps.';
+  const hints = _hints(d, BLOCKS);
+  assertEquals(hints.includes('strikes the perfect balance between resilience'), true);
+  assertEquals(hints.some((h) => h.startsWith('tiny land soft foam climbing blocks')), false);
+  allRejected(hints, BLOCKS);
+  const sunrise = _hints('Our cheerful sunrise pattern brightens sleepy mornings before work, which she will love.', HINT_TUMBLER);
+  assertEquals(sunrise[0], 'our cheerful sunrise pattern brightens sleepy');
+  allRejected(sunrise, HINT_TUMBLER);
+});
+Deno.test('hints 8: distinctive words far apart give one longer phrase the validator rejects', () => {
+  const d = 'This knife is made of stainless steel and natural olive wood, engineered to feel smooth and steady in his hand.';
+  const hints = _hints(d, KNIFE);
+  assertEquals(hints.length > 0, true);
+  allRejected(hints, KNIFE);
+});
+Deno.test('hints 9: stacked recipients and pasted keyword names are forbidden', () => {
+  const jacket = { title: 'Heated Jacket for Women Her Sister Mom Girlfriend Aunt Best Friend Grandma Wife Daughter Useful Gift' };
+  const hints = _hints('This jacket suits her sister mom girlfriend aunt best friend equally well on cold days.', jacket);
+  assertEquals(hints.length > 0, true);
+  allRejected(hints, jacket);
+  const stuffed = { title: '85th Birthday Gifts for Women Happy 85 Year Old Birthday Gifts for Women Unique 1941 Gift for 85 Year Old Woman Mug' };
+  const pasted = _hints('The 85th Birthday Gifts for Women Happy 85 Year Old Birthday Gifts for Women Unique 1941 Gift is a nice mug.', stuffed);
+  assertEquals(pasted.length > 0, true);
+  allRejected(pasted, stuffed);
+});
+Deno.test('hints 10: hints agree with the validator verdict and keep the 12-phrase cap', () => {
+  const cases: [string, typeof BLOCKS | typeof KNIFE][] = [
+    ['Specially designed for babies and toddlers, this Montessori soft climbing set is a gift she can grow with.', BLOCKS],
+    ['Parents will like that the set strikes the perfect balance between resilience and comfort for little explorers.', BLOCKS],
+    ['These foam blocks were made with babies and toddlers in mind, so they are gentle on a fall.', BLOCKS],
+    ['The pocket knife is made of stainless steel and natural olive wood, which gives it a warm look.', KNIFE],
+    ['It is engineered to feel smooth and steady in his hand for decades of everyday carry.', KNIFE],
+  ];
+  for (const [d, p] of cases) {
+    const hints = _hints(d, p);
+    // A description the validator accepts gets no hints; one it rejects for copied runs gets at least one.
+    assertEquals(hints.length > 0, copiesAmazonWording(d, p), d);
+    assertEquals(hints.length <= 12, true);
+    allRejected(hints, p);
+  }
+  assertEquals(_hints('A useful gift for everyday comfort.', { title: 'Warm fleece blanket' }), []);
+  assertEquals(_hints('', BLOCKS), []);
+});
+

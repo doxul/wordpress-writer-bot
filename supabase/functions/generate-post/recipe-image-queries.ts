@@ -43,3 +43,19 @@ export function recipeImageQueries(topic: string): string[] {
   if (last && meaningful.length < 2) push(/s$/.test(last) ? last : `${last}s`);
   return out.slice(0, 6);
 }
+
+// Describing words a real photo's file name or page title rarely repeats
+// ("basic scones" photos are named scones.jpg). Only the dish noun is required
+// to keep a candidate; the vision check still confirms it shows that dish.
+const PHOTO_WORDS = new Set(['food', 'photo', 'photos', 'image', 'images', 'picture', 'pictures']);
+
+/** The main dish noun a recipe photo's URL/title must mention, or '' when none. */
+export function recipeSubjectNoun(subject: string): string {
+  const all = words(subject).filter(w => !/^\d+$/.test(w) && !PHOTO_WORDS.has(w));
+  let core = all.filter(w => !FILLER.has(w));
+  if (core.length === 0) core = all.filter(w => SOFT_BRANDS.has(w) || !FILLER.has(w));
+  const cut = core.findIndex((w, i) => i > 0 && CLAUSE.has(w));
+  const head = (cut > 0 ? core.slice(0, cut) : core).filter(w => !CLAUSE.has(w));
+  const meaningful = head.filter(w => w.length > 2 && w !== 'm&m');
+  return (meaningful[meaningful.length - 1] || '').replace(/'s$/, '');
+}

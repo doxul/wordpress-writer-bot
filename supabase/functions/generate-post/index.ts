@@ -1,6 +1,6 @@
 import { DI_VISION_CHAIN, DI_VISION_PRIMARY, parseVisionJson } from './vision-chain.ts';
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
-import { recipeImageQueries } from './recipe-image-queries.ts';
+import { recipeImageQueries, recipeSubjectNoun } from './recipe-image-queries.ts';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { l27ChunkSize, ECONOMY_PROSE, economyModel, economyTokenLimit, economyPrompts, economyRows, economyCriteria, economyProseFor, ECONOMY_PROSE_TURBO, l27BatchPrompt, l27RepairLabel, type L27BatchPrompt, isL27Lite, liteCombinedPrompt, LITE_FACTS_MAX, L27_MIN_PRODUCTS, extrasShort, BRIEF_FACTS_MAX, needsBatchRepair, descriptionLengthOk } from './listicle-economy.ts';
 import { spreadParagraphs, stepLinesHtml, wordCount, flattenSteps } from './recipe-spacing.ts';
@@ -3241,6 +3241,9 @@ async function searchFeaturedImageOnce(topic: string, subjectName?: string): Pro
     ? allTokens.filter(t => t.length >= 2)
     : allTokens.filter(t => t.length >= 4);
   const subjLastToken = allTokens.length ? allTokens[allTokens.length - 1] : '';
+  // Recipes: only the dish noun must appear ("basic scones" photos are scones.jpg);
+  // the food vision check still confirms the photo shows that dish.
+  const foodNoun = foodMode ? recipeSubjectNoun(subj) : '';
   const tinyEditDistance = (a: string, b: string): number => {
     if (a === b) return 0;
     if (Math.abs(a.length - b.length) > 1) return 2;
@@ -3269,6 +3272,7 @@ async function searchFeaturedImageOnce(topic: string, subjectName?: string): Pro
     if (subjTokens.length === 0) return true;
     const meta = typeof candidateOrUrl === 'string' ? candidateMeta.get(candidateOrUrl) : candidateOrUrl;
     const u = [url, meta?.title || '', meta?.pageUrl || ''].join(' ').toLowerCase();
+    if (foodNoun) return tokenAppears(foodNoun, u);
     // Multi-token names (e.g. "pepi sonuga", "dc curry") must match ALL tokens
     // to avoid matching unrelated people who share a single token.
     if (subjTokens.length >= 2) {
@@ -3690,7 +3694,9 @@ async function searchFeaturedImageOnce(topic: string, subjectName?: string): Pro
         // sharing the surname (Steph Curry photo on a Don/DC Curry post).
         if (!softFallback) {
           const u2 = u.toLowerCase();
-          const ok = subjTokens.length >= 2
+          const ok = foodNoun
+            ? tokenAppears(foodNoun, u2)
+            : subjTokens.length >= 2
             ? subjTokens.every(t => u2.includes(t))
             : (subjLastToken ? u2.includes(subjLastToken) : false);
           if (ok && !badVisual) softFallback = u;

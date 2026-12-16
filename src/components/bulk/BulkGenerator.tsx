@@ -21,6 +21,7 @@ import { useAppStore } from '@/stores/appStore';
 import { useToast } from '@/hooks/use-toast';
 import { supabase } from '@/integrations/supabase/client';
 import type { AIProvider } from '@/types';
+import { bulkJobStyle } from '@/lib/bulkJobStyle';
 import { DEEPINFRA_DEFAULT_MODEL, DEEPINFRA_RECIPE_HYBRID_MODEL, DEEPINFRA_LISTICLE_LLAMA_ONLY, DEEPINFRA_LISTICLE_LLAMA_QWEN, DEEPINFRA_LISTICLE_DEEPSEEK_ONLY, DEEPINFRA_L27_TURBO, DEEPINFRA_L27_LITE, resolveBulkModel } from '@/lib/bulkModelSelection';
 
 const mistralModels = [
@@ -426,8 +427,7 @@ export function BulkGenerator() {
           prioritize_creator: prioritizeCreator,
           use_research: useResearch,
           use_batch: useBatch,
-          style_color: isTop3Like && /^#[0-9a-fA-F]{6}$/.test(styleColor) ? styleColor : null,
-          style_font: isTop3Like && styleFont ? styleFont : null,
+          ...bulkJobStyle(selectedTemplate, styleColor, styleFont, isTop3Like),
         })
         .select()
         .single();

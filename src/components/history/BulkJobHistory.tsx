@@ -349,10 +349,18 @@ export function BulkJobHistory() {
     try {
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) throw new Error('Not authenticated');
+      // The retry keeps the look of the job it came from.
+      const { data: look } = await supabase
+        .from('bulk_generation_jobs')
+        .select('style_color, style_font')
+        .eq('id', job.id)
+        .maybeSingle();
       const { data: newJob, error: insertError } = await supabase
         .from('bulk_generation_jobs')
         .insert({
           user_id: user.id,
+          style_color: look?.style_color ?? null,
+          style_font: look?.style_font ?? null,
           template_id: job.template_id,
           ai_provider: job.ai_provider,
           ai_model: job.ai_model,

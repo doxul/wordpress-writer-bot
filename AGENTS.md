@@ -35,4 +35,6 @@
 - Slug sync prunes rows older than a fully successful pass; Topics Add syncs first; bulk re-confirms cache hits (`wp-gone.ts`) — stale slugs skipped fresh topics.
 - Bulk Add may skip AI review (duplicates-only); dup check is skipped only in Skip Topics mode.
 
+- Bulk jobs snapshot `style_color`/`style_font` at start for every template via tested `src/lib/bulkJobStyle.ts`; Retry Failed copies them — the worker reads the template live, so unsaved styles changed mid-run.
+
 - See `supabase/functions/creator-insert/AGENTS.md`.

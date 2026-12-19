@@ -5,6 +5,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { l27ChunkSize, ECONOMY_PROSE, economyModel, economyTokenLimit, economyPrompts, economyRows, economyCriteria, economyProseFor, ECONOMY_PROSE_TURBO, l27BatchPrompt, l27RepairLabel, type L27BatchPrompt, isL27Lite, liteCombinedPrompt, LITE_FACTS_MAX, L27_MIN_PRODUCTS, extrasShort, BRIEF_FACTS_MAX, needsBatchRepair, descriptionLengthOk } from './listicle-economy.ts';
 import { spreadParagraphs, stepLinesHtml, wordCount, flattenSteps } from './recipe-spacing.ts';
 import { resolveDeepinfraLiveModel, deepinfraLiveError } from './deepinfra-live.ts';
+import { liveRecipeCardModel } from '../_shared/recipe-live-mode.ts';
 import { infolistImageQueries, hostMatchesItem, ogImageFromHtml, rankItemCandidates, itemVisionPrompt, bannerFileName, ITEM_TRUSTED_SCORE, type ItemImageCandidate } from './infolist-images.ts';
 import { infolistNamesPrompt, parseInfolistNames, splitInfolistNames, infolistChunkPrompt, mergeInfolistChunks } from './infolist-chunks.ts';
 import { needsListicleRepair, LISTICLE_LLAMA, isListicleLlamaOnly, isListicleMistralOnly, isListicleLlamaQwen, LISTICLE_QWEN, isListicleDeepSeekOnly, resolveListicleModel, listicleRepairModel } from './listicle-models.ts';
@@ -7481,6 +7482,7 @@ async function handleRequest(req: Request): Promise<Response> {
         `Generate a complete recipe for {{TOPIC}} and return ONLY a valid JSON object with: title, description (write 2-3 short sentences about how delicious and easy this recipe is), prepTime, cookTime (MUST be a realistic time like "15 mins" or "30 mins", NEVER "0 mins"), restingTime (use a realistic time if the recipe needs resting, otherwise use "0 mins"), totalTime, servings, calories, course (e.g. "Main Course", "Appetizer", "Dessert"), cuisine (e.g. "Italian", "Mexican", "American", "Asian", "Indian" etc - ALWAYS provide a cuisine), ingredientGroups (array of {heading, items}), equipment (array of at least 3-5 common kitchen tools needed), instructions (array of {step, text}), nutrition ({calories, totalFat, saturatedFat, cholesterol, sodium, totalCarbs, dietaryFiber, sugars, protein} — provide realistic numeric estimates with units like "12g" or "320mg", never leave fields blank), notes.`;
 
       const filledBlogPrompt = blogPrompt.replace(/\{\{TOPIC\}\}/g, topic).replace(/\{topic\}/g, topic);
+      const recipeWriterModel = liveRecipeCardModel(request.jobId, currentProvider, templateType);
       const filledRecipePrompt = recipeDataPrompt.replace(/\{\{TOPIC\}\}/g, topic).replace(/\{topic\}/g, topic);
 
       // Section 1: YouTube video search
@@ -7576,7 +7578,7 @@ async function handleRequest(req: Request): Promise<Response> {
           ]
         : [
             generateWithAI(filledBlogPrompt),
-            generateWithAI(filledRecipePrompt, true, undefined, undefined, true),
+            generateWithAI(filledRecipePrompt, true, recipeWriterModel, undefined, true),
           ];
       if (section2Prompt && !pre) {
         aiCalls.push(generateWithAI(section2Prompt.replace(/\{\{TOPIC\}\}/g, topic).replace(/\{topic\}/g, topic)));
@@ -7601,7 +7603,7 @@ async function handleRequest(req: Request): Promise<Response> {
       // Attempts 2-4: retry on SAME user-selected model with stricter prompt
       for (let attempt = 2; attempt <= 4 && missing.length > 0 && !pre; attempt++) {
         try {
-          const retryRaw = await generateWithAI(filledRecipePrompt + retrySuffix, true, undefined, undefined, true);
+          const retryRaw = await generateWithAI(filledRecipePrompt + retrySuffix, true, recipeWriterModel, undefined, true);
           const retryData = parseRecipeJSON(retryRaw);
           const retryMissing = getMissingSections(retryData);
           console.log(`Recipe JSON attempt ${attempt}/4 with ${currentModel}: complete=${retryMissing.length === 0}, missing=[${retryMissing.join(',')}]`);

@@ -18,6 +18,7 @@ import { corsHeaders } from 'npm:@supabase/supabase-js@2/cors';
 import { classifyBatchFailure, shouldCarry, orderNextBatch } from './batch-carry.ts';
 import { deepinfraRecipeBody, mergeHybridHits, repairKindFor, applyRepair } from './deepinfra-recipe.ts';
 import { deepinfraRoute } from './deepinfra-route.ts';
+import { isLiveRecipeJob, firstLiveTopicIndex, paidWindowReady } from '../_shared/recipe-live-mode.ts';
 import { isL27BatchJob, l27Line, l27MergeRepairs, l27Texts, l27Usage, uniqueLines } from './deepinfra-listicle.ts';
 
 declare const EdgeRuntime: {
@@ -1833,7 +1834,10 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
   // Only Recipe and Listicle 2027 Economy have a DeepInfra batch format; Info List, Article,
   // Joke and the other listicles write live on DeepInfra inside generate-post.
   const isDI = deepinfraRoute(job.ai_provider, (template as any)?.type, l27Batch) === 'batch';
-  const useBatch = isDI || ((job as any).use_batch === true && (job.ai_provider || 'mistral') === 'mistral');
+  const liveRecipe = isLiveRecipeJob(jobId, job.ai_provider, template.type);
+  const reservedPaidTopics = new Set<string>();
+  const nextLiveIndex = () => firstLiveTopicIndex(topics, completedPosts, failedPosts, reservedPaidTopics);
+  const useBatch = (isDI && !liveRecipe) || ((job as any).use_batch === true && (job.ai_provider || 'mistral') === 'mistral');
   const diModel = resolveDeepinfraWriterModel(job.ai_model);
   // Llama keeps its prose split; the default Mistral model writes combined output.
   const diHybrid = isDI && usesHybridRecipe(diModel, String((template as any)?.type || ''));
@@ -2239,7 +2243,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
           break;
         }
 
-        if (Date.now() - pollStart > BATCH_POLL_BUDGET || Date.now() - startTime > MAX_EXECUTION_TIME) {
+        if (Date.now() - pollStart > (liveRecipe ? 0 : BATCH_POLL_BUDGET) || Date.now() - startTime > MAX_EXECUTION_TIME) {
           console.log('Batch phase C: poll budget reached, self-continuing');
           return { kind: 'continue' };
         }
@@ -2423,7 +2427,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
             }
             break;
           }
-          if (Date.now() - pollStart > BATCH_POLL_BUDGET || Date.now() - startTime > MAX_EXECUTION_TIME) {
+          if (Date.now() - pollStart > (liveRecipe ? 0 : BATCH_POLL_BUDGET) || Date.now() - startTime > MAX_EXECUTION_TIME) {
             await persistCounts();
             return { kind: 'continue' };
           }
@@ -2527,7 +2531,35 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
 
   // DeepInfra: while the batch is still running, only poll (no duplicate scans,
   // no WordPress traffic). Hand off at the poll budget; fall through once done.
-  if (isDI) {
+  if (liveRecipe) {
+    // Reserve every unsettled paid topic, including earlier windows, before live writing.
+    const windows = await loadAllBatchRows<any>((from, to) => supabase.from('mistral_batch_jobs')
+      .select('*').eq('bulk_job_id', jobId).not('status', 'in', '("assembled","failed")')
+      .order('created_at', { ascending: true }).order('id', { ascending: true }).range(from, to));
+    const paidRows = await loadAllBatchRows<any>((from, to) => supabase.from('mistral_batch_topics')
+      .select('topic_name,status').eq('bulk_job_id', jobId).neq('status', 'assembled')
+      .order('topic_index', { ascending: true }).order('id', { ascending: true }).range(from, to));
+    for (const row of paidRows) reservedPaidTopics.add(row.topic_name);
+    // One status read, never a queue wait: unpaid topics can progress independently.
+    for (const window of windows) {
+      if (!window.mistral_batch_id) continue;
+      const main = await Promise.all(String(window.mistral_batch_id).split(',').map(id => deepinfraGetBatch(id)));
+      const repair = window.repair_batch_id && window.repair_status !== 'returned'
+        ? await Promise.all(String(window.repair_batch_id).split(',').map(id => deepinfraGetBatch(id))) : [];
+      if (paidWindowReady(main, repair)) {
+        await runBatchWindow([], currentIndex, topic => topics.findIndex(t => t.name === topic.name), 0, false, window);
+        // A drain may consume the invocation budget; preserve the lease handoff.
+        if (Date.now() - startTime > MAX_EXECUTION_TIME - MIN_BATCH_START_BUDGET_MS) {
+          await handOffOrStop(firstUnhandledTopicIndex(topics, completedPosts, failedPosts), 'Continuing live recipes; paid output preserved');
+          return;
+        }
+      }
+    }
+    scanIndex = nextLiveIndex();
+    await setBatchPhase(null);
+    await setActivity('Live recipe generation — paid batch topics reserved');
+  }
+  if (isDI && !liveRecipe) {
     // Resume paid, already-imported output before *any* new duplicate scan or
     // polling a newer batch. The drain path never creates a fresh paid window.
     try {
@@ -2573,7 +2605,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         if (['completed', 'failed', 'cancelled', 'expired'].includes(st)) break;
         const js = await readJobStatus();
         if (js === 'paused' || js === 'cancelled') return;
-        if (Date.now() - pollStart > BATCH_POLL_BUDGET) { await handOffOrStop(scanIndex); return; }
+        if (Date.now() - pollStart > (liveRecipe ? 0 : BATCH_POLL_BUDGET)) { await handOffOrStop(scanIndex); return; }
         await new Promise((r) => setTimeout(r, 30000));
       }
     }
@@ -2653,8 +2685,8 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         )
         .map((cp: any) => cp.topic as string)
     );
-    const scanBatch = rawScanBatch.filter((t) => !handledTopicNames.has(t.name));
-    const preHandledCount = rawScanBatch.length - scanBatch.length;
+    const scanBatch = rawScanBatch.filter((t) => !handledTopicNames.has(t.name) && !reservedPaidTopics.has(t.name));
+    const preHandledCount = rawScanBatch.filter(t => handledTopicNames.has(t.name)).length;
     if (preHandledCount > 0) {
       console.log(`Skipping ${preHandledCount} already-handled topic(s) in scan batch (resume-safe filter)`);
       // Record duplicate-name occurrences as skipped so totals reconcile in the UI.
@@ -2909,8 +2941,8 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
     // Free GLM models are throttle-prone; they only get the gentler pacing when
     // explicitly selected. Paid GLM-5.3 is the default and runs the full ladder.
     const isZaiFree = job.ai_provider === 'zai' && /^glm-4\.[57]-flash$/.test(String(job.ai_model || ''));
-    const CONCURRENCY_LADDER = [2, 3, 4, 6];
-    const providerCeiling = job.ai_provider === 'zai' ? 6 : 4;
+    const CONCURRENCY_LADDER = liveRecipe ? [1] : [2, 3, 4, 6];
+    const providerCeiling = liveRecipe ? 1 : job.ai_provider === 'zai' ? 6 : 4;
     let ladderIndex = Math.max(0, CONCURRENCY_LADDER.indexOf(providerCeiling));
     if (CONCURRENCY_LADDER.indexOf(providerCeiling) === -1) ladderIndex = CONCURRENCY_LADDER.length - 1;
     let cleanBatchStreak = 0;
@@ -2990,7 +3022,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       }
 
       console.log(`\n=== Generating batch: ${genBatch.length} topic(s) (parallel=${effectiveBatchSize}) ===`);
-      await setActivity(`Generating ${genBatch.length} in parallel: ${genBatch.map(t => t.name).join(', ')}`);
+      await setActivity(`${liveRecipe ? 'Live generation' : 'Generating'} ${genBatch.length} in parallel: ${genBatch.map(t => t.name).join(', ')}`);
 
       let batchHadRateLimit = false;
       
@@ -3043,7 +3075,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       } else {
       const pipelinePromises = genBatch.map((topic, idx) => {
         const originalIdx = topics.findIndex(t => t.name === topic.name);
-        const topicIndex = scanIndex + genStart + idx;
+        const topicIndex = liveRecipe && originalIdx >= 0 ? originalIdx : scanIndex + genStart + idx;
         // Steady gap between topics so a burst never trips the free limit;
         // widened while cooling off after a refusal.
         const perTopicGap = Date.now() < cooldownUntil ? INTER_TOPIC_DELAY * 4 : (isZaiFree ? INTER_TOPIC_DELAY * 2 : INTER_TOPIC_DELAY);
@@ -3192,7 +3224,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
 
     // Update progress after processing the full scan batch
     if (isDI) {
-      const firstUnhandled = firstUnhandledTopicIndex(topics, completedPosts, failedPosts);
+      const firstUnhandled = liveRecipe ? nextLiveIndex() : firstUnhandledTopicIndex(topics, completedPosts, failedPosts);
       if (firstUnhandled < scanEnd) {
         await handOffOrStop(firstUnhandled, 'Continuing remaining topics without skipping unpaid or saved results');
         return;
@@ -3214,7 +3246,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
   if (isDI) {
     const firstUnhandled = firstUnhandledTopicIndex(topics, completedPosts, failedPosts);
     if (firstUnhandled < topics.length) {
-      await handOffOrStop(firstUnhandled, 'Recovering remaining topics before completing the run');
+      await handOffOrStop(firstUnhandled, liveRecipe ? 'Live recipes continuing; already-paid topics awaiting batch results' : 'Recovering remaining topics before completing the run');
       return;
     }
   }

@@ -4,3 +4,5 @@
 - WordPress order follows keyword numbers: non-scheduled posts get date_gmt = job start + topic_index seconds and assembly runs lowest topic_index first (tested `publish-order.ts`) — repaired posts publish later but must not jump ahead of lower numbers.
 - Duplicate scans and corrected-name checks use tested `duplicate-niche.ts`: person variants only for biography niches, exact slugs otherwise — gift occasions and recipients must not collapse into generic posts.
 - DeepInfra jobs route through tested `bulk-generate/deepinfra-route.ts`: only Recipe and Listicle 2027 Economy batch; every other template writes live on DeepInfra in generate-post (`deepinfra-live.ts`, allowlisted models, default Llama 3.1 8B), Info List in parallel named groups (`infolist-chunks.ts`) — the recipe batch path sent other templates to direct DeepSeek, and a single Info List call overran the per-post limit.
+
+- Explicit live recipe transitions use the shared job-scoped allowlist, reserve unsettled paid topics, drain terminal paid windows without waiting on queues, and write unpaid topics sequentially; only the approved jobs change, because paid writing must not be rebilled.

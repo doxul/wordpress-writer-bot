@@ -50,3 +50,7 @@
 - [x] Live check: upload the four doctor forms on QTPie
 
 - [ ] QTPie Turbo vs Lite comparison report (tokens, cost, repairs, quality) — waits on bulk runs a1a1a1a1-0489-4a01-8a01-000000000001 (llama-turbo, 245) and b2b2b2b2-0489-4b02-8b02-000000000002 (llama-lite, 244, queued) finishing.
+
+## Approved live recipe transition
+- [ ] Switch only Tyrone and Totally to sequential live DeepInfra recipes; preserve and drain paid topics without regenerating them.
+- [ ] Deploy, observe new live posts on both sites, and verify orange + Outfit.

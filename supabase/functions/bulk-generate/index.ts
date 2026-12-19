@@ -18,7 +18,7 @@ import { corsHeaders } from 'npm:@supabase/supabase-js@2/cors';
 import { classifyBatchFailure, shouldCarry, orderNextBatch } from './batch-carry.ts';
 import { deepinfraRecipeBody, mergeHybridHits, repairKindFor, applyRepair } from './deepinfra-recipe.ts';
 import { deepinfraRoute } from './deepinfra-route.ts';
-import { isLiveRecipeJob, firstLiveTopicIndex, paidWindowReady } from '../_shared/recipe-live-mode.ts';
+import { isLiveRecipeJob, firstLiveTopicIndex, paidWindowReady, shouldStartPaidCarry, livePublicationIndex } from '../_shared/recipe-live-mode.ts';
 import { isL27BatchJob, l27Line, l27MergeRepairs, l27Texts, l27Usage, uniqueLines } from './deepinfra-listicle.ts';
 
 declare const EdgeRuntime: {
@@ -1950,8 +1950,13 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         const carried: TopicItem[] = (carryRows || []).map((c: any) => ({ name: c.topic_name, keywords: c.topic_keywords || [] }));
         toInsert = orderNextBatch(carried, carryOnly ? genBatch : [...genBatch, ...topics.slice(baseIndex)], handled, DEEPINFRA_MAX_PER_BATCH);
         if (carryRows?.length) {
-          await supabase.from('mistral_batch_topics').update({ status: 'carried' }).in('id', carryRows.map((c: any) => c.id));
-          console.log(`Batch: carried ${carryRows.length} timed-out/capacity topic(s) into batch ${batchRow.id}`);
+          const insertedNames = new Set(toInsert.map(t => t.name));
+          const selectedCarry = liveRecipe ? carryRows.filter((c: any) => insertedNames.has(c.topic_name)) : carryRows;
+          if (selectedCarry.length) {
+            const { error } = await supabase.from('mistral_batch_topics').update({ status: 'carried' }).in('id', selectedCarry.map((c: any) => c.id));
+            if (error) throw new Error(`Could not carry paid topics: ${error.message}`);
+          }
+          console.log(`Batch: carried ${selectedCarry.length} timed-out/capacity topic(s) into batch ${batchRow.id}`);
         }
       }
       for (let c = 0; c < toInsert.length; c += 200) await supabase.from('mistral_batch_topics').insert(
@@ -2555,6 +2560,21 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
         }
       }
     }
+    // Draining can produce retry_next_batch rows. Submit only those at batch rate,
+    // retaining the existing two-carry limit; never send paid topics through live writing.
+    const { count: openCount, error: openError } = await supabase.from('mistral_batch_jobs')
+      .select('id', { count: 'exact', head: true }).eq('bulk_job_id', jobId)
+      .not('status', 'in', '("assembled","failed")');
+    const { count: retryCount, error: retryError } = await supabase.from('mistral_batch_topics')
+      .select('id', { count: 'exact', head: true }).eq('bulk_job_id', jobId).eq('status', 'retry_next_batch');
+    if (openError || retryError) throw new Error(`Paid retry inventory failed: ${(openError || retryError)?.message}`);
+    if (shouldStartPaidCarry(openCount || 0, retryCount || 0)) {
+      await runBatchWindow([], currentIndex, topic => topics.findIndex(t => t.name === topic.name), 0, true);
+      if (Date.now() - startTime > MAX_EXECUTION_TIME - MIN_BATCH_START_BUDGET_MS) {
+        await handOffOrStop(firstUnhandledTopicIndex(topics, completedPosts, failedPosts), 'Continuing live recipes; paid catch-up submitted');
+        return;
+      }
+    }
     scanIndex = nextLiveIndex();
     await setBatchPhase(null);
     await setActivity('Live recipe generation — paid batch topics reserved');
@@ -3075,7 +3095,7 @@ Now, please write an article on {{TOPIC}} and out put the text with complete HTM
       } else {
       const pipelinePromises = genBatch.map((topic, idx) => {
         const originalIdx = topics.findIndex(t => t.name === topic.name);
-        const topicIndex = liveRecipe && originalIdx >= 0 ? originalIdx : scanIndex + genStart + idx;
+        const topicIndex = liveRecipe ? livePublicationIndex(topics, topic.name, scanIndex + genStart + idx) : scanIndex + genStart + idx;
         // Steady gap between topics so a burst never trips the free limit;
         // widened while cooling off after a refusal.
         const perTopicGap = Date.now() < cooldownUntil ? INTER_TOPIC_DELAY * 4 : (isZaiFree ? INTER_TOPIC_DELAY * 2 : INTER_TOPIC_DELAY);

@@ -1,5 +1,5 @@
 import { assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
-import { isLiveRecipeJob, liveRecipeCardModel, firstLiveTopicIndex, paidWindowReady } from './recipe-live-mode.ts';
+import { isLiveRecipeJob, liveRecipeCardModel, firstLiveTopicIndex, paidWindowReady, shouldStartPaidCarry, livePublicationIndex } from './recipe-live-mode.ts';
 Deno.test('only the two approved DeepInfra recipe jobs transition live', () => {
   for (const id of ['9536d0ea-3bc0-4e40-af3b-c81921b5edb9','ddfa6897-42f6-49cb-b222-a1e3bd8ec08a']) {
     assertEquals(isLiveRecipeJob(id,'deepinfra','recipe'),true);
@@ -22,4 +22,16 @@ Deno.test('paid output drains only when main and repair providers are terminal',
   assertEquals(paidWindowReady([{status:'completed'},{status:'in_progress'}],[]),false);
   assertEquals(paidWindowReady([{status:'completed'}],[{status:'completed'}]),true);
   assertEquals(paidWindowReady([],[]),false);
+});
+
+Deno.test('paid transient failures get a batch-only catch-up after open windows drain', () => {
+  assertEquals(shouldStartPaidCarry(0,3),true);
+  assertEquals(shouldStartPaidCarry(1,3),false);
+  assertEquals(shouldStartPaidCarry(0,0),false);
+});
+
+Deno.test('live publication keeps absolute indexes across reserved and handled gaps', () => {
+  const topics = ['unpaid-a','paid-b','done','unpaid-c'].map(name => ({name}));
+  assertEquals(livePublicationIndex(topics,'unpaid-c',1),3);
+  assertEquals(livePublicationIndex(topics,'unpaid-a',0),0);
 });

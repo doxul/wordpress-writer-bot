@@ -18,3 +18,13 @@ export function paidWindowReady(main: {status?: string}[], repair: {status?: str
   const terminal = new Set(['completed', 'failed', 'cancelled', 'expired']);
   return main.length > 0 && [...main, ...repair].every(x => terminal.has(String(x.status)));
 }
+
+// A catch-up contains paid transient failures only, never the unpaid live backlog.
+export function shouldStartPaidCarry(openWindows: number, retryRows: number): boolean {
+  return openWindows === 0 && retryRows > 0;
+}
+
+export function livePublicationIndex(topics: {name: string}[], name: string, fallback: number): number {
+  const i = topics.findIndex(t => t.name === name);
+  return i < 0 ? fallback : i;
+}

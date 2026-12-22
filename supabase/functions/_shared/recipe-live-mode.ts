@@ -2,6 +2,9 @@
 const LIVE_RECIPE_JOBS = new Set([
   '9536d0ea-3bc0-4e40-af3b-c81921b5edb9',
   'ddfa6897-42f6-49cb-b222-a1e3bd8ec08a',
+  // Retry runs of the failed topics from the two jobs above.
+  '800a8525-190a-4414-83b0-99963caae12d',
+  'da4ab236-594d-4a45-8410-33165b943ce2',
 ]);
 export function isLiveRecipeJob(jobId: unknown, provider: unknown, template: unknown): boolean {
   return provider === 'deepinfra' && template === 'recipe' && typeof jobId === 'string' && LIVE_RECIPE_JOBS.has(jobId);

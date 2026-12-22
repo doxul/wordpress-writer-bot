@@ -1,7 +1,7 @@
 import { assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
 import { isLiveRecipeJob, liveRecipeCardModel, firstLiveTopicIndex, paidWindowReady, shouldStartPaidCarry, livePublicationIndex } from './recipe-live-mode.ts';
 Deno.test('only the two approved DeepInfra recipe jobs transition live', () => {
-  for (const id of ['9536d0ea-3bc0-4e40-af3b-c81921b5edb9','ddfa6897-42f6-49cb-b222-a1e3bd8ec08a']) {
+  for (const id of ['9536d0ea-3bc0-4e40-af3b-c81921b5edb9','ddfa6897-42f6-49cb-b222-a1e3bd8ec08a','800a8525-190a-4414-83b0-99963caae12d','da4ab236-594d-4a45-8410-33165b943ce2']) {
     assertEquals(isLiveRecipeJob(id,'deepinfra','recipe'),true);
     assertEquals(liveRecipeCardModel(id,'deepinfra','recipe'),'mistralai/Mistral-Small-24B-Instruct-2501');
     assertEquals(isLiveRecipeJob(id,'mistral','recipe'),false);
